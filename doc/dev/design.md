@@ -79,3 +79,83 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   (a voltage at a time is read with `SweepResult::interpolate` instead). The tests of
   `cuprite_wire_ibis` write `wrdata` in their own decks, since that crate does not depend on
   `cuprite_wire`.
+
+## 3. Firmware co-simulation
+
+How `spice::cosim` and `cuprite_wire_embedded_hal` run a firmware and the chips it talks to over
+a bus ([Co-simulation](../cosimulation.md) 2.1 and 4).
+
+### 3.1 Devices that talk without the circuit: peers
+
+At an accepted point `CosimSession::accepted` (`src/spice/cosim/session.rs`) calls the models in
+the order of the devices in the netlist, each with only its own pins, and `wake_at` takes only
+times after the current one. A microcontroller writing to a DAC chip over SPI (modeled as a
+transaction, not as bus lines in the circuit) then changes the DAC's output one point late if the
+DAC's model was called first, and reads an ADC chip's input one point stale if the ADC's model is
+called after it. The alternatives were measured with a prototype (an ADC on a ramp, a
+microcontroller reading it and writing a DAC every 10 µs, the devices in the unfavorable order,
+`tran` step 1 µs): without a fix the DAC lagged by 100 ns and the ADC read 765 ns stale.
+
+- **A. Step the models again at the same point.** No more points, and the DAC follows, but the ADC
+  is still stale (the microcontroller reads before the chip's model updates), and `rose` / `fell`
+  need a rule for the second step.
+- **C. Ask for a point just after a write (`wake_at(t + ε)`).** ngspice accepts breakpoints down to
+  1 fs, but the points grew by 15-80 %, the waveforms changed slightly even in the favorable
+  order, and the ADC was still stale.
+- **D. Let the user order the devices.** Forces the order of building the circuit, and cannot fix
+  a write followed by a read-back at the same time.
+- **B. One model owns the pins of several devices (chosen).** Both directions have no lag, and
+  the number of points does not change.
+
+The peers are **moved** out of `DeviceIo` (`take_peer` / `return_peer`, `Peer` owns the
+`PinState` of the device) rather than borrowed: the model hands them to the parts of itself
+driving them (one model per chip), which keep the ordinary `DeviceIo` API, with no copy type and no
+`unsafe`. A `Board` cannot hold a borrowed `DeviceIo` across steps without erasing its lifetime, so
+the moved value is what an adapter crate can keep. `Peer` is public because the adapter is
+another crate; it is documented for users writing models of several devices.
+
+### 3.2 Two runners
+
+`Firmware` (a periodic task) and `AsyncFirmware` (a future) share `Board`, the pins, the buses and
+the chip models, but are separate types rather than one with options: their promises differ (a
+step takes zero time / a wait ends when its time comes), so do the times they read the inputs (at
+the steps / at every point) and what a second transient analysis does (keep the task / make the
+future again, since a future cannot go back to time 0). Keeping `Firmware` as it was also kept its
+users working. A third, blocking form with interrupt handlers added to the periodic task is not
+provided: the async runner covers it. `embedded-hal-async` is an optional dependency (feature
+`async`), not a separate crate.
+
+### 3.3 The task is made by a closure, in the simulation
+
+Both runners take a closure making the task, and call it at time 0 of the run, not a task made
+before. Code touching the hardware at start-up (configuring an ADC over SPI) then runs in the
+simulation, as the initialization before a firmware's loop does on the target. The signature
+requires it, so a user cannot miss it, as one could with a note in the documentation or an
+optional `with_init`. An async fn does not run until its first poll anyway, so "everything touching
+the hardware runs from time 0" holds for both runners. The pins are created before the run and
+moved into the closure, because the inputs and PWM channels are processed at time 0 before the
+task exists; creating a pin, an SPI device or an I2C bus once the firmware runs panics.
+
+### 3.4 Buses as transactions
+
+A bus is modeled by transactions, not by driving SCLK, SDA, ... bit by bit, which would make SPICE
+step at the bus clock (MHz). Chips are models of the test (`SpiChip`, `I2cChip`); the library has
+no models of particular chips, as it has none of particular microcontrollers.
+
+- **A chip sees an async transaction at its end** (chip select rising, the stop condition), after
+  the transfer time: a DAC's output changes when it would on the target, and the firmware gets the
+  data read when the transfer completes. The blocking transactions of `Firmware` take no time, so
+  their end is their start.
+- **The chips step before the firmware**, at every point, so a conversion finished at a point is
+  readable by the firmware at that point. The chips of both buses are kept in one `Vec`
+  (`crates/embedded_hal/src/chip.rs`, `Model` per bus) and step in the order they were created:
+  one rule, whatever the bus, and the user decides it by the order of the calls. The chips of one
+  device share its `Peer`, held once per device by the `Board`.
+- **I2C timing is simplified.** An async transaction takes 9 bits per byte plus the address bytes
+  at the bus clock, also when the address is not acknowledged (a real bus stops after the
+  address's acknowledge bit). Polling an EEPROM's write cycle is then slower by the length of the
+  data, which matters little next to the write cycle and keeps the transfer time independent of
+  the chip's answer. Start and stop conditions take no time: they are a fraction of a bit, and the
+  bus clock alone does not give them.
+- **Tasks sharing a bus** are serialized by the firmware (a mutex around the bus, as on the
+  target), not by the runner: the transactions of different devices may overlap in simulated time.
