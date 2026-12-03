@@ -10,6 +10,15 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `spice::cosim`: one model for several devices. `DeviceModels::with_peers` gives a model the pins
+  of other devices (its peers, which have no model of their own); in `step` it takes them out with
+  `DeviceIo::take_peer`, drives them through `Peer::io` and gives them back with
+  `DeviceIo::return_peer`. A model that reads one device and drives another (a microcontroller
+  with an ADC and a DAC chip on a bus) sees and changes both at the same accepted point, whatever
+  their order in the netlist. `doc/cosimulation.md` section 2.1.
+
 ## [0.4.0] - 2026-11-25
 
 ### Added

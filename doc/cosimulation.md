@@ -120,6 +120,46 @@ impl DeviceModel for Sram {
   run, so it fails the test as usual. The analysis still runs to its end, without calling the
   models: the outputs of all devices are released (high impedance, with the drive source at 0 V).
 
+### 2.1 One model for several devices (peers)
+
+At an accepted point the voltages of all pins are read first, then the models are called in the
+order of the devices in the netlist. A model sees what the other models set at the next accepted
+point, since the change is in the circuit from this point on. Two devices that talk to each other
+without the circuit in between, such as a microcontroller and an ADC or DAC chip on an SPI bus
+modeled at the level of transactions, then lag one point behind each other, one way or the other
+depending on the order.
+
+`DeviceModels::with_peers(name, peers, model)` gives one model the pins of other devices, its
+*peers*, which have no model of their own. In `step` the model takes the pins of a peer out with
+`DeviceIo::take_peer(name)`, reads and drives them through `Peer::io()` (a `DeviceIo` as the
+peer's own model would have, `wake_at` included), and gives them back with
+`DeviceIo::return_peer(peer)` before `step` returns:
+
+```rust
+impl DeviceModel for Board {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        if self.timer.due(io) {
+            let mut adc = io.take_peer("adc");
+            let mut dac = io.take_peer("dac");
+            let volts = adc.io().voltage("ain"); // the input at this point
+            dac.io().set_voltage("out", self.control(volts)); // from this point on
+            io.return_peer(adc);
+            io.return_peer(dac);
+        }
+    }
+}
+
+let models = DeviceModels::new().with_peers("mcu", &["adc", "dac"], &mut board);
+```
+
+The peer is moved out, not borrowed, so the model can hand it to the parts of itself that drive it
+(the model of each chip) while it uses its own pins. Changes of all the devices of a model take
+effect at the same point, whatever their order in the netlist.
+
+`run_with` returns `SimulationError::Cosimulation` for a peer that is not in the circuit, has a
+model of its own, or is a peer of two models. A peer not given back by the end of `step` is a panic
+of the model.
+
 ## 3. Peripherals
 
 `cuprite_wire::spice::cosim::peripherals` has models of common peripherals, called from `step`:

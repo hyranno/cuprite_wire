@@ -9,7 +9,8 @@
 //! - [`DeviceModel`] is the model: [`DeviceModel::step`] is called at every accepted time point of
 //!   the transient analysis with a [`DeviceIo`], which reads the pins and changes the outputs.
 //! - [`SpiceDeck::run_with`] runs a deck with the models bound to the devices by name
-//!   ([`DeviceModels`]), in the ngspice shared library ([`SharedNgspice`]).
+//!   ([`DeviceModels`]), in the ngspice shared library ([`SharedNgspice`]). A model can also drive
+//!   other devices, its peers ([`DeviceModels::with_peers`], [`Peer`]), to change them at once.
 //!
 //! [`peripherals`] has models of common peripherals (ADC, PWM, periodic tasks) to build models with.
 //!
@@ -134,9 +135,79 @@ pub struct DeviceIo<'a> {
     first: bool,
     pins: &'a mut [PinState],
     wakes: &'a mut Vec<f64>,
+    /// The peers of the model ([`DeviceModels::with_peers`]); `None` while taken.
+    peers: &'a mut [Option<Peer>],
+}
+
+/// The pins of a peer device ([`DeviceModels::with_peers`]) at an accepted point, taken out of the
+/// [`DeviceIo`] of the model with [`DeviceIo::take_peer`].
+///
+/// The pins are moved, not borrowed, so the model can hand them to the parts of itself that drive
+/// them (e.g. the model of a chip on a bus) and use its own pins meanwhile. They must be given back
+/// with [`DeviceIo::return_peer`] before [`DeviceModel::step`] returns.
+#[derive(Debug)]
+pub struct Peer {
+    /// The index of the device in the session.
+    device: usize,
+    name: String,
+    time: f64,
+    first: bool,
+    pins: Vec<PinState>,
+    wakes: Vec<f64>,
+}
+
+impl Peer {
+    /// The name of the device.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The pins of the device, as a model of its own would have them: changes take effect from
+    /// this accepted point on, and [`DeviceIo::wake_at`] asks for a time point as for the model.
+    /// [`DeviceIo::is_first_point`] is true at the first point of the analysis.
+    pub fn io(&mut self) -> DeviceIo<'_> {
+        DeviceIo {
+            time: self.time,
+            first: self.first,
+            pins: &mut self.pins,
+            wakes: &mut self.wakes,
+            peers: &mut [],
+        }
+    }
 }
 
 impl DeviceIo<'_> {
+    /// Takes the pins of the peer device `name` out ([`Peer`]), to read and drive them in this
+    /// step; give them back with [`DeviceIo::return_peer`] before the step returns.
+    ///
+    /// # Panics
+    /// If the model has no peer named `name` or it is taken (a [`Peer`] has no peers).
+    #[track_caller]
+    pub fn take_peer(&mut self, name: &str) -> Peer {
+        let slot = self
+            .peers
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(|peer| peer.name == name));
+        let Some(slot) = slot else {
+            let names: Vec<&str> = self.peers.iter().flatten().map(Peer::name).collect();
+            panic!("no peer device {name:?} to take (not taken: {names:?})");
+        };
+        slot.take().expect("found")
+    }
+
+    /// Gives back the pins of a peer taken with [`DeviceIo::take_peer`].
+    ///
+    /// # Panics
+    /// If no peer of the model is taken.
+    #[track_caller]
+    pub fn return_peer(&mut self, peer: Peer) {
+        // The session matches the peers by device after the step, so any empty slot will do.
+        let Some(slot) = self.peers.iter_mut().find(|slot| slot.is_none()) else {
+            panic!("the peer {:?} is not taken from this model", peer.name);
+        };
+        *slot = Some(peer);
+    }
+
     /// The time of the accepted point, in seconds.
     pub fn time(&self) -> f64 {
         self.time
@@ -296,10 +367,17 @@ impl DeviceIo<'_> {
     }
 }
 
+/// A model and the devices it drives.
+pub(crate) struct ModelBinding<'a> {
+    pub(crate) device: String,
+    pub(crate) peers: Vec<String>,
+    pub(crate) model: &'a mut dyn DeviceModel,
+}
+
 /// The models of a run, bound to [`CosimDevice`]s by name.
 #[derive(Default)]
 pub struct DeviceModels<'a> {
-    models: Vec<(String, &'a mut dyn DeviceModel)>,
+    models: Vec<ModelBinding<'a>>,
 }
 
 impl<'a> DeviceModels<'a> {
@@ -309,18 +387,41 @@ impl<'a> DeviceModels<'a> {
     }
 
     /// Binds `model` to the device named `name`.
-    pub fn with(mut self, name: impl Into<String>, model: &'a mut dyn DeviceModel) -> Self {
-        self.models.push((name.into(), model));
+    pub fn with(self, name: impl Into<String>, model: &'a mut dyn DeviceModel) -> Self {
+        self.with_peers(name, &[] as &[&str], model)
+    }
+
+    /// Binds `model` to the device named `name` and gives it the pins of the devices named in
+    /// `peers` too, which have no model of their own: [`DeviceIo::take_peer`].
+    ///
+    /// The models are called in the order of the devices in the netlist, each after the voltages
+    /// of all pins are read, and a change of an output is seen by the other models at the next
+    /// accepted point. A model that drives several devices changes them all at once: e.g. the
+    /// model of a microcontroller that reads an ADC chip and writes a DAC chip on a bus sees the
+    /// input of the ADC at this point and changes the output of the DAC from this point on,
+    /// whatever the order of the devices.
+    pub fn with_peers<S: AsRef<str>>(
+        mut self,
+        name: impl Into<String>,
+        peers: &[S],
+        model: &'a mut dyn DeviceModel,
+    ) -> Self {
+        self.models.push(ModelBinding {
+            device: name.into(),
+            peers: peers.iter().map(|peer| peer.as_ref().to_string()).collect(),
+            model,
+        });
         self
     }
 }
 
 impl SharedNgspice {
-    /// Runs the deck with the models of its [`CosimDevice`]s. Every device needs a model and
-    /// every model a device.
+    /// Runs the deck with the models of its [`CosimDevice`]s. Every device needs a model or is a
+    /// peer of one ([`DeviceModels::with_peers`]), and every model a device.
     ///
     /// # Errors
-    /// [`SimulationError::Cosimulation`] if the models do not match the devices or the results
+    /// [`SimulationError::Cosimulation`] if the models do not match the devices (including a peer
+    /// that has a model of its own or is a peer of two models) or the results
     /// lack the node of a device's pin (a `save` leaving it out), even if ngspice also failed,
     /// and the errors of [`SharedNgspice::run`].
     ///
