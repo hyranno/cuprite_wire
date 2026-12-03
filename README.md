@@ -109,13 +109,15 @@ program or shim with this note.
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
 | [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers |
+| [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |
 | [`doc/erc.md`](doc/erc.md) | the electrical rules check |
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
 `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
 `examples/pwm_dac_feedback.rs` (feature `shared-ngspice`) co-simulates a Rust model of a
-microcontroller regulating a PWM DAC.
+microcontroller regulating a PWM DAC, and `examples/web_backup_supply/` runs a circuit in a web
+page whose values change while it runs.
 The changes in each release are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Contributing

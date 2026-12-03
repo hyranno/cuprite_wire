@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/embedded_hal", "crates/ibis", "crates/kicad_lib", "crates/macros", "crates/web", "xtask"]
+members = ["crates/embedded_hal", "crates/ibis", "crates/kicad_lib", "crates/macros", "crates/web", "examples/web_backup_supply", "xtask"]
 
 [workspace.package]
 # The crates are released together, with the same version (see .github/workflows/release.yml).
@@ -16,6 +16,7 @@ cuprite_wire = { version = "0.4.0", path = "." }
 cuprite_wire_ibis = { version = "0.4.0", path = "crates/ibis" }
 cuprite_wire_kicad_lib = { version = "0.4.0", path = "crates/kicad_lib" }
 cuprite_wire_macros = { version = "0.4.0", path = "crates/macros" }
+cuprite_wire_web = { version = "0.4.0", path = "crates/web" }
 
 [package]
 name = "cuprite_wire"

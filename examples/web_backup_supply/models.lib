@@ -1,0 +1,58 @@
+* Models of the web_backup_supply example of cuprite_wire_web.
+* Written for cuprite_wire and released under its license (MIT).
+*
+* The values a page changes while the circuit runs come in as control voltages
+* (pins named *set or on), read by behavioral sources.
+
+* A bench supply: open-circuit voltage V(vset) volts, internal resistance
+* V(rset) ohms (at least 10 mohm).
+.subckt bench_supply out gnd vset rset
+Esrc src gnd vset gnd 1
+Bri src out I = (V(src) - V(out)) / (0.01 + max(V(rset, gnd), 0))
+.ends bench_supply
+
+* A battery of two lithium-ion cells: open-circuit voltage 6.0 + 2.4 * soc,
+* with the state of charge on the pin soc (1 V when full), a series
+* resistance of V(rset) ohms (at least 10 mohm) and one RC section.
+* The capacity is 0.05 Ah, so that it runs down in minutes. The deck sets the
+* starting charge with .ic on the net of soc.
+.subckt battery pos neg soc rset
+Bocv b0 neg V = 6.0 + 2.4 * max(min(V(soc, neg), 1), 0)
+Bser b0 b1 I = (V(b0) - V(b1)) / (0.01 + max(V(rset, neg), 0))
+Rrc b1 b2 20m
+Crc b1 b2 1m
+Vsense b2 pos 0
+Fsoc soc neg Vsense {1 / (3600 * 0.05)}
+Csoc soc neg 1
+Rsoc soc neg 1G
+.ends battery
+
+* A linear regulator to 3.3 V: an error amplifier (1 mS into 100 kohm), two
+* RC sections and an NPN pass transistor, each with a pole at 34 Hz. The loop
+* oscillates at about 50 Hz unless the compensation jumper (closed while V(on)
+* is above 0.5 V) adds 47 uF + 1 kohm on the error amplifier's output.
+.subckt regulator in out gnd on
+Vref ref gnd 1.25
+Rf1 out fb 16.4k
+Rf2 fb gnd 10k
+Gea gnd ea ref fb 1m
+Rea ea gnd 100k
+Cea ea gnd 47n
+Sjmp ea cj on gnd jumper
+Rz cj cz 1k
+Cj cz gnd 47u
+Rlp ea ea2 10k
+Clp ea2 gnd 470n
+Bdrv drv gnd V = max(0, min(V(in, gnd), 10 * V(ea2, gnd)))
+Rb drv base 100
+Cb base gnd 47u
+Q1 in base out pass
+.model jumper sw vt=0.5 vh=0.1 ron=1 roff=1G
+.model pass npn bf=100 is=1e-14 cjc=10p cje=20p tf=1n
+.ends regulator
+
+* A load drawing V(iset) amperes, less below 0.5 V so that it lets the
+* voltage fall to 0.
+.subckt current_load a gnd iset
+Bload a gnd I = max(V(iset, gnd), 0) * min(max(V(a, gnd), 0) / 0.5, 1)
+.ends current_load

@@ -469,6 +469,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "web_backup_supply"
+version = "0.0.0"
+dependencies = [
+ "cuprite_wire",
+ "cuprite_wire_web",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

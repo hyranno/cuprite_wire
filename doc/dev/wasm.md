@@ -62,6 +62,11 @@ in-memory file system (`/tmp`), which works without options.
 Checked this way (a deck with a control and a model reading a pin, in Node): a run, a panic of the
 model unwinding to `run_with`, and a run after an error ngspice cannot recover from.
 
+The module's file system (Emscripten's MEMFS) holds only what the program writes. A deck
+including a library by its path on the build machine (`spice_part!` with the default
+`sim_model: include`) fails in the module with `Could not find include file`; the example writes
+its models into the deck with `sim_model: inline`.
+
 A program using `cuprite_wire_web` gets the library and these arguments from that crate
 (`CUPRITE_NGSPICE_WASM_DIR` and `DEP_CUPRITE_WIRE_WEB_LINK_ARGS`, see its README), with those
 making a module for its worker (`-sMODULARIZE=1 -sEXPORT_ES6=1 -sEXIT_RUNTIME=1` and its
@@ -74,11 +79,14 @@ cargo xtask wasm
 ```
 
 builds `libngspice.a` if `target/ngspice-wasm` has none (or uses `CUPRITE_NGSPICE_WASM_DIR`),
-builds the example `panel_check` of `crates/web` for `wasm32-unknown-emscripten`, and runs
-`crates/web/tests/node/panel.test.mjs` with `node --test`: the module in a worker thread with
-`CosimClient`, checking the readings, the pace at real time, a value changed and a pause during
-the run, the end after a panic (waiting with `Atomics.wait`) and after an error of ngspice, and a
-new run after `stop`. Node reads a `.js` file as CommonJS outside a package of ES modules:
+builds the example `panel_check` of `crates/web` and the program of `examples/web_backup_supply`
+for `wasm32-unknown-emscripten`, puts that example's page together in
+`target/web/web_backup_supply/`, and runs `crates/web/tests/node/panel.test.mjs` and
+`examples/web_backup_supply/tests/site.test.mjs` with `node --test`. The first runs
+`panel_check` in a worker thread with `CosimClient`, checking the readings, the pace at real
+time, a value changed and a pause during the run, the end after a panic (waiting with
+`Atomics.wait`) and after an error of ngspice, and a new run after `stop`. The second checks
+that the files the page's scripts import are in the page, and runs the example's circuit. Node reads a `.js` file as CommonJS outside a package of ES modules:
 `crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
 module built by Emscripten as `.mjs`.
 
