@@ -70,6 +70,7 @@ fn test_chips_sharing_a_device() {
     let board = Board::new();
     let mut a = board.spi_device(
         "afe",
+        1e6,
         Dac {
             pin: "a",
             steps: steps.clone(),
@@ -77,6 +78,7 @@ fn test_chips_sharing_a_device() {
     );
     let mut b = board.spi_device(
         "afe",
+        1e6,
         Dac {
             pin: "b",
             steps: Rc::new(Cell::new(0)),
@@ -120,6 +122,7 @@ fn test_transaction_before_the_run() {
     let board = Board::new();
     let mut dac = board.spi_device(
         "afe",
+        1e6,
         Dac {
             pin: "a",
             steps: Rc::new(Cell::new(0)),

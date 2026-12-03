@@ -20,11 +20,21 @@ break the API).
   their order in the netlist. `doc/cosimulation.md` section 2.1.
 - `cuprite_wire_embedded_hal`: chips on SPI buses. A chip is a model of the test implementing
   `SpiChip` (`step` at every accepted point, `transaction` at the firmware's transactions) with the
-  pins of a `CosimDevice` of its own; `Board::spi_device(device, chip)` gives the firmware an
+  pins of a `CosimDevice` of its own; `Board::spi_device(device, clock, chip)` gives the firmware an
   `embedded_hal::spi::SpiDevice` reaching it (`SpiDeviceHandle`, transactions in zero time), and
   `Board::peer_devices` the devices to bind as peers of the firmware's device. Several chips may
   share a device. Example `spi_adc_dac_firmware` (a delta-sigma ADC and a DAC);
   `doc/cosimulation.md` section 4.
+- `cuprite_wire_embedded_hal`: async firmware (feature `async`, with `embedded-hal-async` 1.0).
+  `AsyncFirmware::new(&board, make_task)` makes the firmware's future at time 0 of each transient
+  analysis and polls it at every accepted point. The waits are in the simulated time: `Wait` on
+  input and open-drain pins, `DelayNs` (`Board::delay`), and the async `SpiDevice` of
+  `SpiDeviceHandle`, whose transactions take the time of the transfer at the device's clock and
+  reach the chip at their end. The pin handles are `Clone` (a clone is the same pin), for the
+  closure to hand them to each future. Example `async_adc_dac_firmware`; `doc/cosimulation.md`
+  section 4.
+- `spice::cosim::peripherals::reached`: whether a time has reached a deadline, allowing for the
+  rounding of breakpoints by ngspice (as `Periodic` checks its runs).
 
 ### Changed
 
