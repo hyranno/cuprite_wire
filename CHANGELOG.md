@@ -18,6 +18,7 @@ break the API).
   change ramps in the transition time, whatever its size. `doc/cosimulation.md` section 2.2.
 - `SharedNgspice` builds for `wasm32-unknown-emscripten`, with ngspice linked statically (a
   `libngspice.a` built with Emscripten and `-fwasm-exceptions`) instead of loaded at run time.
+  `tools/build_ngspice_wasm.sh` in the repository builds the library (`doc/dev/wasm.md`).
   `doc/spice_netlist_usage.md` section 5 also documents `.save none` for long runs in bounded memory.
 - `spice::cosim`: one model for several devices. `DeviceModels::with_peers` gives a model the pins
   of other devices (its peers, which have no model of their own); in `step` it takes them out with

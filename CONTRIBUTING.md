@@ -90,6 +90,7 @@ review, not rules.
 | [`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md) | the SPICE netlist format and ngspice's behavior |
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
 | [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses) |
+| [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, and the speed of its solvers |
 | [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
 
 The user documentation is listed in [`README.md`](README.md#documentation).

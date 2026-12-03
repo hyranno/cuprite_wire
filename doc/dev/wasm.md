@@ -1,0 +1,85 @@
+# ngspice in WebAssembly
+
+How to build ngspice for `wasm32-unknown-emscripten` and link it into a Rust program using
+`SharedNgspice`, with what was observed doing it. Why the program and ngspice are one module, and
+how `spice::shared` links it, is in [`design.md`](design.md) section 4.
+
+Observed with ngspice 44.2, Emscripten 7.0.1 and Node 24, as in the devcontainer.
+
+## 1. Building `libngspice.a`
+
+```sh
+tools/build_ngspice_wasm.sh            # writes target/ngspice-wasm/src/.libs/libngspice.a
+tools/build_ngspice_wasm.sh --klu      # with the KLU solver, in target/ngspice-wasm-klu
+```
+
+The script copies an ngspice source release (by default `/opt/ngspice-src`, which the devcontainer
+unpacks) and builds it with `emconfigure` / `emmake` in about 80 seconds. The library is about
+9 MB, and is not committed or packaged. What each step works around:
+
+- **`-fwasm-exceptions`** in `CFLAGS`, `CXXFLAGS` and `LDFLAGS`. Rust's emscripten target uses
+  WebAssembly exceptions, and so the WebAssembly form of `setjmp` / `longjmp` that ngspice uses
+  for its errors. Built with Emscripten's default (JavaScript) form, the Rust program fails to link
+  with `undefined symbol: emscripten_longjmp`.
+- **A static library from `--with-ngshared`.** The shared library's interface (`sharedspice.h`)
+  is only compiled with `--with-ngshared`, which builds `libngspice` with libtool's `-shared`;
+  Emscripten's libtool refuses it. The script rewrites `libngspice_la_CFLAGS` and
+  `libngspice_la_LDFLAGS` in `src/Makefile` to `-static` (and checks that it did), and passes
+  `STATIC=-static` to `make`.
+- **`cp -a`**, keeping the timestamps of the source tree. With `cp -r`, `configure.ac` looks newer
+  than `configure` and `make` reruns automake, which fails.
+- **`-Wno-invalid-specialization`** for C++ (HICUM's `cppduals` specializes `std::is_compound`,
+  an error in recent clang).
+- **Disabled parts**: XSPICE and OSDI load shared libraries, OpenMP needs threads, and X11,
+  readline and FFTW are not available.
+- **A writable Emscripten cache.** `emcc` writes to its cache when it links (generated JavaScript
+  and symbol lists), even when the system libraries are already there. In the devcontainer the
+  cache is in `/opt/emsdk` and writable by root; where it is not (a sandbox), copy it and set
+  `EM_CACHE` to the copy. `emsdk_env.sh` sets `EM_CACHE` itself, so set it again after sourcing
+  it; the devcontainer puts Emscripten on `PATH` without it.
+
+## 2. Linking it into a Rust program
+
+A program using `SharedNgspice` built for `wasm32-unknown-emscripten` links the library with a
+build script:
+
+```rust
+fn main() {
+    let dir = "/path/to/target/ngspice-wasm/src/.libs";
+    println!("cargo:rustc-link-search=native={dir}");
+    println!("cargo:rustc-link-lib=static=ngspice");
+    // HICUM is C++: link Emscripten's C++ runtime.
+    println!("cargo:rustc-link-arg=-sDEFAULT_TO_CXX");
+    // Let the heap grow: ngspice needs more than the fixed default.
+    println!("cargo:rustc-link-arg=-sALLOW_MEMORY_GROWTH=1");
+}
+```
+
+and builds with `cargo build --release --target wasm32-unknown-emscripten`, which writes
+`<name>.js` and `<name>.wasm`; `node <name>.js` runs it. The decks are written to Emscripten's
+in-memory file system (`/tmp`), which works without options.
+
+Checked this way (a deck with a control and a model reading a pin, in Node): a run, a panic of the
+model unwinding to `run_with`, and a run after an error ngspice cannot recover from.
+
+## 3. The KLU solver
+
+ngspice 44.2 compiles KLU by default but uses it only when a deck sets `.options klu`; Sparse 1.3
+is the default solver. The script builds without KLU (`--disable-klu`) unless given `--klu`: KLU
+is under the LGPL 2.1 (as is `numparam`, which is always built), adds about 0.4 MB to the
+`.wasm`, and was not faster for the circuits of the co-simulation.
+
+Measured with a circuit of about 50 nodes (a supply with a cable of 8 RLC sections, a diode OR
+with a battery model, a regulator of an error amplifier and an NPN, and a downstream RC), 1 s of
+transient analysis through the sync interface with a breakpoint at every read, `.save none`, in
+Node. Speed is simulated time over wall time:
+
+| condition | Sparse | KLU (`.options klu`) |
+|---|---|---|
+| step 1 ms, read every 1 ms | 5.8 to 7.1 | 6.3 to 6.5 |
+| step 0.1 ms, read every 0.1 ms | 1.8 | 1.6 |
+| read every 1 ms, a value changed every 10 ms | 4.1 to 4.4 | 3.5 to 3.7 |
+| read every 1 ms, a value changed every 1 ms | 0.43 | 0.37 |
+| step 10 µs, read every 1 ms | 0.9 | 0.8 |
+
+A library built with KLU but run without `.options klu` was as fast as one without it.
