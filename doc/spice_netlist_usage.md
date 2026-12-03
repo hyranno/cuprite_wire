@@ -329,8 +329,9 @@ should keep using the CLI:
   saves its points again.
 - For `wasm32-unknown-emscripten` the library is linked statically instead of loaded: the program
   must link a `libngspice.a` built with Emscripten (with `-fwasm-exceptions`, as Rust builds for
-  this target), and `SharedNgspice::library` is not used. It is not unloaded, so what a run sets
-  carries over to the next; run one deck per instance of the WebAssembly module.
+  this target), and `SharedNgspice::library` is not used. `tools/build_ngspice_wasm.sh` in the
+  repository builds it; `doc/dev/wasm.md` has the steps and the link options. It is not unloaded,
+  so what a run sets carries over to the next; run one deck per instance of the WebAssembly module.
 
 `SharedNgspice::run_with` (and `SpiceDeck::run_with`) runs a deck with Rust models of devices:
 see `doc/cosimulation.md`.
