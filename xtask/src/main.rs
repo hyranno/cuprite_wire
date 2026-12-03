@@ -233,9 +233,20 @@ fn web_example_site(built: &Path) -> Result<PathBuf, String> {
             )
         })
     };
-    if site.exists() {
-        fs::remove_dir_all(&site)
-            .map_err(|error| format!("cannot remove {}: {error}", site.display()))?;
+    // Empties the directory but keeps it: a server started in it (`python3 -m http.server`) goes
+    // on serving the new page.
+    if let Ok(entries) = fs::read_dir(&site) {
+        for entry in entries {
+            let path = entry
+                .map_err(|error| format!("cannot read {}: {error}", site.display()))?
+                .path();
+            let removed = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            removed.map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+        }
     }
     fs::create_dir_all(site.join("cuprite"))
         .map_err(|error| format!("cannot create {}: {error}", site.display()))?;
