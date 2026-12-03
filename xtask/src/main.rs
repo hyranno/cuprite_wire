@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 /// The optional features the checks build with (`kicad-libraries` only enables tests).
-const FEATURES: &str = "ibis,shared-ngspice";
+const FEATURES: &str = "ibis,shared-ngspice,cuprite_wire_embedded_hal/async";
 
 const USAGE: &str = "\
 Usage: cargo xtask <TASK>... [OPTIONS]
@@ -101,8 +101,8 @@ fn lint() -> Result<(), String> {
     cargo(&format!(
         "clippy --workspace --all-targets --features {FEATURES} -- -D warnings"
     ))?;
-    // The run above has the optional features; check cuprite_wire without them too.
-    cargo("clippy -p cuprite_wire --all-targets -- -D warnings")?;
+    // The run above has the optional features; check the crates having some without them too.
+    cargo("clippy -p cuprite_wire -p cuprite_wire_embedded_hal --all-targets -- -D warnings")?;
     // Broken intra-doc links and other rustdoc warnings, with and without the optional features
     // (links to items behind a feature break without it).
     let deny_warnings = [("RUSTDOCFLAGS", "-D warnings")];
@@ -110,7 +110,10 @@ fn lint() -> Result<(), String> {
         &format!("doc --workspace --no-deps --features {FEATURES}"),
         &deny_warnings,
     )?;
-    cargo_with_env("doc -p cuprite_wire --no-deps", &deny_warnings)
+    cargo_with_env(
+        "doc -p cuprite_wire -p cuprite_wire_embedded_hal --no-deps",
+        &deny_warnings,
+    )
 }
 
 /// Runs `cargo deny check` (configured in `deny.toml`).

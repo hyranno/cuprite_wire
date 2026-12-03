@@ -196,7 +196,8 @@ example is `crates/embedded_hal/examples/pwm_dac_firmware.rs`
 (`cargo run -p cuprite_wire_embedded_hal --example pwm_dac_firmware`): the regulator of section 3
 as a firmware module that depends only on `core` and `embedded-hal`. A firmware reading a
 delta-sigma ADC and writing a DAC on an SPI bus is
-`crates/embedded_hal/examples/spi_adc_dac_firmware.rs`.
+`crates/embedded_hal/examples/spi_adc_dac_firmware.rs`, and the same firmware written as async
+tasks is `crates/embedded_hal/examples/async_adc_dac_firmware.rs` (feature `async`).
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -233,20 +234,21 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
   seconds from time 0, after `make_task` at time 0, as a timer interrupt or the body of a super
   loop would. At each call the inputs and ADC codes are those of that time, and the outputs set
   during the call change from that time on. Blocking waits (`DelayNs`) cannot advance the simulated
-  time from inside a call, so they are not provided: write waits as states of the task.
+  time from inside a call, so they are not provided: write waits as states of the task, or write
+  the firmware as async tasks (below).
 - **SPI chips.** A chip on an SPI bus (an ADC, a DAC, a sensor) is a model of the test
   implementing `SpiChip`, with the pins of a `CosimDevice` of its own (its analog pins, a
   data-ready output; the bus lines are not in the circuit, as transactions are modeled whole).
-  `board.spi_device(device, chip)` gives the firmware an `SpiDevice` reaching it, and the
+  `board.spi_device(device, clock, chip)` gives the firmware an `SpiDevice` reaching it, and the
   firmware's model takes the chips' devices as peers (section 2.1):
   `DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu)`. `SpiChip::step(io)`
   runs at every accepted point, before the firmware, for what the chip does on its own
   (conversions, timers, a data-ready output); `SpiChip::transaction(io, operations)` runs at the
   firmware's transaction, with the chip's pins at that time: a value written to a DAC is in the
   circuit from that point on, and a conversion read from an ADC is of the voltages at that point,
-  whatever the order of the devices. The transactions take no simulated time, `DelayNs` operations
-  included. Several chips may share one device. A transaction outside the run (before
-  `make_task` is called) panics.
+  whatever the order of the devices. The blocking transactions take no simulated time, `DelayNs`
+  operations included (the clock is for the async ones). Several chips may share one device. A
+  transaction outside the run (before `make_task` is called) panics.
 
   ```rust
   struct Dac;
@@ -260,13 +262,40 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
       }
   }
 
-  let dac = board.spi_device("dac", Dac);
+  let dac = board.spi_device("dac", 8e6, Dac);
   ```
 
   An output of a chip's device starts as the device starts it (`Low`, or `HiZ` for a
   bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the
   next point: give an active-low line such as DRDY a pull-up, or the firmware reads it low at
   time 0.
+- **Async firmware** (feature `async`, with `embedded-hal-async` 1.0). `AsyncFirmware::new(&board,
+  make_task)` runs a firmware written as a future (an embassy task's body, several joined with
+  e.g. `embassy_futures::join`): `make_task()` makes it at time 0 of each transient analysis, and
+  the runner polls it at every accepted point until it completes. Its waits are in the simulated
+  time:
+  - `Wait` on an input or open-drain pin: a level ends the wait at once if the pin reads so
+    already, an edge at the first point after the call where the pin reads changed. The inputs are
+    read at every point, so an edge is seen at the point after the circuit crosses the threshold.
+  - `DelayNs` (`board.delay()`) ends at the first point at or after its end, asked for as a time
+    point.
+  - The async `SpiDevice` (the same `SpiDeviceHandle`) takes the time of the transfer, 8 bits per
+    word at the device's clock plus its `DelayNs` operations, and the chip sees the transaction
+    whole at its end (as chip select rises), with the same `SpiChip` model as the blocking one.
+    The transactions of different devices may overlap in time; on a shared bus, the firmware
+    serializes them as on the target.
+
+  A future cannot go back to time 0, so in a run with several transient analyses each makes its
+  future anew, from power-on (outputs as before they are set, PWM duties 0): the closure is called
+  once per analysis, so it hands the future clones of the pins (a clone of a pin handle is the
+  same pin).
+
+  ```rust
+  let (drdy, adc, dac) = (board.input_pin("drdy"), board.spi_device("adc", 8e6, Adc::new()),
+      board.spi_device("dac", 8e6, Dac));
+  let mut mcu = AsyncFirmware::new(&board, || follow(adc.clone(), dac.clone(), drdy.clone()));
+  deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
+  ```
 - **ADC.** `embedded-hal` 1.0 has no ADC trait. The crate has a minimal one, `AdcChannel`
   (`read() -> u16`), but a firmware built for the target cannot depend on the crate: it defines
   its own trait, implemented by its HAL on the target and, in the test, for `AdcPin` in one line

@@ -7,8 +7,10 @@
 use super::DeviceIo;
 use crate::spice::digital::Level;
 
-/// Whether `time` has reached `target`, allowing for the rounding of breakpoints by ngspice.
-fn reached(time: f64, target: f64) -> bool {
+/// Whether `time` has reached `target`, allowing for the rounding of breakpoints by ngspice: the
+/// point asked for with [`DeviceIo::wake_at`] may come a little before the time asked for. Use it
+/// to check a deadline of a model of your own ([`Periodic`] checks its runs with it).
+pub fn reached(time: f64, target: f64) -> bool {
     time >= target - (target.abs() * 1e-9 + 1e-15)
 }
 

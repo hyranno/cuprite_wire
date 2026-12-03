@@ -36,7 +36,10 @@ pub trait SpiChip {
     /// read (`Read`, the read buffer of `Transfer`, `TransferInPlace`).
     ///
     /// A blocking transaction takes no simulated time, `DelayNs` operations included: they are
-    /// in `operations` for a chip that checks its timing, but do not advance the time.
+    /// in `operations` for a chip that checks its timing, but do not advance the time. An async
+    /// transaction (with the feature `async`) takes the time of its words at the clock of the
+    /// device and of its `DelayNs` operations, and the chip sees it whole at its end (as chip
+    /// select rises): a DAC's output changes then, and a conversion read is of that time.
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]);
 }
 
@@ -64,7 +67,9 @@ pub(crate) struct PeerSlot {
 
 impl Board {
     /// An SPI device (`SpiDevice`, with its own chip select) reaching the chip `chip`, whose pins
-    /// are those of the [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) named `device`.
+    /// are those of the [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) named `device`,
+    /// clocked at `clock` hertz. The clock sets the time an async transaction takes; a blocking
+    /// one takes none.
     /// Several chips may share a device (e.g. a device for a whole analog front end); their
     /// [`SpiChip::step`]s are called in the order of their creation.
     ///
@@ -73,9 +78,15 @@ impl Board {
     /// [`Board::peer_devices`].
     ///
     /// # Panics
-    /// If a [`Firmware`](crate::Firmware) has started running with the board.
+    /// If `clock` is not positive, or a firmware has started running with the board.
     #[track_caller]
-    pub fn spi_device(&self, device: &str, chip: impl SpiChip + 'static) -> SpiDeviceHandle {
+    pub fn spi_device(
+        &self,
+        device: &str,
+        clock: f64,
+        chip: impl SpiChip + 'static,
+    ) -> SpiDeviceHandle {
+        assert!(clock > 0.0, "the clock must be positive: {clock}");
         let mut state = self.new_pin();
         let index = match state.peers.iter().position(|slot| slot.name == device) {
             Some(index) => index,
@@ -91,7 +102,10 @@ impl Board {
             device: index,
             model: Box::new(chip),
         });
-        SpiDeviceHandle(self.handle(state.chips.len()))
+        SpiDeviceHandle {
+            handle: self.handle(state.chips.len()),
+            clock,
+        }
     }
 
     /// The names of the devices of the chips ([`Board::spi_device`]), each once, to give to
@@ -126,10 +140,37 @@ impl Board {
     }
 }
 
-/// An SPI device of a [`Board`] (`SpiDevice`): its transactions go to a chip ([`SpiChip`]) and
-/// take no simulated time.
-#[derive(Debug)]
-pub struct SpiDeviceHandle(Handle);
+/// An SPI device of a [`Board`] (`SpiDevice`, and the async `SpiDevice` with the feature
+/// `async`): its transactions go to a chip ([`SpiChip`]). A blocking transaction takes no
+/// simulated time; an async one takes the time of its transfer.
+#[derive(Debug, Clone)]
+pub struct SpiDeviceHandle {
+    pub(crate) handle: Handle,
+    /// The clock, in hertz (the time of an async transaction).
+    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    pub(crate) clock: f64,
+}
+
+impl SpiDeviceHandle {
+    /// Runs a transaction on the chip, now.
+    ///
+    /// # Panics
+    /// Outside the run.
+    #[track_caller]
+    pub(crate) fn run(&self, operations: &mut [Operation<'_, u8>]) {
+        let mut state = self.handle.state_mut();
+        let state = &mut *state;
+        let chip = &mut state.chips[self.handle.index];
+        let Some(peer) = state.peers[chip.device].peer.as_mut() else {
+            panic!(
+                "an SPI transaction runs only while the firmware runs: make the task in the \
+                 closure given to the firmware (`Firmware::new`, `AsyncFirmware::new`), and run \
+                 transactions there or in the task"
+            );
+        };
+        chip.model.transaction(&mut peer.io(), operations);
+    }
+}
 
 impl spi::ErrorType for SpiDeviceHandle {
     type Error = Infallible;
@@ -138,19 +179,10 @@ impl spi::ErrorType for SpiDeviceHandle {
 impl spi::SpiDevice for SpiDeviceHandle {
     /// # Panics
     /// Outside the run: a transaction reads and drives the chip's pins, so it runs only while
-    /// the [`Firmware`](crate::Firmware) makes its task or runs a step.
+    /// the firmware runs.
     #[track_caller]
     fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
-        let mut state = self.0.state_mut();
-        let state = &mut *state;
-        let chip = &mut state.chips[self.0.index];
-        let Some(peer) = state.peers[chip.device].peer.as_mut() else {
-            panic!(
-                "an SPI transaction runs only while the firmware runs: make the task in the \
-                 closure of `Firmware::new`, and run transactions there or in its step"
-            );
-        };
-        chip.model.transaction(&mut peer.io(), operations);
+        self.run(operations);
         Ok(())
     }
 }

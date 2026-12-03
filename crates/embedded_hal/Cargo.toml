@@ -15,6 +15,19 @@ exclude = ["examples/", "tests/"]
 [dependencies]
 cuprite_wire = { workspace = true, features = ["shared-ngspice"] }
 embedded-hal = "1.0.0"
+embedded-hal-async = { version = "1.0.0", optional = true }
+
+[dev-dependencies]
+embassy-futures = "0.1.2"
+
+[package.metadata.docs.rs]
+features = ["async"]
+# Marks the items needing a feature in the documentation (`doc_cfg` in src/lib.rs).
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `AsyncFirmware` and the `embedded-hal-async` traits (async `SpiDevice`, `Wait`, `DelayNs`).
+async = ["dep:embedded-hal-async"]
 
 # Runs the test of the example with `cargo test` (it needs the ngspice shared library, like the
 # co-simulation tests of cuprite_wire).
@@ -25,3 +38,12 @@ test = true
 [[example]]
 name = "spi_adc_dac_firmware"
 test = true
+
+[[test]]
+name = "async"
+required-features = ["async"]
+
+[[example]]
+name = "async_adc_dac_firmware"
+test = true
+required-features = ["async"]

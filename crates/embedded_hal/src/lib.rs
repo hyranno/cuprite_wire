@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs, clippy::missing_errors_doc, clippy::missing_panics_doc)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -16,8 +17,12 @@ use cuprite_wire::spice::{
 };
 use embedded_hal::{digital, pwm};
 
+#[cfg(feature = "async")]
+mod asynch;
 mod spi;
 
+#[cfg(feature = "async")]
+pub use asynch::{AsyncFirmware, Delay};
 pub use spi::{SpiChip, SpiDeviceHandle};
 
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built
@@ -42,8 +47,12 @@ struct State {
     chips: Vec<spi::Chip>,
     /// The devices of the chips (the peers of the firmware's device), and their pins while lent.
     peers: Vec<spi::PeerSlot>,
-    /// Whether a [`Firmware`] has started running with the pins.
+    /// Whether a firmware has started running with the pins.
     started: bool,
+    /// The time of the step.
+    time: f64,
+    /// The time points asked for during the step (by the async waits).
+    wakes: Vec<f64>,
 }
 
 /// A pin of the device, looked up by name once per transient analysis.
@@ -74,6 +83,8 @@ struct Input {
     pin: Pin,
     /// The level read at the step.
     high: bool,
+    /// The level read at the step before (for the edges of the async `Wait`).
+    previous: bool,
 }
 
 /// A digital output of a [`Board`].
@@ -82,6 +93,8 @@ struct Output {
     pin: Pin,
     /// The level set last; `None` until it is set.
     level: Option<Level>,
+    /// The level before it is set, at power-on.
+    initial: Option<Level>,
     /// Whether it was set during the step.
     changed: bool,
 }
@@ -89,8 +102,11 @@ struct Output {
 /// The pins of a [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) as `embedded-hal`
 /// objects, and the chips on its SPI buses ([`Board::spi_device`]). Create the pins before the
 /// run, move them into the closure making the firmware's task, and run the firmware with
-/// [`Firmware`]. The pins read the circuit and drive it only while [`Firmware`] makes the task or
-/// runs a step.
+/// [`Firmware`] (a periodic task) or `AsyncFirmware` (a future, with the feature `async`). The pins
+/// read the circuit and drive it only while the firmware runs (makes its task or runs it).
+///
+/// A handle to a pin can be cloned: the clone is the same pin. `AsyncFirmware` makes its future
+/// again in each transient analysis, so its closure hands clones to the future.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     state: Rc<RefCell<State>>,
@@ -105,13 +121,14 @@ impl Board {
     /// A digital input (`InputPin`) on a pin with input characteristics.
     ///
     /// # Panics
-    /// If a [`Firmware`] has started running with the board.
+    /// If a firmware has started running with the board.
     #[track_caller]
     pub fn input_pin(&self, pin: &str) -> InputPinHandle {
         let mut state = self.new_pin();
         state.inputs.push(Input {
             pin: Pin::new(pin),
             high: false,
+            previous: false,
         });
         InputPinHandle(self.handle(state.inputs.len()))
     }
@@ -121,13 +138,14 @@ impl Board {
     /// bidirectional pin), and neither `is_set_high` nor `is_set_low` is true; `toggle` sets it high.
     ///
     /// # Panics
-    /// If a [`Firmware`] has started running with the board.
+    /// If a firmware has started running with the board.
     #[track_caller]
     pub fn output_pin(&self, pin: &str) -> OutputPinHandle {
         let mut state = self.new_pin();
         state.outputs.push(Output {
             pin: Pin::new(pin),
             level: None,
+            initial: None,
             changed: false,
         });
         OutputPinHandle(self.handle(state.outputs.len()))
@@ -139,18 +157,20 @@ impl Board {
     /// It starts released (`is_set_high` is true), as the bidirectional pin starts in `HiZ`.
     ///
     /// # Panics
-    /// If a [`Firmware`] has started running with the board.
+    /// If a firmware has started running with the board.
     #[track_caller]
     pub fn open_drain_pin(&self, pin: &str) -> OpenDrainPinHandle {
         let mut state = self.new_pin();
         state.inputs.push(Input {
             pin: Pin::new(pin),
             high: false,
+            previous: false,
         });
         let input = state.inputs.len() - 1;
         state.outputs.push(Output {
             pin: Pin::new(pin),
             level: Some(Level::HiZ),
+            initial: Some(Level::HiZ),
             changed: false,
         });
         OpenDrainPinHandle {
@@ -164,7 +184,7 @@ impl Board {
     /// at the time a period starts.
     ///
     /// # Panics
-    /// If `period` is not positive or `max_duty` is 0, or a [`Firmware`] has started running with
+    /// If `period` is not positive or `max_duty` is 0, or a firmware has started running with
     /// the board.
     #[track_caller]
     pub fn pwm(&self, pin: &str, period: f64, max_duty: u16) -> PwmChannel {
@@ -181,7 +201,7 @@ impl Board {
     /// `reference` volts. It converts at the start of each step.
     ///
     /// # Panics
-    /// If `bits` is not in 1..=16 or `reference` is not positive, or a [`Firmware`] has started
+    /// If `bits` is not in 1..=16 or `reference` is not positive, or a firmware has started
     /// running with the board.
     #[track_caller]
     pub fn adc(&self, pin: &str, bits: u32, reference: f64) -> AdcPin {
@@ -217,11 +237,38 @@ impl Board {
         }
     }
 
+    /// Starts a step of a firmware's model: the PWM channels, the pins of the chips' devices and
+    /// the chips.
+    fn begin(&self, io: &mut DeviceIo<'_>) {
+        if io.is_first_point() {
+            self.restart();
+        }
+        self.update_pwms(io);
+        self.state.borrow_mut().time = io.time();
+        self.lend_peers(io);
+    }
+
+    /// Ends a step of a firmware's model: gives the pins of the chips' devices back, asks for the
+    /// time points the firmware waits for, and drives the outputs set during the step.
+    fn end(&self, io: &mut DeviceIo<'_>) {
+        self.return_peers(io);
+        for wake in std::mem::take(&mut self.state.borrow_mut().wakes) {
+            io.wake_at(wake);
+        }
+        self.apply(io);
+    }
+
+    /// Marks the pins as in use by a running firmware: no more can be created.
+    fn start(&self) {
+        self.state.borrow_mut().started = true;
+    }
+
     /// Reads the pins for a step.
     fn capture(&self, io: &DeviceIo<'_>) {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         for input in &mut state.inputs {
+            input.previous = input.high;
             input.high = io.read(input.pin.index(io));
         }
         for (adc, code) in &mut state.adcs {
@@ -240,6 +287,20 @@ impl Board {
         for output in &mut state.outputs {
             output.pin.index = None;
             output.changed |= output.level.is_some();
+        }
+    }
+
+    /// At power-on of a firmware made again (the future of an `AsyncFirmware` in a new transient
+    /// analysis): the outputs as before they are set, the PWM duties 0.
+    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    fn power_on(&self) {
+        let mut state = self.state.borrow_mut();
+        for output in &mut state.outputs {
+            output.level = output.initial;
+            output.changed = false;
+        }
+        for pwm in &mut state.pwms {
+            pwm.set_duty(0.0);
         }
     }
 
@@ -278,6 +339,10 @@ impl Board {
 /// A run with several transient analyses runs the firmware from time 0 in each, without making
 /// the task again: the firmware goes on as if the time had jumped back, and the outputs it has set
 /// are driven to their levels again.
+///
+/// `AsyncFirmware` (feature `async`) runs a firmware written as a future instead: it runs whenever
+/// a wait of it ends, its waits and SPI transactions take simulated time, and it starts over in
+/// each transient analysis.
 pub struct Firmware<T, M, F> {
     board: Board,
     timer: Periodic,
@@ -313,30 +378,25 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> Firmware<T, M, F> {
 
 impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
-        if io.is_first_point() {
-            self.board.restart();
-        }
-        self.board.update_pwms(io);
-        self.board.lend_peers(io);
+        self.board.begin(io);
         let due = self.timer.due(io);
         if due || self.make_task.is_some() {
             self.board.capture(io);
         }
         // The first step is at time 0 of the first transient analysis.
         if let Some(make_task) = self.make_task.take() {
-            self.board.state.borrow_mut().started = true;
+            self.board.start();
             self.task = Some(make_task());
         }
         if let (true, Some(task)) = (due, &mut self.task) {
             (self.step)(task);
         }
-        self.board.return_peers(io);
-        self.board.apply(io);
+        self.board.end(io);
     }
 }
 
 /// A pin of a kind (the index of its entry in the [`State`] of a [`Board`]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Handle {
     state: Rc<RefCell<State>>,
     index: usize,
@@ -371,7 +431,7 @@ impl Handle {
 }
 
 /// A digital input of a [`Board`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InputPinHandle(Handle);
 
 impl digital::ErrorType for InputPinHandle {
@@ -389,7 +449,7 @@ impl digital::InputPin for InputPinHandle {
 }
 
 /// A digital output of a [`Board`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OutputPinHandle(Handle);
 
 impl digital::ErrorType for OutputPinHandle {
@@ -432,7 +492,7 @@ impl digital::StatefulOutputPin for OutputPinHandle {
 }
 
 /// An open-drain pin of a [`Board`]: `High` releases it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OpenDrainPinHandle {
     /// The output entry.
     output: Handle,
@@ -477,7 +537,7 @@ impl digital::StatefulOutputPin for OpenDrainPinHandle {
 }
 
 /// A PWM channel of a [`Board`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PwmChannel {
     handle: Handle,
     max_duty: u16,
@@ -500,7 +560,7 @@ impl pwm::SetDutyCycle for PwmChannel {
 }
 
 /// An ADC channel of a [`Board`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct AdcPin(Handle);
 
 impl AdcChannel for AdcPin {
