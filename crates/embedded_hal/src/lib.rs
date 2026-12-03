@@ -34,6 +34,8 @@ struct State {
     adcs: Vec<(Adc, u16)>,
     outputs: Vec<Output>,
     pwms: Vec<Pwm>,
+    /// Whether a [`Firmware`] has started running with the pins.
+    started: bool,
 }
 
 /// A pin of the device, looked up by name once per transient analysis.
@@ -77,8 +79,9 @@ struct Output {
 }
 
 /// The pins of a [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) as `embedded-hal`
-/// objects. Create the pins, hand them to the firmware, and run the firmware with [`Firmware`].
-/// The pins read the circuit and drive it only while [`Firmware`] runs a step.
+/// objects. Create the pins before the run, move them into the closure making the firmware's task,
+/// and run the firmware with [`Firmware`]. The pins read the circuit and drive it only while
+/// [`Firmware`] makes the task or runs a step.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     state: Rc<RefCell<State>>,
@@ -91,8 +94,12 @@ impl Board {
     }
 
     /// A digital input (`InputPin`) on a pin with input characteristics.
+    ///
+    /// # Panics
+    /// If a [`Firmware`] has started running with the board.
+    #[track_caller]
     pub fn input_pin(&self, pin: &str) -> InputPinHandle {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.new_pin();
         state.inputs.push(Input {
             pin: Pin::new(pin),
             high: false,
@@ -103,8 +110,12 @@ impl Board {
     /// A digital output (`OutputPin`, `StatefulOutputPin`) on a pin with output characteristics.
     /// Until it is set, the pin stays as the device starts it (`Low` for an output, `HiZ` for a
     /// bidirectional pin), and neither `is_set_high` nor `is_set_low` is true; `toggle` sets it high.
+    ///
+    /// # Panics
+    /// If a [`Firmware`] has started running with the board.
+    #[track_caller]
     pub fn output_pin(&self, pin: &str) -> OutputPinHandle {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.new_pin();
         state.outputs.push(Output {
             pin: Pin::new(pin),
             level: None,
@@ -117,8 +128,12 @@ impl Board {
     /// for I2C or a wired-OR line: `set_low` drives it `Low` and `set_high` releases it (`HiZ`), so
     /// a pull-up or another device sets its level then. `is_high` reads the pin, whatever drives it.
     /// It starts released (`is_set_high` is true), as the bidirectional pin starts in `HiZ`.
+    ///
+    /// # Panics
+    /// If a [`Firmware`] has started running with the board.
+    #[track_caller]
     pub fn open_drain_pin(&self, pin: &str) -> OpenDrainPinHandle {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.new_pin();
         state.inputs.push(Input {
             pin: Pin::new(pin),
             high: false,
@@ -140,11 +155,12 @@ impl Board {
     /// at the time a period starts.
     ///
     /// # Panics
-    /// If `period` is not positive or `max_duty` is 0.
+    /// If `period` is not positive or `max_duty` is 0, or a [`Firmware`] has started running with
+    /// the board.
     #[track_caller]
     pub fn pwm(&self, pin: &str, period: f64, max_duty: u16) -> PwmChannel {
         assert!(max_duty > 0, "the maximum duty cycle must be positive");
-        let mut state = self.state.borrow_mut();
+        let mut state = self.new_pin();
         state.pwms.push(Pwm::new(pin, period, 0.0));
         PwmChannel {
             handle: self.handle(state.pwms.len()),
@@ -156,16 +172,32 @@ impl Board {
     /// `reference` volts. It converts at the start of each step.
     ///
     /// # Panics
-    /// If `bits` is not in 1..=16 or `reference` is not positive.
+    /// If `bits` is not in 1..=16 or `reference` is not positive, or a [`Firmware`] has started
+    /// running with the board.
     #[track_caller]
     pub fn adc(&self, pin: &str, bits: u32, reference: f64) -> AdcPin {
         assert!(
             (1..=16).contains(&bits),
             "the resolution must be 1 to 16 bits: {bits}"
         );
-        let mut state = self.state.borrow_mut();
+        let mut state = self.new_pin();
         state.adcs.push((Adc::new(pin, bits, reference), 0));
         AdcPin(self.handle(state.adcs.len()))
+    }
+
+    /// The state, to add a pin to.
+    ///
+    /// # Panics
+    /// If a firmware has started: the pins of a step are read before it runs.
+    #[track_caller]
+    fn new_pin(&self) -> RefMut<'_, State> {
+        let state = self.state.borrow_mut();
+        assert!(
+            !state.started,
+            "the pins of a board must be created before the run: \
+             create them first and move them into the closure making the task"
+        );
+        state
     }
 
     /// A handle to the last of `len` pins of a kind.
@@ -220,52 +252,68 @@ impl Board {
     }
 }
 
-/// A firmware running as a periodic task: a [`DeviceModel`] calling `step(&mut task)` every
-/// `period` seconds from time 0, with the pins of `board`.
+/// A firmware running as a periodic task: a [`DeviceModel`] that makes the task with `make_task`
+/// at time 0 of the first transient analysis, then calls `step(&mut task)` every `period` seconds
+/// from time 0, with the pins of `board`.
 ///
-/// A run with several transient analyses runs the firmware from time 0 in each, without resetting
-/// `task`: the firmware goes on as if the time had jumped back, and the outputs it has set are
-/// driven to their levels again.
-pub struct Firmware<T, F> {
+/// The task is made inside the simulation, as the firmware's initialization runs before its loop:
+/// what `make_task` reads from the pins is the circuit at time 0, and what it sets drives them from
+/// time 0. The pins only read and drive the circuit while the firmware runs, so code touching the
+/// hardware belongs in `make_task` or `step`, not before the run.
+///
+/// A run with several transient analyses runs the firmware from time 0 in each, without making
+/// the task again: the firmware goes on as if the time had jumped back, and the outputs it has set
+/// are driven to their levels again.
+pub struct Firmware<T, M, F> {
     board: Board,
     timer: Periodic,
-    task: T,
+    make_task: Option<M>,
+    task: Option<T>,
     step: F,
 }
 
-impl<T, F: FnMut(&mut T)> Firmware<T, F> {
+impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> Firmware<T, M, F> {
     /// # Panics
     /// If `period` is not positive.
     #[track_caller]
-    pub fn new(board: &Board, period: f64, task: T, step: F) -> Self {
+    pub fn new(board: &Board, period: f64, make_task: M, step: F) -> Self {
         Firmware {
             board: board.clone(),
             timer: Periodic::new(period, 0.0),
-            task,
+            make_task: Some(make_task),
+            task: None,
             step,
         }
     }
 
-    /// The firmware's state, e.g. to check it after the run.
-    pub fn task(&self) -> &T {
-        &self.task
+    /// The firmware's state, e.g. to check it after the run; `None` until the run has made it.
+    pub fn task(&self) -> Option<&T> {
+        self.task.as_ref()
     }
 
-    /// The firmware's state, consuming the firmware.
-    pub fn into_task(self) -> T {
+    /// The firmware's state, consuming the firmware; `None` until the run has made it.
+    pub fn into_task(self) -> Option<T> {
         self.task
     }
 }
 
-impl<T, F: FnMut(&mut T)> DeviceModel for Firmware<T, F> {
+impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
             self.board.restart();
         }
         self.board.update_pwms(io);
-        if self.timer.due(io) {
+        let due = self.timer.due(io);
+        if due || self.make_task.is_some() {
             self.board.capture(io);
-            (self.step)(&mut self.task);
+        }
+        // The first step is at time 0 of the first transient analysis.
+        if let Some(make_task) = self.make_task.take() {
+            self.board.state.borrow_mut().started = true;
+            self.task = Some(make_task());
+        }
+        if let (true, Some(task)) = (due, &mut self.task) {
+            (self.step)(task);
         }
         self.board.apply(io);
     }

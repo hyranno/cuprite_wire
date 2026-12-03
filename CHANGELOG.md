@@ -19,6 +19,15 @@ break the API).
   with an ADC and a DAC chip on a bus) sees and changes both at the same accepted point, whatever
   their order in the netlist. `doc/cosimulation.md` section 2.1.
 
+### Changed
+
+- **Breaking** (`cuprite_wire_embedded_hal`): `Firmware::new(&board, period, make_task, step)`
+  takes a closure making the task instead of the task. The run calls it once, at time 0 of the
+  first transient analysis, so the firmware's initialization sees and drives the circuit; move the
+  pins into it (`move || task` for the former form). `Firmware` has a type parameter for the
+  closure, and `task()` and `into_task()` return `Option` (`None` before the run). A pin created on
+  a `Board` once its firmware runs panics.
+
 ## [0.4.0] - 2026-11-25
 
 ### Added

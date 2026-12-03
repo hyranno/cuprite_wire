@@ -200,10 +200,10 @@ as a firmware module that depends only on `core` and `embedded-hal`.
 use cuprite_wire_embedded_hal::{Board, Firmware};
 
 let board = Board::new();
-let regulator = Regulator::new(board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
-let mut mcu = Firmware::new(&board, 20e-6, regulator, Regulator::step);
+let (pwm, adc) = (board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
+let mut mcu = Firmware::new(&board, 20e-6, move || Regulator::new(pwm, adc), Regulator::step);
 deck.run_with(DeviceModels::new().with("mcu", &mut mcu))?;
-let regulator = mcu.into_task();   // check its state after the run
+let regulator = mcu.into_task().unwrap();   // check its state after the run
 ```
 
 - `Board` hands out the pins of the `CosimDevice` as `embedded-hal` objects:
@@ -219,8 +219,16 @@ let regulator = mcu.into_task();   // check its state after the run
   pin, or a part in the circuit) or another device sets the level. `is_high()` reads the line
   whatever drives it, so the firmware sees another device pulling it low. The pin must be
   `bidirectional` in the `CosimDevice`, and starts released (`is_set_high()` is true).
-- **The firmware runs as a periodic task.** `Firmware::new(&board, period, task, step)` calls
-  `step(&mut task)` every `period` seconds from time 0, as a timer interrupt or the body of a super
+- **The task is made in the simulation.** `Firmware::new(&board, period, make_task, step)` calls
+  `make_task()` once, at time 0 of the first transient analysis, as the firmware initializes
+  before its loop: code that touches the hardware at start-up (setting outputs, configuring a
+  peripheral) goes there, and sees and drives the circuit at time 0. Create the pins before the run
+  and move them into the closure (`move || Regulator::new(pwm, adc)`); creating a pin once the
+  firmware runs panics, since the pins of a step are read before it. `task()` and `into_task()`
+  give the task after the run (`None` before). A later transient analysis runs the same task from
+  time 0 again, without making it anew.
+- **The firmware runs as a periodic task.** `Firmware` calls `step(&mut task)` every `period`
+  seconds from time 0, after `make_task` at time 0, as a timer interrupt or the body of a super
   loop would. At each call the inputs and ADC codes are those of that time, and the outputs set
   during the call change from that time on. Blocking waits (`DelayNs`) cannot advance the simulated
   time from inside a call, so they are not provided: write waits as states of the task.

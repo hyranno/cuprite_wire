@@ -78,12 +78,12 @@ fn test_mirror() {
         output: board.output_pin("out"),
         steps: 0,
     };
-    let mut firmware = Firmware::new(&board, 1e-6, mirror, Mirror::step);
+    let mut firmware = Firmware::new(&board, 1e-6, move || mirror, Mirror::step);
     let sim = deck
         .run_with(DeviceModels::new().with("mcu", &mut firmware))
         .unwrap();
     // Steps at 0, 1, ..., 10 us.
-    assert_eq!(firmware.task().steps, 11);
+    assert_eq!(firmware.task().unwrap().steps, 11);
     let result = sim.result(&tran).unwrap();
     let read = input.decode(result.scale(), result.get(&out).unwrap());
     let [(rise, Level::High), (fall, Level::Low)] = read.events() else {
@@ -115,12 +115,12 @@ fn test_two_transient_analyses() {
         output: board.output_pin("out"),
         steps: 0,
     };
-    let mut firmware = Firmware::new(&board, 1e-6, once, step);
+    let mut firmware = Firmware::new(&board, 1e-6, move || once, step);
     let sim = deck
         .run_with(DeviceModels::new().with("mcu", &mut firmware))
         .unwrap();
     // Steps at 0, 1 and 2 us in each analysis.
-    assert_eq!(firmware.task().steps, 6);
+    assert_eq!(firmware.task().unwrap().steps, 6);
     let out = sim
         .result(&second)
         .unwrap()
@@ -150,6 +150,52 @@ fn output_deck() -> (SpiceDeck, Probe) {
         .deck();
     let out = deck.voltage("/OUT").unwrap();
     (deck, out)
+}
+
+/// The task is made in the run, at time 0 of the first transient analysis, before the step there:
+/// an output its initialization sets is driven from time 0, also in the second analysis.
+#[test]
+fn test_make_task_at_time_zero() {
+    struct Init<O> {
+        output: O,
+        steps: usize,
+    }
+    let (deck, out) = output_deck();
+    let [first, second] = [(); 2].map(|()| Tran::new(10e-9, 2e-6).probe(&out));
+    let deck = deck.analysis(&first).analysis(&second);
+    let board = Board::new();
+    let mut output = board.output_pin("out");
+    let make_task = move || {
+        output.set_high().unwrap();
+        Init { output, steps: 0 }
+    };
+    let mut firmware = Firmware::new(&board, 1e-6, make_task, |task: &mut Init<_>| {
+        assert!(task.output.is_set_high().unwrap());
+        task.steps += 1;
+    });
+    assert!(firmware.task().is_none());
+    let sim = deck
+        .run_with(DeviceModels::new().with("mcu", &mut firmware))
+        .unwrap();
+    // Made once; steps at 0, 1 and 2 us in each analysis.
+    assert_eq!(firmware.task().unwrap().steps, 6);
+    for tran in [&first, &second] {
+        let result = sim.result(tran).unwrap();
+        let at = result.interpolate(&out, 0.5e-6).unwrap().unwrap();
+        assert!((at - 3.3).abs() < 1e-3, "{at}");
+    }
+}
+
+/// A pin created once the firmware runs panics: the pins of a step are read before it.
+#[test]
+#[should_panic(expected = "created before the run")]
+fn test_pin_created_in_the_run() {
+    let (deck, out) = output_deck();
+    let deck = deck.analysis(&Tran::new(10e-9, 1e-6).probe(&out));
+    let board = Board::new();
+    let pins = board.clone();
+    let mut firmware = Firmware::new(&board, 1e-6, move || pins.output_pin("out"), |_| {});
+    let _ = deck.run_with(DeviceModels::new().with("mcu", &mut firmware));
 }
 
 /// An open-drain line with a pull-up, shared by the firmware and another open-drain driver: the
@@ -199,10 +245,10 @@ fn test_open_drain_wired_and() {
         reads: Vec::new(),
         released: Vec::new(),
     };
-    let mut firmware = Firmware::new(&board, 1e-6, pulse, step);
+    let mut firmware = Firmware::new(&board, 1e-6, move || pulse, step);
     deck.run_with(DeviceModels::new().with("mcu", &mut firmware))
         .unwrap();
-    let pulse = firmware.into_task();
+    let pulse = firmware.into_task().unwrap();
     // Steps at 0, 1, ..., 8 us: low at 3 us by the firmware, at 5 and 6 us by the other device.
     let reads = [true, true, true, false, true, false, false, true, true];
     assert_eq!(pulse.reads, reads);
@@ -218,9 +264,15 @@ fn test_pwm_duty_at_period_start() {
     let tran = Tran::new(10e-9, 3e-6).probe(&out);
     let deck = deck.analysis(&tran);
     let board = Board::new();
-    let mut firmware = Firmware::new(&board, 1e-6, board.pwm("out", 1e-6, 4), |pwm| {
-        pwm.set_duty_cycle(2).unwrap();
-    });
+    let pwm = board.pwm("out", 1e-6, 4);
+    let mut firmware = Firmware::new(
+        &board,
+        1e-6,
+        move || pwm,
+        |pwm| {
+            pwm.set_duty_cycle(2).unwrap();
+        },
+    );
     let sim = deck
         .run_with(DeviceModels::new().with("mcu", &mut firmware))
         .unwrap();

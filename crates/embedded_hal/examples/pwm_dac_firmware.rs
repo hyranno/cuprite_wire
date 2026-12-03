@@ -71,10 +71,16 @@ type Regulated = Regulator<PwmChannel, AdcPin>;
 /// Runs the regulator for `stop` seconds; returns it with the voltage of `OUT` at the end.
 fn run(stop: f64) -> Result<(Regulated, f64), Box<dyn std::error::Error>> {
     let board = Board::new();
-    let regulator = Regulator::new(board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
-    let mut mcu = Firmware::new(&board, 20e-6, regulator, Regulator::step);
+    let (pwm, adc) = (board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
+    let mut mcu = Firmware::new(
+        &board,
+        20e-6,
+        move || Regulator::new(pwm, adc),
+        Regulator::step,
+    );
     let (_, out) = bench(stop)?.run(&mut mcu)?;
-    Ok((mcu.into_task(), out))
+    let regulator = mcu.into_task().ok_or("the firmware did not start")?;
+    Ok((regulator, out))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
