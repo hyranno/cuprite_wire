@@ -56,7 +56,7 @@ RUN \
 # browser). The ngspice version is that of libngspice0 above (Debian trixie). emsdk unpacks its
 # archives as root, which fails to keep their owners: TAR_OPTIONS stops it trying.
 # emcc and emconfigure are on PATH (with the config activate writes); node is the one emsdk
-# installs.
+# installs. CI reads the three ARG lines (.github/actions/setup-wasm): keep them in this form.
 ENV EMSDK=/opt/emsdk
 ARG EMSDK_VERSION=7.0.1
 ARG NGSPICE_VERSION=44.2

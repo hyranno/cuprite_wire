@@ -53,7 +53,8 @@ others get the same environment.
    `all` does not build for WebAssembly either: after changing `crates/web`,
    `examples/web_backup_supply` or `src/spice/shared.rs`, run `cargo xtask wasm` (it needs
    Emscripten, which the devcontainer has; see `doc/dev/wasm.md`). It also puts the example's page
-   together in `target/web/web_backup_supply/`, to try in a browser.
+   together in `target/web/web_backup_supply/`, to try in a browser. CI runs it in its `wasm` job,
+   and the Pages workflow publishes the page from `main`.
 
    The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting and
    `pre-push` runs `cargo xtask all` (`SKIP_TESTS=1 git push` skips the tests,
@@ -95,7 +96,7 @@ review, not rules.
 | [`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md) | the SPICE netlist format and ngspice's behavior |
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
 | [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses), co-simulation in WebAssembly (static ngspice, `.save none`, controls, the web panel) |
-| [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), and the speed of its solvers |
+| [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), CI and GitHub Pages, and the speed of its solvers |
 | [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
 
 The user documentation is listed in [`README.md`](README.md#documentation).

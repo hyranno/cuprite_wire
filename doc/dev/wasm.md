@@ -90,6 +90,16 @@ that the files the page's scripts import are in the page, and runs the example's
 `crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
 module built by Emscripten as `.mjs`.
 
+## 2.2 CI and GitHub Pages
+
+The `wasm` job of the CI workflow runs `cargo xtask wasm`, and the Pages workflow
+(`.github/workflows/pages.yml`) runs it on every push to `main` and publishes `target/web` on
+GitHub Pages (the example at `https://hyranno.github.io/cuprite_wire/web_backup_supply/`; the
+repository's Pages deploy from GitHub Actions). Both set up Emscripten and `libngspice.a` with the
+composite action `.github/actions/setup-wasm`, which reads the versions of Emscripten and ngspice
+(and the checksum of the ngspice release) from the `ARG` lines of `.devcontainer/Dockerfile` and
+caches both: updating them there updates CI.
+
 ## 3. The KLU solver
 
 ngspice 44.2 compiles KLU by default but uses it only when a deck sets `.options klu`; Sparse 1.3

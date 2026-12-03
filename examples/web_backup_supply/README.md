@@ -18,6 +18,9 @@ current and the regulator's compensation jumper (without it, the regulator oscil
 | `www/` | the page (`index.html`, `main.js`) and its Web Worker (`worker.js`) |
 | `tests/site.test.mjs` | checks the page put together, and runs the module in Node |
 
+The page is published at <https://hyranno.github.io/cuprite_wire/web_backup_supply/> by the
+Pages workflow of the repository.
+
 ## Building and trying it
 
 In the devcontainer of the repository (which has Emscripten and the ngspice source):

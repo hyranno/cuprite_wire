@@ -1,0 +1,62 @@
+name: Set up the WebAssembly build
+description: >-
+  Emscripten, Rust's target wasm32-unknown-emscripten and ngspice built for WebAssembly
+  (tools/build_ngspice_wasm.sh), at the versions of the devcontainer (.devcontainer/Dockerfile),
+  for `cargo xtask wasm`: sets CUPRITE_NGSPICE_WASM_DIR to the directory of libngspice.a.
+  Both are cached; building them takes a few minutes.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the versions of the devcontainer
+      shell: bash
+      run: |
+        arg() { sed -n "s/^ARG $1=//p" .devcontainer/Dockerfile; }
+        {
+          echo "EMSDK_VERSION=$(arg EMSDK_VERSION)"
+          echo "NGSPICE_VERSION=$(arg NGSPICE_VERSION)"
+          echo "NGSPICE_SHA256=$(arg NGSPICE_SHA256)"
+          echo "EMSDK=${HOME}/emsdk"
+          echo "NGSPICE_WASM=${HOME}/ngspice-wasm"
+        } >> "${GITHUB_ENV}"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: emsdk
+      with:
+        path: ~/emsdk
+        key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+    - name: Install Emscripten
+      if: steps.emsdk.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "${EMSDK}"
+        curl -sSfL "https://github.com/emscripten-core/emsdk/archive/refs/tags/${EMSDK_VERSION}.tar.gz" |
+          tar -xz -C "${EMSDK}" --strip-components 1
+        "${EMSDK}/emsdk" install "${EMSDK_VERSION}"
+        "${EMSDK}/emsdk" activate "${EMSDK_VERSION}"
+        rm -rf "${EMSDK}/downloads"
+    # As in the devcontainer: emcc on PATH with the config activate wrote, and emsdk's node.
+    - name: Put Emscripten on PATH
+      shell: bash
+      run: |
+        echo "EM_CONFIG=${EMSDK}/.emscripten" >> "${GITHUB_ENV}"
+        echo "${EMSDK}/upstream/emscripten" >> "${GITHUB_PATH}"
+        echo "$(echo "${EMSDK}"/node/*/bin)" >> "${GITHUB_PATH}"
+        rustup target add wasm32-unknown-emscripten
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: ngspice
+      with:
+        path: ~/ngspice-wasm/src/.libs/libngspice.a
+        key: ngspice-wasm-${{ env.NGSPICE_VERSION }}-emsdk-${{ env.EMSDK_VERSION }}-${{ hashFiles('tools/build_ngspice_wasm.sh') }}
+    - name: Build ngspice for WebAssembly
+      if: steps.ngspice.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        archive="${RUNNER_TEMP}/ngspice.tar.gz"
+        curl -sSfL -o "${archive}" \
+          "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/old-releases/${NGSPICE_VERSION}/ngspice-${NGSPICE_VERSION}.tar.gz"
+        echo "${NGSPICE_SHA256}  ${archive}" | sha256sum -c -
+        mkdir -p "${RUNNER_TEMP}/ngspice-src"
+        tar -xzf "${archive}" -C "${RUNNER_TEMP}/ngspice-src" --strip-components 1
+        tools/build_ngspice_wasm.sh "${RUNNER_TEMP}/ngspice-src" "${NGSPICE_WASM}"
+    - shell: bash
+      run: echo "CUPRITE_NGSPICE_WASM_DIR=${NGSPICE_WASM}/src/.libs" >> "${GITHUB_ENV}"
