@@ -1,0 +1,130 @@
+// Runs the example panel_check, built for wasm32-unknown-emscripten, in a worker thread of Node
+// with the page's side (CosimClient). `cargo xtask wasm` builds it and runs this file with
+// CUPRITE_WEB_CHECK_MODULE set to the module (panel_check.js, next to panel_check.wasm).
+
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { CosimClient } from '../../js/client.js';
+
+// Node reads a `.js` file as CommonJS outside a package of ES modules: copy the module as `.mjs`
+// next to its `.wasm`, which it loads relative to itself.
+const built = process.env.CUPRITE_WEB_CHECK_MODULE;
+assert.ok(built, 'set CUPRITE_WEB_CHECK_MODULE to the built panel_check.js');
+const dir = mkdtempSync(join(tmpdir(), 'cuprite-web-'));
+const name = basename(built, '.js');
+copyFileSync(built, join(dir, `${name}.mjs`));
+copyFileSync(join(dirname(built), `${name}.wasm`), join(dir, `${name}.wasm`));
+const module = pathToFileURL(join(dir, `${name}.mjs`)).href;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Starts a run; resolves at its end with what the page saw. `during(client, seen)` runs meanwhile. */
+function run(start, during = async () => {}) {
+  return new Promise((resolve, reject) => {
+    const seen = { samples: [], layouts: [], frames: [], prints: [] };
+    const began = performance.now();
+    const client = new CosimClient({
+      createWorker: () => new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { module } }),
+      onLayout: (layout) => seen.layouts.push(layout),
+      onSample: (time, reads) => seen.samples.push({ time, reads, wall: (performance.now() - began) / 1000 }),
+      onFrame: (frame) => seen.frames.push(frame),
+      onPrint: (text, error) => seen.prints.push({ text, error }),
+      onEnd: (end) => resolve({ ...seen, end, client, wall: (performance.now() - began) / 1000 }),
+    });
+    client.start(start);
+    during(client, seen).catch(reject);
+  });
+}
+
+const near = (actual, expected, tolerance, what) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual}, expected ${expected}`);
+
+test('readings at every interval, with the values set before the run', async () => {
+  const seen = await run({ args: ['run', '0.05'], values: { vin: 1.5 }, speed: Infinity });
+  assert.deepEqual(seen.end, { status: 0, error: undefined, stderr: [] });
+  assert.deepEqual(seen.layouts, [{ controls: ['vin'], reads: ['vin', 'out'], interval: 1e-3 }]);
+  assert.equal(seen.samples.length, 51);
+  seen.samples.forEach(({ time }, k) => near(time, k * 1e-3, 1e-9, `time ${k}`));
+  near(seen.samples[0].reads.vin, 1.0, 1e-6, 'the initial value at the operating point');
+  near(seen.samples[1].reads.vin, 1.5, 1e-6, 'the value set before the run');
+  near(seen.samples[50].reads.out, 1.5, 1e-3, 'the RC settled');
+  assert.ok(seen.prints.some(({ text }) => text === 'done'));
+  assert.equal(seen.frames.at(-1).dropped, 0);
+});
+
+test('a run at real time, with a value changed while it runs', async () => {
+  const seen = await run({ args: ['run', '0.4'], speed: 1 }, async (client) => {
+    await sleep(150);
+    client.set('VIN', 2);
+  });
+  assert.equal(seen.end.status, 0);
+  assert.equal(seen.samples.length, 401);
+  assert.ok(seen.wall >= 0.38, `ran for ${seen.wall} s`);
+  // Each reading came at its time (not before; the first one starts the pace).
+  const start = seen.samples[0].wall - seen.samples[0].time;
+  for (const { time, wall } of seen.samples) assert.ok(wall >= start + time - 0.02, `${time} at ${wall}`);
+  const changed = seen.samples.findIndex(({ reads }) => reads.vin > 1.5);
+  assert.ok(changed > 50 && changed < 350, `changed at ${changed}`);
+  near(seen.samples.at(-1).reads.vin, 2, 1e-6, 'the value set');
+  near(seen.samples.at(-1).reads.out, 2, 0.01, 'the RC following it');
+});
+
+test('a pause holds the run, and an infinite speed finishes it', async () => {
+  const seen = await run({ args: ['run', '1'], speed: 1 }, async (client) => {
+    await sleep(100);
+    client.setSpeed(0);
+    await sleep(100);
+    const paused = client.latest.time;
+    await sleep(300);
+    assert.equal(client.latest.time, paused, 'the time while paused');
+    client.setSpeed(Infinity);
+  });
+  assert.equal(seen.end.status, 0);
+  assert.equal(seen.samples.length, 1001);
+  assert.ok(seen.wall < 1.0, `ran for ${seen.wall} s`);
+});
+
+test('a panic of a model ends the program with its message', async () => {
+  // At speed 1: the panic unwinds through a run waiting with Atomics.wait.
+  const seen = await run({ args: ['panic', '0.01'], speed: 1 });
+  assert.equal(seen.end.status, 101);
+  assert.equal(seen.end.error, undefined);
+  assert.ok(seen.end.stderr.some((line) => line.includes('the model panicked at')), seen.end.stderr.join('\n'));
+});
+
+test('an error of ngspice ends the program with a failure', async () => {
+  const seen = await run({ args: ['error', '0.01'], speed: Infinity });
+  assert.equal(seen.end.status, 1);
+  assert.ok(seen.end.stderr.length > 0);
+  assert.equal(seen.samples.length, 0);
+});
+
+test('stop ends the run without onEnd, and start runs again', async () => {
+  let ended = false;
+  const client = new CosimClient({
+    createWorker: () => new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { module } }),
+    onEnd: () => {
+      ended = true;
+    },
+  });
+  client.start({ args: ['run', '10'], speed: 1 });
+  await sleep(300);
+  assert.ok(client.latest?.time > 0);
+  client.stop();
+  assert.equal(client.running, false);
+  await sleep(100);
+  assert.equal(ended, false);
+  const again = await new Promise((resolve) => {
+    const second = new CosimClient({
+      createWorker: () => new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { module } }),
+      onEnd: resolve,
+    });
+    second.start({ args: ['run', '0.01'], speed: Infinity });
+  });
+  assert.equal(again.status, 0);
+});

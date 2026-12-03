@@ -24,6 +24,9 @@ Tasks:
   test        Run the tests, including those reading the KiCad libraries and demos (and
               clippy on the targets needing the KiCad libraries)
   all         fmt, lint, deny and test: the checks of the pre-push hook
+  wasm        Build the example of cuprite_wire_web for wasm32-unknown-emscripten and run its
+              tests in Node (needs Emscripten; builds libngspice.a with
+              tools/build_ngspice_wasm.sh unless CUPRITE_NGSPICE_WASM_DIR is set)
 
 Options:
   --no-kicad        test: skip the tests (and clippy) reading the KiCad libraries and demos
@@ -38,6 +41,7 @@ enum Task {
     Deny,
     Advisories,
     Test,
+    Wasm,
 }
 
 /// The tests reading the KiCad installation that `test` runs.
@@ -73,6 +77,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             "deny" => tasks.push(Task::Deny),
             "advisories" => tasks.push(Task::Advisories),
             "test" => tasks.push(Task::Test),
+            "wasm" => tasks.push(Task::Wasm),
             "all" => tasks.extend([Task::Fmt, Task::Lint, Task::Deny, Task::Test]),
             "--no-kicad" => kicad = KicadTests::None,
             "--no-kicad-demos" => kicad = kicad.min(KicadTests::Libraries),
@@ -92,6 +97,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             Task::Deny => deny("licenses bans sources")?,
             Task::Advisories => deny("advisories")?,
             Task::Test => test(kicad)?,
+            Task::Wasm => wasm()?,
         }
     }
     Ok(())
@@ -156,6 +162,51 @@ fn test(kicad: KicadTests) -> Result<(), String> {
         KicadTests::LibrariesAndDemos => {
             cargo("test -p cuprite_wire_kicad_lib -p cuprite_wire_ibis -- --ignored")
         }
+    }
+}
+
+/// Builds the example `panel_check` of cuprite_wire_web for WebAssembly and runs
+/// `crates/web/tests/node/panel.test.mjs` with it.
+fn wasm() -> Result<(), String> {
+    let root = workspace_root();
+    let ngspice = match env::var_os("CUPRITE_NGSPICE_WASM_DIR") {
+        Some(dir) => dir.into(),
+        None => {
+            let dir = root.join("target/ngspice-wasm/src/.libs");
+            if !dir.join("libngspice.a").is_file() {
+                run_command(&mut Command::new(root.join("tools/build_ngspice_wasm.sh")))?;
+            }
+            dir
+        }
+    };
+    let ngspice = ngspice
+        .to_str()
+        .ok_or("the directory of libngspice.a is not UTF-8")?
+        .to_string();
+    cargo_with_env(
+        "build --release --target wasm32-unknown-emscripten -p cuprite_wire_web --example panel_check",
+        &[("CUPRITE_NGSPICE_WASM_DIR", &ngspice)],
+    )?;
+    let module = root.join("target/wasm32-unknown-emscripten/release/examples/panel_check.js");
+    run_command(
+        Command::new("node")
+            .args(["--test", "crates/web/tests/node/panel.test.mjs"])
+            .env("CUPRITE_WEB_CHECK_MODULE", module),
+    )
+}
+
+/// Runs `command` in the workspace root, and fails if it fails.
+fn run_command(command: &mut Command) -> Result<(), String> {
+    let shown = format!("{command:?}");
+    eprintln!("$ {shown}");
+    let status = command
+        .current_dir(workspace_root())
+        .status()
+        .map_err(|error| format!("cannot run {shown}: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("failed: {shown}"))
     }
 }
 

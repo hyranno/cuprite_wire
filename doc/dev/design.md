@@ -210,3 +210,37 @@ the swing, so a small change is steeper; a step of a supply makes the LC of a ca
 measured cost of one change was about 200 extra points, the largest cost in a run driven by a user.
 The overrides of `PartExt` (instance values written into the netlist) are not used: they are fixed
 before the run.
+
+### 4.4 The panel: the pace in Rust, the page in JavaScript
+
+`cuprite_wire_web::WebPanel` is the `DeviceModel` of a `CosimDevice` standing for the page. The
+run is not driven by the page: `run_with` runs in a Web Worker without pthreads (ngspice's `bg_run`
+is not used), and each read point (a breakpoint at `k * interval`, computed from `k` so that the
+times do not drift) blocks the run with `Atomics.wait` until its time is due.
+
+- **The pace is Rust** (`crates/web/src/pace.rs`), behind a trait of the page (`host.rs`): the
+  clock, the wait, the speed and the exchange of values. The tests run the panel natively in
+  ngspice with a page of fake time. In WebAssembly the trait is implemented by functions of
+  `js/library.js` (`--js-library`) calling an object the worker gives the module; a plain
+  JavaScript file is easier to keep than `EM_JS` strings, which would need C or a hand-made
+  `em_js` section in Rust.
+- **Late points move the pace on** rather than catch up (the user's decision): a burst of work
+  (a value changed on an LC) would otherwise be followed by a run faster than real time. The
+  moves are added up and shown to the page. A change of the speed, and a pause (speed 0), set a
+  new base for the pace, so a pause is not lag.
+- **Shared memory** (`js/layout.js`): the controls are numbers the page writes and the panel copies
+  at each read point (the latest value only; the page also keeps only the latest within a frame),
+  and the readings go to a ring the page polls once a frame. A reading per millisecond would be
+  too many messages; the ring tells the page what it lost if it polls late.
+- **One run per worker.** ngspice keeps state from run to run in the module (`.save none`, 4.2),
+  so the page makes a new worker to run again, also after an error or a panic.
+- **The exit status** reaches the page through `onExit`, which Emscripten calls only with
+  `-sEXIT_RUNTIME=1`; a panic of a model ends `main` with 101 after `run_with` resumes it, and the
+  page gets the last lines of stderr.
+- **Link arguments from the crate.** Cargo passes `rustc-link-lib` of a library on to the program
+  but not `rustc-link-arg`. The crate's build script links `libngspice.a` itself (from
+  `CUPRITE_NGSPICE_WASM_DIR`) and gives the other arguments to the build script of the program as
+  `DEP_CUPRITE_WIRE_WEB_LINK_ARGS` (the `links` key), which passes them on.
+- **The controls start at their initial value** for the operating point, and the values the page
+  set before the run ramp in at time 0: the initial value is in the netlist's source only as what
+  the model gives at the first call.
