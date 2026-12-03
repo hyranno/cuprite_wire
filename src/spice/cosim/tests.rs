@@ -5,7 +5,7 @@ use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        IndependentSource, SimulationError,
+        IndependentSource, SimulationError, Waveform,
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics, Pull,
@@ -240,6 +240,7 @@ fn test_buses() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        peers: &mut [],
     };
     assert_eq!(io.read_bus(["d0", "d1", "d2"]), 0b101);
     assert_eq!(io.read_bus(["d2", "d1", "d0"]), 0b101);
@@ -266,6 +267,7 @@ fn test_bus_overflow() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        peers: &mut [],
     };
     io.set_bus(["q0", "q1"], 4);
 }
@@ -281,6 +283,7 @@ fn test_set_voltage_out_of_range() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        peers: &mut [],
     };
     io.set_voltage("q0", 3.3);
     io.set_voltage("q0", 0.0);
@@ -565,4 +568,210 @@ fn test_background_run_rejected() {
     };
     assert!(reason.contains("\"Bg_Run\""), "{reason}");
     assert!(times.is_empty(), "{times:?}");
+}
+
+/// A circuit of three devices in the order of `order`: `adc` with the input `ain` on a ramp of
+/// 0 V to 3 V over 100 us, `mcu` with an unused output, and `dac` with the output `out` on `/LINE`.
+fn three_devices(order: [&str; 3]) -> LineDeck {
+    let mut circuit = CircuitBuilder::new();
+    let mut gnds = Vec::new();
+    for name in order {
+        match name {
+            "adc" => {
+                let adc = circuit.instantiate_part(
+                    CosimDevice::new("adc").input("ain", InputCharacteristics::cmos(3.3)),
+                );
+                let ramp = circuit.instantiate_part(
+                    IndependentSource::voltage(0.0)
+                        .with_waveform(Waveform::Pwl(vec![(0.0, 0.0), (100e-6, 3.0)])),
+                );
+                circuit.connect(adc["ain"], ramp[IndependentSource::P]);
+                gnds.extend([adc[CosimDevice::GND], ramp[IndependentSource::N]]);
+            }
+            "mcu" => {
+                let mcu = circuit.instantiate_part(
+                    CosimDevice::new("mcu").output("led", OutputCharacteristics::cmos(3.3)),
+                );
+                gnds.push(mcu[CosimDevice::GND]);
+            }
+            "dac" => {
+                let dac = circuit.instantiate_part(
+                    CosimDevice::new("dac").output("out", OutputCharacteristics::cmos(3.3)),
+                );
+                circuit.label(dac["out"], NetLabel::local("LINE"));
+                gnds.push(dac[CosimDevice::GND]);
+            }
+            _ => unreachable!("{name}"),
+        }
+    }
+    for gnd in gnds {
+        circuit.label(gnd, NetLabel::global("GND"));
+    }
+    LineDeck::new(&circuit, 1e-6, 60e-6)
+}
+
+/// Every 10 us, reads `ain` of the peer `adc` and writes 2 V and 1 V by turns to `out` of the
+/// peer `dac`, waking up through the peer.
+#[derive(Default)]
+struct Controller {
+    next: f64,
+    reads: Vec<(f64, f64)>,
+}
+
+impl DeviceModel for Controller {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        let time = io.time();
+        if io.is_first_point() {
+            self.next = 0.0;
+        }
+        if time < self.next - 1e-15 {
+            return;
+        }
+        let mut adc = io.take_peer("adc");
+        let mut dac = io.take_peer("dac");
+        self.reads.push((time, adc.io().voltage("ain")));
+        let volts = if self.reads.len() % 2 == 1 { 2.0 } else { 1.0 };
+        dac.io().set_voltage("out", volts);
+        self.next += 10e-6;
+        adc.io().wake_at(self.next);
+        // In the other order than taken.
+        io.return_peer(adc);
+        io.return_peer(dac);
+    }
+}
+
+/// A model with peers reads and drives them at the same accepted point, whatever the order of the
+/// devices in the netlist (each with its own model, the order delays one or the other).
+#[test]
+fn test_peers_change_at_once() {
+    let mut lines = Vec::new();
+    for order in [["adc", "mcu", "dac"], ["dac", "mcu", "adc"]] {
+        let deck = three_devices(order);
+        let mut controller = Controller::default();
+        let models = DeviceModels::new().with_peers("mcu", &["adc", "dac"], &mut controller);
+        lines.push(run(&deck, models));
+        let times: Vec<f64> = controller.reads.iter().map(|&(t, _)| t).collect();
+        assert!(times.len() >= 6, "{times:?}");
+        for (k, &(time, volts)) in controller.reads.iter().enumerate() {
+            // Woken through the peer at the times asked for.
+            assert!(
+                (time - k as f64 * 10e-6).abs() < 1e-12,
+                "{order:?}: {times:?}"
+            );
+            // The voltage of the ramp at this point, not at the one before.
+            assert!(
+                (volts - 3.0 * time / 100e-6).abs() < 1e-9,
+                "{order:?}: {volts} at {time}"
+            );
+        }
+    }
+    for line in &lines {
+        // Changed at 0 s, 10 us, 20 us, ...
+        for (time, volts) in [(5e-6, 2.0), (15e-6, 1.0), (25e-6, 2.0), (35e-6, 1.0)] {
+            assert!((line.at(time) - volts).abs() < 1e-3, "{}", line.at(time));
+        }
+    }
+    let crossing = |line: &Line| {
+        let (time, volts) = (line.time(), line.volts());
+        let i = (1..time.len())
+            .find(|&i| time[i] > 10e-6 && volts[i] < 1.5)
+            .unwrap();
+        time[i]
+    };
+    assert_eq!(crossing(&lines[0]), crossing(&lines[1]));
+}
+
+#[test]
+fn test_peers_must_match_devices() {
+    let deck = three_devices(["adc", "mcu", "dac"]);
+    let error = |models: DeviceModels<'_>| match deck.deck.run_with(models) {
+        Err(SimulationError::Cosimulation { reason, dir: None }) => reason,
+        other => panic!("{other:?}"),
+    };
+    let (mut a, mut b) = (Controller::default(), Controller::default());
+    assert_eq!(
+        error(DeviceModels::new().with_peers("mcu", &["adc"], &mut a)),
+        "no model is given for the device \"dac\""
+    );
+    assert_eq!(
+        error(
+            DeviceModels::new()
+                .with_peers("mcu", &["adc", "dac"], &mut a)
+                .with("adc", &mut b)
+        ),
+        "the device \"adc\" has a model and is a peer of the model of \"mcu\""
+    );
+    assert_eq!(
+        error(DeviceModels::new().with_peers("mcu", &["mcu", "adc", "dac"], &mut a)),
+        "the device \"mcu\" has a model and is a peer of the model of \"mcu\""
+    );
+    assert_eq!(
+        error(
+            DeviceModels::new()
+                .with_peers("mcu", &["adc"], &mut a)
+                .with_peers("dac", &["adc"], &mut b)
+        ),
+        "the device \"adc\" is a peer of the models of both \"mcu\" and \"dac\""
+    );
+    assert_eq!(
+        error(DeviceModels::new().with_peers("mcu", &["adc", "dac", "adc"], &mut a)),
+        "the device \"adc\" is given twice as a peer of the model of \"mcu\""
+    );
+    assert_eq!(
+        error(DeviceModels::new().with_peers("mcu", &["adc", "dac", "rom"], &mut a)),
+        "the circuit has no device \"rom\" for a peer of the model of \"mcu\""
+    );
+}
+
+/// A peer not given back is a panic of the model.
+#[test]
+fn test_peer_not_returned() {
+    struct Keeps(Vec<super::Peer>);
+    impl DeviceModel for Keeps {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            let adc = io.take_peer("adc");
+            io.return_peer(adc);
+            self.0.push(io.take_peer("dac"));
+        }
+    }
+    let deck = three_devices(["adc", "mcu", "dac"]);
+    let mut model = Keeps(Vec::new());
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        deck.deck
+            .run_with(DeviceModels::new().with_peers("mcu", &["adc", "dac"], &mut model))
+    }))
+    .unwrap_err();
+    let message = panic.downcast_ref::<String>().unwrap();
+    assert_eq!(
+        message,
+        "the model of the device \"mcu\" did not give back the peers [\"dac\"] \
+         (`DeviceIo::return_peer`)"
+    );
+}
+
+/// A peer can be taken once until it is given back.
+#[test]
+#[should_panic(expected = "no peer device \"adc\" to take (not taken: [\"dac\"])")]
+fn test_peer_taken_twice() {
+    let peer = |name: &str| {
+        Some(super::Peer {
+            device: 0,
+            name: name.to_string(),
+            time: 0.0,
+            first: true,
+            pins: Vec::new(),
+            wakes: Vec::new(),
+        })
+    };
+    let mut wakes = Vec::new();
+    let mut peers = [peer("adc"), peer("dac")];
+    let mut io = DeviceIo {
+        time: 0.0,
+        first: true,
+        pins: &mut [],
+        wakes: &mut wakes,
+        peers: &mut peers,
+    };
+    let _adc = io.take_peer("adc");
+    io.take_peer("adc");
 }

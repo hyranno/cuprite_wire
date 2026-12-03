@@ -260,6 +260,7 @@ mod tests {
                 first: false,
                 pins: &mut pins,
                 wakes: &mut wakes,
+                peers: &mut [],
             };
             assert_eq!(adc.read(&io), code, "{voltage} V");
         }
@@ -286,6 +287,7 @@ mod tests {
                 first: time == 0.0,
                 pins: &mut pins,
                 wakes: &mut wakes,
+                peers: &mut [],
             };
             let due = timer.due(&mut io);
             pwm.update(&mut io);

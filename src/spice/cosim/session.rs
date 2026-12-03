@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::{CosimDevice, CosimInstance, DeviceIo, DeviceModel, Drive, PinState};
+use super::{
+    CosimDevice, CosimInstance, DeviceIo, DeviceModel, Drive, ModelBinding, Peer, PinState,
+};
 use crate::spice::{
     GROUND,
     digital::{Level, OutputCharacteristics, Pwl, StageSource},
@@ -59,7 +61,10 @@ impl OutputWaves {
 
 struct DeviceRun<'m> {
     name: String,
-    model: &'m mut dyn DeviceModel,
+    /// `None` for a peer of another device's model.
+    model: Option<&'m mut dyn DeviceModel>,
+    /// The indices of the peers of the model.
+    peers: Vec<usize>,
     pins: Vec<PinState>,
     /// For each pin with output characteristics.
     waves: Vec<Option<OutputWaves>>,
@@ -120,6 +125,38 @@ fn time_error(last: Option<f64>, time: f64) -> Option<String> {
     }
 }
 
+/// The device whose model each peer belongs to, if the peers are bound right: a peer belongs to
+/// one model and has no model of its own.
+fn peer_owners(models: &[ModelBinding<'_>]) -> Result<HashMap<String, String>, String> {
+    let mut owners = HashMap::new();
+    for binding in models {
+        for peer in &binding.peers {
+            if let Some(other) = owners.insert(peer.clone(), binding.device.clone()) {
+                return Err(if other == binding.device {
+                    format!(
+                        "the device {peer:?} is given twice as a peer of the model of {other:?}"
+                    )
+                } else {
+                    format!(
+                        "the device {peer:?} is a peer of the models of both {other:?} and {:?}",
+                        binding.device
+                    )
+                });
+            }
+        }
+    }
+    if let Some((binding, owner)) = models
+        .iter()
+        .find_map(|binding| Some((binding, owners.get(&binding.device)?)))
+    {
+        return Err(format!(
+            "the device {:?} has a model and is a peer of the model of {owner:?}",
+            binding.device
+        ));
+    }
+    Ok(owners)
+}
+
 /// The models of a run and the state of their devices.
 pub(crate) struct CosimSession<'m> {
     devices: Vec<DeviceRun<'m>>,
@@ -144,10 +181,17 @@ impl<'m> CosimSession<'m> {
     /// Binds the models to the devices of a netlist by name.
     pub(crate) fn new(
         instances: &[CosimInstance],
-        models: Vec<(String, &'m mut dyn DeviceModel)>,
+        models: Vec<ModelBinding<'m>>,
     ) -> Result<Self, String> {
-        let mut models: Vec<Option<(String, &'m mut dyn DeviceModel)>> =
-            models.into_iter().map(Some).collect();
+        let owners = peer_owners(&models)?;
+        let peer_names: Vec<(String, Vec<String>)> = models
+            .iter()
+            .map(|binding| (binding.device.clone(), binding.peers.clone()))
+            .collect();
+        let mut models: Vec<Option<(String, &'m mut dyn DeviceModel)>> = models
+            .into_iter()
+            .map(|binding| Some((binding.device, binding.model)))
+            .collect();
         let mut devices = Vec::new();
         let mut sources = HashMap::new();
         for (index, instance) in instances.iter().enumerate() {
@@ -165,8 +209,10 @@ impl<'m> CosimSession<'m> {
                 .iter_mut()
                 .find(|entry| entry.as_ref().is_some_and(|(n, _)| n == name))
                 .and_then(Option::take)
-                .map(|(_, model)| model)
-                .ok_or_else(|| format!("no model is given for the device {name:?}"))?;
+                .map(|(_, model)| model);
+            if model.is_none() && !owners.contains_key(name) {
+                return Err(format!("no model is given for the device {name:?}"));
+            }
             let pins: Vec<PinState> = instance
                 .device
                 .pins()
@@ -186,6 +232,7 @@ impl<'m> CosimSession<'m> {
             let mut device = DeviceRun {
                 name: name.to_string(),
                 model,
+                peers: Vec::new(),
                 waves: vec![None; pins.len()],
                 pins,
                 nodes: instance
@@ -202,6 +249,24 @@ impl<'m> CosimSession<'m> {
         if let Some((name, _)) = models.into_iter().flatten().next() {
             return Err(format!("the circuit has no device {name:?} for a model"));
         }
+        let index = |name: &str| devices.iter().position(|d: &DeviceRun<'_>| d.name == name);
+        let mut peers = Vec::new();
+        for (owner, names) in &peer_names {
+            let indices = names
+                .iter()
+                .map(|peer| {
+                    index(peer).ok_or_else(|| {
+                        format!(
+                            "the circuit has no device {peer:?} for a peer of the model of {owner:?}"
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            peers.push((index(owner).expect("checked"), indices));
+        }
+        for (owner, indices) in peers {
+            devices[owner].peers = indices;
+        }
         Ok(CosimSession {
             devices,
             sources,
@@ -210,6 +275,72 @@ impl<'m> CosimSession<'m> {
             wakes: Vec::new(),
             error: None,
         })
+    }
+}
+
+impl CosimSession<'_> {
+    /// Calls the model of the device `index` at `time`, lending it the pins of its peers.
+    fn step(&mut self, index: usize, time: f64, breakpoint: &mut dyn FnMut(f64)) {
+        let peer_indices = std::mem::take(&mut self.devices[index].peers);
+        let mut peers: Vec<Option<Peer>> = peer_indices
+            .iter()
+            .map(|&p| {
+                let peer = &mut self.devices[p];
+                Some(Peer {
+                    device: p,
+                    name: peer.name.clone(),
+                    time,
+                    first: !std::mem::replace(&mut peer.started, true),
+                    pins: std::mem::take(&mut peer.pins),
+                    wakes: Vec::new(),
+                })
+            })
+            .collect();
+        let device = &mut self.devices[index];
+        let first = !std::mem::replace(&mut device.started, true);
+        self.wakes.clear();
+        device
+            .model
+            .as_mut()
+            .expect("a device with a model")
+            .step(&mut DeviceIo {
+                time,
+                first,
+                pins: &mut device.pins,
+                wakes: &mut self.wakes,
+                peers: &mut peers,
+            });
+        let mut missing = peer_indices.clone();
+        for mut peer in peers.into_iter().flatten() {
+            self.wakes.append(&mut peer.wakes);
+            self.devices[peer.device].pins = peer.pins;
+            missing.retain(|&p| p != peer.device);
+        }
+        if !missing.is_empty() {
+            let names: Vec<&str> = missing
+                .iter()
+                .map(|&p| self.devices[p].name.as_str())
+                .collect();
+            panic!(
+                "the model of the device {:?} did not give back the peers {names:?} \
+                 (`DeviceIo::return_peer`)",
+                self.devices[index].name
+            );
+        }
+        for &d in std::iter::once(&index).chain(&peer_indices) {
+            let device = &mut self.devices[d];
+            for (pin, waves) in device.pins.iter_mut().zip(&mut device.waves) {
+                if let (Some(drive), Some(output), Some(waves)) =
+                    (pin.request.take(), &pin.pin.output, waves.as_mut())
+                {
+                    waves.apply(output, time, drive, breakpoint);
+                }
+            }
+        }
+        self.devices[index].peers = peer_indices;
+        for &wake in &self.wakes {
+            breakpoint(wake);
+        }
     }
 }
 
@@ -270,23 +401,10 @@ impl Session for CosimSession<'_> {
                 }
                 pin.request = None;
             }
-            let first = !std::mem::replace(&mut device.started, true);
-            self.wakes.clear();
-            device.model.step(&mut DeviceIo {
-                time,
-                first,
-                pins: &mut device.pins,
-                wakes: &mut self.wakes,
-            });
-            for (pin, waves) in device.pins.iter_mut().zip(&mut device.waves) {
-                if let (Some(drive), Some(output), Some(waves)) =
-                    (pin.request.take(), &pin.pin.output, waves.as_mut())
-                {
-                    waves.apply(output, time, drive, breakpoint);
-                }
-            }
-            for &wake in &self.wakes {
-                breakpoint(wake);
+        }
+        for index in 0..self.devices.len() {
+            if self.devices[index].model.is_some() {
+                self.step(index, time, breakpoint);
             }
         }
     }
