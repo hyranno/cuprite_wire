@@ -23,6 +23,7 @@ RUN \
     ngspice \
     pkg-config \
     verilator \
+    xz-utils \
     xvfb \
   && \
 # clean up
@@ -50,6 +51,34 @@ RUN \
     'LD_PRELOAD="/usr/local/lib/libtmpfile_shim.so${LD_PRELOAD:+:$LD_PRELOAD}" exec /usr/bin/ngspice "$@"' \
     > /usr/local/bin/ngspice && \
   chmod +x /usr/local/bin/ngspice
+
+# Emscripten and the ngspice source, to build ngspice to WebAssembly (the co-simulation in a
+# browser). The ngspice version is that of libngspice0 above (Debian trixie). emsdk unpacks its
+# archives as root, which fails to keep their owners: TAR_OPTIONS stops it trying.
+# emcc and emconfigure are on PATH (with the config activate writes); node is the one emsdk
+# installs.
+ENV EMSDK=/opt/emsdk
+ARG EMSDK_VERSION=7.0.1
+ARG NGSPICE_VERSION=44.2
+ARG NGSPICE_SHA256=e7dadfb7bd5474fd22409c1e5a67acdec19f77e597df68e17c5549bc1390d7fd
+RUN \
+  mkdir -p "$EMSDK" && \
+  curl -sSfL "https://github.com/emscripten-core/emsdk/archive/refs/tags/$EMSDK_VERSION.tar.gz" | \
+    tar -xz -C "$EMSDK" --strip-components 1 --no-same-owner && \
+  TAR_OPTIONS=--no-same-owner "$EMSDK/emsdk" install "$EMSDK_VERSION" && \
+  "$EMSDK/emsdk" activate "$EMSDK_VERSION" && \
+  rm -rf "$EMSDK/downloads" && \
+  ln -s "$EMSDK"/node/*/bin/node /usr/local/bin/node && \
+  curl -sSfL -o /tmp/ngspice.tar.gz \
+    "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/old-releases/$NGSPICE_VERSION/ngspice-$NGSPICE_VERSION.tar.gz" && \
+  echo "$NGSPICE_SHA256  /tmp/ngspice.tar.gz" | sha256sum -c - && \
+  mkdir -p /opt/ngspice-src && \
+  tar -xzf /tmp/ngspice.tar.gz -C /opt/ngspice-src --strip-components 1 --no-same-owner && \
+  rm /tmp/ngspice.tar.gz && \
+  rustup target add wasm32-unknown-emscripten && \
+  chmod -R a+w "$RUSTUP_HOME"
+ENV EM_CONFIG=/opt/emsdk/.emscripten
+ENV PATH=$PATH:/opt/emsdk/upstream/emscripten
 
 # Refactoring aids (not run by CI): duplicate detection, unused dependencies and the public API.
 # cargo-public-api builds rustdoc JSON, which needs a nightly toolchain.
