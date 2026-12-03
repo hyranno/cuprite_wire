@@ -12,6 +12,14 @@ break the API).
 
 ### Added
 
+- New crate `cuprite_wire_web`: runs a co-simulation in a browser. The program (the circuit, its
+  models and ngspice) is built for `wasm32-unknown-emscripten` and runs in a Web Worker;
+  `WebPanel` is the model of a `CosimDevice` standing for the page, whose controls the page sets
+  while the circuit runs and whose pins (`probe` inputs) it reads at a fixed interval. The run is
+  held to a speed relative to real time (0 pauses); points later than a limit move the pace on
+  instead of catching up. The JavaScript of the crate (`js/`) has the worker (`serve`), the page's
+  side (`CosimClient`: `start`, `set`, `setSpeed`, `stop`, the readings and the end of the run)
+  and a Service Worker making the page cross-origin isolated on hosts like GitHub Pages.
 - `spice::cosim`: controls, values a model changes while the circuit runs (the voltage of a supply,
   a value in a behavioral source, a switch). `CosimDevice::control(pin, ControlCharacteristics)`
   adds an ideal `EXTERNAL` voltage source, set with `DeviceIo::set_voltage` to any value; every

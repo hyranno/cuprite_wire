@@ -33,8 +33,8 @@ others get the same environment.
 2. Keep a pull request focused on one topic. Update the documentation (`README.md`, `doc/`) together
    with the behavior it describes, and add user-visible changes to the `[Unreleased]` section of
    [`CHANGELOG.md`](CHANGELOG.md) (mark breaking changes with **Breaking:**).
-   Public items of `cuprite_wire`, `cuprite_wire_embedded_hal` and `cuprite_wire_ibis` need doc
-   comments, with `# Errors` / `# Panics` sections where they apply (clippy checks this).
+   Public items of `cuprite_wire`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis` and
+   `cuprite_wire_web` need doc comments, with `# Errors` / `# Panics` sections where they apply (clippy checks this).
 3. Run the same checks as CI before opening the pull request:
 
    ```sh
@@ -49,6 +49,10 @@ others get the same environment.
    installation). The commands are in `xtask/src/main.rs`; the CI workflow runs the same tasks, and
    also `cargo xtask check` with the minimum supported Rust (`rust-version` in `Cargo.toml`), which
    `all` does not include.
+
+   `all` does not build for WebAssembly either: after changing `crates/web` or
+   `src/spice/shared.rs`, run `cargo xtask wasm` (it needs Emscripten, which the devcontainer has;
+   see `doc/dev/wasm.md`).
 
    The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting and
    `pre-push` runs `cargo xtask all` (`SKIP_TESTS=1 git push` skips the tests,
@@ -89,8 +93,8 @@ review, not rules.
 | [`doc/dev/kicad_bom_format.md`](doc/dev/kicad_bom_format.md) | the BOM (CSV) of `kicad-cli sch export bom`, as observed in KiCad 10 |
 | [`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md) | the SPICE netlist format and ngspice's behavior |
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
-| [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses) |
-| [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, and the speed of its solvers |
+| [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses), co-simulation in WebAssembly (static ngspice, `.save none`, controls, the web panel) |
+| [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), and the speed of its solvers |
 | [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
 
 The user documentation is listed in [`README.md`](README.md#documentation).

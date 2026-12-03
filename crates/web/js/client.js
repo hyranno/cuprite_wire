@@ -1,0 +1,245 @@
+// The page's side of a run: starts the worker (worker.js), sets the controls and reads the
+// readings through the shared memory (layout.js).
+
+import { COUNT_MASK, DEFAULT_CAPACITY, HEAD, LAG, SHIFTED, SPEED, WAKE, byteLength, views } from './layout.js';
+
+/** Polls the readings once a frame (or every 16 ms where there are no frames, as in Node). */
+const nextFrame =
+  typeof requestAnimationFrame === 'function'
+    ? (callback) => requestAnimationFrame(callback)
+    : (callback) => setTimeout(callback, 16);
+
+/** Listens to a Web Worker or a worker thread of Node. */
+function listen(worker, onMessage, onError) {
+  if (typeof worker.addEventListener === 'function') {
+    worker.addEventListener('message', (event) => onMessage(event.data));
+    worker.addEventListener('error', (event) => onError(event.message ?? String(event)));
+  } else {
+    worker.on('message', onMessage);
+    worker.on('error', (error) => onError(String(error?.stack ?? error)));
+  }
+}
+
+/**
+ * Runs the module of a circuit with a WebPanel in a worker, and connects it to the page.
+ *
+ * Options:
+ * - `createWorker()`: makes the worker that serves the module (worker.js), e.g.
+ *   `() => new Worker('./worker.js', { type: 'module' })`.
+ * - `capacity`: the room in the shared memory: `{ controls, reads, slots }` (DEFAULT_CAPACITY);
+ *   `slots` readings are kept until the page polls them, once a frame.
+ * - `onLayout({ controls, reads, interval })`: the names of the panel, when the analysis starts.
+ * - `onSample(time, reads)`: each reading, in order: the simulated time and the voltages by pin name.
+ * - `onFrame({ time, lag, shifted, dropped })`: once a frame with new readings: the last time, how
+ *   late it was and how far the pace has moved on (seconds), and the readings lost so far because
+ *   the page polled too late.
+ * - `onPrint(text, error)`: a line of the program's stdout (stderr if `error`).
+ * - `onEnd({ status, error, stderr })`: the program ended (not after `stop()`): its exit status
+ *   (non-zero after an error or a panic), the JavaScript error that stopped it, and the last lines
+ *   of its stderr. `start()` runs it again in a new worker.
+ */
+export class CosimClient {
+  #options;
+  #capacity;
+  #worker = null;
+  #shared = null;
+  #layout = null;
+  /** Values set before the layout is known, or since the last frame. */
+  #pending = new Map();
+  #read = 0;
+  #dropped = 0;
+  #running = false;
+  #latest = null;
+
+  constructor(options) {
+    if (typeof options?.createWorker !== 'function') throw new TypeError('createWorker is required');
+    this.#options = options;
+    this.#capacity = { ...DEFAULT_CAPACITY, ...options.capacity };
+  }
+
+  /** Whether a run is going on. */
+  get running() {
+    return this.#running;
+  }
+
+  /** The names of the panel of the run ({ controls, reads, interval }), once it has started. */
+  get layout() {
+    return this.#layout;
+  }
+
+  /** The last reading: { time, reads, lag, shifted }, or null. */
+  get latest() {
+    return this.#latest;
+  }
+
+  /**
+   * Starts a run in a new worker (stopping the one going on): `args` are the program's arguments,
+   * `values` the values of controls by name to start with (the others start at their initial
+   * value in Rust), and `speed` simulated time over wall time (0 pauses, Infinity runs as fast as
+   * it can).
+   */
+  start({ args = [], values = {}, speed = 1 } = {}) {
+    this.stop();
+    const sab = new SharedArrayBuffer(byteLength(this.#capacity));
+    this.#shared = views(sab, this.#capacity);
+    this.#layout = null;
+    this.#latest = null;
+    this.#read = 0;
+    this.#dropped = 0;
+    for (const [name, value] of this.#pending) values = { [name]: value, ...values };
+    this.#pending.clear();
+    this.#shared.numbers[SPEED] = checkSpeed(speed);
+    const worker = this.#options.createWorker();
+    this.#worker = worker;
+    this.#running = true;
+    listen(
+      worker,
+      (message) => worker === this.#worker && this.#message(message),
+      (error) => worker === this.#worker && this.#end({ status: undefined, error, stderr: [] }),
+    );
+    worker.postMessage({ type: 'start', sab, capacity: this.#capacity, args, values });
+    const frame = () => {
+      if (worker !== this.#worker) return;
+      this.#poll();
+      nextFrame(frame);
+    };
+    nextFrame(frame);
+  }
+
+  /** Stops the run (terminates the worker). */
+  stop() {
+    if (this.#worker) {
+      this.#worker.terminate();
+      this.#worker = null;
+    }
+    this.#running = false;
+  }
+
+  /**
+   * Sets a control by name (case-insensitive). Values set within a frame are passed once, the
+   * latest, at the next frame; the panel takes them at its next reading.
+   */
+  set(name, value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new RangeError(`the value of ${name} must be a finite number: ${value}`);
+    }
+    this.#pending.set(name, value);
+  }
+
+  /** Changes the speed: simulated time over wall time, 0 to pause, Infinity as fast as it can. */
+  setSpeed(speed) {
+    if (!this.#shared) return;
+    this.#shared.numbers[SPEED] = checkSpeed(speed);
+    Atomics.notify(this.#shared.ints, WAKE);
+  }
+
+  #message(message) {
+    switch (message?.type) {
+      case 'layout':
+        this.#layout = { controls: message.controls, reads: message.reads, interval: message.interval };
+        this.#options.onLayout?.(this.#layout);
+        this.#flush();
+        break;
+      case 'print':
+        this.#options.onPrint?.(message.text, message.error);
+        break;
+      case 'end':
+        this.#end(message);
+        break;
+    }
+  }
+
+  #end(message) {
+    this.#poll();
+    this.stop();
+    this.#options.onEnd?.({ status: message.status, error: message.error, stderr: message.stderr ?? [] });
+  }
+
+  /** Writes the pending values of the controls the panel has. */
+  #flush() {
+    if (!this.#layout) return;
+    const names = this.#layout.controls.map((name) => name.toLowerCase());
+    for (const [name, value] of this.#pending) {
+      const index = names.indexOf(name.toLowerCase());
+      if (index < 0) {
+        this.#options.onPrint?.(`no control named ${name} (controls: ${this.#layout.controls.join(', ')})`, true);
+      } else {
+        this.#shared.controls[index] = value;
+      }
+    }
+    this.#pending.clear();
+  }
+
+  /** Passes the readings written since the last poll. */
+  #poll() {
+    const shared = this.#shared;
+    if (!shared) return;
+    this.#flush();
+    const head = Atomics.load(shared.ints, HEAD);
+    let count = (head - (this.#read & COUNT_MASK)) & COUNT_MASK;
+    if (count === 0 || !this.#layout) return;
+    if (count > shared.slots) {
+      this.#dropped += count - shared.slots;
+      this.#read += count - shared.slots;
+      count = shared.slots;
+    }
+    const names = this.#layout.reads;
+    let time;
+    for (let n = 0; n < count; n++) {
+      const at = ((this.#read + n) % shared.slots) * shared.stride;
+      time = shared.ring[at];
+      const reads = {};
+      names.forEach((name, index) => {
+        reads[name] = shared.ring[at + 1 + index];
+      });
+      // The worker may have written over this slot meanwhile.
+      const now = Atomics.load(shared.ints, HEAD);
+      if (((now - (this.#read & COUNT_MASK)) & COUNT_MASK) > shared.slots + n) {
+        this.#dropped += 1;
+        continue;
+      }
+      this.#latest = { time, reads, lag: shared.numbers[LAG], shifted: shared.numbers[SHIFTED] };
+      this.#options.onSample?.(time, reads);
+    }
+    this.#read += count;
+    this.#options.onFrame?.({
+      time,
+      lag: shared.numbers[LAG],
+      shifted: shared.numbers[SHIFTED],
+      dropped: this.#dropped,
+    });
+  }
+}
+
+function checkSpeed(speed) {
+  if (typeof speed !== 'number' || !(speed >= 0)) {
+    throw new RangeError(`the speed must be a number, 0 or more: ${speed}`);
+  }
+  return speed;
+}
+
+/**
+ * Makes the page cross-origin isolated, which the shared memory needs: on a host that cannot set
+ * the headers (e.g. GitHub Pages), registers the Service Worker `serviceWorkerUrl` (coi-sw.js)
+ * adding them and reloads the page once. Resolves to true if the page is isolated, false if it
+ * cannot be (no Service Worker: the page must be served over HTTPS or from localhost); it does not
+ * resolve while the page reloads.
+ */
+export async function ensureCrossOriginIsolated(serviceWorkerUrl) {
+  const key = 'cuprite-coi-reloaded';
+  if (globalThis.crossOriginIsolated) {
+    sessionStorage.removeItem(key);
+    return true;
+  }
+  if (!('serviceWorker' in navigator)) return false;
+  await navigator.serviceWorker.register(serviceWorkerUrl);
+  if (sessionStorage.getItem(key)) {
+    // Reloaded once already: the Service Worker does not make the page isolated.
+    sessionStorage.removeItem(key);
+    return false;
+  }
+  sessionStorage.setItem(key, '1');
+  await navigator.serviceWorker.ready;
+  location.reload();
+  return new Promise(() => {});
+}

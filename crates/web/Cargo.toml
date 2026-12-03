@@ -1,0 +1,27 @@
+[package]
+name = "cuprite_wire_web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["spice", "simulation", "webassembly", "emscripten", "browser"]
+categories = ["simulation", "wasm", "web-programming"]
+description = "Run a cuprite_wire co-simulation in a browser: ngspice and the circuit built for WebAssembly, paced to real time, with values changed from the page while it runs"
+# Gives the link arguments of the program to the build scripts of the crates depending on it
+# (`DEP_CUPRITE_WIRE_WEB_LINK_ARGS`, see build.rs).
+links = "cuprite_wire_web"
+# The tests and the example are not published, as in cuprite_wire.
+exclude = ["examples/", "tests/"]
+
+[dependencies]
+cuprite_wire = { workspace = true, features = ["shared-ngspice"] }
+
+[package.metadata.docs.rs]
+# Marks the items for wasm32-unknown-emscripten only in the documentation (`doc_cfg` in src/lib.rs).
+rustdoc-args = ["--cfg", "docsrs"]
+
+# Built for wasm32-unknown-emscripten and run in Node by `cargo xtask wasm` (tests/node/).
+[[example]]
+name = "panel_check"
+test = false

@@ -62,6 +62,26 @@ in-memory file system (`/tmp`), which works without options.
 Checked this way (a deck with a control and a model reading a pin, in Node): a run, a panic of the
 model unwinding to `run_with`, and a run after an error ngspice cannot recover from.
 
+A program using `cuprite_wire_web` gets the library and these arguments from that crate
+(`CUPRITE_NGSPICE_WASM_DIR` and `DEP_CUPRITE_WIRE_WEB_LINK_ARGS`, see its README), with those
+making a module for its worker (`-sMODULARIZE=1 -sEXPORT_ES6=1 -sEXIT_RUNTIME=1` and its
+`--js-library`).
+
+## 2.1 Checking `cuprite_wire_web` in Node
+
+```sh
+cargo xtask wasm
+```
+
+builds `libngspice.a` if `target/ngspice-wasm` has none (or uses `CUPRITE_NGSPICE_WASM_DIR`),
+builds the example `panel_check` of `crates/web` for `wasm32-unknown-emscripten`, and runs
+`crates/web/tests/node/panel.test.mjs` with `node --test`: the module in a worker thread with
+`CosimClient`, checking the readings, the pace at real time, a value changed and a pause during
+the run, the end after a panic (waiting with `Atomics.wait`) and after an error of ngspice, and a
+new run after `stop`. Node reads a `.js` file as CommonJS outside a package of ES modules:
+`crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
+module built by Emscripten as `.mjs`.
+
 ## 3. The KLU solver
 
 ngspice 44.2 compiles KLU by default but uses it only when a deck sets `.options klu`; Sparse 1.3
