@@ -21,3 +21,7 @@ embedded-hal = "1.0.0"
 [[example]]
 name = "pwm_dac_firmware"
 test = true
+
+[[example]]
+name = "spi_adc_dac_firmware"
+test = true

@@ -18,6 +18,13 @@ break the API).
   `DeviceIo::return_peer`. A model that reads one device and drives another (a microcontroller
   with an ADC and a DAC chip on a bus) sees and changes both at the same accepted point, whatever
   their order in the netlist. `doc/cosimulation.md` section 2.1.
+- `cuprite_wire_embedded_hal`: chips on SPI buses. A chip is a model of the test implementing
+  `SpiChip` (`step` at every accepted point, `transaction` at the firmware's transactions) with the
+  pins of a `CosimDevice` of its own; `Board::spi_device(device, chip)` gives the firmware an
+  `embedded_hal::spi::SpiDevice` reaching it (`SpiDeviceHandle`, transactions in zero time), and
+  `Board::peer_devices` the devices to bind as peers of the firmware's device. Several chips may
+  share a device. Example `spi_adc_dac_firmware` (a delta-sigma ADC and a DAC);
+  `doc/cosimulation.md` section 4.
 
 ### Changed
 
