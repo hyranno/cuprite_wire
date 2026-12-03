@@ -50,9 +50,10 @@ others get the same environment.
    also `cargo xtask check` with the minimum supported Rust (`rust-version` in `Cargo.toml`), which
    `all` does not include.
 
-   `all` does not build for WebAssembly either: after changing `crates/web` or
-   `src/spice/shared.rs`, run `cargo xtask wasm` (it needs Emscripten, which the devcontainer has;
-   see `doc/dev/wasm.md`).
+   `all` does not build for WebAssembly either: after changing `crates/web`,
+   `examples/web_backup_supply` or `src/spice/shared.rs`, run `cargo xtask wasm` (it needs
+   Emscripten, which the devcontainer has; see `doc/dev/wasm.md`). It also puts the example's page
+   together in `target/web/web_backup_supply/`, to try in a browser.
 
    The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting and
    `pre-push` runs `cargo xtask all` (`SKIP_TESTS=1 git push` skips the tests,

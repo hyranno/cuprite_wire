@@ -54,6 +54,14 @@ if (await ensureCrossOriginIsolated('./coi-sw.js')) {
 }
 ```
 
+The deck runs a transient analysis as long as the page may run, with `.save none` so that
+ngspice keeps no results, and refers to no file: the module has its own file system, so models
+are written into the deck (`sim_model: inline`). The guide
+[Co-simulation in a browser](https://github.com/hyranno/cuprite_wire/blob/main/doc/web.md) has the
+details, and the example
+[`examples/web_backup_supply`](https://github.com/hyranno/cuprite_wire/tree/main/examples/web_backup_supply)
+a complete page.
+
 ## Building
 
 The module links `libngspice.a` built with Emscripten (`tools/build_ngspice_wasm.sh` in the

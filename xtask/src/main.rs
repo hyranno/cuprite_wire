@@ -6,7 +6,8 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 /// The optional features the checks build with (`kicad-libraries` only enables tests).
@@ -24,8 +25,9 @@ Tasks:
   test        Run the tests, including those reading the KiCad libraries and demos (and
               clippy on the targets needing the KiCad libraries)
   all         fmt, lint, deny and test: the checks of the pre-push hook
-  wasm        Build the example of cuprite_wire_web for wasm32-unknown-emscripten and run its
-              tests in Node (needs Emscripten; builds libngspice.a with
+  wasm        Build the examples of cuprite_wire_web for wasm32-unknown-emscripten, run their
+              tests in Node and put the page of web_backup_supply together in
+              target/web/web_backup_supply (needs Emscripten; builds libngspice.a with
               tools/build_ngspice_wasm.sh unless CUPRITE_NGSPICE_WASM_DIR is set)
 
 Options:
@@ -183,16 +185,82 @@ fn wasm() -> Result<(), String> {
         .to_str()
         .ok_or("the directory of libngspice.a is not UTF-8")?
         .to_string();
+    let envs = [("CUPRITE_NGSPICE_WASM_DIR", ngspice.as_str())];
     cargo_with_env(
         "build --release --target wasm32-unknown-emscripten -p cuprite_wire_web --example panel_check",
-        &[("CUPRITE_NGSPICE_WASM_DIR", &ngspice)],
+        &envs,
     )?;
-    let module = root.join("target/wasm32-unknown-emscripten/release/examples/panel_check.js");
+    cargo_with_env(
+        "build --release --target wasm32-unknown-emscripten -p web_backup_supply",
+        &envs,
+    )?;
+    let built = root.join("target/wasm32-unknown-emscripten/release");
+    let site = web_example_site(&built)?;
     run_command(
         Command::new("node")
-            .args(["--test", "crates/web/tests/node/panel.test.mjs"])
-            .env("CUPRITE_WEB_CHECK_MODULE", module),
-    )
+            .args([
+                "--test",
+                "crates/web/tests/node/panel.test.mjs",
+                "examples/web_backup_supply/tests/site.test.mjs",
+            ])
+            .env(
+                "CUPRITE_WEB_CHECK_MODULE",
+                built.join("examples/panel_check.js"),
+            )
+            .env("CUPRITE_WEB_EXAMPLE_SITE", &site),
+    )?;
+    eprintln!(
+        "xtask: the site of web_backup_supply is in {}",
+        site.display()
+    );
+    Ok(())
+}
+
+/// Puts the page of the example web_backup_supply together in `target/web/web_backup_supply`: its
+/// `www/`, the module built in `built`, and the JavaScript of cuprite_wire_web (`cuprite/`, with
+/// the Service Worker at the top, where its scope covers the page).
+fn web_example_site(built: &Path) -> Result<PathBuf, String> {
+    let root = workspace_root();
+    let site = root.join("target/web/web_backup_supply");
+    let js = root.join("crates/web/js");
+    let www = root.join("examples/web_backup_supply/www");
+    let copy = |from: PathBuf, to: PathBuf| {
+        fs::copy(&from, &to).map(drop).map_err(|error| {
+            format!(
+                "cannot copy {} to {}: {error}",
+                from.display(),
+                to.display()
+            )
+        })
+    };
+    // Empties the directory but keeps it: a server started in it (`python3 -m http.server`) goes
+    // on serving the new page.
+    if let Ok(entries) = fs::read_dir(&site) {
+        for entry in entries {
+            let path = entry
+                .map_err(|error| format!("cannot read {}: {error}", site.display()))?
+                .path();
+            let removed = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            removed.map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+        }
+    }
+    fs::create_dir_all(site.join("cuprite"))
+        .map_err(|error| format!("cannot create {}: {error}", site.display()))?;
+    for name in ["index.html", "main.js", "worker.js"] {
+        copy(www.join(name), site.join(name))?;
+    }
+    for name in ["web_backup_supply.js", "web_backup_supply.wasm"] {
+        copy(built.join(name), site.join(name))?;
+    }
+    for name in ["client.js", "layout.js", "worker.js"] {
+        copy(js.join(name), site.join("cuprite").join(name))?;
+    }
+    copy(js.join("coi-sw.js"), site.join("coi-sw.js"))?;
+    Ok(site)
 }
 
 /// Runs `command` in the workspace root, and fails if it fails.

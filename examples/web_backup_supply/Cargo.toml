@@ -1,0 +1,12 @@
+[package]
+name = "web_backup_supply"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Example of cuprite_wire_web: a supply backed up by a battery, run in a browser"
+
+[dependencies]
+cuprite_wire = { workspace = true, features = ["shared-ngspice"] }
+cuprite_wire_web.workspace = true
