@@ -22,9 +22,10 @@ use crate::{Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, Spi
 /// accepted point, with the pins of `board`, until it completes.
 ///
 /// The waits of the future are in the simulated time: [`Delay`] (`DelayNs`) and an async SPI or
-/// I2C transaction ([`SpiDeviceHandle`], [`I2cBusHandle`]) end at the first point at or after their end, asked for as a
-/// time point; `Wait` on an input ([`InputPinHandle`], [`OpenDrainPinHandle`]) ends at the first
-/// point where the input reads as waited for (an edge, after the call). The inputs are read at
+/// I2C transaction ([`SpiDeviceHandle`], [`I2cBusHandle`]) end at the first point at or after
+/// their end, asked for as a time point; `Wait` on an input ([`InputPinHandle`],
+/// [`OpenDrainPinHandle`]) ends at the first point where the input reads as waited for (an edge,
+/// after the call). The inputs are read at
 /// every point, so an edge is seen at the point after it, as the circuit's time steps resolve it.
 ///
 /// Compared with [`Firmware`](crate::Firmware):

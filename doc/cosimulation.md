@@ -191,15 +191,17 @@ build them on these.
 ## 4. Firmware written with embedded-hal
 
 The crate `cuprite_wire_embedded_hal` (`crates/embedded_hal`) runs the control logic of a firmware
-written against the `embedded-hal` 1.0 traits, unchanged, as the model of a device. A complete
-example is `crates/embedded_hal/examples/pwm_dac_firmware.rs`
-(`cargo run -p cuprite_wire_embedded_hal --example pwm_dac_firmware`): the regulator of section 3
-as a firmware module that depends only on `core` and `embedded-hal`. A firmware reading a
-delta-sigma ADC and writing a DAC on an SPI bus is
-`crates/embedded_hal/examples/spi_adc_dac_firmware.rs`, and the same firmware written as async
-tasks is `crates/embedded_hal/examples/async_adc_dac_firmware.rs` (feature `async`). A firmware
-keeping a setting in an I2C EEPROM across power-ons is
-`crates/embedded_hal/examples/i2c_eeprom_firmware.rs` (feature `async`).
+written against the `embedded-hal` 1.0 traits (and, with the feature `async`, the
+`embedded-hal-async` 1.0 traits), unchanged, as the model of a device. The examples, run with
+`cargo run -p cuprite_wire_embedded_hal --example <name>` (`--features async` for the async
+ones):
+
+| Example | Firmware |
+|---|---|
+| `pwm_dac_firmware` | the regulator of section 3 as a firmware module depending only on `core` and `embedded-hal` |
+| `spi_adc_dac_firmware` | a periodic task reading a delta-sigma ADC and writing a DAC on an SPI bus |
+| `async_adc_dac_firmware` | the same as async tasks: waits for the ADC's data-ready line, joined with a heartbeat LED |
+| `i2c_eeprom_firmware` | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses) |
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -211,120 +213,158 @@ deck.run_with(DeviceModels::new().with("mcu", &mut mcu))?;
 let regulator = mcu.into_task().unwrap();   // check its state after the run
 ```
 
-- `Board` hands out the pins of the `CosimDevice` as `embedded-hal` objects:
-  `input_pin(pin)` (`InputPin`), `output_pin(pin)` (`OutputPin`, `StatefulOutputPin`),
-  `open_drain_pin(pin)` (`InputPin`, `OutputPin`, `StatefulOutputPin` on a bidirectional pin),
-  `pwm(pin, period, max_duty)` (`SetDutyCycle`; a new duty takes effect at the next period, also
-  when the task sets it at the time a period starts) and `adc(pin, bits, reference)`
-  (`AdcChannel`). The errors are `Infallible`. An output pin stays as the device starts it (`Low`,
-  or `HiZ` for a bidirectional pin) until it is set; until then neither `is_set_high()` nor
-  `is_set_low()` is true.
-- **Open-drain pins** (I2C, wired-OR lines): `set_low()` drives the pin `Low` and `set_high()`
-  releases it (`HiZ`), so a pull-up (e.g. `InputCharacteristics::with_pull(Pull::up(..))` of the
-  pin, or a part in the circuit) or another device sets the level. `is_high()` reads the line
-  whatever drives it, so the firmware sees another device pulling it low. The pin must be
-  `bidirectional` in the `CosimDevice`, and starts released (`is_set_high()` is true).
-- **The task is made in the simulation.** `Firmware::new(&board, period, make_task, step)` calls
-  `make_task()` once, at time 0 of the first transient analysis, as the firmware initializes
-  before its loop: code that touches the hardware at start-up (setting outputs, configuring a
-  peripheral) goes there, and sees and drives the circuit at time 0. Create the pins before the run
-  and move them into the closure (`move || Regulator::new(pwm, adc)`); creating a pin once the
-  firmware runs panics, since the pins of a step are read before it. `task()` and `into_task()`
-  give the task after the run (`None` before). A later transient analysis runs the same task from
-  time 0 again, without making it anew.
-- **The firmware runs as a periodic task.** `Firmware` calls `step(&mut task)` every `period`
-  seconds from time 0, after `make_task` at time 0, as a timer interrupt or the body of a super
-  loop would. At each call the inputs and ADC codes are those of that time, and the outputs set
-  during the call change from that time on. Blocking waits (`DelayNs`) cannot advance the simulated
-  time from inside a call, so they are not provided: write waits as states of the task, or write
-  the firmware as async tasks (below).
-- **SPI chips.** A chip on an SPI bus (an ADC, a DAC, a sensor) is a model of the test
-  implementing `SpiChip`, with the pins of a `CosimDevice` of its own (its analog pins, a
-  data-ready output; the bus lines are not in the circuit, as transactions are modeled whole).
-  `board.spi_device(device, clock, chip)` gives the firmware an `SpiDevice` reaching it, and the
-  firmware's model takes the chips' devices as peers (section 2.1):
-  `DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu)`. `SpiChip::step(io)`
-  runs at every accepted point, before the firmware, for what the chip does on its own
-  (conversions, timers, a data-ready output); `SpiChip::transaction(io, operations)` runs at the
-  firmware's transaction, with the chip's pins at that time: a value written to a DAC is in the
-  circuit from that point on, and a conversion read from an ADC is of the voltages at that point,
-  whatever the order of the devices. The blocking transactions take no simulated time, `DelayNs`
-  operations included (the clock is for the async ones). Several chips may share one device. A
-  transaction outside the run (before `make_task` is called) panics.
+A firmware is set up in three steps: a `Board` hands out the pins and buses of the device
+(4.1), a runner makes the firmware's task with a closure and runs it (4.2), and the chips on the
+buses are models of the test (4.3).
 
-  ```rust
-  struct Dac;
+### 4.1 The board and its pins
 
-  impl SpiChip for Dac {
-      fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
-          if let [Operation::Write([high, low])] = operations {
-              let code = u16::from_be_bytes([*high, *low]);
-              io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
-          }
-      }
-  }
+`Board` hands out the pins of the `CosimDevice` as `embedded-hal` objects:
 
-  let dac = board.spi_device("dac", 8e6, Dac);
-  ```
+| Method | Traits |
+|---|---|
+| `input_pin(pin)` | `InputPin` (and async `Wait`) |
+| `output_pin(pin)` | `OutputPin`, `StatefulOutputPin` |
+| `open_drain_pin(pin)` | `InputPin`, `OutputPin`, `StatefulOutputPin` (and async `Wait`) on a bidirectional pin |
+| `pwm(pin, period, max_duty)` | `SetDutyCycle` |
+| `adc(pin, bits, reference)` | `AdcChannel` of the crate (below) |
+| `spi_device(device, clock, chip)` | `SpiDevice` (blocking and async), 4.3 |
+| `i2c_bus(clock)` | `I2c` (blocking and async), 4.3 |
+| `delay()` | async `DelayNs` (feature `async`) |
 
-  An output of a chip's device starts as the device starts it (`Low`, or `HiZ` for a
-  bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the
-  next point: give an active-low line such as DRDY a pull-up, or the firmware reads it low at
-  time 0.
-- **I2C chips.** A chip on an I2C bus (an EEPROM, a sensor) is a model implementing `I2cChip`,
-  in the same way as an SPI chip: `step(io)` at every point, `transaction(io, operations)` at the
-  firmware's transactions addressed to it, with the pins of its own device (SCL and SDA are not in
-  the circuit). `board.i2c_bus(clock)` gives the firmware an `I2c` (7-bit addresses), and
-  `with_chip(device, address, chip)` puts the chips on it; their devices are peers of the
-  firmware's as for SPI (`board.peer_devices()`). A chip answers `Err(ErrorKind::NoAcknowledge(..))`
-  to not acknowledge, e.g. its address during an EEPROM's write cycle, which the firmware polls
-  for; a transaction to an address without a chip is not acknowledged. The errors of the bus are
-  `embedded_hal::i2c::ErrorKind`.
-
-  ```rust
-  let i2c = board.i2c_bus(400e3).with_chip("eeprom", 0x50, Eeprom::new());
-  ```
-
-  The logic of storing data (the layout in an EEPROM, its checksums) does not need the circuit:
-  a host test with a mock of the bus (e.g. `embedded-hal-mock`) covers it more simply. The
-  simulation adds the time (the transfers at the bus clock, a write cycle) and the circuit around
-  the chip.
-- **Async firmware** (feature `async`, with `embedded-hal-async` 1.0). `AsyncFirmware::new(&board,
-  make_task)` runs a firmware written as a future (an embassy task's body, several joined with
-  e.g. `embassy_futures::join`): `make_task()` makes it at time 0 of each transient analysis, and
-  the runner polls it at every accepted point until it completes. Its waits are in the simulated
-  time:
-  - `Wait` on an input or open-drain pin: a level ends the wait at once if the pin reads so
-    already, an edge at the first point after the call where the pin reads changed. The inputs are
-    read at every point, so an edge is seen at the point after the circuit crosses the threshold.
-  - `DelayNs` (`board.delay()`) ends at the first point at or after its end, asked for as a time
-    point.
-  - The async `SpiDevice` (the same `SpiDeviceHandle`) takes the time of the transfer, 8 bits per
-    word at the device's clock plus its `DelayNs` operations, and the chip sees the transaction
-    whole at its end (as chip select rises), with the same `SpiChip` model as the blocking one.
-    The transactions of different devices may overlap in time; on a shared bus, the firmware
-    serializes them as on the target.
-  - The async `I2c` (the same `I2cBusHandle`) takes the time of the transfer at the bus clock,
-    9 bits per byte (the acknowledge included) with an address byte at the start and at each
-    repeated start (where the direction changes), also when the address is not acknowledged; the
-    chip sees the transaction whole at its end (the stop condition). Start and stop conditions take
-    no time. As for SPI, the firmware serializes the transactions of tasks sharing the bus.
-
-  A future cannot go back to time 0, so in a run with several transient analyses each makes its
-  future anew, from power-on (outputs as before they are set, PWM duties 0): the closure is called
-  once per analysis, so it hands the future clones of the pins (a clone of a pin handle is the
-  same pin).
-
-  ```rust
-  let (drdy, adc, dac) = (board.input_pin("drdy"), board.spi_device("adc", 8e6, Adc::new()),
-      board.spi_device("dac", 8e6, Dac));
-  let mut mcu = AsyncFirmware::new(&board, || follow(adc.clone(), dac.clone(), drdy.clone()));
-  deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
-  ```
+- The errors are `Infallible`, except on the I2C bus (`embedded_hal::i2c::ErrorKind`).
+- **Create the pins and buses before the run** and move them into the closure making the task
+  (4.2). The pins read the circuit and drive it only while the firmware runs; creating a pin once
+  the firmware runs panics, since the pins of a step are read before it. A handle can be cloned:
+  the clone is the same pin.
+- An output pin stays as the device starts it (`Low`, or `HiZ` for a bidirectional pin) until it
+  is set; until then neither `is_set_high()` nor `is_set_low()` is true.
+- **Open-drain pins** (wired-OR lines, interrupt lines shared by chips): `set_low()` drives the
+  pin `Low` and `set_high()` releases it (`HiZ`), so a pull-up (e.g.
+  `InputCharacteristics::with_pull(Pull::up(..))` of the pin, or a part in the circuit) or another
+  device sets the level. `is_high()` reads the line whatever drives it, so the firmware sees
+  another device pulling it low. The pin must be `bidirectional` in the `CosimDevice`, and starts
+  released (`is_set_high()` is true).
+- **PWM**: a new duty takes effect at the next period, also when the task sets it at the time a
+  period starts.
 - **ADC.** `embedded-hal` 1.0 has no ADC trait. The crate has a minimal one, `AdcChannel`
   (`read() -> u16`), but a firmware built for the target cannot depend on the crate: it defines
   its own trait, implemented by its HAL on the target and, in the test, for `AdcPin` in one line
   (`impl AnalogInput for AdcPin { fn read(&mut self) -> u16 { AdcChannel::read(self) } }`).
+
+### 4.2 Running the firmware: `Firmware` and `AsyncFirmware`
+
+Both runners take a closure making the firmware's task, and call it **in the simulation**, at
+time 0, as the firmware initializes before its loop: code that touches the hardware at start-up
+(setting outputs, configuring a chip over SPI) goes there, and sees and drives the circuit at
+time 0. They differ in what the task is and when it runs:
+
+| | `Firmware::new(&board, period, make_task, step)` | `AsyncFirmware::new(&board, make_task)` (feature `async`) |
+|---|---|---|
+| The task | a value; `step(&mut task)` is one period's work | a future (an embassy task's body, or several joined) |
+| When it runs | `make_task` at time 0, then `step` every `period` from time 0 | polled at every accepted point until it completes; it goes on when a wait ends |
+| Inputs read | at the times of the steps | at every accepted point |
+| Time taken by the code | none: a step, its transactions and their `DelayNs` operations take zero time | waits, `DelayNs` and transactions take simulated time (the transfer at the bus clock) |
+| Traits | `embedded-hal` | `embedded-hal` and `embedded-hal-async` (`Wait`, `DelayNs`, `SpiDevice`, `I2c`) |
+| Several transient analyses | `make_task` once (`FnOnce`); the same task runs from time 0 in each, and the outputs it set are driven again | `make_task` at time 0 of each (`FnMut`), from power-on: outputs as before they are set, PWM duties 0 |
+| After the run | `task()` / `into_task()` give the task (`None` before the run) | the future is dropped |
+| At an accepted point | the chips' `step` (4.3), then the task, if due | the chips' `step`, then the future |
+
+In both, the outputs set at a point change from that point on, and the firmware's device is one of
+the devices of the netlist (section 2.1): the chips on its buses are its peers, so they and the
+firmware see each other at the same point, but another device with a model of its own sees the
+firmware's outputs at the next point.
+
+**`Firmware`** calls `step` as a timer interrupt or the body of a super loop would. Blocking
+waits (`DelayNs`) cannot advance the simulated time from inside a call, so they are not provided:
+write waits as states of the task, or write the firmware as async tasks. Choose it for a control
+loop whose state is to be checked after the run, or kept across the transient analyses.
+
+**`AsyncFirmware`** runs a firmware written as a future, whose waits are in the simulated time:
+
+- `Wait` on an input or open-drain pin: a level ends the wait at once if the pin reads so already,
+  an edge at the first point after the call where the pin reads changed. The inputs are read at
+  every point, so an edge is seen at the point after the circuit crosses the threshold, as the
+  time steps resolve it.
+- `DelayNs` (`board.delay()`) ends at the first point at or after its end, asked for as a time
+  point.
+- The async transactions on SPI and I2C take the time of the transfer (4.3).
+
+Several tasks are joined into one future by the firmware (e.g. `embassy_futures::join`). Tasks
+sharing a bus serialize their transactions as on the target (e.g. with a mutex around the bus);
+the runner does not. A future cannot go back to time 0, so the closure is called once per
+transient analysis and hands the future clones of the pins:
+
+```rust
+let (drdy, adc, dac) = (board.input_pin("drdy"), board.spi_device("adc", 8e6, Adc::new()),
+    board.spi_device("dac", 8e6, Dac));
+let mut mcu = AsyncFirmware::new(&board, || follow(adc.clone(), dac.clone(), drdy.clone()));
+deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
+```
+
+`#[embassy_executor::task]`, `Spawner` and an `embassy-time` driver are not supported: pass the
+body of the task, an async fn written against the traits.
+
+### 4.3 Chips on SPI and I2C buses
+
+A chip on a bus (an ADC, a DAC, an EEPROM, a sensor) is a model of the test, implementing
+`SpiChip` or `I2cChip`, with the pins of a `CosimDevice` of its own (its analog pins, a
+data-ready output). The bus lines are not in the circuit: transactions are modeled whole, not bit
+by bit. The firmware's model takes the chips' devices as peers (section 2.1):
+
+```rust
+deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
+```
+
+- `step(io)` runs at every accepted point, before the firmware, for what the chip does on its
+  own (conversions, timers, a data-ready output). The chips step in the order they were created.
+- `transaction(io, operations)` runs at the firmware's transaction, with the chip's pins at that
+  time: a value written to a DAC is in the circuit from that point on, and a conversion read from
+  an ADC is of the voltages at that point, whatever the order of the devices. With `Firmware` the
+  transaction takes no time; with `AsyncFirmware` the chip sees it whole at its end (chip select
+  rising, the stop condition), after the time of the transfer.
+- Several chips may share one device (e.g. a device for a whole analog front end).
+- An output of a chip's device starts as the device starts it (`Low`, or `HiZ` for a
+  bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the
+  next point: give an active-low line such as DRDY a pull-up, or the firmware reads it low at
+  time 0.
+- A transaction outside the run (before the closure making the task is called) panics.
+
+**SPI.** `board.spi_device(device, clock, chip)` gives the firmware an `SpiDevice`
+(`SpiDeviceHandle`) reaching the chip. An async transaction takes 8 bits per word at `clock` plus
+its `DelayNs` operations; the transactions of different devices may overlap in time.
+
+```rust
+struct Dac;
+
+impl SpiChip for Dac {
+    fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
+        if let [Operation::Write([high, low])] = operations {
+            let code = u16::from_be_bytes([*high, *low]);
+            io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
+        }
+    }
+}
+
+let dac = board.spi_device("dac", 8e6, Dac);
+```
+
+**I2C.** `board.i2c_bus(clock)` gives the firmware an `I2c` (`I2cBusHandle`, 7-bit addresses),
+and `with_chip(device, address, chip)` puts the chips on it (a second chip at an address panics).
+`I2cChip::transaction` sees the transactions addressed to it, and answers
+`Err(ErrorKind::NoAcknowledge(..))` to not acknowledge, e.g. its address during an EEPROM's write
+cycle, which the firmware polls for; a transaction to an address without a chip is not
+acknowledged. An async transaction takes 9 bits per byte (the acknowledge included) at `clock`,
+with an address byte at the start and at each repeated start (where the direction changes), also
+when the address is not acknowledged; start and stop conditions take no time.
+
+```rust
+let i2c = board.i2c_bus(400e3).with_chip("eeprom", 0x50, Eeprom::new());
+```
+
+The logic of storing data (the layout in an EEPROM, its checksums) does not need the circuit: a
+host test with a mock of the bus (e.g. `embedded-hal-mock`) covers it more simply. The simulation
+adds the time (the transfers at the bus clock, a write cycle) and the circuit around the chip.
 
 ## 5. The netlist and the run
 
