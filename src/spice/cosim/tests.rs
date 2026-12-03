@@ -1,6 +1,8 @@
 //! Co-simulation runs with small models.
 
-use super::{CosimDevice, DeviceIo, DeviceModel, DeviceModels, PinIndex, PinState};
+use super::{
+    ControlCharacteristics, CosimDevice, DeviceIo, DeviceModel, DeviceModels, PinIndex, PinState,
+};
 use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
@@ -774,4 +776,100 @@ fn test_peer_taken_twice() {
     };
     let _adc = io.take_peer("adc");
     io.take_peer("adc");
+}
+
+/// Sets the control `vin` to 2 V at 1 us and to 2.5 V at 3 us; records what it reads of it.
+struct Knob {
+    reads: Vec<(f64, f64)>,
+}
+
+impl DeviceModel for Knob {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        let time = io.time();
+        self.reads.push((time, io.voltage("vin")));
+        if time >= 3e-6 {
+            io.set_voltage("vin", 2.5);
+        } else if time >= 1e-6 {
+            io.set_voltage("vin", 2.0);
+        }
+        io.wake_at(1e-6);
+        io.wake_at(3e-6);
+    }
+}
+
+fn knob_deck() -> LineDeck {
+    let device = CosimDevice::new("panel")
+        .control("vin", ControlCharacteristics::new(1e-6).with_initial(1.0));
+    line_deck(
+        device,
+        "vin",
+        DigitalLoad::new(InputCharacteristics::cmos(3.3)),
+        5e-6,
+    )
+}
+
+/// A control starts at its initial voltage and ramps to each value in its transition time,
+/// whatever the size of the change.
+#[test]
+fn test_control_ramps() {
+    let deck = knob_deck();
+    let mut knob = Knob { reads: Vec::new() };
+    let line = run(&deck, DeviceModels::new().with("panel", &mut knob));
+    for (time, expected) in [
+        (0.0, 1.0),
+        (0.9e-6, 1.0),
+        (1.5e-6, 1.5),
+        (2.0e-6, 2.0),
+        (2.9e-6, 2.0),
+        (3.5e-6, 2.25),
+        (4.0e-6, 2.5),
+        (5.0e-6, 2.5),
+    ] {
+        let at = line.at(time);
+        assert!((at - expected).abs() < 1e-3, "{at} V at {time:e} s");
+    }
+    let &(_, last) = knob.reads.last().unwrap();
+    assert!((last - 2.5).abs() < 1e-3, "{last}");
+}
+
+/// With `.save none` the results keep one point, and the models still read every accepted point.
+#[test]
+fn test_control_with_save_none() {
+    let deck = knob_deck();
+    let deck = deck.deck.directive(".save none");
+    let mut knob = Knob { reads: Vec::new() };
+    deck.run_with(DeviceModels::new().with("panel", &mut knob))
+        .unwrap();
+    assert!(knob.reads.len() > 20, "{}", knob.reads.len());
+    let read_at = |time: f64| {
+        knob.reads
+            .iter()
+            .find(|&&(t, _)| t >= time)
+            .map(|&(_, v)| v)
+            .unwrap()
+    };
+    assert!((read_at(0.0) - 1.0).abs() < 1e-3);
+    assert!((read_at(2.0e-6) - 2.0).abs() < 1e-3);
+    assert!((read_at(4.0e-6) - 2.5).abs() < 1e-3);
+}
+
+#[test]
+#[should_panic(expected = "is a control: set its voltage with `set_voltage`")]
+fn test_control_set_level() {
+    struct SetLevel;
+    impl DeviceModel for SetLevel {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            io.set("vin", Level::High);
+        }
+    }
+    let deck = knob_deck();
+    let _ = deck
+        .deck
+        .run_with(DeviceModels::new().with("panel", &mut SetLevel));
+}
+
+#[test]
+#[should_panic(expected = "the transition time of a control must be positive: 0")]
+fn test_control_without_transition() {
+    let _ = CosimDevice::new("panel").control("vin", ControlCharacteristics::new(0.0));
 }

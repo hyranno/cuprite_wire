@@ -22,7 +22,7 @@ mod device;
 pub mod peripherals;
 mod session;
 
-pub use device::{CosimDevice, CosimPin, PinIndex};
+pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
 pub(crate) use session::CosimSession;
 
 use crate::spice::{
@@ -124,7 +124,8 @@ mod sealed {
 /// [`DeviceIo::pin_index`].
 ///
 /// The methods panic for a pin the device does not have, the input methods for a pin without
-/// [`InputCharacteristics`] and the output methods for a pin without [`OutputCharacteristics`].
+/// [`InputCharacteristics`] and the output methods for a pin without [`OutputCharacteristics`]
+/// (a control is set with [`DeviceIo::set_voltage`] only).
 /// After a panic in a model, the analysis runs to its end without calling the models, with the
 /// outputs of all devices released (high impedance), and `run_with` resumes the panic when it ends.
 ///
@@ -331,13 +332,26 @@ impl DeviceIo<'_> {
     }
 
     /// Drives the output to a voltage between its `low` and `high` levels (e.g. a DAC), changing
-    /// at the rate of its edges.
+    /// at the rate of its edges; or sets a control ([`CosimDevice::control`]) to any finite
+    /// voltage, ramping to it in its transition time.
     ///
     /// # Panics
-    /// If `voltage` is not between the levels, or as [`DeviceIo::set`].
+    /// If `voltage` is not between the levels of an output or not finite, or the pin is neither
+    /// an output nor a control.
     #[track_caller]
     pub fn set_voltage(&mut self, pin: impl PinRef, voltage: f64) {
-        self.request(pin, Drive::Voltage(voltage));
+        let index = pin.index_in(self);
+        let state = &mut self.pins[index];
+        if state.pin.control.is_some() {
+            assert!(
+                voltage.is_finite(),
+                "the voltage of the control {:?} must be finite: {voltage}",
+                state.pin.name
+            );
+            state.request = Some(Drive::Voltage(voltage));
+        } else {
+            self.request(PinIndex(index), Drive::Voltage(voltage));
+        }
     }
 
     #[track_caller]
@@ -345,6 +359,12 @@ impl DeviceIo<'_> {
         let index = pin.index_in(self);
         let state = &mut self.pins[index];
         let Some(output) = &state.pin.output else {
+            if state.pin.control.is_some() {
+                panic!(
+                    "the pin {:?} is a control: set its voltage with `set_voltage`",
+                    state.pin.name
+                );
+            }
             panic!("the pin {:?} is not an output", state.pin.name);
         };
         if let Drive::Voltage(voltage) = drive {

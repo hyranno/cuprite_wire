@@ -1269,3 +1269,37 @@ fn test_probe_errors() {
     assert_eq!(deck.voltage("/a$b"), Err(unsupported.clone()));
     assert_eq!(deck.voltage_between("/OUT", "/a$b"), Err(unsupported));
 }
+
+/// `.save none` keeps one point per vector (the library's way to run long co-simulations in
+/// bounded memory), and does not carry over to the next run: ngspice never clears it, but the
+/// library is unloaded after each run.
+#[cfg(feature = "shared-ngspice")]
+#[test]
+fn test_shared_library_save_none() {
+    use crate::spice::SharedNgspice;
+    let simulator = SharedNgspice::default();
+    let bench = || deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let none = bench().directive(".save none").control([
+        "tran 10u 2m uic",
+        "let points = length(time)",
+        // The last (and only) point; a vector of one point is a scalar, which cannot be indexed.
+        r#"let last = v("/OUT")"#,
+        "print points last",
+    ]);
+    let none = simulator.run(&none).unwrap();
+    assert_eq!(none.expect_value("points"), 1.0, "{}", none.log());
+    // The RC filter (1 ms) at 2 ms.
+    let expected = 1.0 - (-2.0f64).exp();
+    assert!(
+        (none.expect_value("last") - expected).abs() < 0.01,
+        "{}",
+        none.log()
+    );
+    let all = bench().control([
+        "tran 10u 2m uic",
+        "let points = length(time)",
+        "print points",
+    ]);
+    let all = simulator.run(&all).unwrap();
+    assert!(all.expect_value("points") > 100.0, "{}", all.log());
+}
