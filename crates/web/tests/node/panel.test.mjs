@@ -23,6 +23,14 @@ const module = pathToFileURL(join(dir, `${name}.mjs`)).href;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Waits until the run has read at `time` seconds of simulated time, rather than for a wall time:
+ * the module may take long to start (a cold CI runner).
+ */
+async function reached(client, time) {
+  while (!(client.latest?.time >= time)) await sleep(5);
+}
+
 /** Starts a run; resolves at its end with what the page saw. `during(client, seen)` runs meanwhile. */
 function run(start, during = async () => {}) {
   return new Promise((resolve, reject) => {
@@ -59,7 +67,7 @@ test('readings at every interval, with the values set before the run', async () 
 
 test('a run at real time, with a value changed while it runs', async () => {
   const seen = await run({ args: ['run', '0.4'], speed: 1 }, async (client) => {
-    await sleep(150);
+    await reached(client, 0.1);
     client.set('VIN', 2);
   });
   assert.equal(seen.end.status, 0);
@@ -69,24 +77,29 @@ test('a run at real time, with a value changed while it runs', async () => {
   const start = seen.samples[0].wall - seen.samples[0].time;
   for (const { time, wall } of seen.samples) assert.ok(wall >= start + time - 0.02, `${time} at ${wall}`);
   const changed = seen.samples.findIndex(({ reads }) => reads.vin > 1.5);
-  assert.ok(changed > 50 && changed < 350, `changed at ${changed}`);
+  // Set at 0.1 s or a frame later: taken at the next reading.
+  assert.ok(changed > 100 && changed < 200, `changed at ${changed}`);
   near(seen.samples.at(-1).reads.vin, 2, 1e-6, 'the value set');
   near(seen.samples.at(-1).reads.out, 2, 0.01, 'the RC following it');
 });
 
 test('a pause holds the run, and an infinite speed finishes it', async () => {
+  let paused;
   const seen = await run({ args: ['run', '1'], speed: 1 }, async (client) => {
-    await sleep(100);
+    await reached(client, 0.1);
     client.setSpeed(0);
     await sleep(100);
-    const paused = client.latest.time;
+    paused = client.latest.time;
     await sleep(300);
     assert.equal(client.latest.time, paused, 'the time while paused');
     client.setSpeed(Infinity);
   });
   assert.equal(seen.end.status, 0);
   assert.equal(seen.samples.length, 1001);
-  assert.ok(seen.wall < 1.0, `ran for ${seen.wall} s`);
+  // The rest (about 0.9 s) in less than its time at real time.
+  const resumed = seen.samples.find(({ time }) => time > paused + 1e-9);
+  const rest = seen.samples.at(-1).wall - resumed.wall;
+  assert.ok(rest < 0.6, `the rest ran for ${rest} s`);
 });
 
 test('a panic of a model ends the program with its message', async () => {
@@ -113,8 +126,7 @@ test('stop ends the run without onEnd, and start runs again', async () => {
     },
   });
   client.start({ args: ['run', '10'], speed: 1 });
-  await sleep(300);
-  assert.ok(client.latest?.time > 0);
+  await reached(client, 0.1);
   client.stop();
   assert.equal(client.running, false);
   await sleep(100);
