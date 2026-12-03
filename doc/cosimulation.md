@@ -197,7 +197,9 @@ example is `crates/embedded_hal/examples/pwm_dac_firmware.rs`
 as a firmware module that depends only on `core` and `embedded-hal`. A firmware reading a
 delta-sigma ADC and writing a DAC on an SPI bus is
 `crates/embedded_hal/examples/spi_adc_dac_firmware.rs`, and the same firmware written as async
-tasks is `crates/embedded_hal/examples/async_adc_dac_firmware.rs` (feature `async`).
+tasks is `crates/embedded_hal/examples/async_adc_dac_firmware.rs` (feature `async`). A firmware
+keeping a setting in an I2C EEPROM across power-ons is
+`crates/embedded_hal/examples/i2c_eeprom_firmware.rs` (feature `async`).
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -269,6 +271,24 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
   bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the
   next point: give an active-low line such as DRDY a pull-up, or the firmware reads it low at
   time 0.
+- **I2C chips.** A chip on an I2C bus (an EEPROM, a sensor) is a model implementing `I2cChip`,
+  in the same way as an SPI chip: `step(io)` at every point, `transaction(io, operations)` at the
+  firmware's transactions addressed to it, with the pins of its own device (SCL and SDA are not in
+  the circuit). `board.i2c_bus(clock)` gives the firmware an `I2c` (7-bit addresses), and
+  `with_chip(device, address, chip)` puts the chips on it; their devices are peers of the
+  firmware's as for SPI (`board.peer_devices()`). A chip answers `Err(ErrorKind::NoAcknowledge(..))`
+  to not acknowledge, e.g. its address during an EEPROM's write cycle, which the firmware polls
+  for; a transaction to an address without a chip is not acknowledged. The errors of the bus are
+  `embedded_hal::i2c::ErrorKind`.
+
+  ```rust
+  let i2c = board.i2c_bus(400e3).with_chip("eeprom", 0x50, Eeprom::new());
+  ```
+
+  The logic of storing data (the layout in an EEPROM, its checksums) does not need the circuit:
+  a host test with a mock of the bus (e.g. `embedded-hal-mock`) covers it more simply. The
+  simulation adds the time (the transfers at the bus clock, a write cycle) and the circuit around
+  the chip.
 - **Async firmware** (feature `async`, with `embedded-hal-async` 1.0). `AsyncFirmware::new(&board,
   make_task)` runs a firmware written as a future (an embassy task's body, several joined with
   e.g. `embassy_futures::join`): `make_task()` makes it at time 0 of each transient analysis, and
@@ -284,6 +304,11 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
     whole at its end (as chip select rises), with the same `SpiChip` model as the blocking one.
     The transactions of different devices may overlap in time; on a shared bus, the firmware
     serializes them as on the target.
+  - The async `I2c` (the same `I2cBusHandle`) takes the time of the transfer at the bus clock,
+    9 bits per byte (the acknowledge included) with an address byte at the start and at each
+    repeated start (where the direction changes), also when the address is not acknowledged; the
+    chip sees the transaction whole at its end (the stop condition). Start and stop conditions take
+    no time. As for SPI, the firmware serializes the transactions of tasks sharing the bus.
 
   A future cannot go back to time 0, so in a run with several transient analyses each makes its
   future anew, from power-on (outputs as before they are set, PWM duties 0): the closure is called

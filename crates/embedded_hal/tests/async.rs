@@ -15,9 +15,13 @@ use cuprite_wire::{
         },
     },
 };
-use cuprite_wire_embedded_hal::{AsyncFirmware, Board, SpiChip};
-use embedded_hal::{digital::OutputPin, spi::Operation};
-use embedded_hal_async::{delay::DelayNs, digital::Wait, spi::SpiDevice};
+use cuprite_wire_embedded_hal::{AsyncFirmware, Board, I2cChip, SpiChip};
+use embedded_hal::{
+    digital::OutputPin,
+    i2c::{self, ErrorKind, NoAcknowledgeSource},
+    spi::Operation,
+};
+use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c::I2c, spi::SpiDevice};
 
 /// A chip logging the time and the first word written of each transaction.
 struct Logger(Rc<RefCell<Vec<(f64, u8)>>>);
@@ -169,4 +173,84 @@ fn test_two_transient_analyses() {
         assert!(before.abs() < 1e-3, "{before}");
         assert!((after - 3.3).abs() < 1e-3, "{after}");
     }
+}
+
+/// The time and the sizes of the operations of each transaction.
+type I2cLog = Rc<RefCell<Vec<(f64, Vec<usize>)>>>;
+
+/// An I2C chip logging its transactions, reading bytes counting from 1.
+struct I2cLogger(I2cLog);
+
+impl I2cChip for I2cLogger {
+    fn transaction(
+        &mut self,
+        io: &mut DeviceIo<'_>,
+        operations: &mut [i2c::Operation<'_>],
+    ) -> Result<(), ErrorKind> {
+        let mut sizes = Vec::new();
+        for operation in operations {
+            match operation {
+                i2c::Operation::Read(bytes) => {
+                    for (byte, value) in bytes.iter_mut().zip(1..) {
+                        *byte = value;
+                    }
+                    sizes.push(bytes.len());
+                }
+                i2c::Operation::Write(bytes) => sizes.push(bytes.len()),
+            }
+        }
+        self.0.borrow_mut().push((io.time(), sizes));
+        Ok(())
+    }
+}
+
+/// An I2C transaction takes 9 bits per byte at the clock of the bus, with an address byte at the
+/// start and at each repeated start, and reaches the chip at its end; also when no chip
+/// acknowledges the address.
+#[test]
+fn test_i2c_transaction_time() {
+    let (deck, out) = deck();
+    let tran = Tran::new(0.1e-6, 120e-6).probe(&out);
+    let deck = deck.analysis(&tran);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let board = Board::new();
+    // 1 MHz: 9 us per byte.
+    let bus = board
+        .i2c_bus(1e6)
+        .with_chip("log", 0x50, I2cLogger(log.clone()));
+    let result = Rc::new(RefCell::new(None));
+    let mut firmware = AsyncFirmware::new(&board, || {
+        let (mut bus, result) = (bus.clone(), result.clone());
+        async move {
+            // 3 bytes: 27 us.
+            bus.write(0x50, &[1, 2]).await.unwrap();
+            // 2 + 3 bytes: 45 us.
+            let mut read = [0; 2];
+            bus.write_read(0x50, &[3], &mut read).await.unwrap();
+            // Adjacent operations of one direction share their address byte: 3 bytes, 27 us.
+            bus.transaction(
+                0x50,
+                &mut [i2c::Operation::Write(&[4]), i2c::Operation::Write(&[5])],
+            )
+            .await
+            .unwrap();
+            // No chip: 1 byte, 9 us.
+            let absent = bus.write(0x51, &[]).await;
+            *result.borrow_mut() = Some((read, absent));
+        }
+    });
+    deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut firmware))
+        .unwrap();
+    let log = log.borrow();
+    let sizes: Vec<&[usize]> = log.iter().map(|(_, sizes)| sizes.as_slice()).collect();
+    assert_eq!(sizes, [&[2][..], &[1, 2], &[1, 1]]);
+    assert_soon_after(log[0].0, 27e-6);
+    assert_soon_after(log[1].0, 72e-6);
+    assert_soon_after(log[2].0, 99e-6);
+    let (read, absent) = result.borrow_mut().take().unwrap();
+    assert_eq!(read, [1, 2]);
+    assert_eq!(
+        absent,
+        Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))
+    );
 }

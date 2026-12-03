@@ -19,10 +19,13 @@ use embedded_hal::{digital, pwm};
 
 #[cfg(feature = "async")]
 mod asynch;
+mod chip;
+mod i2c;
 mod spi;
 
 #[cfg(feature = "async")]
 pub use asynch::{AsyncFirmware, Delay};
+pub use i2c::{I2cBusHandle, I2cChip};
 pub use spi::{SpiChip, SpiDeviceHandle};
 
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built
@@ -43,10 +46,12 @@ struct State {
     adcs: Vec<(Adc, u16)>,
     outputs: Vec<Output>,
     pwms: Vec<Pwm>,
-    /// The chips on SPI buses.
-    chips: Vec<spi::Chip>,
+    /// The chips on SPI and I2C buses.
+    chips: Vec<chip::Chip>,
     /// The devices of the chips (the peers of the firmware's device), and their pins while lent.
-    peers: Vec<spi::PeerSlot>,
+    peers: Vec<chip::PeerSlot>,
+    /// The I2C buses.
+    i2c_buses: Vec<i2c::Bus>,
     /// Whether a firmware has started running with the pins.
     started: bool,
     /// The time of the step.
@@ -100,10 +105,11 @@ struct Output {
 }
 
 /// The pins of a [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) as `embedded-hal`
-/// objects, and the chips on its SPI buses ([`Board::spi_device`]). Create the pins before the
-/// run, move them into the closure making the firmware's task, and run the firmware with
-/// [`Firmware`] (a periodic task) or `AsyncFirmware` (a future, with the feature `async`). The pins
-/// read the circuit and drive it only while the firmware runs (makes its task or runs it).
+/// objects, and the chips on its SPI and I2C buses ([`Board::spi_device`], [`Board::i2c_bus`]).
+/// Create the pins and the buses before the run, move them into the closure making the firmware's
+/// task, and run the firmware with [`Firmware`] (a periodic task) or `AsyncFirmware` (a future,
+/// with the feature `async`). The pins read the circuit and drive it only while the firmware runs
+/// (makes its task or runs it).
 ///
 /// A handle to a pin can be cloned: the clone is the same pin. `AsyncFirmware` makes its future
 /// again in each transient analysis, so its closure hands clones to the future.
@@ -231,9 +237,14 @@ impl Board {
 
     /// A handle to the last of `len` pins of a kind.
     fn handle(&self, len: usize) -> Handle {
+        self.handle_at(len - 1)
+    }
+
+    /// A handle to the pin of a kind at `index`.
+    fn handle_at(&self, index: usize) -> Handle {
         Handle {
             state: self.state.clone(),
-            index: len - 1,
+            index,
         }
     }
 
@@ -331,8 +342,8 @@ impl Board {
 /// time 0. The pins only read and drive the circuit while the firmware runs, so code touching the
 /// hardware belongs in `make_task` or `step`, not before the run.
 ///
-/// The chips on the board's SPI buses ([`SpiChip`]) run at every accepted point, before the
-/// firmware; bind the firmware with their devices as peers
+/// The chips on the board's SPI and I2C buses ([`SpiChip`], [`I2cChip`]) run at every accepted
+/// point, before the firmware; bind the firmware with their devices as peers
 /// ([`DeviceModels::with_peers`](cuprite_wire::spice::cosim::DeviceModels::with_peers) and
 /// [`Board::peer_devices`]).
 ///
@@ -341,8 +352,8 @@ impl Board {
 /// are driven to their levels again.
 ///
 /// `AsyncFirmware` (feature `async`) runs a firmware written as a future instead: it runs whenever
-/// a wait of it ends, its waits and SPI transactions take simulated time, and it starts over in
-/// each transient analysis.
+/// a wait of it ends, its waits and SPI and I2C transactions take simulated time, and it starts
+/// over in each transient analysis.
 pub struct Firmware<T, M, F> {
     board: Board,
     timer: Periodic,
@@ -403,6 +414,13 @@ struct Handle {
 }
 
 impl Handle {
+    /// The board of the pin.
+    fn board(&self) -> Board {
+        Board {
+            state: self.state.clone(),
+        }
+    }
+
     fn state(&self) -> Ref<'_, State> {
         self.state.borrow()
     }
