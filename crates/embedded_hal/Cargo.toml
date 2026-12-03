@@ -47,3 +47,8 @@ required-features = ["async"]
 name = "async_adc_dac_firmware"
 test = true
 required-features = ["async"]
+
+[[example]]
+name = "i2c_eeprom_firmware"
+test = true
+required-features = ["async"]

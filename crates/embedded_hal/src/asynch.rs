@@ -9,17 +9,20 @@ use std::{
 };
 
 use cuprite_wire::spice::cosim::{DeviceIo, DeviceModel, peripherals::reached};
-use embedded_hal::spi::Operation;
-use embedded_hal_async::{delay::DelayNs, digital::Wait, spi};
+use embedded_hal::{
+    i2c::{ErrorKind, SevenBitAddress},
+    spi::Operation,
+};
+use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c, spi};
 
-use crate::{Board, Handle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle};
+use crate::{Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle};
 
 /// A firmware written as a future (an async task, or several joined): a [`DeviceModel`] that
 /// makes the future with `make_task` at time 0 of each transient analysis, then polls it at every
 /// accepted point, with the pins of `board`, until it completes.
 ///
-/// The waits of the future are in the simulated time: [`Delay`] (`DelayNs`) and an async SPI
-/// transaction ([`SpiDeviceHandle`]) end at the first point at or after their end, asked for as a
+/// The waits of the future are in the simulated time: [`Delay`] (`DelayNs`) and an async SPI or
+/// I2C transaction ([`SpiDeviceHandle`], [`I2cBusHandle`]) end at the first point at or after their end, asked for as a
 /// time point; `Wait` on an input ([`InputPinHandle`], [`OpenDrainPinHandle`]) ends at the first
 /// point where the input reads as waited for (an edge, after the call). The inputs are read at
 /// every point, so an edge is seen at the point after it, as the circuit's time steps resolve it.
@@ -28,7 +31,7 @@ use crate::{Board, Handle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle};
 ///
 /// - The task runs whenever a wait of it ends, rather than every period, and reads the inputs at
 ///   every point. A transaction or a delay takes simulated time, rather than none.
-/// - The chips on the board's SPI buses run at every point, before the future, as with
+/// - The chips on the board's SPI and I2C buses run at every point, before the future, as with
 ///   [`Firmware`](crate::Firmware).
 /// - A future cannot go back to time 0, so a run with several transient analyses makes it again
 ///   in each, from power-on: the outputs start as before they are set, the PWM duties at 0. The
@@ -120,12 +123,6 @@ impl DelayNs for Delay {
 }
 
 impl Handle {
-    fn board(&self) -> Board {
-        Board {
-            state: self.state.clone(),
-        }
-    }
-
     /// Waits until the input of index `input` reads as `ready(previous, now)` asks, at a step
     /// after this one if `edge` (the level before the call is not an edge).
     async fn wait_input(&self, input: usize, edge: bool, ready: impl Fn(bool, bool) -> bool) {
@@ -256,5 +253,45 @@ impl spi::SpiDevice for SpiDeviceHandle {
         board.sleep_until(end).await;
         self.run(operations);
         Ok(())
+    }
+}
+
+impl I2cBusHandle {
+    /// The time of a transaction: 9 bits per byte at the clock (the acknowledge included), with an
+    /// address byte at the start and wherever the direction changes (a repeated start).
+    fn duration(&self, operations: &[i2c::Operation<'_>]) -> f64 {
+        let mut bytes = 0;
+        let mut reading = None;
+        for operation in operations.iter() {
+            let (read, len) = match operation {
+                i2c::Operation::Read(data) => (true, data.len()),
+                i2c::Operation::Write(data) => (false, data.len()),
+            };
+            if reading != Some(read) {
+                bytes += 1;
+                reading = Some(read);
+            }
+            bytes += len;
+        }
+        bytes as f64 * 9.0 / self.clock()
+    }
+}
+
+/// A transaction takes the time of its transfer (see [`I2cChip::transaction`]), and the chip sees
+/// it at its end.
+///
+/// [`I2cChip::transaction`]: crate::I2cChip::transaction
+impl i2c::I2c for I2cBusHandle {
+    /// # Panics
+    /// Outside the run, if a chip is at the address.
+    async fn transaction(
+        &mut self,
+        address: SevenBitAddress,
+        operations: &mut [i2c::Operation<'_>],
+    ) -> Result<(), ErrorKind> {
+        let board = self.handle.board();
+        let end = board.now() + self.duration(operations);
+        board.sleep_until(end).await;
+        self.run(address, operations)
     }
 }

@@ -33,6 +33,16 @@ break the API).
   reach the chip at their end. The pin handles are `Clone` (a clone is the same pin), for the
   closure to hand them to each future. Example `async_adc_dac_firmware`; `doc/cosimulation.md`
   section 4.
+- `cuprite_wire_embedded_hal`: chips on I2C buses. A chip is a model of the test implementing
+  `I2cChip` (`step` at every accepted point, `transaction` at the transactions addressed to it,
+  which it may not acknowledge) with the pins of a `CosimDevice` of its own;
+  `Board::i2c_bus(clock)` gives the firmware an `embedded_hal::i2c::I2c` (`I2cBusHandle`, 7-bit
+  addresses, errors `i2c::ErrorKind`), and `I2cBusHandle::with_chip(device, address, chip)` puts a
+  chip on it. An address without a chip is not acknowledged. With the feature `async`, the bus is
+  also an `embedded_hal_async::i2c::I2c` whose transactions take 9 bits per byte at the clock, with
+  an address byte at each start, and reach the chip at their end. Example `i2c_eeprom_firmware`
+  (a setting kept in an EEPROM across power-ons, saved with acknowledge polling);
+  `doc/cosimulation.md` section 4.
 - `spice::cosim::peripherals::reached`: whether a time has reached a deadline, allowing for the
   rounding of breakpoints by ngspice (as `Periodic` checks its runs).
 

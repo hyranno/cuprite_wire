@@ -33,14 +33,14 @@ The firmware runs as a periodic task: `Firmware` makes the task with its closure
 simulation (as the firmware initializes before its loop), then calls its step function every
 period (as a timer interrupt or the body of a super loop would), and the pins handed to it read the
 circuit at that time and drive it from then on. Digital input, output and open-drain pins, PWM and a minimal
-ADC channel trait are provided, and `SpiDevice`s reaching models of the chips on SPI buses
-(`SpiChip`), each with the pins of a co-simulated device of its own.
+ADC channel trait are provided, and `SpiDevice`s and `I2c` buses reaching models of the chips on
+them (`SpiChip`, `I2cChip`), each with the pins of a co-simulated device of its own.
 
 Blocking waits (`DelayNs`) cannot advance the simulated time from inside a step, so they are not
 provided: write the waits as states of the periodic task, or write the firmware as async tasks.
 With the feature `async`, `AsyncFirmware` runs a firmware written as a future (the body of an
 embassy task, or several joined) against the `embedded-hal-async` 1.0 traits: `Wait` on the
-input pins, `DelayNs` and the async `SpiDevice` wait in the simulated time, and an SPI
+input pins, `DelayNs` and the async `SpiDevice` and `I2c` wait in the simulated time, and a
 transaction takes the time of its transfer at the bus clock.
 
 ## Requirements
