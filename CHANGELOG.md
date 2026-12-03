@@ -12,6 +12,13 @@ break the API).
 
 ### Added
 
+- `spice::cosim`: controls, values a model changes while the circuit runs (the voltage of a supply,
+  a value in a behavioral source, a switch). `CosimDevice::control(pin, ControlCharacteristics)`
+  adds an ideal `EXTERNAL` voltage source, set with `DeviceIo::set_voltage` to any value; every
+  change ramps in the transition time, whatever its size. `doc/cosimulation.md` section 2.2.
+- `SharedNgspice` builds for `wasm32-unknown-emscripten`, with ngspice linked statically (a
+  `libngspice.a` built with Emscripten and `-fwasm-exceptions`) instead of loaded at run time.
+  `doc/spice_netlist_usage.md` section 5 also documents `.save none` for long runs in bounded memory.
 - `spice::cosim`: one model for several devices. `DeviceModels::with_peers` gives a model the pins
   of other devices (its peers, which have no model of their own); in `step` it takes them out with
   `DeviceIo::take_peer`, drives them through `Peer::io` and gives them back with

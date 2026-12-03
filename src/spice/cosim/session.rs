@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use super::{
-    CosimDevice, CosimInstance, DeviceIo, DeviceModel, Drive, ModelBinding, Peer, PinState,
+    CosimDevice, CosimInstance, CosimPin, DeviceIo, DeviceModel, Drive, ModelBinding, Peer,
+    PinState,
 };
 use crate::spice::{
     GROUND,
@@ -11,29 +12,62 @@ use crate::spice::{
     shared::Session,
 };
 
-/// The waveforms of the `EXTERNAL` sources of an output pin.
+/// The waveforms of the `EXTERNAL` sources of an output pin or a control.
 #[derive(Debug, Clone)]
 struct OutputWaves {
     drive: Pwl,
-    enable: Pwl,
+    /// `None` for a control.
+    enable: Option<Pwl>,
 }
 
 impl OutputWaves {
-    /// Outputs start `Low`, bidirectional pins `HiZ`.
-    fn initial(output: &OutputCharacteristics, bidirectional: bool) -> Self {
-        OutputWaves {
+    /// Outputs start `Low`, bidirectional pins `HiZ`, controls at their initial voltage; `None`
+    /// for an input.
+    fn initial(pin: &CosimPin) -> Option<Self> {
+        if let Some(control) = &pin.control {
+            return Some(OutputWaves {
+                drive: Pwl::new(control.initial),
+                enable: None,
+            });
+        }
+        let output = pin.output.as_ref()?;
+        Some(OutputWaves {
             drive: Pwl::new(output.low),
-            enable: Pwl::new(if bidirectional { 0.0 } else { 1.0 }),
+            enable: Some(Pwl::new(if pin.input.is_some() { 0.0 } else { 1.0 })),
+        })
+    }
+
+    /// Starts the change of the pin to `drive` at `time`; asks for time points at the ends of
+    /// the edges.
+    fn apply(&mut self, pin: &CosimPin, time: f64, drive: Drive, breakpoint: &mut dyn FnMut(f64)) {
+        match (&pin.output, &pin.control, &mut self.enable) {
+            (Some(output), _, Some(enable)) => {
+                Self::apply_output(&mut self.drive, enable, output, time, drive);
+            }
+            (_, Some(control), _) => {
+                let Drive::Voltage(target) = drive else {
+                    unreachable!("a control is set to a voltage")
+                };
+                self.drive.ramp_to(time, target, |_, _| control.transition);
+            }
+            _ => unreachable!("waves of an input"),
+        }
+        for pwl in std::iter::once(&mut self.drive).chain(&mut self.enable) {
+            if let Some(&(end, _)) = pwl.points.last().filter(|&&(end, _)| end > time) {
+                breakpoint(end);
+            }
+            // Only the last ramp is evaluated.
+            let excess = pwl.points.len().saturating_sub(2);
+            pwl.points.drain(..excess);
         }
     }
 
-    /// Starts the change to `drive` at `time`; asks for time points at the ends of the edges.
-    fn apply(
-        &mut self,
+    fn apply_output(
+        drive_wave: &mut Pwl,
+        enable_wave: &mut Pwl,
         output: &OutputCharacteristics,
         time: f64,
         drive: Drive,
-        breakpoint: &mut dyn FnMut(f64),
     ) {
         let (target, enable) = match drive {
             Drive::Level(Level::Low) => (Some(output.low), 1.0),
@@ -42,20 +76,10 @@ impl OutputWaves {
             Drive::Voltage(voltage) => (Some(voltage), 1.0),
         };
         if let Some(target) = target {
-            self.drive
-                .ramp_to(time, target, |from, to| output.edge_duration(from, to));
+            drive_wave.ramp_to(time, target, |from, to| output.edge_duration(from, to));
         }
         let transition = output.enable_transition();
-        self.enable
-            .ramp_to(time, enable, |from, to| transition * (to - from).abs());
-        for pwl in [&mut self.drive, &mut self.enable] {
-            if let Some(&(end, _)) = pwl.points.last().filter(|&&(end, _)| end > time) {
-                breakpoint(end);
-            }
-            // Only the last ramp is evaluated.
-            let excess = pwl.points.len().saturating_sub(2);
-            pwl.points.drain(..excess);
-        }
+        enable_wave.ramp_to(time, enable, |from, to| transition * (to - from).abs());
     }
 }
 
@@ -79,11 +103,7 @@ struct DeviceRun<'m> {
 impl DeviceRun<'_> {
     fn reset(&mut self) {
         for (pin, waves) in self.pins.iter_mut().zip(&mut self.waves) {
-            *waves = pin
-                .pin
-                .output
-                .as_ref()
-                .map(|output| OutputWaves::initial(output, pin.pin.input.is_some()));
+            *waves = OutputWaves::initial(&pin.pin);
             pin.voltage = 0.0;
             pin.read = false;
             pin.request = None;
@@ -220,13 +240,18 @@ impl<'m> CosimSession<'m> {
                 .map(|pin| PinState::new(pin.clone()))
                 .collect();
             for (pin_index, pin) in pins.iter().enumerate() {
-                if pin.pin.output.is_some() {
-                    for source in [StageSource::Drive, StageSource::Enable] {
-                        sources.insert(
-                            CosimDevice::source_name(&instance.element, source, &pin.pin.name),
-                            (devices.len(), pin_index, source),
-                        );
-                    }
+                let sources_of_pin: &[StageSource] = if pin.pin.control.is_some() {
+                    &[StageSource::Drive]
+                } else if pin.pin.output.is_some() {
+                    &[StageSource::Drive, StageSource::Enable]
+                } else {
+                    &[]
+                };
+                for &source in sources_of_pin {
+                    sources.insert(
+                        CosimDevice::source_name(&instance.element, source, &pin.pin.name),
+                        (devices.len(), pin_index, source),
+                    );
                 }
             }
             let mut device = DeviceRun {
@@ -330,10 +355,8 @@ impl CosimSession<'_> {
         for &d in std::iter::once(&index).chain(&peer_indices) {
             let device = &mut self.devices[d];
             for (pin, waves) in device.pins.iter_mut().zip(&mut device.waves) {
-                if let (Some(drive), Some(output), Some(waves)) =
-                    (pin.request.take(), &pin.pin.output, waves.as_mut())
-                {
-                    waves.apply(output, time, drive, breakpoint);
+                if let (Some(drive), Some(waves)) = (pin.request.take(), waves.as_mut()) {
+                    waves.apply(&pin.pin, time, drive, breakpoint);
                 }
             }
         }
@@ -417,9 +440,10 @@ impl Session for CosimSession<'_> {
         let Some(waves) = &device.waves[pin] else {
             return 0.0;
         };
-        match source {
-            StageSource::Drive => waves.drive.value_at(time),
-            StageSource::Enable => waves.enable.value_at(time),
+        match (source, &waves.enable) {
+            (StageSource::Drive, _) => waves.drive.value_at(time),
+            (StageSource::Enable, Some(enable)) => enable.value_at(time),
+            (StageSource::Enable, None) => 0.0,
         }
     }
 }

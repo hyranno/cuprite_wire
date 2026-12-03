@@ -239,6 +239,7 @@ mod tests {
                     name: name.into(),
                     output: output.then(|| OutputCharacteristics::cmos(3.3)),
                     input: (!output).then(|| InputCharacteristics::cmos(3.3)),
+                    control: None,
                 })
             })
             .collect()

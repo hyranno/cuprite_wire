@@ -319,6 +319,18 @@ should keep using the CLI:
 - The commands of the background thread (`bg_run`, `bg_halt`, ...) are not supported
   (`SimulationError::SharedLibrary`): the run would end, and the circuit be removed, while the
   analysis goes on.
+- **Long runs in bounded memory.** ngspice keeps every point of every vector, about 750 bytes per
+  accepted point for a circuit of 50 nodes, so a long co-simulation can use up the memory.
+  `deck.directive(".save none")` keeps one point per vector instead (the library only: the CLI
+  reads `none` as a node and does not run the analysis, `no data saved`). The analysis and the
+  models (`doc/cosimulation.md`) see every point, but the results after the run hold the last
+  point only (`length(time)` is 1, and a vector of one point is a scalar, which cannot be
+  indexed). ngspice never clears it, but the library is unloaded after the run, so the next run
+  saves its points again.
+- For `wasm32-unknown-emscripten` the library is linked statically instead of loaded: the program
+  must link a `libngspice.a` built with Emscripten (with `-fwasm-exceptions`, as Rust builds for
+  this target), and `SharedNgspice::library` is not used. It is not unloaded, so what a run sets
+  carries over to the next; run one deck per instance of the WebAssembly module.
 
 `SharedNgspice::run_with` (and `SpiceDeck::run_with`) runs a deck with Rust models of devices:
 see `doc/cosimulation.md`.

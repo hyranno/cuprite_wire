@@ -159,3 +159,53 @@ no models of particular chips, as it has none of particular microcontrollers.
   bus clock alone does not give them.
 - **Tasks sharing a bus** are serialized by the firmware (a mutex around the bus, as on the
   target), not by the runner: the transactions of different devices may overlap in simulated time.
+
+## 4. Co-simulation in WebAssembly
+
+How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with
+`cuprite_wire`, its models and ngspice) is built for `wasm32-unknown-emscripten` as one module and
+runs in a Web Worker. A module of ngspice alone, fed a deck exported from the desktop, was the
+alternative: it needs a format for the deck and its models, and cannot run Rust models (firmware).
+
+### 4.1 ngspice is linked statically, chosen by the target
+
+`Loaded::load` (`src/spice/shared.rs`) takes the functions of `sharedspice.h` from declarations
+linked into the program for `target_os = "emscripten"`, and from `libloading` otherwise. A feature
+would allow a static link on native targets too, which nobody needs and which would lose the
+unloading after each run (the reset of ngspice's global state). Everything above `Loaded` (the
+callbacks, the sessions, the run directory in Emscripten's in-memory file system) is the same code.
+
+`libngspice.a` must be compiled with `-fwasm-exceptions`. Rust builds this target with WebAssembly
+exceptions, and the link then uses the WebAssembly form of `setjmp` / `longjmp`: an ngspice built
+with Emscripten's default (JavaScript) form fails to link (`undefined symbol: emscripten_longjmp`).
+Observed with ngspice 44.2 and Emscripten 4: with `-fwasm-exceptions`, a panic of a model unwinds
+through the callbacks to `run_with` as on native targets, and after an error ngspice cannot
+recover from, the next run in the same module succeeds (`ngSpice_Init` again). Its C++ part (HICUM)
+needs the C++ runtime: link with `-sDEFAULT_TO_CXX`.
+
+### 4.2 `.save none` for bounded memory
+
+ngspice stores every point of every vector (about 750 bytes per accepted point at 50 nodes; even
+`.save` of 4 vectors grows by about 60 bytes per point), which used up the 2 GB of a WebAssembly
+module after about 2.7 million points in a run of hours. The shared library already has
+`.save none` (`src/frontend/outitf.c`, only with `SHARED_MODULE`): it saves all vectors with a
+length of 1, and `SendData` still receives every point, which is all the models read. 2.44 million
+points kept the heap at 18 MB. It is left to the deck (`directive(".save none")`) rather than made
+an option of `SharedNgspice`: the results after the run then hold one point, which only a run that
+does not read them wants.
+
+ngspice sets `savenone` in a static variable and never clears it. Natively the library is
+unloaded after the run, and `test_shared_library_save_none` (`src/spice/tests.rs`) checks that the
+next run saves all its points again; in WebAssembly a module runs one deck.
+
+### 4.3 Controls: a constant transition time
+
+A value changed while the circuit runs (a slider in the page) is a control
+(`CosimDevice::control`): one ideal `EXTERNAL` voltage source, without the output resistance and
+the enable switch of an output, and any value rather than one between an output's levels.
+
+Its changes ramp in a fixed time whatever their size. An output's edge is its rise time scaled to
+the swing, so a small change is steeper; a step of a supply makes the LC of a cable ring, and the
+measured cost of one change was about 200 extra points, the largest cost in a run driven by a user.
+The overrides of `PartExt` (instance values written into the netlist) are not used: they are fixed
+before the run.

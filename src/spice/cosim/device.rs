@@ -5,14 +5,17 @@ use crate::{
     spice::{
         SpicePartInfo,
         digital::{InputCharacteristics, OutputCharacteristics, StageSource},
-        subcircuit::{assert_subcircuit_pin, is_identifier, subcircuit_part, subcircuit_text},
+        subcircuit::{
+            SUBCIRCUIT_REFERENCE, assert_subcircuit_pin, is_identifier, subcircuit_part,
+            subcircuit_text,
+        },
     },
 };
 
 /// The value of the sources the models set.
 const EXTERNAL: &str = "DC 0 EXTERNAL";
 
-/// A pin of a [`CosimDevice`]: an output, an input, or both (a bidirectional GPIO).
+/// A pin of a [`CosimDevice`]: an output, an input, or both (a bidirectional GPIO), or a control.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct CosimPin {
@@ -22,6 +25,52 @@ pub struct CosimPin {
     pub output: Option<OutputCharacteristics>,
     /// How the pin loads and reads the circuit, if it is an input.
     pub input: Option<InputCharacteristics>,
+    /// How the voltage of the pin changes, if it is a control ([`CosimDevice::control`]); a
+    /// control is neither an output nor an input.
+    pub control: Option<ControlCharacteristics>,
+}
+
+/// How the voltage of a control of a [`CosimDevice`] ([`CosimDevice::control`]) changes.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ControlCharacteristics {
+    /// The voltage until the model sets one, in volts.
+    pub initial: f64,
+    /// The time every change takes, in seconds, whatever its size: the voltage ramps linearly to
+    /// the new value. A small change of a value (e.g. a slider moved during the run) is as gentle
+    /// as a large one, and does not ring an LC circuit more than the large one would.
+    pub transition: f64,
+}
+
+impl ControlCharacteristics {
+    /// Changes taking `transition` seconds, starting at 0 V.
+    pub fn new(transition: f64) -> Self {
+        ControlCharacteristics {
+            initial: 0.0,
+            transition,
+        }
+    }
+
+    /// Sets the voltage until the model sets one.
+    pub fn with_initial(mut self, initial: f64) -> Self {
+        self.initial = initial;
+        self
+    }
+
+    #[track_caller]
+    pub(crate) fn validate(&self) {
+        assert!(
+            self.initial.is_finite(),
+            "the initial voltage of a control must be finite: {}",
+            self.initial
+        );
+        // Ideal steps make the simulation fail to converge.
+        assert!(
+            self.transition.is_finite() && self.transition > 0.0,
+            "the transition time of a control must be positive: {}",
+            self.transition
+        );
+    }
 }
 
 /// A pin of a [`CosimDevice`] by its position: what [`CosimDevice::pin_index`] and
@@ -42,14 +91,14 @@ pub(super) fn find_pin<'a>(
 
 /// A device whose behavior is a Rust [`DeviceModel`](super::DeviceModel), bound by `name` when
 /// the deck is run ([`SpiceDeck::run_with`](crate::spice::SpiceDeck::run_with)). Its pins are those
-/// added with [`CosimDevice::output`], [`CosimDevice::input`] and [`CosimDevice::bidirectional`],
-/// and `gnd`, the reference of their voltages.
+/// added with [`CosimDevice::output`], [`CosimDevice::input`], [`CosimDevice::bidirectional`] and
+/// [`CosimDevice::control`], and `gnd`, the reference of their voltages.
 ///
 /// It is written as a subcircuit `cuprite_cosim_<name>` (`XU1 <pins...> gnd cuprite_cosim_<name>`).
 /// An output pin `p` is an `EXTERNAL` source `VD_p` (at the node `p#d`) behind the switch `SO_p` of
 /// the output resistance, opened to high impedance by the `EXTERNAL` source `VE_p` (at `p#e`); an
 /// input pin has the elements of [`DigitalLoad`](crate::spice::digital::DigitalLoad) (`CC_p`,
-/// `RP_p`, `II_p`).
+/// `RP_p`, `II_p`). A control `p` is the `EXTERNAL` source `VD_p` alone, at the pin.
 ///
 /// Outputs start `Low`, and bidirectional pins `HiZ`, until the model sets them.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +161,27 @@ impl CosimDevice {
         self.pin(pin, Some(output), Some(input))
     }
 
+    /// Adds a control: an ideal voltage source the model sets with
+    /// [`DeviceIo::set_voltage`](super::DeviceIo::set_voltage) to any value, e.g. a parameter of
+    /// the circuit changed during the run (the voltage of a supply, a value in the expression of a
+    /// behavioral source, the control of a switch). It has no output resistance and no high
+    /// impedance, and is not read as an input (its voltage is still given by
+    /// [`DeviceIo::voltage`](super::DeviceIo::voltage)).
+    ///
+    /// # Panics
+    /// As [`CosimDevice::output`].
+    #[track_caller]
+    pub fn control(mut self, pin: &str, control: ControlCharacteristics) -> Self {
+        control.validate();
+        self.add_pin(CosimPin {
+            name: pin.to_string(),
+            output: None,
+            input: None,
+            control: Some(control),
+        });
+        self
+    }
+
     #[track_caller]
     fn pin(
         mut self,
@@ -119,23 +189,29 @@ impl CosimDevice {
         output: Option<OutputCharacteristics>,
         input: Option<InputCharacteristics>,
     ) -> Self {
-        assert_subcircuit_pin(
-            name,
-            self.pins.iter().map(|pin| pin.name.as_str()),
-            &format!("the device {:?}", self.name),
-        );
         if let Some(output) = &output {
             output.validate();
         }
         if let Some(input) = &input {
             input.validate();
         }
-        self.pins.push(CosimPin {
+        self.add_pin(CosimPin {
             name: name.to_string(),
             output,
             input,
+            control: None,
         });
         self
+    }
+
+    #[track_caller]
+    fn add_pin(&mut self, pin: CosimPin) {
+        assert_subcircuit_pin(
+            &pin.name,
+            self.pins.iter().map(|pin| pin.name.as_str()),
+            &format!("the device {:?}", self.name),
+        );
+        self.pins.push(pin);
     }
 
     /// The name models are bound by.
@@ -174,6 +250,12 @@ impl CosimDevice {
             }
             if let Some(input) = &pin.input {
                 body.push_str(&input.load_lines(p));
+            }
+            if pin.control.is_some() {
+                body.push_str(&format!(
+                    "{} {p} {SUBCIRCUIT_REFERENCE} {EXTERNAL}\n",
+                    StageSource::Drive.element('V', p)
+                ));
             }
         }
         subcircuit_text(&self.subcircuit_name(), &ports, &body)
@@ -239,6 +321,17 @@ mod tests {
         assert_eq!(
             CosimDevice::source_name("XU1", StageSource::Drive, "PA0"),
             "v.xu1.vd_pa0"
+        );
+    }
+
+    #[test]
+    fn test_control_subcircuit() {
+        let device = CosimDevice::new("panel").control("vin", ControlCharacteristics::new(1e-3));
+        assert_eq!(
+            device.subcircuit(),
+            ".subckt cuprite_cosim_panel vin ref\n\
+             VD_vin vin ref DC 0 EXTERNAL\n\
+             .ends cuprite_cosim_panel\n"
         );
     }
 

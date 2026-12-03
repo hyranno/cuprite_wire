@@ -58,10 +58,13 @@ cuprite_wire_ibis = { workspace = true, optional = true }
 cuprite_wire_kicad_lib.workspace = true
 cuprite_wire_macros.workspace = true
 dyn-clone = "1.0.20"
-libloading = { version = "0.9.1", optional = true }
 log = "0.4.35"
 petgraph = "0.8.3"
 uuid = { version = "1.29.2", features = ["v5"] }
+
+# For wasm32-unknown-emscripten, ngspice is linked statically (src/spice/shared.rs).
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+libloading = { version = "0.9.1", optional = true }
 
 [dev-dependencies]
 itertools = "0.15.0"
@@ -74,8 +77,8 @@ kicad-libraries = []
 # Tests with vendor models downloaded into $CUPRITE_VENDOR_MODELS_DIR (they cannot be committed).
 vendor-models = []
 
-# Runs decks in the ngspice shared library (libngspice), loaded at run time: the backend of
-# co-simulation with Rust models.
+# Runs decks in the ngspice shared library (libngspice), loaded at run time (linked statically
+# for wasm32-unknown-emscripten): the backend of co-simulation with Rust models.
 shared-ngspice = ["dep:libloading"]
 
 # Simulation parts of IBIS models (spice::ibis), read with cuprite_wire_ibis.

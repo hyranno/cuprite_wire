@@ -6,6 +6,11 @@
 //! `option`, ...) carries over to the next. A crash of ngspice takes the whole process down,
 //! which the CLI ([`Ngspice`](crate::spice::Ngspice)) does not; prefer the CLI unless the run
 //! needs the library (co-simulation with Rust models).
+//!
+//! For `wasm32-unknown-emscripten` (a WebAssembly module running in a browser or Node), ngspice is
+//! linked statically instead: the final link of the program must include a `libngspice.a` built
+//! with Emscripten. It is not unloaded after a run, so a run sees what the runs before it set; run
+//! one deck per instance of the module (e.g. one per Web Worker).
 
 use std::{
     any::Any,
@@ -22,6 +27,7 @@ use std::{
     },
 };
 
+#[cfg(not(target_os = "emscripten"))]
 use libloading::Library;
 
 use crate::spice::{
@@ -44,7 +50,8 @@ const DEFAULT_LIBRARY: &str = if cfg!(windows) {
     "libngspice.so.0"
 };
 
-/// The ngspice shared library.
+/// The ngspice shared library (linked statically for `wasm32-unknown-emscripten`: see the
+/// [module documentation](self)).
 ///
 /// It runs the same deck as [`Ngspice`](crate::spice::Ngspice) and gives the same [`Simulation`]:
 /// the run directory holds `deck.cir` (`ngspice -b deck.cir` there reproduces the run with the CLI)
@@ -63,7 +70,8 @@ const DEFAULT_LIBRARY: &str = if cfg!(windows) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SharedNgspice {
-    /// The library file: a path, or a file name the dynamic loader searches for.
+    /// The library file: a path, or a file name the dynamic loader searches for. Not used for
+    /// `wasm32-unknown-emscripten`, where the library is linked statically.
     pub library: PathBuf,
 }
 
@@ -151,6 +159,10 @@ impl SharedNgspice {
         let panic = active.and_then(ActiveGuard::finish);
         let log = std::mem::take(&mut *lock(&OUTPUT));
         let exited = EXITED.load(Ordering::SeqCst);
+        #[cfg_attr(
+            target_os = "emscripten",
+            expect(clippy::drop_non_drop, reason = "the linked library is not unloaded")
+        )]
         drop(loaded);
         drop(running);
         if let Some(panic) = panic {
@@ -333,28 +345,103 @@ struct VecInfoAll {
 /// The identification number ngspice gives the library (`ngSpice_Init_Sync` keeps the pointer).
 static IDENT: AtomicI32 = AtomicI32::new(0);
 
+/// The functions of the library used here.
+#[derive(Clone, Copy)]
+struct EntryPoints {
+    init: NgSpiceInit,
+    init_sync: NgSpiceInitSync,
+    command: NgSpiceCommand,
+    set_breakpoint: NgSpiceSetBkpt,
+}
+
+impl EntryPoints {
+    /// The functions of the loaded `library`.
+    #[cfg(not(target_os = "emscripten"))]
+    fn of(library: &Library) -> Result<Self, SimulationError> {
+        // SAFETY: the types are those of `sharedspice.h` (ngspice 44).
+        unsafe {
+            Ok(EntryPoints {
+                init: symbol::<NgSpiceInit>(library, "ngSpice_Init")?,
+                init_sync: symbol::<NgSpiceInitSync>(library, "ngSpice_Init_Sync")?,
+                command: symbol::<NgSpiceCommand>(library, "ngSpice_Command")?,
+                set_breakpoint: symbol::<NgSpiceSetBkpt>(library, "ngSpice_SetBkpt")?,
+            })
+        }
+    }
+
+    /// The functions of the statically linked library.
+    #[cfg(target_os = "emscripten")]
+    fn linked() -> Self {
+        // The declarations of `sharedspice.h` (ngspice 44), with the types above.
+        unsafe extern "C" {
+            fn ngSpice_Init(
+                send_char: Option<SendChar>,
+                send_stat: Option<SendStat>,
+                controlled_exit: Option<ControlledExit>,
+                send_data: Option<SendData>,
+                send_init_data: Option<SendInitData>,
+                bg_thread_running: Option<BgThreadRunning>,
+                user: *mut c_void,
+            ) -> c_int;
+            fn ngSpice_Init_Sync(
+                get_vsrc_data: Option<GetVsrcData>,
+                get_isrc_data: *mut c_void,
+                get_sync_data: *mut c_void,
+                ident: *mut c_int,
+                user: *mut c_void,
+            ) -> c_int;
+            fn ngSpice_Command(command: *mut c_char) -> c_int;
+            fn ngSpice_SetBkpt(time: f64) -> bool;
+        }
+        EntryPoints {
+            init: ngSpice_Init,
+            init_sync: ngSpice_Init_Sync,
+            command: ngSpice_Command,
+            set_breakpoint: ngSpice_SetBkpt,
+        }
+    }
+}
+
 struct Loaded {
     command: NgSpiceCommand,
     set_breakpoint: NgSpiceSetBkpt,
     /// Keeps `command` valid; unloaded on drop.
+    #[cfg(not(target_os = "emscripten"))]
     _library: Library,
 }
 
 impl Loaded {
+    #[cfg(not(target_os = "emscripten"))]
     fn load(path: &Path) -> Result<Self, SimulationError> {
-        let error = |what: String| SimulationError::SharedLibrary(what);
         // SAFETY: loading libngspice runs no initialization code that could break this process.
-        let library = unsafe { Library::new(path.as_os_str()) }
-            .map_err(|e| error(format!("cannot load {}: {e}", path.display())))?;
-        // SAFETY: the types are those of `sharedspice.h` (ngspice 44).
-        let (init, init_sync, command, set_breakpoint) = unsafe {
-            (
-                symbol::<NgSpiceInit>(&library, "ngSpice_Init")?,
-                symbol::<NgSpiceInitSync>(&library, "ngSpice_Init_Sync")?,
-                symbol::<NgSpiceCommand>(&library, "ngSpice_Command")?,
-                symbol::<NgSpiceSetBkpt>(&library, "ngSpice_SetBkpt")?,
-            )
-        };
+        let library = unsafe { Library::new(path.as_os_str()) }.map_err(|e| {
+            SimulationError::SharedLibrary(format!("cannot load {}: {e}", path.display()))
+        })?;
+        let entry_points = EntryPoints::of(&library)?;
+        Self::init(&entry_points)?;
+        Ok(Loaded {
+            command: entry_points.command,
+            set_breakpoint: entry_points.set_breakpoint,
+            _library: library,
+        })
+    }
+
+    /// The statically linked library; `_path` is not used.
+    #[cfg(target_os = "emscripten")]
+    fn load(_path: &Path) -> Result<Self, SimulationError> {
+        let entry_points = EntryPoints::linked();
+        Self::init(&entry_points)?;
+        Ok(Loaded {
+            command: entry_points.command,
+            set_breakpoint: entry_points.set_breakpoint,
+        })
+    }
+
+    /// Initializes the library with the callbacks of this module.
+    fn init(entry_points: &EntryPoints) -> Result<(), SimulationError> {
+        let EntryPoints {
+            init, init_sync, ..
+        } = *entry_points;
         // SAFETY: the callbacks have the types ngspice expects and live as long as the process.
         let status = unsafe {
             init(
@@ -383,13 +470,11 @@ impl Loaded {
         };
         let banner = std::mem::take(&mut *lock(&OUTPUT));
         if status != 0 {
-            return Err(error(format!("ngSpice_Init returned {status}\n{banner}")));
+            return Err(SimulationError::SharedLibrary(format!(
+                "ngSpice_Init returned {status}\n{banner}"
+            )));
         }
-        Ok(Loaded {
-            command,
-            set_breakpoint,
-            _library: library,
-        })
+        Ok(())
     }
 
     /// Runs a front-end command and returns the status (0 on success).
@@ -411,6 +496,7 @@ impl Loaded {
 ///
 /// # Safety
 /// `T` is the type of the function, and is used while the library is loaded.
+#[cfg(not(target_os = "emscripten"))]
 unsafe fn symbol<T: Copy>(library: &Library, name: &str) -> Result<T, SimulationError> {
     // SAFETY: as the caller ensures.
     unsafe { library.get::<T>(name.as_bytes()) }

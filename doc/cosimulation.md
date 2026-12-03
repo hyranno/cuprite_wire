@@ -36,9 +36,9 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 ```
 
 - `CosimDevice::new(name)` is a simulation-only part standing for the device. Its pins are added
-  with `.output(pin, OutputCharacteristics)`, `.input(pin, InputCharacteristics)` and
-  `.bidirectional(pin, output, input)`, plus `gnd` (`CosimDevice::GND`), the reference of the pin
-  voltages. Names are ASCII letters, digits and `_`; pin names are unique case-insensitively and
+  with `.output(pin, OutputCharacteristics)`, `.input(pin, InputCharacteristics)`,
+  `.bidirectional(pin, output, input)` and `.control(pin, ControlCharacteristics)` (section 2.2),
+  plus `gnd` (`CosimDevice::GND`), the reference of the pin voltages. Names are ASCII letters, digits and `_`; pin names are unique case-insensitively and
   cannot be `gnd`, `ref` or `0` (nodes of the generated subcircuit).
 - A `DeviceModel` is the behavior: `step(&mut self, io)` is called at every accepted time point of
   the transient analysis, from time 0 on. The models need the points ngspice computes, from time 0:
@@ -65,7 +65,7 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | `rose(pin)` / `fell(pin)` | whether the input changed to high / low since the accepted point before |
 | `read_bus(pins)` | the levels of the inputs as a `u32`, the first pin as bit 0 |
 | `set(pin, Level)` | drives an output `Low`, `High` or `HiZ` |
-| `set_voltage(pin, volts)` | drives an output to a voltage between its `low` and `high` levels (a DAC) |
+| `set_voltage(pin, volts)` | drives an output to a voltage between its `low` and `high` levels (a DAC), or sets a control (section 2.2) |
 | `set_bus(pins, value)` | drives the outputs to the bits of `value`, the first pin as bit 0 |
 | `wake_at(time)` | asks for an accepted point at `time` |
 
@@ -159,6 +159,40 @@ effect at the same point, whatever their order in the netlist.
 `run_with` returns `SimulationError::Cosimulation` for a peer that is not in the circuit, has a
 model of its own, or is a peer of two models. A peer not given back by the end of `step` is a panic
 of the model.
+
+### 2.2 Values changed during the run (controls)
+
+A control is a pin that is an ideal voltage source, set by the model to any value: a parameter of
+the circuit that changes while it runs, such as the voltage of a supply, a value in the expression
+of a behavioral source (`B` element) or the control of a switch (`S` element, e.g. a jumper).
+
+```rust
+let panel = CosimDevice::new("panel")
+    .control("vbat", ControlCharacteristics::new(100e-6).with_initial(3.7))
+    .control("jumper", ControlCharacteristics::new(10e-6));
+// ... connect panel["vbat"] to the supply, panel["jumper"] to the control of a switch ...
+
+impl DeviceModel for Panel {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        if let Some(volts) = self.new_battery_voltage() {
+            io.set_voltage("vbat", volts);
+        }
+    }
+}
+```
+
+- The control starts at its initial voltage (0 V unless `with_initial`), also for the operating
+  point before the transient analysis.
+- Every change ramps linearly to the new value in the transition time, whatever its size, and the
+  library asks for a time point at its end. An output's edges are the rise and fall times scaled to
+  the swing instead, so a small change of an output is steeper; a control's small change is as
+  gentle as a large one, and does not make an LC circuit ring more. The transition time must be
+  positive: an ideal step makes the simulation fail to converge.
+- A control has no output resistance and no high impedance, and is not an input: `set`, `read`,
+  `rose` and `fell` panic for it. `voltage(pin)` gives its voltage.
+- A long run whose values are changed while it runs (a simulation driven by a user) needs bounded
+  memory: `.save none` (`doc/spice_netlist_usage.md` section 5) keeps the last point only, and the
+  models still read every accepted point.
 
 ## 3. Peripherals
 
@@ -385,7 +419,8 @@ The `gnd` pin is the port `ref` (ngspice reads a node named `gnd` as the ground,
 subcircuit). The internal nodes of a pin are named `<pin>#<role>`, which no pin name can be.
 An output pin is the `EXTERNAL` source `VD_<pin>` (its voltage) behind a switch with the output
 resistance, closed by the `EXTERNAL` source `VE_<pin>` (1 while driving, 0 in `HiZ`). An input pin
-has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). The values of the
+has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A control is the
+`EXTERNAL` source `VD_<pin>` alone, at the pin. The values of the
 `EXTERNAL` sources come from the models through the callbacks of the shared library, so the deck
 cannot be rerun with the CLI as it is (the sources stay at 0 V).
 
