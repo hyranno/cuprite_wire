@@ -9,7 +9,8 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions of .github/actions.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     groups:

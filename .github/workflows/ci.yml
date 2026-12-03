@@ -106,6 +106,21 @@ jobs:
       # Including the ignored tests reading the KiCad libraries and demos.
       - run: cargo xtask test ${{ matrix.test-options }}
 
+  wasm:
+    name: WebAssembly (cuprite_wire_web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Emscripten and ngspice built for WebAssembly, as in the devcontainer (cached).
+      - uses: ./.github/actions/setup-wasm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wasm
+      # Builds the examples of cuprite_wire_web and runs their tests in Node (doc/dev/wasm.md).
+      - run: cargo xtask wasm
+
   test-other-os:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
