@@ -16,6 +16,10 @@ use cuprite_wire::spice::{
 };
 use embedded_hal::{digital, pwm};
 
+mod spi;
+
+pub use spi::{SpiChip, SpiDeviceHandle};
+
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built
 /// for the target cannot depend on this crate, so it defines an equivalent trait of its own and
 /// the test implements it for [`AdcPin`] with this one.
@@ -34,6 +38,10 @@ struct State {
     adcs: Vec<(Adc, u16)>,
     outputs: Vec<Output>,
     pwms: Vec<Pwm>,
+    /// The chips on SPI buses.
+    chips: Vec<spi::Chip>,
+    /// The devices of the chips (the peers of the firmware's device), and their pins while lent.
+    peers: Vec<spi::PeerSlot>,
     /// Whether a [`Firmware`] has started running with the pins.
     started: bool,
 }
@@ -79,9 +87,10 @@ struct Output {
 }
 
 /// The pins of a [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) as `embedded-hal`
-/// objects. Create the pins before the run, move them into the closure making the firmware's task,
-/// and run the firmware with [`Firmware`]. The pins read the circuit and drive it only while
-/// [`Firmware`] makes the task or runs a step.
+/// objects, and the chips on its SPI buses ([`Board::spi_device`]). Create the pins before the
+/// run, move them into the closure making the firmware's task, and run the firmware with
+/// [`Firmware`]. The pins read the circuit and drive it only while [`Firmware`] makes the task or
+/// runs a step.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     state: Rc<RefCell<State>>,
@@ -261,6 +270,11 @@ impl Board {
 /// time 0. The pins only read and drive the circuit while the firmware runs, so code touching the
 /// hardware belongs in `make_task` or `step`, not before the run.
 ///
+/// The chips on the board's SPI buses ([`SpiChip`]) run at every accepted point, before the
+/// firmware; bind the firmware with their devices as peers
+/// ([`DeviceModels::with_peers`](cuprite_wire::spice::cosim::DeviceModels::with_peers) and
+/// [`Board::peer_devices`]).
+///
 /// A run with several transient analyses runs the firmware from time 0 in each, without making
 /// the task again: the firmware goes on as if the time had jumped back, and the outputs it has set
 /// are driven to their levels again.
@@ -303,6 +317,7 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
             self.board.restart();
         }
         self.board.update_pwms(io);
+        self.board.lend_peers(io);
         let due = self.timer.due(io);
         if due || self.make_task.is_some() {
             self.board.capture(io);
@@ -315,6 +330,7 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
         if let (true, Some(task)) = (due, &mut self.task) {
             (self.step)(task);
         }
+        self.board.return_peers(io);
         self.board.apply(io);
     }
 }

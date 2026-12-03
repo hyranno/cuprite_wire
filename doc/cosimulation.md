@@ -194,7 +194,9 @@ The crate `cuprite_wire_embedded_hal` (`crates/embedded_hal`) runs the control l
 written against the `embedded-hal` 1.0 traits, unchanged, as the model of a device. A complete
 example is `crates/embedded_hal/examples/pwm_dac_firmware.rs`
 (`cargo run -p cuprite_wire_embedded_hal --example pwm_dac_firmware`): the regulator of section 3
-as a firmware module that depends only on `core` and `embedded-hal`.
+as a firmware module that depends only on `core` and `embedded-hal`. A firmware reading a
+delta-sigma ADC and writing a DAC on an SPI bus is
+`crates/embedded_hal/examples/spi_adc_dac_firmware.rs`.
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -232,6 +234,39 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
   loop would. At each call the inputs and ADC codes are those of that time, and the outputs set
   during the call change from that time on. Blocking waits (`DelayNs`) cannot advance the simulated
   time from inside a call, so they are not provided: write waits as states of the task.
+- **SPI chips.** A chip on an SPI bus (an ADC, a DAC, a sensor) is a model of the test
+  implementing `SpiChip`, with the pins of a `CosimDevice` of its own (its analog pins, a
+  data-ready output; the bus lines are not in the circuit, as transactions are modeled whole).
+  `board.spi_device(device, chip)` gives the firmware an `SpiDevice` reaching it, and the
+  firmware's model takes the chips' devices as peers (section 2.1):
+  `DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu)`. `SpiChip::step(io)`
+  runs at every accepted point, before the firmware, for what the chip does on its own
+  (conversions, timers, a data-ready output); `SpiChip::transaction(io, operations)` runs at the
+  firmware's transaction, with the chip's pins at that time: a value written to a DAC is in the
+  circuit from that point on, and a conversion read from an ADC is of the voltages at that point,
+  whatever the order of the devices. The transactions take no simulated time, `DelayNs` operations
+  included. Several chips may share one device. A transaction outside the run (before
+  `make_task` is called) panics.
+
+  ```rust
+  struct Dac;
+
+  impl SpiChip for Dac {
+      fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
+          if let [Operation::Write([high, low])] = operations {
+              let code = u16::from_be_bytes([*high, *low]);
+              io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
+          }
+      }
+  }
+
+  let dac = board.spi_device("dac", Dac);
+  ```
+
+  An output of a chip's device starts as the device starts it (`Low`, or `HiZ` for a
+  bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the
+  next point: give an active-low line such as DRDY a pull-up, or the firmware reads it low at
+  time 0.
 - **ADC.** `embedded-hal` 1.0 has no ADC trait. The crate has a minimal one, `AdcChannel`
   (`read() -> u16`), but a firmware built for the target cannot depend on the crate: it defines
   its own trait, implemented by its HAL on the target and, in the test, for `AdcPin` in one line
