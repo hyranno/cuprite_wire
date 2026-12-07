@@ -64,7 +64,9 @@ Notes:
   `LabelSinglePin` (for pins of any type) instead of `PinNotConnected`. Virtual pins count as pins.
 - `GroundPinNotGround` looks at the `power_in` and `power_out` pins of each part. A name is a ground
   if it contains `GND`, or is `EARTH` (or starts with `EARTH_`), `VSS` or `VSSA`, ignoring case;
-  pin names come from `Part::kicad`. If one of the power pins of a part is on a ground net, each
+  pin names come from `Part::kicad`. A net is a ground net if its name is a ground name, or if a
+  word of the name of a virtual pin on it is (such as the port `gnd` of `check_subcircuit`, the
+  virtual pin `port gnd`, section 5). If one of the power pins of a part is on a ground net, each
   power pin with a ground name on another net is reported.
 - Pins of one part in the same group of `Part::internal_connections` and of the same type are
   treated like KiCad's stacked pins: they never conflict with each other and count as one pin.
@@ -146,7 +148,22 @@ check_subcircuit(&Follower, &(), &ports, &ErcSettings::default())?.assert_clean(
 
 Each port becomes a virtual pin named `port <name>` (the field name, or the index in an array),
 traced to the call of `check_subcircuit`. Nodes given `None` are checked as if nothing were
-connected to them.
+connected to them. A port with a ground name (`gnd`, `gnd_iso`, `vss`) makes its net a ground net
+for `GroundPinNotGround`, so a subcircuit with a second, isolated ground on a port needs no `GND`
+label on it.
+
+For an interface with many ports, build the struct from the names with `Interface::from_fn` and
+`Interface::names`:
+
+```rust
+let names = McuPorts::<Option<PinType>>::names();
+let ports = McuPorts::from_fn(|index| match names[index].as_str() {
+    "vdd" | "gnd" => Some(PinType::PowerOut),
+    name if name.starts_with("adc_") => Some(PinType::Output),
+    _ => Some(PinType::Bidirectional),
+});
+check_subcircuit(&Mcu, &(), &ports, &ErcSettings::default())?.assert_clean();
+```
 `check_subcircuit` fails only if the subcircuit cannot be converted to a netlist.
 `examples/sensor_frontend/` checks each of its subcircuits this way, and the whole board before
 writing its netlist.

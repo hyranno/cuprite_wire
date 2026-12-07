@@ -48,6 +48,25 @@ pub trait Interface<T = Node>: Sized {
 
     /// The names of the values in order: the field names, or the indices of an array.
     fn names() -> Vec<String>;
+
+    /// The value named `name` in [`names`](Interface::names), if any.
+    ///
+    /// Useful to wire a subcircuit from a table of names, such as a pin assignment:
+    ///
+    /// ```
+    /// # use cuprite_wire::{circuit::Node, subcircuit::Interface};
+    /// # #[derive(Interface)]
+    /// # pub struct I2cPorts<T = Node> { pub sda: T, pub scl: T }
+    /// let ports = I2cPorts::<u8>::from_fn(|index| index as u8);
+    /// assert_eq!(ports.get("scl"), Some(&1));
+    /// assert_eq!(ports.get("miso"), None);
+    /// ```
+    fn get(&self, name: &str) -> Option<&T> {
+        Self::names()
+            .iter()
+            .position(|candidate| candidate == name)
+            .map(|index| self.values()[index])
+    }
 }
 
 impl<T, const N: usize> Interface<T> for [T; N] {

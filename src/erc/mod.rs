@@ -571,7 +571,7 @@ impl Netlist {
                 let Some(&net) = net_of.get(&(index, pin_id.as_str())) else {
                     continue;
                 };
-                let net_is_ground = is_ground_name(&net.name);
+                let net_is_ground = net.is_ground();
                 has_ground_net |= net_is_ground;
                 let pin_name = info.pins.get(pin_id).and_then(|pin| pin.name.as_deref());
                 if let Some(pin_name) = pin_name.filter(|name| is_ground_name(name))
@@ -802,6 +802,16 @@ fn is_ground_name(name: &str) -> bool {
 }
 
 impl Net {
+    /// Whether the net is a ground net: its name is a ground name, or a word of the name of a
+    /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`).
+    fn is_ground(&self) -> bool {
+        is_ground_name(&self.name)
+            || self.marks.iter().any(|mark| match &mark.mark {
+                ErcMark::VirtualPin { name, .. } => name.split_whitespace().any(is_ground_name),
+                _ => false,
+            })
+    }
+
     /// Whether the net has an [`ErcMark::Allow`] mark for `rule`.
     fn allows(&self, rule: ErcRule) -> bool {
         self.marks.iter().any(|mark| mark.allows(rule))

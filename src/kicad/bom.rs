@@ -290,6 +290,32 @@ impl KicadBom {
         &self.rows
     }
 
+    /// The row with the component `reference` (`R5`), if it is in the BOM.
+    pub fn row(&self, reference: &str) -> Option<&BomRow> {
+        self.rows
+            .iter()
+            .find(|row| row.references.iter().any(|r| r == reference))
+    }
+
+    /// The cell of `row` in the first column labeled `label` (`Value`, `MPN`), if there is one.
+    ///
+    /// ```
+    /// # use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, kicad::BomOptions};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut circuit = CircuitBuilder::new();
+    /// circuit.instantiate_part(Resistor0603::new("10k"));
+    /// let bom = circuit.build(&()).to_netlist()?.to_kicad()?.bom(&BomOptions::default());
+    /// let row = bom.row("R1").unwrap();
+    /// assert_eq!(bom.cell(row, "Value"), Some("10k"));
+    /// assert!(!row.dnp);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn cell<'a>(&self, row: &'a BomRow, label: &str) -> Option<&'a str> {
+        let index = self.columns.iter().position(|c| c.label == label)?;
+        row.cells.get(index).map(String::as_str)
+    }
+
     /// Writes the BOM to `writer` as CSV, as `kicad-cli sch export bom` does: a header with the
     /// labels, then a line per row, every cell surrounded by the `string_delimiter` of the
     /// options (doubled inside) and separated by their `field_delimiter`, tabs and line breaks
@@ -393,6 +419,14 @@ mod tests {
         assert_eq!(row.references, ["R1", "R2", "R3", "R4", "R5"]);
         assert!(!row.dnp);
         assert!(bom.rows()[5].dnp);
+
+        let row = bom.row("X4").unwrap();
+        assert!(row.dnp);
+        assert_eq!(bom.cell(row, "MPN"), Some("A"));
+        assert_eq!(bom.cell(row, "Mpn"), None);
+        assert_eq!(bom.cell(bom.row("R3").unwrap(), "Refs"), Some("R1-R5"));
+        // Components excluded from the BOM have no row.
+        assert_eq!(bom.row("X5"), None);
     }
 
     /// DNP components are not grouped with populated ones even without a DNP column.

@@ -165,6 +165,10 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
   uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
+- **The sign of a current**: `current` is the current flowing into the positive pin of the
+  voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
+  **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
+  when the current flows through it from `p` to `n`, so no sign is flipped for a meter in series.
 - **Sources** for `current` and `deck.source` are named by the element (`V1`, numbered in the
   order of the whole circuit, so it shifts when a part is added) or by the instance path of the
   part, which does not: the names of the subcircuit instances and of the part, each after a `/`
@@ -236,6 +240,25 @@ simulated successfully`, `op simulation(s) aborted`) or end with a wrong point a
    small`.
 3. `Tran::with_uic` with `initial_condition` on the nodes that matter (integrators of a closed
    loop), skipping the operating point.
+
+**When the operating point converges to a wrong solution.** A vendor's macro model may converge
+without a warning to an operating point the circuit never reaches: an offset of a millivolt
+between the inputs of a precision amplifier, or an output stuck at a rail. A transient analysis
+from that point usually settles to the right one, so compare the two in the same deck:
+
+```rust
+let out = deck.voltage("/IMON")?;
+let op = Op::new().probe(&out);
+let tran = Tran::new(1e-6, 20e-3).probe(&out);         // longer than the model settles
+let simulation = deck.analysis(&op).analysis(&tran).run()?;
+let at_op = simulation.result(&op)?.get(&out)?;
+let settled = *simulation.result(&tran)?.get(&out)?.last().unwrap();
+assert!((at_op - settled).abs() < 1e-3, "op {at_op} V, end of tran {settled} V");
+```
+
+If they differ, use the end of the transient analysis (or `optran`, above) instead of `Op`.
+Models with internal correction loops (zero-drift amplifiers) may take milliseconds to settle
+after the start, so choose a stop time after that.
 
 `.options ramptime=` does not ramp the sources in ngspice 44.2 (only some XSPICE code models), so
 `SimOptions` has no setter for it; use `optran` with a ramp, or ramp the source itself

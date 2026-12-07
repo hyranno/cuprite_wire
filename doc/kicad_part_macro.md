@@ -82,6 +82,12 @@ with the same nickname.
   `lib_source`, `fields`, the `in_bom` / `on_board`
   flags, and the `Datasheet` / `Description` fields of the symbol, written to the netlist and
   shown in the BOM), and `spice()` (section 4).
+- **Net ties** (`Device:NetTie_2`, ...) are ordinary parts with two passive pins, in ERC as in
+  KiCad's: the two nets keep their names and are not merged. What makes a net tie is the
+  footprint: KiCad's `NetTie:NetTie-2_*` footprints have `(net_tie_pad_groups "1, 2")`, with which
+  pcbnew's DRC accepts the copper joining the two nets. The symbol has no footprint, so give one of
+  those (`footprint: "NetTie:NetTie-2_SMD_Pad0.5mm"`). The symbol is `in_bom no`, so the part is
+  already left out of the BOM without `exclude_from_bom()`.
 
 ## 3. Pins and pads
 
@@ -218,6 +224,27 @@ kicad_part! {
     }
 }
 ```
+
+`name` may also be a `.model` (of type `D`, `NPN`/`PNP`, `NMOS`/`PMOS`/`VDMOS` or `NJF`/`PJF`).
+Its ports are then the terminals of the device, in the order of the element line: `A K` for a
+diode, `C B E` for a bipolar transistor, `D G S` for a MOSFET (`D G S B` with a bulk pin; a `VDMOS`
+has none), `D G S` for a JFET:
+
+```rust
+kicad_part! {
+    pub struct LoadFet {
+        symbol: "Transistor_FET:IRF540N",
+        sim: {
+            library: "models/load_fet.lib",   // .model LOADFET VDMOS(Vto=3.2 Kp=20 Cjo=1.1n Is=2p ...)
+            name: "LOADFET",
+            pins: { "1" => "G", "2" => "D", "3" => "S" },
+        },
+    }
+}
+```
+
+For a `VDMOS`, give the capacitances and the body diode in the model: see
+`doc/spice_part_macro.md` section 2.
 
 Unlike `Sim.Pins`, every pin must be mapped, listed in `unused`, or connected inside the part to a
 mapped pin. A list of models with suffixes (`sim: [{ ..., suffix: "A" }, ...]`) uses a

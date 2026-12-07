@@ -203,6 +203,102 @@ fn test_ground_pin_not_ground() {
     erc(&build("0V").0).assert_clean();
 }
 
+/// A part with a passive pin named `A`, which names an unlabeled net before a pin named `GND`.
+fn named_pin_part() -> CustomPart {
+    CustomPart {
+        ref_prefix: "J",
+        pin_ids: vec!["a"],
+        internal_connections: vec![],
+        global_labels: vec![],
+        kicad: Some(KicadPartInfo {
+            pins: [(
+                "a".to_string(),
+                KicadPinInfo::new("1", Some("A"), PinType::Passive),
+            )]
+            .into(),
+            ..Default::default()
+        }),
+        spice: None,
+    }
+}
+
+/// A part with isolated grounds: `gnd` on a port, `agnd` on the global label `AGND`.
+#[derive(Debug, Clone)]
+struct IsolatedGrounds;
+
+#[derive(Interface)]
+struct IsolatedGroundsPorts<T = Node> {
+    vcc: T,
+    gnd: T,
+    iso: T,
+}
+
+impl SubcircuitGenerator for IsolatedGrounds {
+    type Options = ();
+    type Interface = IsolatedGroundsPorts;
+
+    fn construct_subcircuit(
+        &self,
+        _options: &(),
+        circuit: &mut CircuitBuilder,
+        ports: Self::Interface,
+    ) {
+        let u = circuit.instantiate_part(ground_pins_part());
+        circuit.connect(u["vcc"], ports.vcc);
+        circuit.connect(u["gnd"], ports.gnd);
+        let j = circuit.instantiate_part(named_pin_part());
+        circuit.connect(j["a"], ports.gnd);
+        circuit.connect(u["shield"], ports.iso);
+        circuit.label(u["agnd"], NetLabel::global("AGND"));
+        circuit.power_flag(u["agnd"]);
+    }
+}
+
+#[test]
+fn test_ground_port() {
+    let settings = ErcSettings::default();
+    let ports = IsolatedGroundsPorts {
+        vcc: Some(PinType::PowerOut),
+        gnd: Some(PinType::PowerOut),
+        iso: Some(PinType::Passive),
+    };
+    // The port named `gnd` makes its net a ground net.
+    check_subcircuit(&IsolatedGrounds, &(), &ports, &settings)
+        .unwrap()
+        .assert_clean();
+
+    // A virtual pin with a ground name in the whole circuit, too.
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(ground_pins_part());
+    circuit.label(u["vcc"], NetLabel::global("VCC"));
+    circuit.power_flag(u["vcc"]);
+    circuit.label(u["agnd"], NetLabel::global("AGND"));
+    circuit.power_flag(u["agnd"]);
+    circuit.connect(u["shield"], u["agnd"]);
+    let j = circuit.instantiate_part(named_pin_part());
+    circuit.connect(j["a"], u["gnd"]);
+    circuit.virtual_pin(u["gnd"], PinType::PowerOut, "isolated VSS");
+    erc(&circuit).assert_clean();
+
+    // Other names are not.
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(ground_pins_part());
+    circuit.label(u["vcc"], NetLabel::global("VCC"));
+    circuit.power_flag(u["vcc"]);
+    circuit.label(u["agnd"], NetLabel::global("AGND"));
+    circuit.power_flag(u["agnd"]);
+    circuit.connect(u["shield"], u["agnd"]);
+    let j = circuit.instantiate_part(named_pin_part());
+    circuit.connect(j["a"], u["gnd"]);
+    circuit.virtual_pin(u["gnd"], PinType::PowerOut, "isolated supply");
+    assert_eq!(
+        summary(&erc(&circuit)),
+        vec![warning(
+            "ground pin \"GND\" U1.gnd (power_in) is on net \"Net-(J1-A)\", which is not a ground net, while another power pin of the part is on one"
+        )]
+    );
+}
+
 #[test]
 fn test_ground_names() {
     for name in [

@@ -100,6 +100,16 @@ XU1 <pin 1> <pin 2> <pin 3> <pin 6> <pin 5> <pin 4> TPS3899DL01
 Mappings are never derived automatically: a wrong mapping simulates, just wrongly. Errors suggest
 mappings from the names (section 3) for you to check against the datasheet and copy.
 
+The ports of a `.model` are the terminals of the device (`A K`, `C B E`, `D G S [B]`, `D G S`).
+
+> **`VDMOS` defaults are a power MOSFET's.** ngspice 44.2 gives the parameters a `VDMOS` model
+> leaves out the values of an IRF540 (`vdmosset.c`): `Vto=3`, `Kp=35`, and the capacitances
+> `Cgs=1.4n`, `Cgdmax=2n`, `Cgdmin=20p` and, for the body diode, `Cjo=500p` (`Is=1e-14`). With
+> only `Vto` and `Kp` given, a small-signal MOSFET thus has about 1.7 nF from drain to source and
+> 2.6 nF at the gate at 0 V, which slows a node of 100 kΩ down to milliseconds. Write the body diode
+> (`Is`, `N`, `Rb`, `Cjo`) and the capacitances (`Cgs`, `Cgdmax`, `Cgdmin`) from the datasheet in
+> every `VDMOS` model.
+
 ## 3. Checks and errors
 
 Mistakes are compile errors pointing at the option concerned:
