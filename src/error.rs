@@ -203,6 +203,18 @@ pub enum CircuitErrorKind {
         /// The SPICE node name both nets would get.
         node: String,
     },
+    /// A simulation alias ([`CircuitBuilder::sim_alias`]) is also the name or an alias of
+    /// another net.
+    ///
+    /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
+    SimAliasCollision {
+        /// The alias.
+        alias: String,
+        /// Name of the net it is given to.
+        net: String,
+        /// Name of the other net.
+        other: String,
+    },
     /// Two elements get the same name, ignoring case.
     SpiceElementCollision {
         /// Name of one of the elements.
@@ -302,6 +314,10 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::SpiceNodeCollision { name, other, node } => write!(
                 f,
                 "nets {name:?} and {other:?} would be merged into SPICE node {node:?} (SPICE names are case-insensitive)"
+            ),
+            CircuitErrorKind::SimAliasCollision { alias, net, other } => write!(
+                f,
+                "the simulation alias {alias:?} of net {net:?} also names net {other:?}"
             ),
             CircuitErrorKind::SpiceElementCollision { name, other } => {
                 write!(

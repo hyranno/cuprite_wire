@@ -71,10 +71,39 @@ pub enum ProbeError {
         /// Its SPICE node name.
         node: String,
     },
-    /// The netlist has no voltage source (`V...`) of this name, for a current.
-    UnknownVoltageSource(String),
-    /// The netlist has no independent source (`V...` or `I...`) of this name, for a sweep.
-    UnknownSource(String),
+    /// The netlist has no voltage source (`V...`) of this name or instance path, for a current.
+    UnknownVoltageSource {
+        /// The name or instance path asked for.
+        name: String,
+        /// The voltage sources of the netlist: each element name with the instance path of its part.
+        candidates: Vec<(String, String)>,
+    },
+    /// The netlist has no independent source (`V...` or `I...`) of this name or instance path,
+    /// for a sweep.
+    UnknownSource {
+        /// The name or instance path asked for.
+        name: String,
+        /// The independent sources of the netlist: each element name with the instance path of its
+        /// part.
+        candidates: Vec<(String, String)>,
+    },
+}
+
+/// Writes the candidates of an unknown source.
+fn write_candidates(
+    f: &mut fmt::Formatter<'_>,
+    kind: &str,
+    candidates: &[(String, String)],
+) -> fmt::Result {
+    if candidates.is_empty() {
+        return write!(f, "; the netlist has no {kind}");
+    }
+    write!(f, "; the {kind}s are")?;
+    for (i, (element, instance)) in candidates.iter().enumerate() {
+        let separator = if i == 0 { "" } else { "," };
+        write!(f, "{separator} {element} ({instance})")?;
+    }
+    Ok(())
 }
 
 impl fmt::Display for ProbeError {
@@ -92,11 +121,21 @@ impl fmt::Display for ProbeError {
                 "the node {node:?} of the net {net:?} cannot be probed: ngspice reads `$` in \
                  commands as a variable"
             ),
-            ProbeError::UnknownVoltageSource(name) => {
-                write!(f, "no voltage source named {name:?}")
+            ProbeError::UnknownVoltageSource { name, candidates } => {
+                write!(
+                    f,
+                    "no voltage source named {name:?} (give the element name, e.g. `V1`, or the \
+                     instance path, e.g. `/sub/vin`)"
+                )?;
+                write_candidates(f, "voltage source", candidates)
             }
-            ProbeError::UnknownSource(name) => {
-                write!(f, "no independent source (`V` or `I`) named {name:?}")
+            ProbeError::UnknownSource { name, candidates } => {
+                write!(
+                    f,
+                    "no independent source (`V` or `I`) named {name:?} (give the element name, \
+                     e.g. `V1`, or the instance path, e.g. `/sub/vin`)"
+                )?;
+                write_candidates(f, "independent source", candidates)
             }
         }
     }
@@ -131,33 +170,84 @@ impl SpiceDeck {
     }
 
     /// The current through the voltage source `name` (an [`IndependentSource`] or an [`Ammeter`]),
-    /// flowing into its positive pin, `i(<name>)`.
+    /// flowing into its positive pin, `i(<element>)`: a source supplying power to the circuit has
+    /// a negative current.
+    ///
+    /// `name` is the element name (`V1`, case-insensitively), or the instance path of the part
+    /// ([`Component::instance_path`]): the names of the subcircuit instances and of the part,
+    /// each after a `/` (`/vin` for `Named("vin", source)` at the root, `/cc/vd` in the
+    /// subcircuit instance `cc`). An instance path names the only voltage source of the part.
     ///
     /// [`IndependentSource`]: crate::spice::IndependentSource
     /// [`Ammeter`]: crate::spice::Ammeter
+    /// [`Component::instance_path`]: crate::netlist::Component::instance_path
     ///
     /// # Errors
-    /// If the netlist has no voltage source of this name.
+    /// If the netlist has no voltage source of this name, or the part at the instance path has
+    /// none or several. The error lists the voltage sources.
     pub fn current(&self, name: &str) -> Result<Probe, ProbeError> {
-        match self.netlist().element(name) {
-            Some(element) if element.starts_with(['V', 'v']) => Ok(Probe {
+        match self.netlist().element(name, is_voltage_source) {
+            Some(element) => Ok(Probe {
                 expression: format!("i({element})"),
             }),
-            _ => Err(ProbeError::UnknownVoltageSource(name.to_string())),
+            None => Err(ProbeError::UnknownVoltageSource {
+                name: name.to_string(),
+                candidates: self.netlist().elements_with_instances(is_voltage_source),
+            }),
         }
     }
 
-    /// The independent source `name` (a `V` or `I` element), to sweep with [`Dc`].
+    /// The independent source `name` (a `V` or `I` element), to sweep with [`Dc`]. `name` is the
+    /// element name or the instance path of the part, as in [`SpiceDeck::current`].
     ///
     /// # Errors
-    /// If the netlist has no voltage or current source of this name.
+    /// If the netlist has no voltage or current source of this name, or the part at the instance
+    /// path has none or several. The error lists the independent sources.
     pub fn source(&self, name: &str) -> Result<Source, ProbeError> {
-        match self.netlist().element(name) {
-            Some(element) if element.starts_with(['V', 'v', 'I', 'i']) => Ok(Source {
+        match self.netlist().element(name, is_independent_source) {
+            Some(element) => Ok(Source {
                 element: element.to_string(),
             }),
-            _ => Err(ProbeError::UnknownSource(name.to_string())),
+            None => Err(ProbeError::UnknownSource {
+                name: name.to_string(),
+                candidates: self
+                    .netlist()
+                    .elements_with_instances(is_independent_source),
+            }),
         }
+    }
+
+    /// Adds `.ic v(<node>)=<volts>`: the voltage of `net` at the start of a transient analysis
+    /// with [`Tran::with_uic`] (without it, ngspice holds the node at the voltage while it solves
+    /// the operating point). Unlike a `.ic` [`directive`](SpiceDeck::directive), which ngspice
+    /// ignores for an unknown node, the net is checked like a probe.
+    ///
+    /// # Errors
+    /// If no element uses the net, it is the ground, or its node cannot be referred to.
+    ///
+    /// # Panics
+    /// If `volts` is not finite.
+    pub fn initial_condition(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+        let line = format!(".ic {}={}", self.node_voltage(net)?, spice_number(volts));
+        Ok(self.directive(line))
+    }
+
+    /// Adds `.nodeset v(<node>)=<volts>`: a first guess of the voltage of `net` for the operating
+    /// point, which ngspice then releases, to help it converge. The net is checked as in
+    /// [`SpiceDeck::initial_condition`].
+    ///
+    /// # Errors
+    /// If no element uses the net, it is the ground, or its node cannot be referred to.
+    ///
+    /// # Panics
+    /// If `volts` is not finite.
+    pub fn nodeset(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+        let line = format!(
+            ".nodeset {}={}",
+            self.node_voltage(net)?,
+            spice_number(volts)
+        );
+        Ok(self.directive(line))
     }
 
     fn node_voltage(&self, net: &str) -> Result<String, ProbeError> {
@@ -176,6 +266,14 @@ impl SpiceDeck {
             Ok(format!("v(\"{node}\")"))
         }
     }
+}
+
+fn is_voltage_source(element: &str) -> bool {
+    element.starts_with(['V', 'v'])
+}
+
+fn is_independent_source(element: &str) -> bool {
+    element.starts_with(['V', 'v', 'I', 'i'])
 }
 
 /// An independent source of a deck, from [`SpiceDeck::source`].

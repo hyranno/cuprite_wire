@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     error::{CircuitError, CircuitErrorKind, CircuitErrors},
-    naming::{case_insensitive_duplicates, unescape_name},
+    naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
     spice::{ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_path},
     trace::Trace,
@@ -59,6 +59,9 @@ pub struct SpiceNetlist {
     elements: Vec<SpiceLine>,
     /// SPICE node name of each net used by an element, keyed by the net name.
     nodes: BTreeMap<String, String>,
+    /// The element names of each component with elements, keyed by its instance path
+    /// ([`Component::instance_path`]).
+    instances: BTreeMap<String, Vec<String>>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
@@ -142,12 +145,14 @@ pub(crate) fn write_element_line(
     writeln!(f)
 }
 
-/// Converts a net name to a SPICE node name like KiCad: escapes are undone,
-/// `% ( ) , [ ] < > ~` and whitespace become `_` (`Net-(R1-Pad2)` -> `Net-_R1-Pad2_`),
+/// Converts a net name to a SPICE node name like KiCad: escapes are undone, text markup is
+/// replaced by its text (`~{CS}` -> `~CS`, `V_{OUT}` -> `VOUT`, `x^{2}` -> `x2`),
+/// `% ( ) , [ ] < > ~` and whitespace become `_` (`Net-(R1-Pad2)` -> `Net-_R1-Pad2_`,
+/// `Net-(U1-~{CS})` -> `Net-_U1-_CS_`),
 /// a leading `//` (a comment in ngspice) becomes `/root/`, and the ground net (`GND` in any case, or `0`)
 /// becomes [`GROUND`].
 pub fn spice_node_name(net_name: &str) -> String {
-    let name: String = unescape_name(net_name)
+    let name: String = strip_markup(&unescape_name(net_name))
         .chars()
         .map(|c| match c {
             '%' | '(' | ')' | ',' | '[' | ']' | '<' | '>' | '~' => '_',
@@ -161,6 +166,77 @@ pub fn spice_node_name(net_name: &str) -> String {
         format!("/root/{rest}")
     } else {
         name
+    }
+}
+
+/// The text of `name` without KiCad's markup: an overbar `~{..}` becomes `~` and its text, a
+/// subscript `_{..}` or a superscript `^{..}` its text. Markup nests; an unclosed one is plain
+/// text. Inside markup, `{identifier}` is text (KiCad's escape sequences).
+fn strip_markup(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut text = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some((inner, end)) = markup_at(&chars, i) {
+            text.push_str(&inner);
+            i = end;
+        } else {
+            text.push(chars[i]);
+            i += 1;
+        }
+    }
+    text
+}
+
+/// The text of the markup starting at `start` and the index after it, if a closed markup starts there.
+fn markup_at(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let (&control, &'{') = (chars.get(start)?, chars.get(start + 1)?) else {
+        return None;
+    };
+    let mut text = match control {
+        '~' => String::from('~'),
+        '_' | '^' => String::new(),
+        _ => return None,
+    };
+    let mut i = start + 2;
+    loop {
+        match chars.get(i)? {
+            '}' => return Some((text, i + 1)),
+            '{' => {
+                let end = identifier_end(chars, i + 1);
+                if end > i + 1 && chars.get(end) == Some(&'}') {
+                    text.extend(&chars[i..=end]);
+                    i = end + 1;
+                    continue;
+                }
+                text.push('{');
+                i += 1;
+            }
+            &c => {
+                if let Some((inner, end)) = markup_at(chars, i) {
+                    text.push_str(&inner);
+                    i = end;
+                } else {
+                    text.push(c);
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The end of an identifier (`[A-Za-z_][A-Za-z0-9_]*`) starting at `start`, or `start` if none does.
+fn identifier_end(chars: &[char], start: usize) -> usize {
+    match chars.get(start) {
+        Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
+            start
+                + 1
+                + chars[start + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+                    .count()
+        }
+        _ => start,
     }
 }
 
@@ -236,6 +312,7 @@ impl Netlist {
             .collect();
 
         let mut lines = Vec::new();
+        let mut instances = BTreeMap::new();
         let mut models = Models::default();
         for (index, component) in self.components.iter().enumerate() {
             let Some(SpicePartInfo::Elements { elements, .. }) =
@@ -243,6 +320,15 @@ impl Netlist {
             else {
                 continue;
             };
+            instances.insert(
+                component.instance_path(),
+                elements
+                    .iter()
+                    .map(|element| {
+                        element_name(element.device, &component.ref_name, &element.suffix)
+                    })
+                    .collect(),
+            );
             for element in elements {
                 for model in &element.models {
                     models.add(model, &component.trace, &mut errors);
@@ -296,10 +382,11 @@ impl Netlist {
             }
             elements.push(element);
         }
-        let nodes = nodes
+        let mut nodes: BTreeMap<String, String> = nodes
             .into_iter()
             .map(|(net, node)| (self.nets[net].name.clone(), node))
             .collect();
+        self.add_sim_aliases(&mut nodes, &mut errors);
         CircuitErrors::into_result(
             errors,
             &self.warnings,
@@ -310,6 +397,7 @@ impl Netlist {
                 models: models.inline.into_values().map(|(text, _)| text).collect(),
                 elements,
                 nodes,
+                instances,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices,
             },
@@ -380,6 +468,47 @@ impl Netlist {
             ));
         }
         nodes
+    }
+}
+
+impl Netlist {
+    /// Adds the simulation aliases of the nets used by elements to `nodes` (keyed by net name),
+    /// after reporting the aliases naming another net.
+    fn add_sim_aliases(
+        &self,
+        nodes: &mut BTreeMap<String, String>,
+        errors: &mut Vec<CircuitError>,
+    ) {
+        let mut names: HashMap<String, usize> = self
+            .nets
+            .iter()
+            .enumerate()
+            .map(|(i, net)| (net.name.clone(), i))
+            .collect();
+        for (i, net) in self.nets.iter().enumerate() {
+            for alias in &net.sim_aliases {
+                let name = alias.net_name();
+                let first = *names.entry(name.clone()).or_insert(i);
+                if first == i {
+                    if let Some(node) = nodes.get(&net.name).cloned() {
+                        nodes.insert(name, node);
+                    }
+                    continue;
+                }
+                let other = &self.nets[first];
+                errors.push(
+                    CircuitError::new(
+                        CircuitErrorKind::SimAliasCollision {
+                            alias: name,
+                            net: net.name.clone(),
+                            other: other.name.clone(),
+                        },
+                        alias.trace.clone(),
+                    )
+                    .with_note("the other net is named here", other.trace.clone()),
+                );
+            }
+        }
     }
 }
 
@@ -460,17 +589,54 @@ impl SpiceNetlist {
     }
 
     /// The SPICE node name of a net, e.g. `"/out"` for the net `/out`, `"0"` for `GND`.
+    /// `net_name` may also be a simulation alias
+    /// ([`CircuitBuilder::sim_alias`](crate::circuit::CircuitBuilder::sim_alias)).
     /// `None` if no element uses the net.
     pub fn node(&self, net_name: &str) -> Option<&str> {
         self.nodes.get(net_name).map(String::as_str)
     }
 
-    /// The name of the element `name` (matched case-insensitively, as ngspice does).
-    pub(crate) fn element(&self, name: &str) -> Option<&str> {
-        self.elements
+    /// The name of the element `name` (matched case-insensitively, as ngspice does) if `accept`
+    /// accepts it, or, for an instance path (starting with `/`, [`Component::instance_path`]), the
+    /// only element of the component that `accept` accepts.
+    pub(crate) fn element(&self, name: &str, accept: impl Fn(&str) -> bool) -> Option<&str> {
+        if name.starts_with('/') {
+            let mut accepted = self
+                .instances
+                .get(name)?
+                .iter()
+                .filter(|element| accept(element));
+            match (accepted.next(), accepted.next()) {
+                (Some(element), None) => Some(element),
+                _ => None,
+            }
+        } else {
+            self.elements
+                .iter()
+                .find(|element| element.name.eq_ignore_ascii_case(name))
+                .map(|element| element.name.as_str())
+                .filter(|element| accept(element))
+        }
+    }
+
+    /// The elements `accept` accepts, each with the instance path of its component, sorted by
+    /// the element name.
+    pub(crate) fn elements_with_instances(
+        &self,
+        accept: impl Fn(&str) -> bool,
+    ) -> Vec<(String, String)> {
+        let mut elements: Vec<_> = self
+            .instances
             .iter()
-            .find(|element| element.name.eq_ignore_ascii_case(name))
-            .map(|element| element.name.as_str())
+            .flat_map(|(instance, elements)| {
+                elements
+                    .iter()
+                    .filter(|element| accept(element))
+                    .map(|element| (element.clone(), instance.clone()))
+            })
+            .collect();
+        elements.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        elements
     }
 
     /// The value of ngspice's `ngbehavior` the models need (`ps`, `psa`, `lt`, ...; see
@@ -539,6 +705,16 @@ mod tests {
             ("0", "0"),
             ("/GND", "/GND"),
             ("/stage#1/OUT", "/stage#1/OUT"),
+            // Markup, as KiCad 10 converts it.
+            ("Net-(U1-~{CS})", "Net-_U1-_CS_"),
+            ("Net-(U1-~{SYNC}{slash}~{RESET})", "Net-_U1-_SYNC/_RESET_"),
+            ("/V_{OUT}", "/VOUT"),
+            ("/x^{2}", "/x2"),
+            ("/~{A_{1}}", "/_A1"),
+            ("/~{a{b}c}", "/_a{b}c"),
+            ("/~{open", "/_{open"),
+            ("/a{b}", "/a{b}"),
+            ("/~{}", "/_"),
         ];
         for (net, node) in cases {
             assert_eq!(spice_node_name(net), node, "{net}");

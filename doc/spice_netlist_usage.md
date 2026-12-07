@@ -115,6 +115,7 @@ let deck = netlist.deck();
 let out = deck.voltage("/OUT")?;                       // v("/OUT")
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
 let supply = deck.current("V1")?;                      // i(V1), into the source's positive pin
+let load = deck.current("/bench/meter")?;              // by the instance path of the part
 let op = Op::new().probe(&out).probe(&supply);
 let tran = Tran::new(1e-6, 5e-3).probe(&out);          // step, stop
 let dc = Dc::new(&deck.source("V1")?, 0.0, 5.0, 0.1).probe(&out);
@@ -133,6 +134,17 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
   uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
+- **Sources** for `current` and `deck.source` are named by the element (`V1`, numbered in the
+  order of the whole circuit, so it shifts when a part is added) or by the instance path of the
+  part, which does not: the names of the subcircuit instances and of the part, each after a `/`
+  (`/vin` for `Named("vin", IndependentSource::voltage(5.0))` at the root, `/bench/meter` in the
+  subcircuit instance `bench`, `/V#2` for an automatic name; `/` in a name is `{slash}`, as in net
+  names). `Component::instance_path` gives it. An unknown name gives a `ProbeError` listing the
+  sources with their instance paths.
+- **Initial conditions**: `deck.initial_condition("/cc/INT", 0.005)?` adds `.ic v("/cc/INT")=0.005`
+  (the voltage at the start of a `Tran` with `with_uic`) and `deck.nodeset(net, volts)?` adds
+  `.nodeset` (a first guess for the operating point). The net is checked like a probe, whereas
+  ngspice ignores a `.ic` directive on an unknown node and starts from 0 V.
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`. Add the probes with `probe` or
@@ -226,6 +238,7 @@ converted as KiCad does, so that the deck can be compared with KiCad's own expor
 | `/OUT`, `/stage1/OUT`, `/RcStage#1/OUT` | unchanged |
 | `/amp/I{slash}O` | `/amp/I/O` (escapes undone) |
 | `Net-(R1-Pad2)`, `unconnected-(U1-NC-Pad7)`, `/a(b) c` | `Net-_R1-Pad2_`, `unconnected-_U1-NC-Pad7_`, `/a_b__c` (`% ( ) , [ ] < > ~` and whitespace -> `_`) |
+| `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
 | `GND` (any case), `0` | `0` (the ground) |
 
 Other nets become the ground with `to_spice_with` and `SpiceOptions::ground_net`, given by their exact
@@ -239,6 +252,24 @@ let spice = netlist.to_spice_with(&SpiceOptions::new().ground_net("AGND").ground
 `SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3) do this for you.
 
+To refer to a net inside a subcircuit without a label on the board (the node of an integrator's
+capacitor for `initial_condition`, the input of an ADC for a probe), give it a simulation alias in
+the subcircuit:
+
+```rust
+circuit.sim_alias(c_int["1"], "INN_A");     // in the subcircuit instance `cc`
+// ... in the test:
+let inn = deck.voltage("/cc/INN_A")?;       // the node of the net, whatever its name
+let deck = deck.initial_condition("/cc/INN_A", 0.005)?;
+```
+
+The alias is hierarchical like a local label but does not name the net, connect nodes, or appear
+in the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condition` accept it as a
+net name. To put a simulation-only element in place of a part between such nets (a resistor for
+the input impedance of an excluded ADC), replace the part's SPICE description with
+`PartExt::with_spice` (`doc/kicad_netlist_usage.md` section 2) rather than writing the element
+line in a directive.
+
 Besides the errors of `to_netlist` (`doc/circuits.md` section 6), `to_spice` reports (each with the
 trace of the part or the label):
 
@@ -250,6 +281,7 @@ trace of the part or the label):
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
+| `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
 | `SpiceElementCollision` | two element names differ only in case |
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element |

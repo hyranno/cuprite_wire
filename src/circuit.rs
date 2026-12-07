@@ -37,6 +37,9 @@ pub(crate) struct NodeInfo {
     pub(crate) labels: Vec<NodeLabel>,
     /// ERC marks attached to the node (including those attached inside subcircuits).
     pub(crate) marks: Vec<NodeMark>,
+    /// Simulation aliases attached to the node (including those attached inside subcircuits),
+    /// as local labels.
+    pub(crate) sim_aliases: Vec<NodeLabel>,
 }
 
 impl NodeInfo {
@@ -45,6 +48,7 @@ impl NodeInfo {
             trace,
             labels: Vec::new(),
             marks: Vec::new(),
+            sim_aliases: Vec::new(),
         }
     }
 }
@@ -305,6 +309,33 @@ impl<B> CircuitBuilder<B> {
         });
     }
 
+    /// Gives the net containing `node` a name for the simulation only, e.g. to refer to a node
+    /// inside a subcircuit from a test bench, without a label on the board.
+    ///
+    /// The alias is hierarchical like a local label (`/cc/INN_A` for `INN_A` in the subcircuit
+    /// instance `cc`), but it does not name the net, connect nodes, or appear in the KiCad
+    /// netlist or ERC. [`SpiceNetlist::node`] and the probes of a [`SpiceDeck`] accept it as a net
+    /// name. [`Netlist::to_spice`] reports an alias equal to another alias or to the name of
+    /// another net.
+    ///
+    /// [`SpiceNetlist::node`]: crate::spice::SpiceNetlist::node
+    /// [`SpiceDeck`]: crate::spice::SpiceDeck
+    /// [`Netlist::to_spice`]: crate::netlist::Netlist::to_spice
+    #[track_caller]
+    pub fn sim_alias(&mut self, node: Node, alias: &str) {
+        let location = Location::caller();
+        let trace = Trace::new(location);
+        check_name(alias, check_label_name, &trace, &mut self.errors);
+        let Some(node) = self.index_of(node, location) else {
+            return;
+        };
+        self.nets[node].sim_aliases.push(NodeLabel {
+            label: NetLabel::local(alias),
+            scope: HierPath::default(),
+            trace,
+        });
+    }
+
     /// Marks the net containing `node` as intentionally unconnected (KiCad's no-connect flag).
     /// ERC reports the mark if the net has more than one pin, or no pin.
     #[track_caller]
@@ -524,6 +555,7 @@ impl ExpandedCircuit {
         for node in other.nets.node_indices() {
             let inner = &other.nets[node];
             let labels = inner.labels.iter().map(outer_label);
+            let sim_aliases = inner.sim_aliases.iter().map(outer_label);
             let marks = inner.marks.iter().map(|mark| NodeMark {
                 mark: mark.mark.clone(),
                 trace: mark.trace.prepended(location),
@@ -533,12 +565,14 @@ impl ExpandedCircuit {
                 Some(&merged_node) => {
                     self.nets[merged_node].labels.extend(labels);
                     self.nets[merged_node].marks.extend(marks);
+                    self.nets[merged_node].sim_aliases.extend(sim_aliases);
                     merged_node
                 }
                 None => self.nets.add_node(NodeInfo {
                     trace: inner.trace.prepended(location),
                     labels: labels.collect(),
                     marks: marks.collect(),
+                    sim_aliases: sim_aliases.collect(),
                 }),
             };
             index_map.insert(node, merged_node);

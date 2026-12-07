@@ -58,6 +58,7 @@ on_each_simulator!(
     typed_analyses,
     typed_operating_point,
     typed_transient_options,
+    typed_initial_conditions,
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
@@ -110,7 +111,157 @@ fn test_golden_hierarchy() {
     ));
     circuit.connect(connector["1"], second[1]);
     circuit.label(connector["2"], NetLabel::global("GND"));
-    check_golden("hierarchy_bench.cir", &spice_netlist(&circuit));
+    let netlist = spice_netlist(&circuit);
+    check_golden("hierarchy_bench.cir", &netlist);
+
+    // Elements by the instance paths of their parts.
+    let deck = netlist.deck();
+    assert_eq!(deck.current("/V#1").unwrap().expression(), "i(V1)");
+    assert_eq!(deck.source("/V#1").unwrap().element(), "V1");
+    assert!(deck.current("/stage1/C#1").is_err());
+    assert!(deck.current("/connector").is_err());
+    assert!(
+        deck.current("/v#1").is_err(),
+        "instance paths are case-sensitive"
+    );
+}
+
+/// A divider of two resistors whose middle has the simulation alias `MID`. Node 0: top, node 1:
+/// bottom.
+#[derive(Debug, Clone)]
+struct AliasedDivider;
+
+impl crate::subcircuit::SubcircuitGenerator for AliasedDivider {
+    type Options = ();
+    type Interface = [crate::circuit::Node; 2];
+
+    fn construct_subcircuit(
+        &self,
+        _options: &(),
+        circuit: &mut CircuitBuilder<()>,
+        interface: Self::Interface,
+    ) {
+        let [top, bottom] = interface;
+        let upper = circuit.instantiate_part(Resistor("1k"));
+        let lower = circuit.instantiate_part(Resistor("3k"));
+        circuit.connect(top, upper["1"]);
+        circuit.connect(upper["2"], lower["1"]);
+        circuit.connect(lower["2"], bottom);
+        circuit.sim_alias(lower["1"], "MID");
+    }
+}
+
+/// Simulation aliases name nets for the probes only, and must not name another net.
+#[test]
+fn test_sim_aliases() {
+    let mut circuit = CircuitBuilder::new();
+    let divider = circuit.instantiate_subcircuit(Named("div", AliasedDivider));
+    let v = circuit.instantiate_part(IndependentSource::voltage(4.0));
+    circuit.connect(v[IndependentSource::P], divider[0]);
+    circuit.label(divider[0], NetLabel::local("IN"));
+    circuit.sim_alias(divider[0], "TOP");
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    circuit.connect(divider[1], v[IndependentSource::N]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    // The alias does not name the net.
+    let mid = netlist
+        .nets
+        .iter()
+        .find(|net| net.sim_aliases.iter().any(|a| a.net_name() == "/div/MID"))
+        .unwrap();
+    assert_eq!(mid.name, "Net-(R1-Pad2)");
+    assert!(!mid.labeled);
+    let spice = netlist.to_spice().unwrap();
+    assert_eq!(spice.node("/div/MID"), Some("Net-_R1-Pad2_"));
+    assert_eq!(spice.node("/TOP"), Some("/IN"));
+    let deck = spice.deck();
+    assert_eq!(
+        deck.voltage("/div/MID").unwrap().expression(),
+        r#"v("Net-_R1-Pad2_")"#
+    );
+    assert!(deck.clone().initial_condition("/div/MID", 1.0).is_ok());
+
+    // An alias naming another net, and the same alias on two nets.
+    let mut colliding = circuit.clone();
+    colliding.sim_alias(v[IndependentSource::N], "IN");
+    colliding.sim_alias(v[IndependentSource::N], "TOP");
+    let errors = colliding
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice()
+        .unwrap_err()
+        .errors;
+    let kinds: Vec<_> = errors.into_iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            CircuitErrorKind::SimAliasCollision {
+                alias: "/IN".into(),
+                net: "GND".into(),
+                other: "/IN".into(),
+            },
+            CircuitErrorKind::SimAliasCollision {
+                alias: "/TOP".into(),
+                net: "GND".into(),
+                other: "/IN".into(),
+            },
+        ]
+    );
+}
+
+/// Markup in the pin names giving unnamed nets their names becomes text, and the names it merges
+/// collide.
+#[test]
+fn test_markup_node_names() {
+    use crate::{kicad::KicadPinInfo, parts::PinType};
+    let mut kicad = test_parts::two_pin_kicad_info("Custom:Footprint", "Custom:Symbol");
+    kicad.pins = [("1", "~{CS}"), ("2", "~{SYNC}/~{RESET}")]
+        .into_iter()
+        .map(|(id, name)| {
+            let pin = KicadPinInfo::new(id, Some(name), PinType::Input);
+            (id.to_string(), pin)
+        })
+        .collect();
+    let mut circuit = CircuitBuilder::new();
+    let adc = circuit.instantiate_part(CustomPart {
+        kicad: Some(kicad),
+        ..CustomPart::valid()
+    });
+    let v = circuit.instantiate_part(IndependentSource::voltage(1.0));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(v[IndependentSource::P], adc["1"]);
+    circuit.connect(r["1"], adc["2"]);
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let spice = spice_netlist(&circuit);
+    assert_eq!(spice.node("Net-(X1-~{CS})"), Some("Net-_X1-_CS_"));
+    assert_eq!(
+        spice.node("Net-(X1-~{SYNC}{slash}~{RESET})"),
+        Some("Net-_X1-_SYNC/_RESET_")
+    );
+
+    let load = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(load["1"], v[IndependentSource::N]);
+    circuit.label(load["2"], NetLabel::global("Net-_X1-_CS_"));
+    let kinds: Vec<_> = circuit
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice()
+        .unwrap_err()
+        .errors
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![CircuitErrorKind::SpiceNodeCollision {
+            name: "Net-_X1-_CS_".into(),
+            other: "Net-(X1-~{CS})".into(),
+            node: "Net-_X1-_CS_".into(),
+        }]
+    );
 }
 
 /// A dual op-amp written as two elements sharing an inline model, an included model library,
@@ -955,7 +1106,7 @@ fn typed_analyses(simulator: &dyn Simulator) {
 fn typed_operating_point(simulator: &dyn Simulator) {
     use crate::spice::analysis::{Op, ProbeError};
     let mut circuit = CircuitBuilder::new();
-    let v = circuit.instantiate_part(IndependentSource::voltage(10.0));
+    let v = circuit.instantiate_part(Named("vin", IndependentSource::voltage(10.0)));
     let meter = circuit.instantiate_part(Ammeter);
     let top = circuit.instantiate_part(Resistor("1k"));
     let bottom = circuit.instantiate_part(Resistor("3k"));
@@ -974,14 +1125,32 @@ fn typed_operating_point(simulator: &dyn Simulator) {
         deck.voltage("/NONE"),
         Err(ProbeError::UnknownNet("/NONE".into()))
     );
+    let candidates = vec![
+        ("V1".to_string(), "/vin".to_string()),
+        ("VM1".to_string(), "/VM#1".to_string()),
+    ];
     assert_eq!(
         deck.current("R1"),
-        Err(ProbeError::UnknownVoltageSource("R1".into()))
+        Err(ProbeError::UnknownVoltageSource {
+            name: "R1".into(),
+            candidates: candidates.clone(),
+        })
     );
+    assert_eq!(
+        deck.current("/R#1").unwrap_err().to_string(),
+        "no voltage source named \"/R#1\" (give the element name, e.g. `V1`, or the instance \
+         path, e.g. `/sub/vin`); the voltage sources are V1 (/vin), VM1 (/VM#1)"
+    );
+    assert_eq!(deck.current("/vin").unwrap().expression(), "i(V1)");
+    assert_eq!(deck.current("/VM#1").unwrap(), current);
     assert_eq!(deck.source("v1").unwrap().element(), "V1");
+    assert_eq!(deck.source("/vin").unwrap().element(), "V1");
     assert_eq!(
         deck.source("R1"),
-        Err(ProbeError::UnknownSource("R1".into()))
+        Err(ProbeError::UnknownSource {
+            name: "R1".into(),
+            candidates,
+        })
     );
     let ground = deck.voltage_between("GND", "/MID").unwrap();
     assert_eq!(ground.expression(), r#"(-v("/MID"))"#);
@@ -1004,6 +1173,44 @@ fn test_analysis_added_twice() {
 
 /// `with_uic` starts from the discharged capacitor instead of the operating point, `with_start`
 /// records from its time on, and `with_max_step` makes ngspice take more points.
+/// `.ic` and `.nodeset` on a net checked like a probe: the capacitor of an RC filter driven by 0 V
+/// starts at 2 V and discharges.
+fn typed_initial_conditions(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Op, ProbeError, Tran};
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(0.0)));
+    assert_eq!(
+        deck.clone().initial_condition("/NONE", 1.0).unwrap_err(),
+        ProbeError::UnknownNet("/NONE".into())
+    );
+    assert_eq!(
+        deck.clone().nodeset("GND", 1.0).unwrap_err(),
+        ProbeError::Ground("GND".into())
+    );
+    let out = deck.voltage("/OUT").unwrap();
+    let uic = Tran::new(10e-6, 2e-3).with_uic().probe(&out);
+    let op = Op::new().probe(&out);
+    let deck = deck
+        .initial_condition("/OUT", 2.0)
+        .unwrap()
+        .nodeset("/OUT", 1.5)
+        .unwrap();
+    assert!(
+        deck.to_string()
+            .contains(".ic v(\"/OUT\")=2\n.nodeset v(\"/OUT\")=1.5\n"),
+        "{deck}"
+    );
+    let sim = simulator.run(&deck.analysis(&uic).analysis(&op)).unwrap();
+    let uic = sim.result(&uic).unwrap();
+    let v0 = uic.get(&out).unwrap()[0];
+    assert!((v0 - 2.0).abs() < 1e-3, "{v0}");
+    // tau = 10k * 100n = 1 ms
+    let v = uic.interpolate(&out, 1e-3).unwrap().unwrap();
+    assert!((v - 2.0 * (-1.0f64).exp()).abs() < 0.02, "{v}");
+    // The node set is only a guess: the operating point is 0 V.
+    let v = sim.result(&op).unwrap().get(&out).unwrap();
+    assert!(v.abs() < 1e-6, "{v}");
+}
+
 fn typed_transient_options(simulator: &dyn Simulator) {
     use crate::spice::analysis::Tran;
     let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
