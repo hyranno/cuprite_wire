@@ -63,6 +63,10 @@ break the API).
   `doc/cosimulation.md` section 4.
 - `spice::cosim::peripherals::reached`: whether a time has reached a deadline, allowing for the
   rounding of breakpoints by ngspice (as `Periodic` checks its runs).
+- `SpiceDeck::current` and `SpiceDeck::source` take the instance path of the part (`/vin` for
+  `Named("vin", source)`, `/cc/vd` in the subcircuit instance `cc`) besides the element name
+  (`V1`), which shifts when a part is added. `netlist::Component` has the instance name (`name`)
+  and `instance_path()`.
 
 ### Changed
 
@@ -72,6 +76,9 @@ break the API).
   pins into it (`move || task` for the former form). `Firmware` has a type parameter for the
   closure, and `task()` and `into_task()` return `Option` (`None` before the run). A pin created on
   a `Board` once its firmware runs panics.
+- **Breaking**: `ProbeError::UnknownVoltageSource` and `ProbeError::UnknownSource` are struct
+  variants with the name asked for and the candidates (each source's element name and instance
+  path), which the message lists.
 
 ## [0.4.0] - 2026-11-25
 

@@ -110,7 +110,19 @@ fn test_golden_hierarchy() {
     ));
     circuit.connect(connector["1"], second[1]);
     circuit.label(connector["2"], NetLabel::global("GND"));
-    check_golden("hierarchy_bench.cir", &spice_netlist(&circuit));
+    let netlist = spice_netlist(&circuit);
+    check_golden("hierarchy_bench.cir", &netlist);
+
+    // Elements by the instance paths of their parts.
+    let deck = netlist.deck();
+    assert_eq!(deck.current("/V#1").unwrap().expression(), "i(V1)");
+    assert_eq!(deck.source("/V#1").unwrap().element(), "V1");
+    assert!(deck.current("/stage1/C#1").is_err());
+    assert!(deck.current("/connector").is_err());
+    assert!(
+        deck.current("/v#1").is_err(),
+        "instance paths are case-sensitive"
+    );
 }
 
 /// A dual op-amp written as two elements sharing an inline model, an included model library,
@@ -955,7 +967,7 @@ fn typed_analyses(simulator: &dyn Simulator) {
 fn typed_operating_point(simulator: &dyn Simulator) {
     use crate::spice::analysis::{Op, ProbeError};
     let mut circuit = CircuitBuilder::new();
-    let v = circuit.instantiate_part(IndependentSource::voltage(10.0));
+    let v = circuit.instantiate_part(Named("vin", IndependentSource::voltage(10.0)));
     let meter = circuit.instantiate_part(Ammeter);
     let top = circuit.instantiate_part(Resistor("1k"));
     let bottom = circuit.instantiate_part(Resistor("3k"));
@@ -974,14 +986,32 @@ fn typed_operating_point(simulator: &dyn Simulator) {
         deck.voltage("/NONE"),
         Err(ProbeError::UnknownNet("/NONE".into()))
     );
+    let candidates = vec![
+        ("V1".to_string(), "/vin".to_string()),
+        ("VM1".to_string(), "/VM#1".to_string()),
+    ];
     assert_eq!(
         deck.current("R1"),
-        Err(ProbeError::UnknownVoltageSource("R1".into()))
+        Err(ProbeError::UnknownVoltageSource {
+            name: "R1".into(),
+            candidates: candidates.clone(),
+        })
     );
+    assert_eq!(
+        deck.current("/R#1").unwrap_err().to_string(),
+        "no voltage source named \"/R#1\" (give the element name, e.g. `V1`, or the instance \
+         path, e.g. `/sub/vin`); the voltage sources are V1 (/vin), VM1 (/VM#1)"
+    );
+    assert_eq!(deck.current("/vin").unwrap().expression(), "i(V1)");
+    assert_eq!(deck.current("/VM#1").unwrap(), current);
     assert_eq!(deck.source("v1").unwrap().element(), "V1");
+    assert_eq!(deck.source("/vin").unwrap().element(), "V1");
     assert_eq!(
         deck.source("R1"),
-        Err(ProbeError::UnknownSource("R1".into()))
+        Err(ProbeError::UnknownSource {
+            name: "R1".into(),
+            candidates,
+        })
     );
     let ground = deck.voltage_between("GND", "/MID").unwrap();
     assert_eq!(ground.expression(), r#"(-v("/MID"))"#);

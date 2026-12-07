@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     error::{CircuitError, CircuitErrorKind, CircuitErrors},
-    naming::{case_insensitive_duplicates, unescape_name},
+    naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
     spice::{ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_path},
     trace::Trace,
@@ -59,6 +59,9 @@ pub struct SpiceNetlist {
     elements: Vec<SpiceLine>,
     /// SPICE node name of each net used by an element, keyed by the net name.
     nodes: BTreeMap<String, String>,
+    /// The element names of each component with elements, keyed by its instance path
+    /// ([`Component::instance_path`]).
+    instances: BTreeMap<String, Vec<String>>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
@@ -236,6 +239,7 @@ impl Netlist {
             .collect();
 
         let mut lines = Vec::new();
+        let mut instances = BTreeMap::new();
         let mut models = Models::default();
         for (index, component) in self.components.iter().enumerate() {
             let Some(SpicePartInfo::Elements { elements, .. }) =
@@ -243,6 +247,15 @@ impl Netlist {
             else {
                 continue;
             };
+            instances.insert(
+                component.instance_path(),
+                elements
+                    .iter()
+                    .map(|element| {
+                        element_name(element.device, &component.ref_name, &element.suffix)
+                    })
+                    .collect(),
+            );
             for element in elements {
                 for model in &element.models {
                     models.add(model, &component.trace, &mut errors);
@@ -310,6 +323,7 @@ impl Netlist {
                 models: models.inline.into_values().map(|(text, _)| text).collect(),
                 elements,
                 nodes,
+                instances,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices,
             },
@@ -465,12 +479,47 @@ impl SpiceNetlist {
         self.nodes.get(net_name).map(String::as_str)
     }
 
-    /// The name of the element `name` (matched case-insensitively, as ngspice does).
-    pub(crate) fn element(&self, name: &str) -> Option<&str> {
-        self.elements
+    /// The name of the element `name` (matched case-insensitively, as ngspice does) if `accept`
+    /// accepts it, or, for an instance path (starting with `/`, [`Component::instance_path`]), the
+    /// only element of the component that `accept` accepts.
+    pub(crate) fn element(&self, name: &str, accept: impl Fn(&str) -> bool) -> Option<&str> {
+        if name.starts_with('/') {
+            let mut accepted = self
+                .instances
+                .get(name)?
+                .iter()
+                .filter(|element| accept(element));
+            match (accepted.next(), accepted.next()) {
+                (Some(element), None) => Some(element),
+                _ => None,
+            }
+        } else {
+            self.elements
+                .iter()
+                .find(|element| element.name.eq_ignore_ascii_case(name))
+                .map(|element| element.name.as_str())
+                .filter(|element| accept(element))
+        }
+    }
+
+    /// The elements `accept` accepts, each with the instance path of its component, sorted by
+    /// the element name.
+    pub(crate) fn elements_with_instances(
+        &self,
+        accept: impl Fn(&str) -> bool,
+    ) -> Vec<(String, String)> {
+        let mut elements: Vec<_> = self
+            .instances
             .iter()
-            .find(|element| element.name.eq_ignore_ascii_case(name))
-            .map(|element| element.name.as_str())
+            .flat_map(|(instance, elements)| {
+                elements
+                    .iter()
+                    .filter(|element| accept(element))
+                    .map(|element| (element.clone(), instance.clone()))
+            })
+            .collect();
+        elements.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        elements
     }
 
     /// The value of ngspice's `ngbehavior` the models need (`ps`, `psa`, `lt`, ...; see

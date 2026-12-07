@@ -115,6 +115,7 @@ let deck = netlist.deck();
 let out = deck.voltage("/OUT")?;                       // v("/OUT")
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
 let supply = deck.current("V1")?;                      // i(V1), into the source's positive pin
+let load = deck.current("/bench/meter")?;              // by the instance path of the part
 let op = Op::new().probe(&out).probe(&supply);
 let tran = Tran::new(1e-6, 5e-3).probe(&out);          // step, stop
 let dc = Dc::new(&deck.source("V1")?, 0.0, 5.0, 0.1).probe(&out);
@@ -133,6 +134,13 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
   uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
+- **Sources** for `current` and `deck.source` are named by the element (`V1`, numbered in the
+  order of the whole circuit, so it shifts when a part is added) or by the instance path of the
+  part, which does not: the names of the subcircuit instances and of the part, each after a `/`
+  (`/vin` for `Named("vin", IndependentSource::voltage(5.0))` at the root, `/bench/meter` in the
+  subcircuit instance `bench`, `/V#2` for an automatic name; `/` in a name is `{slash}`, as in net
+  names). `Component::instance_path` gives it. An unknown name gives a `ProbeError` listing the
+  sources with their instance paths.
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`. Add the probes with `probe` or

@@ -56,6 +56,9 @@ pub struct Component {
     pub pin_types: BTreeMap<String, PinType>,
     /// Path of the subcircuit instance containing the component.
     pub path: HierPath,
+    /// The instance name in its subcircuit instance: explicit ([`Named`](crate::circuit::Named)),
+    /// or automatic (`<reference prefix>#<n>`).
+    pub name: String,
     /// Derived from the path and the instance name, so it does not change between builds.
     pub uuid: Uuid,
     /// Where the component was instantiated.
@@ -63,6 +66,13 @@ pub struct Component {
 }
 
 impl Component {
+    /// The hierarchical path of the instance, like a net name: the subcircuit instance names and
+    /// the instance name separated by `/` (`/cc/vd`, or `/R#1` at the root), `/` in a name escaped as
+    /// `{slash}`.
+    pub fn instance_path(&self) -> String {
+        format!("{}{}", self.path, escape_name(&self.name))
+    }
+
     /// Checks the format-specific information `info` of the component for an exporter. Reports
     /// `unsupported` if there is none, and the problems `check` finds otherwise, with the trace of
     /// the component. Returns the information if there was no problem.
@@ -282,6 +292,7 @@ impl BuiltCircuit {
             pin_problems,
             pin_types,
             path: part.path.clone(),
+            name: part.name.clone(),
             uuid: part.uuid(),
             trace: part.trace.clone(),
         };
