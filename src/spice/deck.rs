@@ -11,6 +11,8 @@ use crate::spice::spice_path;
 use crate::spice::{
     Ngspice, Simulation, SimulationError, SpiceNetlist,
     analysis::{Analysis, AnalysisCommand, wrdata_command},
+    options::{Optran, SimOptions},
+    spice_number,
 };
 
 /// Front-end settings written at the start of the control block, so that `wrdata` writes
@@ -30,6 +32,8 @@ pub struct SpiceDeck {
     directives: Vec<String>,
     control: Vec<String>,
     analyses: AnalysisFiles,
+    /// The `optran` command, written before the other control commands.
+    optran: Option<String>,
 }
 
 /// The typed analyses of a deck, each with the file `wrdata` writes its probes into.
@@ -70,6 +74,7 @@ impl SpiceDeck {
             directives: Vec::new(),
             control: Vec::new(),
             analyses: AnalysisFiles::default(),
+            optran: None,
         }
     }
 
@@ -81,6 +86,37 @@ impl SpiceDeck {
     /// Adds a line after the elements, e.g. `.options reltol=1e-4`, `.ic v(/out)=0` or `.tran 1u 1m`.
     pub fn directive(mut self, line: impl Into<String>) -> Self {
         self.directives.push(line.into());
+        self
+    }
+
+    /// Adds `.temp <celsius>`: the temperature of the circuit, 27 °C by default. It takes
+    /// precedence over `.options temp=` wherever the lines are, and the last `.temp` wins.
+    ///
+    /// # Panics
+    /// If `celsius` is not finite.
+    #[track_caller]
+    pub fn temperature(self, celsius: f64) -> Self {
+        let line = format!(".temp {}", spice_number(celsius));
+        self.directive(line)
+    }
+
+    /// Adds the `.options` line of `options`, if any. Of an option given twice, in one or several
+    /// lines, the last value wins.
+    pub fn options(self, options: SimOptions) -> Self {
+        if options.is_empty() {
+            self
+        } else {
+            self.directive(options.to_string())
+        }
+    }
+
+    /// Finds the operating points by a transient analysis (`optran`), e.g. with the sources
+    /// ramped up from 0, for circuits whose operating point does not converge otherwise. The
+    /// command goes at the start of the `.control` block, before the analyses; a later call
+    /// replaces it. Without control commands, the block runs the analyses of the directives
+    /// (`run`).
+    pub fn optran(mut self, optran: Optran) -> Self {
+        self.optran = Some(optran.command());
         self
     }
 
@@ -122,7 +158,7 @@ impl SpiceDeck {
     }
 
     pub(crate) fn has_control(&self) -> bool {
-        !self.control.is_empty()
+        !self.control.is_empty() || self.optran.is_some()
     }
 
     /// Runs the deck with `ngspice` from `PATH` ([`Ngspice::default`]).
@@ -182,10 +218,14 @@ impl SpiceDeck {
         }
         if self.has_control() {
             writeln!(f, ".control")?;
+            // Without control commands, the analyses of the directives run after `optran`.
+            let run = self.control.is_empty().then_some("run");
             for line in CONTROL_PREAMBLE
                 .iter()
                 .copied()
+                .chain(self.optran.as_deref())
                 .chain(self.control.iter().map(String::as_str))
+                .chain(run)
             {
                 writeln!(f, "{}", command(line))?;
             }

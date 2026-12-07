@@ -59,6 +59,8 @@ on_each_simulator!(
     typed_operating_point,
     typed_transient_options,
     typed_initial_conditions,
+    simulator_settings,
+    optran_without_control,
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
@@ -1209,6 +1211,54 @@ fn typed_initial_conditions(simulator: &dyn Simulator) {
     // The node set is only a guess: the operating point is 0 V.
     let v = sim.result(&op).unwrap().get(&out).unwrap();
     assert!(v.abs() < 1e-6, "{v}");
+}
+
+/// `.temp`, `.options` and `optran`, whose effects the log reports.
+fn simulator_settings(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::Op,
+        options::{Method, Optran, SimOptions},
+    };
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let out = deck.voltage("/OUT").unwrap();
+    let op = Op::new().probe(&out);
+    let deck = deck
+        .temperature(125.0)
+        .options(SimOptions::new().method(Method::Gear).reltol(1e-4))
+        .options(SimOptions::new())
+        .optran(Optran::new(1e-6, 10e-3).ramp(1e-3))
+        .analysis(&op);
+    let text = deck.to_string();
+    assert!(
+        text.contains(".temp 125\n.options method=gear reltol=1e-4\n.control\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("set wr_vecnames\noptran 0 0 0 1e-6 0.01 0.001\nop\n"),
+        "{text}"
+    );
+    let sim = simulator.run(&deck).unwrap();
+    assert!(sim.log().contains("TEMP = 125.0"), "{}", sim.log());
+    assert!(sim.log().contains("Transient op started"), "{}", sim.log());
+    // The operating point is the end of the transient analysis: the capacitor (tau = 1 ms) has
+    // settled after 9 ms (it would be at 0.1 V after 0.1 ms).
+    let v = sim.result(&op).unwrap().get(&out).unwrap();
+    assert!((v - 1.0).abs() < 1e-3, "{v}");
+}
+
+/// Without control commands, `optran` is followed by `run`, which runs the analyses of the
+/// directives.
+fn optran_without_control(simulator: &dyn Simulator) {
+    use crate::spice::options::Optran;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)))
+        .directive(".op")
+        .optran(Optran::new(1e-6, 100e-6));
+    assert!(
+        deck.to_string().contains("optran 0 0 0 1e-6 1e-4 0\nrun\n"),
+        "{deck}"
+    );
+    let sim = simulator.run(&deck).unwrap();
+    assert!(sim.log().contains("Transient op started"), "{}", sim.log());
 }
 
 fn typed_transient_options(simulator: &dyn Simulator) {

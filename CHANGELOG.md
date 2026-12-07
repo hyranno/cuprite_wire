@@ -74,8 +74,22 @@ break the API).
   accept, to refer to a net inside a subcircuit without a label on the board. It does not name the
   net or appear in the KiCad netlist or ERC (`netlist::Net::sim_aliases`); `to_spice` reports an
   alias naming another net (`CircuitErrorKind::SimAliasCollision`).
+- `spice::options`: `SpiceDeck::temperature(celsius)` (`.temp`), `SpiceDeck::options(SimOptions)`
+  (one `.options` line: `method`, `reltol`, `abstol`, `vntol`, `gmin`, `itl1`, `itl4`, `rshunt`,
+  and `other`/`flag` for the rest) and `SpiceDeck::optran(Optran::new(step, stop).ramp(time))`,
+  the operating point by a transient analysis with the sources ramped up from 0.
+  `doc/spice_netlist_usage.md` section 3 has the steps for an operating point that does not
+  converge.
+- The environment variable `CUPRITE_WIRE_KEEP_RUNS` keeps the run directories of successful runs
+  too (`Ngspice` and `SharedNgspice`), and logs their paths at the `info` level.
 
 ### Changed
+
+- The message of `SimulationError::Ngspice` starts with the lines of the log that tell why the run
+  failed (errors, `Timestep too small`, `trouble with node`, `singular matrix`, ...), before the
+  whole log.
+- The message of `CircuitErrorKind::SpicePinUnmapped` names the ways to declare a pin unused
+  (`SpicePartInfo::with_unused_pins`, `unused` in `spice_part!` and `kicad_part!`).
 
 - **Breaking** (`cuprite_wire_embedded_hal`): `Firmware::new(&board, period, make_task, step)`
   takes a closure making the task instead of the task. The run calls it once, at time 0 of the

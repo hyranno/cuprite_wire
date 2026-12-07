@@ -10,6 +10,7 @@ pub mod digital;
 #[cfg(feature = "ibis")]
 pub mod ibis;
 pub mod netlist;
+pub mod options;
 pub mod part;
 #[cfg(feature = "shared-ngspice")]
 pub mod shared;
@@ -22,6 +23,7 @@ pub mod xspice;
 
 pub use deck::SpiceDeck;
 pub use netlist::{GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
+pub use options::SimOptions;
 pub use part::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem};
 #[cfg(feature = "shared-ngspice")]
 pub use shared::SharedNgspice;

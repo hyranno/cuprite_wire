@@ -218,7 +218,8 @@ library. For digital models built by your crate, `spice::xspice::DCosim` is simp
   (`* PINOUT ORDER ...`), which follow no common format.
 
 **Convergence options.** Vendor models may need options for ngspice to converge. Parts do not
-set options; add them in the test bench, e.g. `netlist.deck().directive(".options rshunt=1e12")`.
+set options; add them in the test bench, e.g. `netlist.deck().options(SimOptions::new().rshunt(1e12))`
+(`doc/spice_netlist_usage.md` section 3).
 With TI's LMx58/LM2904 model, the operating point fails without it (gmin and source stepping), and
 the transient operating point ngspice falls back to leaves the output above the supply, without
 any error: check results against what the circuit can do. Transient models (e.g. TI's TPS3899
