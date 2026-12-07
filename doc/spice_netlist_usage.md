@@ -141,6 +141,10 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   subcircuit instance `bench`, `/V#2` for an automatic name; `/` in a name is `{slash}`, as in net
   names). `Component::instance_path` gives it. An unknown name gives a `ProbeError` listing the
   sources with their instance paths.
+- **Initial conditions**: `deck.initial_condition("/cc/INT", 0.005)?` adds `.ic v("/cc/INT")=0.005`
+  (the voltage at the start of a `Tran` with `with_uic`) and `deck.nodeset(net, volts)?` adds
+  `.nodeset` (a first guess for the operating point). The net is checked like a probe, whereas
+  ngspice ignores a `.ic` directive on an unknown node and starts from 0 V.
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`. Add the probes with `probe` or

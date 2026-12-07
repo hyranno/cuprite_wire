@@ -217,6 +217,39 @@ impl SpiceDeck {
         }
     }
 
+    /// Adds `.ic v(<node>)=<volts>`: the voltage of `net` at the start of a transient analysis
+    /// with [`Tran::with_uic`] (without it, ngspice holds the node at the voltage while it solves
+    /// the operating point). Unlike a `.ic` [`directive`](SpiceDeck::directive), which ngspice
+    /// ignores for an unknown node, the net is checked like a probe.
+    ///
+    /// # Errors
+    /// If no element uses the net, it is the ground, or its node cannot be referred to.
+    ///
+    /// # Panics
+    /// If `volts` is not finite.
+    pub fn initial_condition(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+        let line = format!(".ic {}={}", self.node_voltage(net)?, spice_number(volts));
+        Ok(self.directive(line))
+    }
+
+    /// Adds `.nodeset v(<node>)=<volts>`: a first guess of the voltage of `net` for the operating
+    /// point, which ngspice then releases, to help it converge. The net is checked as in
+    /// [`SpiceDeck::initial_condition`].
+    ///
+    /// # Errors
+    /// If no element uses the net, it is the ground, or its node cannot be referred to.
+    ///
+    /// # Panics
+    /// If `volts` is not finite.
+    pub fn nodeset(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+        let line = format!(
+            ".nodeset {}={}",
+            self.node_voltage(net)?,
+            spice_number(volts)
+        );
+        Ok(self.directive(line))
+    }
+
     fn node_voltage(&self, net: &str) -> Result<String, ProbeError> {
         let node = self
             .netlist()

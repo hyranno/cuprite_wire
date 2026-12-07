@@ -67,6 +67,8 @@ break the API).
   `Named("vin", source)`, `/cc/vd` in the subcircuit instance `cc`) besides the element name
   (`V1`), which shifts when a part is added. `netlist::Component` has the instance name (`name`)
   and `instance_path()`.
+- `SpiceDeck::initial_condition(net, volts)` and `SpiceDeck::nodeset(net, volts)` add `.ic` and
+  `.nodeset` for a net checked like a probe (ngspice ignores an unknown node in a `.ic` directive).
 
 ### Changed
 

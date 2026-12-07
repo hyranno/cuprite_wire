@@ -58,6 +58,7 @@ on_each_simulator!(
     typed_analyses,
     typed_operating_point,
     typed_transient_options,
+    typed_initial_conditions,
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
@@ -1034,6 +1035,44 @@ fn test_analysis_added_twice() {
 
 /// `with_uic` starts from the discharged capacitor instead of the operating point, `with_start`
 /// records from its time on, and `with_max_step` makes ngspice take more points.
+/// `.ic` and `.nodeset` on a net checked like a probe: the capacitor of an RC filter driven by 0 V
+/// starts at 2 V and discharges.
+fn typed_initial_conditions(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Op, ProbeError, Tran};
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(0.0)));
+    assert_eq!(
+        deck.clone().initial_condition("/NONE", 1.0).unwrap_err(),
+        ProbeError::UnknownNet("/NONE".into())
+    );
+    assert_eq!(
+        deck.clone().nodeset("GND", 1.0).unwrap_err(),
+        ProbeError::Ground("GND".into())
+    );
+    let out = deck.voltage("/OUT").unwrap();
+    let uic = Tran::new(10e-6, 2e-3).with_uic().probe(&out);
+    let op = Op::new().probe(&out);
+    let deck = deck
+        .initial_condition("/OUT", 2.0)
+        .unwrap()
+        .nodeset("/OUT", 1.5)
+        .unwrap();
+    assert!(
+        deck.to_string()
+            .contains(".ic v(\"/OUT\")=2\n.nodeset v(\"/OUT\")=1.5\n"),
+        "{deck}"
+    );
+    let sim = simulator.run(&deck.analysis(&uic).analysis(&op)).unwrap();
+    let uic = sim.result(&uic).unwrap();
+    let v0 = uic.get(&out).unwrap()[0];
+    assert!((v0 - 2.0).abs() < 1e-3, "{v0}");
+    // tau = 10k * 100n = 1 ms
+    let v = uic.interpolate(&out, 1e-3).unwrap().unwrap();
+    assert!((v - 2.0 * (-1.0f64).exp()).abs() < 0.02, "{v}");
+    // The node set is only a guess: the operating point is 0 V.
+    let v = sim.result(&op).unwrap().get(&out).unwrap();
+    assert!(v.abs() < 1e-6, "{v}");
+}
+
 fn typed_transient_options(simulator: &dyn Simulator) {
     use crate::spice::analysis::Tran;
     let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
