@@ -210,6 +210,60 @@ fn test_sim_aliases() {
     );
 }
 
+/// Markup in the pin names giving unnamed nets their names becomes text, and the names it merges
+/// collide.
+#[test]
+fn test_markup_node_names() {
+    use crate::{kicad::KicadPinInfo, parts::PinType};
+    let mut kicad = test_parts::two_pin_kicad_info("Custom:Footprint", "Custom:Symbol");
+    kicad.pins = [("1", "~{CS}"), ("2", "~{SYNC}/~{RESET}")]
+        .into_iter()
+        .map(|(id, name)| {
+            let pin = KicadPinInfo::new(id, Some(name.into()), PinType::Input);
+            (id.to_string(), pin)
+        })
+        .collect();
+    let mut circuit = CircuitBuilder::new();
+    let adc = circuit.instantiate_part(CustomPart {
+        kicad: Some(kicad),
+        ..CustomPart::valid()
+    });
+    let v = circuit.instantiate_part(IndependentSource::voltage(1.0));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(v[IndependentSource::P], adc["1"]);
+    circuit.connect(r["1"], adc["2"]);
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let spice = spice_netlist(&circuit);
+    assert_eq!(spice.node("Net-(X1-~{CS})"), Some("Net-_X1-_CS_"));
+    assert_eq!(
+        spice.node("Net-(X1-~{SYNC}{slash}~{RESET})"),
+        Some("Net-_X1-_SYNC/_RESET_")
+    );
+
+    let load = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(load["1"], v[IndependentSource::N]);
+    circuit.label(load["2"], NetLabel::global("Net-_X1-_CS_"));
+    let kinds: Vec<_> = circuit
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice()
+        .unwrap_err()
+        .errors
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![CircuitErrorKind::SpiceNodeCollision {
+            name: "Net-_X1-_CS_".into(),
+            other: "Net-(X1-~{CS})".into(),
+            node: "Net-_X1-_CS_".into(),
+        }]
+    );
+}
+
 /// A dual op-amp written as two elements sharing an inline model, an included model library,
 /// and unused pins.
 #[derive(Debug, Clone)]

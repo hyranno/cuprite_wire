@@ -238,6 +238,7 @@ converted as KiCad does, so that the deck can be compared with KiCad's own expor
 | `/OUT`, `/stage1/OUT`, `/RcStage#1/OUT` | unchanged |
 | `/amp/I{slash}O` | `/amp/I/O` (escapes undone) |
 | `Net-(R1-Pad2)`, `unconnected-(U1-NC-Pad7)`, `/a(b) c` | `Net-_R1-Pad2_`, `unconnected-_U1-NC-Pad7_`, `/a_b__c` (`% ( ) , [ ] < > ~` and whitespace -> `_`) |
+| `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
 | `GND` (any case), `0` | `0` (the ground) |
 
 Other nets become the ground with `to_spice_with` and `SpiceOptions::ground_net`, given by their exact

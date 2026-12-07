@@ -179,6 +179,17 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
 - Node names are arbitrary tokens. KiCad uses the net names of the `.net` export
   (see `doc/dev/kicad_netlist_format.md` section 6.1), converted as follows:
   - Eeschema escapes (`{slash}` etc.) are unescaped first.
+  - Text markup is then replaced by its text (`NETLIST_EXPORTER_SPICE::ConvertToSpiceMarkup` in
+    `eeschema/netlist_exporters/netlist_exporter_spice.cpp` of KiCad 10, read for reference only):
+    an overbar `~{CS}` becomes `~CS` ("a different signal than CS"), a subscript `V_{OUT}` or a
+    superscript `x^{2}` only its text (`VOUT`, `x2`). Markup nests (`~{A_{1}}` -> `~A1`); one without
+    its `}` stays as it is (`~{open`). This applies to every net name, from a label or from a pin
+    name: a pin `~{CS}` gives the unnamed net `Net-(U1-~{CS})` and the node `Net-_U1-_CS_`.
+    Observed with kicad-cli 10.0 by renaming the label of `demos/simulation/sallen_key` to
+    `~{CS}`, `V_{OUT}`, `~{A_{1}}`, `x^{2}`, `~{open` and `~{SYNC}/~{RESET}`
+    (nodes `/_CS`, `/VOUT`, `/_A1`, `/x2`, `/_{open`, `/_SYNC/_RESET`). cuprite_wire converts the
+    same way (`spice_node_name`); `{` `}` left after it are rejected (below). In cuprite_wire,
+    markup only comes from pin names, since labels and instance names cannot contain `{`.
   - The characters `% ( ) , [ ] < > ~` and space are replaced by `_`
     (so `Net-(R1-Pad2)` becomes `Net-_R1-Pad2_`, `Net-(U1-+)` becomes `Net-_U1-+_`).
   - A name starting with `//` is rewritten to start with `/root/`, since `//` opens a comment.

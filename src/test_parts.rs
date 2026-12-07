@@ -62,7 +62,7 @@ fn lib_id(s: &str) -> LibId {
     s.parse().unwrap()
 }
 
-fn two_pin_kicad_info(footprint: &str, symbol: &str) -> KicadPartInfo {
+pub fn two_pin_kicad_info(footprint: &str, symbol: &str) -> KicadPartInfo {
     KicadPartInfo {
         footprint: Some(lib_id(footprint)),
         pins: BTreeMap::from([

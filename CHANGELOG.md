@@ -87,6 +87,12 @@ break the API).
   variants with the name asked for and the candidates (each source's element name and instance
   path), which the message lists.
 
+### Fixed
+
+- SPICE node names replace KiCad's text markup by its text as KiCad 10 does (`~{CS}` -> `~CS`,
+  hence `_CS`; `V_{OUT}` -> `VOUT`), so a net named after a pin with an overbar
+  (`Net-(U1-~{CS})`) no longer stops `to_spice` with `InvalidSpiceNodeName`.
+
 ## [0.4.0] - 2026-11-25
 
 ### Added
