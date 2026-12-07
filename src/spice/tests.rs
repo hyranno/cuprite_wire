@@ -126,6 +126,90 @@ fn test_golden_hierarchy() {
     );
 }
 
+/// A divider of two resistors whose middle has the simulation alias `MID`. Node 0: top, node 1:
+/// bottom.
+#[derive(Debug, Clone)]
+struct AliasedDivider;
+
+impl crate::subcircuit::SubcircuitGenerator for AliasedDivider {
+    type Options = ();
+    type Interface = [crate::circuit::Node; 2];
+
+    fn construct_subcircuit(
+        &self,
+        _options: &(),
+        circuit: &mut CircuitBuilder<()>,
+        interface: Self::Interface,
+    ) {
+        let [top, bottom] = interface;
+        let upper = circuit.instantiate_part(Resistor("1k"));
+        let lower = circuit.instantiate_part(Resistor("3k"));
+        circuit.connect(top, upper["1"]);
+        circuit.connect(upper["2"], lower["1"]);
+        circuit.connect(lower["2"], bottom);
+        circuit.sim_alias(lower["1"], "MID");
+    }
+}
+
+/// Simulation aliases name nets for the probes only, and must not name another net.
+#[test]
+fn test_sim_aliases() {
+    let mut circuit = CircuitBuilder::new();
+    let divider = circuit.instantiate_subcircuit(Named("div", AliasedDivider));
+    let v = circuit.instantiate_part(IndependentSource::voltage(4.0));
+    circuit.connect(v[IndependentSource::P], divider[0]);
+    circuit.label(divider[0], NetLabel::local("IN"));
+    circuit.sim_alias(divider[0], "TOP");
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    circuit.connect(divider[1], v[IndependentSource::N]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    // The alias does not name the net.
+    let mid = netlist
+        .nets
+        .iter()
+        .find(|net| net.sim_aliases.iter().any(|a| a.net_name() == "/div/MID"))
+        .unwrap();
+    assert_eq!(mid.name, "Net-(R1-Pad2)");
+    assert!(!mid.labeled);
+    let spice = netlist.to_spice().unwrap();
+    assert_eq!(spice.node("/div/MID"), Some("Net-_R1-Pad2_"));
+    assert_eq!(spice.node("/TOP"), Some("/IN"));
+    let deck = spice.deck();
+    assert_eq!(
+        deck.voltage("/div/MID").unwrap().expression(),
+        r#"v("Net-_R1-Pad2_")"#
+    );
+    assert!(deck.clone().initial_condition("/div/MID", 1.0).is_ok());
+
+    // An alias naming another net, and the same alias on two nets.
+    let mut colliding = circuit.clone();
+    colliding.sim_alias(v[IndependentSource::N], "IN");
+    colliding.sim_alias(v[IndependentSource::N], "TOP");
+    let errors = colliding
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice()
+        .unwrap_err()
+        .errors;
+    let kinds: Vec<_> = errors.into_iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            CircuitErrorKind::SimAliasCollision {
+                alias: "/IN".into(),
+                net: "GND".into(),
+                other: "/IN".into(),
+            },
+            CircuitErrorKind::SimAliasCollision {
+                alias: "/TOP".into(),
+                net: "GND".into(),
+                other: "/IN".into(),
+            },
+        ]
+    );
+}
+
 /// A dual op-amp written as two elements sharing an inline model, an included model library,
 /// and unused pins.
 #[derive(Debug, Clone)]

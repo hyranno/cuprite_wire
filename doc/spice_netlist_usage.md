@@ -251,6 +251,24 @@ let spice = netlist.to_spice_with(&SpiceOptions::new().ground_net("AGND").ground
 `SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3) do this for you.
 
+To refer to a net inside a subcircuit without a label on the board (the node of an integrator's
+capacitor for `initial_condition`, the input of an ADC for a probe), give it a simulation alias in
+the subcircuit:
+
+```rust
+circuit.sim_alias(c_int["1"], "INN_A");     // in the subcircuit instance `cc`
+// ... in the test:
+let inn = deck.voltage("/cc/INN_A")?;       // the node of the net, whatever its name
+let deck = deck.initial_condition("/cc/INN_A", 0.005)?;
+```
+
+The alias is hierarchical like a local label but does not name the net, connect nodes, or appear
+in the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condition` accept it as a
+net name. To put a simulation-only element in place of a part between such nets (a resistor for
+the input impedance of an excluded ADC), replace the part's SPICE description with
+`PartExt::with_spice` (`doc/kicad_netlist_usage.md` section 2) rather than writing the element
+line in a directive.
+
 Besides the errors of `to_netlist` (`doc/circuits.md` section 6), `to_spice` reports (each with the
 trace of the part or the label):
 
@@ -262,6 +280,7 @@ trace of the part or the label):
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
+| `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
 | `SpiceElementCollision` | two element names differ only in case |
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element |

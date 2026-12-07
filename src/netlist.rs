@@ -158,6 +158,10 @@ pub struct Net {
     /// ERC marks attached to the net. The exporters ignore them, except that the KiCad netlist
     /// writes the pin type of a single pin on a net with a no-connect mark with the suffix `+no_connect`.
     pub marks: Vec<NodeMark>,
+    /// The names for the simulation only ([`CircuitBuilder::sim_alias`]), as local labels.
+    ///
+    /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
+    pub sim_aliases: Vec<NodeLabel>,
 }
 
 /// A group of connected nodes without part pins, which is not a [`Net`] but is checked by ERC.
@@ -321,6 +325,10 @@ impl BuiltCircuit {
             .iter()
             .flat_map(|&node| &self.nets[node].labels)
             .collect();
+        let sim_aliases: Vec<NodeLabel> = group
+            .iter()
+            .flat_map(|&node| self.nets[node].sim_aliases.iter().cloned())
+            .collect();
         if nodes.is_empty() {
             let names = distinct_names(&labels);
             if let Some(first) = labels.first() {
@@ -350,6 +358,7 @@ impl BuiltCircuit {
             trace,
             labeled: !labels.is_empty(),
             marks,
+            sim_aliases,
         })
     }
 

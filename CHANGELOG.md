@@ -69,6 +69,11 @@ break the API).
   and `instance_path()`.
 - `SpiceDeck::initial_condition(net, volts)` and `SpiceDeck::nodeset(net, volts)` add `.ic` and
   `.nodeset` for a net checked like a probe (ngspice ignores an unknown node in a `.ic` directive).
+- `CircuitBuilder::sim_alias(node, name)`: a name of a net for the simulation only, hierarchical
+  like a local label (`/cc/INN_A`), which the probes, `initial_condition` and `SpiceNetlist::node`
+  accept, to refer to a net inside a subcircuit without a label on the board. It does not name the
+  net or appear in the KiCad netlist or ERC (`netlist::Net::sim_aliases`); `to_spice` reports an
+  alias naming another net (`CircuitErrorKind::SimAliasCollision`).
 
 ### Changed
 

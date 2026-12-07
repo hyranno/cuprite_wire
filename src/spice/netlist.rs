@@ -309,10 +309,11 @@ impl Netlist {
             }
             elements.push(element);
         }
-        let nodes = nodes
+        let mut nodes: BTreeMap<String, String> = nodes
             .into_iter()
             .map(|(net, node)| (self.nets[net].name.clone(), node))
             .collect();
+        self.add_sim_aliases(&mut nodes, &mut errors);
         CircuitErrors::into_result(
             errors,
             &self.warnings,
@@ -397,6 +398,47 @@ impl Netlist {
     }
 }
 
+impl Netlist {
+    /// Adds the simulation aliases of the nets used by elements to `nodes` (keyed by net name),
+    /// after reporting the aliases naming another net.
+    fn add_sim_aliases(
+        &self,
+        nodes: &mut BTreeMap<String, String>,
+        errors: &mut Vec<CircuitError>,
+    ) {
+        let mut names: HashMap<String, usize> = self
+            .nets
+            .iter()
+            .enumerate()
+            .map(|(i, net)| (net.name.clone(), i))
+            .collect();
+        for (i, net) in self.nets.iter().enumerate() {
+            for alias in &net.sim_aliases {
+                let name = alias.net_name();
+                let first = *names.entry(name.clone()).or_insert(i);
+                if first == i {
+                    if let Some(node) = nodes.get(&net.name).cloned() {
+                        nodes.insert(name, node);
+                    }
+                    continue;
+                }
+                let other = &self.nets[first];
+                errors.push(
+                    CircuitError::new(
+                        CircuitErrorKind::SimAliasCollision {
+                            alias: name,
+                            net: net.name.clone(),
+                            other: other.name.clone(),
+                        },
+                        alias.trace.clone(),
+                    )
+                    .with_note("the other net is named here", other.trace.clone()),
+                );
+            }
+        }
+    }
+}
+
 /// Returns the SPICE information of a component if it can be exported.
 fn check_component(component: &Component, errors: &mut Vec<CircuitError>) -> Option<SpicePartInfo> {
     let check = |info: &SpicePartInfo| {
@@ -474,6 +516,8 @@ impl SpiceNetlist {
     }
 
     /// The SPICE node name of a net, e.g. `"/out"` for the net `/out`, `"0"` for `GND`.
+    /// `net_name` may also be a simulation alias
+    /// ([`CircuitBuilder::sim_alias`](crate::circuit::CircuitBuilder::sim_alias)).
     /// `None` if no element uses the net.
     pub fn node(&self, net_name: &str) -> Option<&str> {
         self.nodes.get(net_name).map(String::as_str)
