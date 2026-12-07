@@ -56,6 +56,7 @@ on_each_simulator!(
     simulate_open_drain,
     simulate_uart,
     typed_analyses,
+    pwl_cascade,
     typed_operating_point,
     typed_transient_options,
     typed_initial_conditions,
@@ -1103,6 +1104,57 @@ fn typed_analyses(simulator: &dyn Simulator) {
         sim.result(&Tran::new(10e-6, 5e-3).probe(&out)),
         Err(crate::spice::SimulationError::Analysis(_))
     ));
+}
+
+/// The result of one deck drives a source of another as a simplified PWL waveform.
+fn pwl_cascade(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Tran;
+    let pulse = Waveform::Pulse {
+        initial: 0.0,
+        pulsed: 1.0,
+        delay: 0.2e-3,
+        rise: 1e-6,
+        fall: 1e-6,
+        width: 1e-3,
+        period: 2e-3,
+    };
+    let upstream = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(pulse),
+    ));
+    let up_out = upstream.voltage("/OUT").unwrap();
+    let up_tran = Tran::new(1e-6, 4e-3).probe(&up_out);
+    let up = simulator
+        .run(&upstream.analysis(&up_tran))
+        .unwrap()
+        .result(&up_tran)
+        .unwrap();
+    let tolerance = 1e-3;
+    let pwl = up.pwl(&up_out, tolerance).unwrap();
+    let Waveform::Pwl(points) = &pwl else {
+        unreachable!()
+    };
+    assert!(
+        points.len() * 10 < up.scale().len(),
+        "{} of {}",
+        points.len(),
+        up.scale().len()
+    );
+
+    let downstream = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(pwl.clone()),
+    ));
+    let down_in = downstream.voltage("/IN").unwrap();
+    let down_tran = Tran::new(1e-6, 4e-3).probe(&down_in);
+    let down = simulator
+        .run(&downstream.analysis(&down_tran))
+        .unwrap()
+        .result(&down_tran)
+        .unwrap();
+    for (&t, &v) in up.scale().iter().zip(up.get(&up_out).unwrap()) {
+        let driven = down.interpolate(&down_in, t).unwrap().unwrap();
+        // The tolerance, and the interpolation between the time points of the second deck.
+        assert!((driven - v).abs() < 2.0 * tolerance, "{t}: {driven} vs {v}");
+    }
 }
 
 fn typed_operating_point(simulator: &dyn Simulator) {

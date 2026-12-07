@@ -19,7 +19,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::spice::{GROUND, SimulationError, SpiceDeck, spice_number};
+use crate::spice::{GROUND, SimulationError, SpiceDeck, Waveform, spice_number};
 
 /// A vector to record in an analysis: a node voltage, the voltage between two nodes, or the
 /// current through a voltage source. Get one from [`SpiceDeck::voltage`],
@@ -796,6 +796,25 @@ impl SweepResult {
             &self.scale,
             self.get(probe)?,
             x,
+        ))
+    }
+
+    /// The values of `probe` as a piecewise linear waveform over the scale, within `tolerance` of
+    /// the result (see [`Waveform::pwl_simplified`]): to drive a source of another deck with the
+    /// result of a [`Tran`], so that a one-way coupled circuit can be solved in parts.
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if `probe` is not a probe of the analysis.
+    ///
+    /// # Panics
+    /// As [`Waveform::pwl_simplified`]: if the scale decreases (a [`Dc`] sweep with a negative
+    /// step), or `tolerance` is negative or not finite.
+    #[track_caller]
+    pub fn pwl(&self, probe: &Probe, tolerance: f64) -> Result<Waveform, SimulationError> {
+        let values = self.get(probe)?;
+        Ok(Waveform::pwl_simplified(
+            self.scale.iter().copied().zip(values.iter().copied()),
+            tolerance,
         ))
     }
 }

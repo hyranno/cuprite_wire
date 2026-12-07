@@ -82,6 +82,10 @@ break the API).
   converge.
 - The environment variable `CUPRITE_WIRE_KEEP_RUNS` keeps the run directories of successful runs
   too (`Ngspice` and `SharedNgspice`), and logs their paths at the `info` level.
+- `SweepResult::pwl(&probe, tolerance)` and `Waveform::pwl_simplified(points, tolerance)`: a PWL
+  waveform from the result of a simulation, with the points at the same time merged and the
+  points dropped while the waveform stays within `tolerance` of the result, to drive a source of
+  another deck (a one-way coupled circuit solved in parts, `doc/spice_netlist_usage.md` section 3).
 
 ### Changed
 
@@ -90,6 +94,8 @@ break the API).
   whole log.
 - The message of `CircuitErrorKind::SpicePinUnmapped` names the ways to declare a pin unused
   (`SpicePartInfo::with_unused_pins`, `unused` in `spice_part!` and `kicad_part!`).
+- A `Waveform::Pwl` leaves out of the netlist the points in the middle of a flat stretch (with the
+  same value as both neighbors), which ngspice made breakpoints without changing the waveform.
 
 - **Breaking** (`cuprite_wire_embedded_hal`): `Firmware::new(&board, period, make_task, step)`
   takes a closure making the task instead of the task. The run calls it once, at time 0 of the
