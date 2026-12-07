@@ -219,7 +219,7 @@ fn test_markup_node_names() {
     kicad.pins = [("1", "~{CS}"), ("2", "~{SYNC}/~{RESET}")]
         .into_iter()
         .map(|(id, name)| {
-            let pin = KicadPinInfo::new(id, Some(name.into()), PinType::Input);
+            let pin = KicadPinInfo::new(id, Some(name), PinType::Input);
             (id.to_string(), pin)
         })
         .collect();
