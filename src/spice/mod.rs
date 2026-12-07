@@ -6,6 +6,7 @@ pub mod analysis;
 #[cfg(feature = "shared-ngspice")]
 pub mod cosim;
 pub mod deck;
+pub mod devices;
 pub mod digital;
 #[cfg(feature = "ibis")]
 pub mod ibis;

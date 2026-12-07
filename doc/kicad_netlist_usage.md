@@ -62,7 +62,7 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   ```
 
   `with_value`, `with_footprint`, `with_field` (replaces a field of the part or appends one),
-  `dnp`, `exclude_from_bom`, `exclude_from_board` and `with_spice` return an `Overridden`, on
+  `dnp`, `exclude_from_bom`, `exclude_from_board`, `with_spice` and `with_spice_params` return an `Overridden`, on
   which they can be chained. The KiCad overrides do not change what is simulated: a DNP part is
   still simulated, and `with_value` does not change the simulated value. `with_spice` replaces the
   SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
@@ -75,6 +75,10 @@ fn kicad(&self) -> Option<KicadPartInfo> {
           .with_unused_pins(["5", "6", "7", "8"]),
   );
   ```
+
+  `with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
+  those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance
+  (`doc/spice_netlist_usage.md` section 3).
 
   The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
   against the symbol and footprint), and a different pin set is a different part.

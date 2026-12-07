@@ -6,7 +6,10 @@ use std::{any::Any, collections::BTreeMap};
 use crate::{
     kicad::{KicadPartInfo, LibId},
     parts::{Part, PinType},
-    spice::SpicePartInfo,
+    spice::{
+        SpicePartInfo,
+        part::{check_param, set_named, set_param},
+    },
 };
 
 /// What [`Overridden`] replaces in the information of a part. `None` (or no entry) keeps the
@@ -34,6 +37,10 @@ pub struct PartOverrides {
     pub exclude_from_board: Option<bool>,
     /// The SPICE description ([`Part::spice`]).
     pub spice: Option<SpicePartInfo>,
+    /// Instance parameters set on every element of the SPICE description, after
+    /// [`PartOverrides::spice`]: each replaces a parameter of that name in the arguments, or is
+    /// appended.
+    pub spice_params: Vec<(String, String)>,
 }
 
 impl PartOverrides {
@@ -98,10 +105,18 @@ impl Part for Overridden {
         self.part.kicad().map(|info| self.overrides.apply(info))
     }
     fn spice(&self) -> Option<SpicePartInfo> {
-        match &self.overrides.spice {
+        let mut info = match &self.overrides.spice {
             Some(spice) => Some(spice.clone()),
             None => self.part.spice(),
+        };
+        if let Some(SpicePartInfo::Elements { elements, .. }) = &mut info {
+            for element in elements {
+                for (name, value) in &self.overrides.spice_params {
+                    element.args = set_param(&element.args, name, value);
+                }
+            }
         }
+        info
     }
     #[cfg(feature = "shared-ngspice")]
     fn cosim_device(&self) -> Option<&crate::spice::cosim::CosimDevice> {
@@ -169,6 +184,45 @@ pub trait PartExt: Sized {
     fn with_spice(self, spice: SpicePartInfo) -> Overridden {
         let mut part = self.into_overridden();
         part.overrides.spice = Some(spice);
+        part
+    }
+    /// The part with the instance parameters `params` (`name`, `value`) set on its SPICE elements:
+    /// a parameter of the same name in the arguments is replaced (case-insensitively), the others
+    /// are appended in order. For a subcircuit (an `X` element, e.g. of
+    /// [`spice_part!`](crate::spice_part)), they override the defaults of its `params:` for this
+    /// instance, also in ngspice's PSpice and LTspice compatibility modes; for other elements they
+    /// are instance parameters (e.g. `m=2` of a MOSFET).
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     circuit::CircuitBuilder,
+    ///     parts::PartExt,
+    ///     spice::devices::Behavioral,
+    /// };
+    ///
+    /// // A fuse of 10 mΩ opening at the time `topen`, here at 150 µs.
+    /// let fuse = Behavioral::new(["a", "b"], ["B1 a b I = time > {topen} ? 0 : V(a, b) / 0.01"])
+    ///     .with_param("topen", "1");
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(fuse.with_spice_params([("topen", "150u")]));
+    /// ```
+    ///
+    /// # Panics
+    /// If a name is not made of ASCII letters, digits and `_`, or a value is not one token that
+    /// can be written in a deck (expressions in braces without spaces, such as `{2*k}`, can).
+    #[track_caller]
+    fn with_spice_params<N: Into<String>, V: Into<String>>(
+        self,
+        params: impl IntoIterator<Item = (N, V)>,
+    ) -> Overridden {
+        let mut part = self.into_overridden();
+        for (name, value) in params {
+            let (name, value) = (name.into(), value.into());
+            if let Err(message) = check_param(&name, &value) {
+                panic!("{message}");
+            }
+            set_named(&mut part.overrides.spice_params, &name, value);
+        }
         part
     }
     /// The part marked as not populated (DNP). It is still simulated.
@@ -284,6 +338,35 @@ mod tests {
             format!("{errors:?}").contains("SpicePinUnmapped"),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn test_spice_params() {
+        let spice = SpicePartInfo::elements([
+            SpiceElement::new('X', ["1", "2"], "SUB TD=1m R=1k").with_suffix("A"),
+            SpiceElement::new('X', ["1", "2"], "SUB").with_suffix("B"),
+        ]);
+        let part = Resistor("1k")
+            .with_spice(spice)
+            .with_spice_params([("td", "2m"), ("NEW", "{2*k}")])
+            .with_spice_params([("new", "3")]);
+        let Some(SpicePartInfo::Elements { elements, .. }) = part.spice() else {
+            unreachable!()
+        };
+        assert_eq!(elements[0].args, "SUB td=2m R=1k NEW=3");
+        assert_eq!(elements[1].args, "SUB td=2m NEW=3");
+        // The part's own description gets them too.
+        let own = Resistor("1k").with_spice_params([("tc1", "0.004")]).spice();
+        let Some(SpicePartInfo::Elements { elements, .. }) = own else {
+            unreachable!()
+        };
+        assert!(elements[0].args.ends_with(" tc1=0.004"), "{elements:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot be written in a deck")]
+    fn test_spice_params_with_space() {
+        let _ = Resistor("1k").with_spice_params([("td", "1 m")]);
     }
 
     #[test]

@@ -709,7 +709,7 @@ fn instance_args(
 
 /// Checks that a parameter value can be written in a deck as one token. Expressions (`{...}`,
 /// `'...'`) are left to ngspice.
-pub(crate) fn check_param_value(name: &str, value: &str) -> Result<(), Error> {
+pub fn check_param_value(name: &str, value: &str) -> Result<(), Error> {
     if value.is_empty()
         || value.contains(|c: char| {
             c.is_whitespace() || c.is_control() || matches!(c, ';' | '$' | '\\' | '"')

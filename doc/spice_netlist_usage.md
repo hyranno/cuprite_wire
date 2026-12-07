@@ -93,11 +93,42 @@ Analyses and stimuli belong to the test, not to the circuit:
   - `TransmissionLine::new(z0, td)`: a lossless line (`T1`, ...) of impedance `z0` and delay `td`
     between the ports `p1`-`n1` and `p2`-`n2`, for the traces between I/O buffers
     (`doc/ibis.md` section 6).
+  - In `cuprite_wire::spice::devices`:
+    - `ControlledSource::vcvs(gain)` / `vccs(siemens)` / `cccs(gain)` / `ccvs(ohms)` (SPICE
+      `E` `G` `F` `H`) with the output pins `p` and `n` and the control pins `cp` and `cn`. A
+      current source drives its current from `p` through the source to `n`. The control of `F` and
+      `H` is the current flowing in at `cp` and out at `cn`, through a 0 V source inside the part.
+    - `VoltageSwitch::new(SwitchModel::new(threshold, ron, roff))` (`S`, pins `p` `n` `cp` `cn`), on
+      when the voltage from `cp` to `cn` is above the threshold, and `VoltageSwitchSpdt` (pins `com`
+      `no` `nc` `cp` `cn`). `.with_hysteresis(volts)` sets the half width of the hysteresis.
+    - `Diode::new(DiodeModel::new().saturation_current(1e-14).emission_coefficient(1.5))` (pins
+      `a` `k`), with an inline `.model`; `.param(name, value)` sets the other parameters.
+    - `Behavioral::new(pins, lines)`: a part simulated by the given lines (behavioral sources `B`,
+      or any element) as the body of a subcircuit whose ports are the pins, so the lines name the
+      nodes by the pin names and no library file is needed. `.with_param(name, default)` declares
+      a parameter, used in the lines as `{name}`.
+
+    The switch and diode models with the same values share one `.model` (named after it), as
+    `Behavioral` parts with the same lines share one `.subckt`. To simulate a part that has KiCad
+    information with them, give its pins to `SwitchModel::element` / `DiodeModel::element` and
+    pass the element to `PartExt::with_spice`:
+
+    ```rust
+    use cuprite_wire::{basic::Led0603, parts::PartExt, spice::{SpicePartInfo, devices::DiodeModel}};
+
+    let model = DiodeModel::new().saturation_current(1e-19).emission_coefficient(1.8);
+    let led = Led0603::new("red").with_spice(SpicePartInfo::element(model.element("a", "k")));
+    ```
   - Digital stimuli in `cuprite_wire::spice::digital` (see below), and drivers and receivers of
     IBIS models in `cuprite_wire::spice::ibis` (feature `ibis`, `doc/ibis.md`).
 
   These parts have no KiCad information, so the bench cannot be exported to KiCad; the circuit
   under test still can.
+- **Parameters per instance**: `part.with_spice_params([("TOPEN", "150u")])` (`PartExt`) sets
+  instance parameters on the SPICE elements of the part, replacing a parameter of the same name.
+  For a subcircuit (a `spice_part!`, a `kicad_part!` with `sim`, a `Behavioral`), they override
+  the defaults of its `params:` for that instance, e.g. the time a fault starts, without a control
+  pin or a global net.
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (below), `directive(...)` for
   dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands. The
   `.control` block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,

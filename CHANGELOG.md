@@ -86,6 +86,16 @@ break the API).
   waveform from the result of a simulation, with the points at the same time merged and the
   points dropped while the waveform stays within `tolerance` of the result, to drive a source of
   another deck (a one-way coupled circuit solved in parts, `doc/spice_netlist_usage.md` section 3).
+- `spice::devices`: simulation-only devices for test benches. `ControlledSource` (SPICE `E` `G`
+  `F` `H`; the current-controlled ones measure the current through their control pins),
+  `VoltageSwitch` / `VoltageSwitchSpdt` with a `SwitchModel` (`S` with an inline `SW` model),
+  `Diode` with a `DiodeModel` given by its parameters (`D` with an inline `.model`), and
+  `Behavioral`, a part simulated by SPICE lines (e.g. `B` sources) written as the body of an
+  inline subcircuit whose ports are the pins. `SwitchModel::element` and `DiodeModel::element`
+  also simulate a part with KiCad information through `PartExt::with_spice`.
+- `PartExt::with_spice_params`: instance parameters on the SPICE elements of a part, e.g. the
+  `params:` of a `spice_part!` subcircuit set per instance.
+- `cuprite_wire_kicad_lib::binding::check_param_value` is public.
 
 ### Changed
 
@@ -103,6 +113,8 @@ break the API).
   pins into it (`move || task` for the former form). `Firmware` has a type parameter for the
   closure, and `task()` and `into_task()` return `Option` (`None` before the run). A pin created on
   a `Board` once its firmware runs panics.
+- **Breaking**: `PartOverrides` has the field `spice_params` (for
+  `PartExt::with_spice_params`); a struct literal needs it, or `..Default::default()`.
 - **Breaking**: `ProbeError::UnknownVoltageSource` and `ProbeError::UnknownSource` are struct
   variants with the name asked for and the candidates (each source's element name and instance
   path), which the message lists.

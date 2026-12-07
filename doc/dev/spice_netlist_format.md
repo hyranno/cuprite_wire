@@ -240,6 +240,19 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
 
   and instantiated with `X<name> node1 node2 ... NAME [param=value ...]`.
   Node names inside a subcircuit are local; node `0` is global.
+  `param=value` on the `X` line overrides the default for that instance (also inside a
+  subcircuit used by another one); observed with ngspice 44.2 in the default mode and with
+  `ngbehavior=ps` and `lt`, which `PartExt::with_spice_params` relies on. To reproduce: a
+  `.subckt sub a b params: r=1k` with `R1 a b {r}`, instantiated as `X1 in 0 sub r=2k` next to
+  `X2 in2 0 sub`, both driven by 1 V: `op` gives 0.5 mA and 1 mA.
+- An `F` or `H` source names the `V` element whose current controls it, so it cannot be written
+  with the element names of the part alone. `spice::devices::ControlledSource` writes them as the
+  subcircuits `cuprite_cccs` / `cuprite_ccvs` (ports `p n cp cn`, `params: gain=1`), holding a
+  0 V source `Vsense` from `cp` to `cn` and the `F`/`H` element reading it: the names inside are
+  local, and the gain is an instance parameter, so one definition serves every instance.
+- `SW` models: a switch is on above `VT + VH` and off below `VT - VH`. The normally closed contact
+  of `VoltageSwitchSpdt` swaps the control nodes and negates `VT` with the same `VH`, which turns
+  it on exactly when the other contact is off (below `VT - VH`).
 - KiCad ships its own generic subcircuits in `/usr/share/kicad/symbols/Simulation_SPICE.sp`
   (e.g. `kicad_builtin_opamp`), referenced by symbols from `Simulation_SPICE.kicad_sym`.
 - Vendor models written for PSpice/LTspice may need a compatibility mode

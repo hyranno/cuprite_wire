@@ -13,7 +13,7 @@
 
 use std::fmt;
 
-use crate::spice::spice_number;
+use crate::spice::{part::set_named, spice_number};
 
 /// The integration method of transient analyses (`.options method=`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -165,14 +165,7 @@ impl SimOptions {
             is_word(key) && !key.contains('='),
             "an option name must be one word: {key:?}"
         );
-        match self
-            .options
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-        {
-            Some(option) => option.1 = value,
-            None => self.options.push((key.to_string(), value)),
-        }
+        set_named(&mut self.options, key, value);
         self
     }
 }
