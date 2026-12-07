@@ -55,6 +55,10 @@ pub enum Waveform {
         period: f64,
     },
     /// Piecewise linear: `(time, value)` pairs in strictly increasing time (at least one).
+    ///
+    /// A point in the middle of a flat stretch (with the same value as both neighbors) does not
+    /// change the waveform and is left out of the netlist: ngspice makes every point a breakpoint,
+    /// where it shortens its time step.
     Pwl(Vec<(f64, f64)>),
 }
 
@@ -100,8 +104,51 @@ impl Waveform {
                 width,
                 period,
             } => vec![*initial, *pulsed, *delay, *rise, *fall, *width, *period],
-            Waveform::Pwl(points) => points.iter().flat_map(|&(t, v)| [t, v]).collect(),
+            Waveform::Pwl(points) => without_flat_points(points)
+                .flat_map(|(t, v)| [t, v])
+                .collect(),
         }
+    }
+
+    /// A piecewise linear waveform through `points` (e.g. the result of a simulation), with
+    /// fewer points: it stays within `tolerance` of the line through the given points.
+    ///
+    /// Points at the same time are merged into the last of them, as ngspice writes a time twice
+    /// at a breakpoint. Then points are dropped as long as the value of the waveform at each
+    /// given point differs from it by at most `tolerance` (Ramer–Douglas–Peucker with the vertical
+    /// distance); the first and the last points are kept. A `tolerance` of 0 drops only points on
+    /// a straight line.
+    ///
+    /// # Panics
+    /// If there is no point, a time decreases, a number is not finite, or `tolerance` is negative
+    /// or not finite.
+    #[track_caller]
+    pub fn pwl_simplified(points: impl IntoIterator<Item = (f64, f64)>, tolerance: f64) -> Self {
+        assert!(
+            tolerance.is_finite() && tolerance >= 0.0,
+            "the tolerance of a PWL waveform must be finite and not negative: {tolerance}"
+        );
+        let mut merged: Vec<(f64, f64)> = Vec::new();
+        for (t, v) in points {
+            assert!(
+                t.is_finite() && v.is_finite(),
+                "the points of a PWL waveform must be finite: ({t}, {v})"
+            );
+            match merged.last_mut() {
+                Some(last) if last.0 == t => *last = (t, v),
+                Some(last) => {
+                    assert!(
+                        last.0 < t,
+                        "the times of a PWL waveform must not decrease: {} then {t}",
+                        last.0
+                    );
+                    merged.push((t, v));
+                }
+                None => merged.push((t, v)),
+            }
+        }
+        assert!(!merged.is_empty(), "a PWL waveform needs a point");
+        Waveform::Pwl(simplify(&merged, tolerance))
     }
 
     /// Checks that the waveform can be written as a valid SPICE source.
@@ -127,6 +174,48 @@ impl Waveform {
         let numbers: Vec<String> = self.numbers().into_iter().map(spice_number).collect();
         format!("{}( {} )", self.keyword(), numbers.join(" "))
     }
+}
+
+/// The points of a PWL waveform without those in the middle of a flat stretch.
+fn without_flat_points(points: &[(f64, f64)]) -> impl Iterator<Item = (f64, f64)> + '_ {
+    points.iter().enumerate().filter_map(move |(i, &point)| {
+        let flat = i > 0
+            && points
+                .get(i + 1)
+                .is_some_and(|next| points[i - 1].1 == point.1 && next.1 == point.1);
+        (!flat).then_some(point)
+    })
+}
+
+/// Ramer–Douglas–Peucker on `points` (in increasing time) with the vertical distance.
+fn simplify(points: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
+    let last = points.len() - 1;
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[last] = true;
+    let mut stack = vec![(0, last)];
+    while let Some((first, end)) = stack.pop() {
+        let (t0, v0) = points[first];
+        let (t1, v1) = points[end];
+        let farthest = (first + 1..end)
+            .map(|i| {
+                let (t, v) = points[i];
+                (i, (v - (v0 + (v1 - v0) * (t - t0) / (t1 - t0))).abs())
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, error)) = farthest
+            && error > tolerance
+        {
+            keep[i] = true;
+            stack.push((first, i));
+            stack.push((i, end));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(&point, keep)| keep.then_some(point))
+        .collect()
 }
 
 /// An independent voltage or current source with pins `p` and `n`.
@@ -410,6 +499,98 @@ mod tests {
             "DC 0 PWL( 0 0 0.001 1 )"
         );
         assert_eq!(IndependentSource::current(1e-3).ref_prefix(), "I");
+    }
+
+    #[test]
+    fn test_pwl_flat_points_left_out() {
+        let pwl = Waveform::Pwl(vec![
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (2.0, 0.0),
+            (3.0, 1.0),
+            (4.0, 1.0),
+            (5.0, 1.0),
+            (6.0, 1.0),
+        ]);
+        assert_eq!(pwl.to_spice(), "PWL( 0 0 2 0 3 1 6 1 )");
+        assert_eq!(Waveform::Pwl(vec![(0.0, 1.0)]).to_spice(), "PWL( 0 1 )");
+    }
+
+    #[test]
+    fn test_pwl_simplified() {
+        // A duplicated time (as ngspice writes at a breakpoint) keeps the last value.
+        let points = [
+            (0.0, 0.0),
+            (1.0, 1.0),
+            (1.0, 1.05),
+            (2.0, 2.0),
+            (3.0, 2.1),
+            (4.0, 2.0),
+        ];
+        assert_eq!(
+            Waveform::pwl_simplified(points, 0.2),
+            Waveform::Pwl(vec![(0.0, 0.0), (2.0, 2.0), (4.0, 2.0)])
+        );
+        assert_eq!(
+            Waveform::pwl_simplified(points, 0.0),
+            Waveform::Pwl(vec![
+                (0.0, 0.0),
+                (1.0, 1.05),
+                (2.0, 2.0),
+                (3.0, 2.1),
+                (4.0, 2.0)
+            ])
+        );
+        // Points on a straight line are dropped even with no tolerance.
+        let line = (0..=10).map(|i| (f64::from(i), 3.0 * f64::from(i)));
+        assert_eq!(
+            Waveform::pwl_simplified(line, 0.0),
+            Waveform::Pwl(vec![(0.0, 0.0), (10.0, 30.0)])
+        );
+        assert_eq!(
+            Waveform::pwl_simplified([(1.0, 2.0), (1.0, 3.0)], 0.0),
+            Waveform::Pwl(vec![(1.0, 3.0)])
+        );
+    }
+
+    /// Every given point is within the tolerance of the simplified waveform.
+    #[test]
+    fn test_pwl_simplified_error() {
+        let points: Vec<(f64, f64)> = (0..2000)
+            .map(|i| {
+                let t = f64::from(i) * 1e-6;
+                (t, (t * 3e3).sin() + 0.3 * (t * 2.1e4).sin())
+            })
+            .collect();
+        let tolerance = 1e-3;
+        let Waveform::Pwl(simplified) = Waveform::pwl_simplified(points.clone(), tolerance) else {
+            unreachable!()
+        };
+        assert!(simplified.len() < points.len() / 4, "{}", simplified.len());
+        assert_eq!(simplified.first(), points.first());
+        assert_eq!(simplified.last(), points.last());
+        for &(t, v) in &points {
+            let j = simplified.partition_point(|&(ts, _)| ts < t);
+            let value = if simplified[j].0 == t {
+                simplified[j].1
+            } else {
+                let ((t0, v0), (t1, v1)) = (simplified[j - 1], simplified[j]);
+                v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+            };
+            assert!((value - v).abs() <= tolerance, "{t}: {value} vs {v}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the times of a PWL waveform must not decrease")]
+    fn test_pwl_simplified_decreasing() {
+        Waveform::pwl_simplified([(1.0, 0.0), (0.0, 0.0)], 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "a PWL waveform needs a point")]
+    fn test_pwl_simplified_empty() {
+        Waveform::pwl_simplified([], 0.0);
     }
 
     #[test]

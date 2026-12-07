@@ -210,6 +210,33 @@ simulated successfully`, `op simulation(s) aborted`) or end with a wrong point a
 `SimOptions` has no setter for it; use `optran` with a ramp, or ramp the source itself
 (`Waveform::Pwl` or `Waveform::Pulse`).
 
+### Solving a circuit in parts
+
+ngspice makes every point of a PWL source a breakpoint and shortens its time step there, so a
+`Waveform::Pwl` leaves out the points in the middle of a flat stretch (the same value as both
+neighbors). For a constant value, a plain DC source has no breakpoint at all.
+
+When two blocks are coupled one way (a reference driving a loop that does not load it) and a deck
+with both does not converge, solve the upstream block alone and drive the downstream deck with its
+result:
+
+```rust
+use cuprite_wire::spice::{IndependentSource, analysis::Tran};
+
+let out = upstream.voltage("/REF")?;
+let tran = Tran::new(1e-6, 4e-3).probe(&out);
+let result = simulator.run(&upstream.analysis(&tran))?.result(&tran)?;
+let reference = IndependentSource::voltage(0.0).with_waveform(result.pwl(&out, 1e-3)?);
+// instantiate `reference` in the downstream bench in place of the upstream block
+```
+
+`SweepResult::pwl(&probe, tolerance)` (and `Waveform::pwl_simplified(points, tolerance)` for
+points from elsewhere) merges the points at the same time into the last of them, and drops points
+while the waveform stays within `tolerance` of every point of the result (Ramer–Douglas–Peucker
+with the vertical distance), keeping the first and the last. A result of thousands of points
+taken whole would give the downstream deck as many breakpoints. The source holds the last value
+after the end of the result, so run the upstream deck at least as long as the downstream one.
+
 ### Digital stimuli
 
 `cuprite_wire::spice::digital` drives a circuit with logic levels through the electrical model
