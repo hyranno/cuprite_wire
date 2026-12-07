@@ -166,6 +166,50 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - The typed analyses run on both backends and with co-simulation models (`run_with`; a `Tran`
   with `with_start` is rejected there, `doc/cosimulation.md`).
 
+### Simulator settings and convergence
+
+`cuprite_wire::spice::options` sets up the simulator for a deck:
+
+```rust
+use cuprite_wire::spice::options::{Method, Optran, SimOptions};
+
+let deck = netlist
+    .deck()
+    .temperature(125.0)                                      // .temp 125
+    .options(SimOptions::new().method(Method::Gear).reltol(1e-4).flag("klu"))
+    .optran(Optran::new(1e-6, 10e-3).ramp(1e-3));            // operating point by power-up
+```
+
+- `temperature(celsius)` writes `.temp`, which wins over `.options temp=` (ngspice 44.2, whatever
+  the order of the lines). Calling it again writes another `.temp`, and the last one wins.
+- `SimOptions` writes one `.options` line: `method` (`Trap`, `Gear`), `reltol`, `abstol`, `vntol`,
+  `gmin`, `itl1`, `itl4` and `rshunt`, and any other option with `other(key, value)` or
+  `flag(key)`. A setter called again replaces the value. Not to be confused with `SpiceOptions`,
+  which sets how the netlist is converted (ground nets, section 4).
+- `optran(Optran::new(step, stop).ramp(time))` finds the operating point by a transient analysis
+  (ngspice's `optran` command, put at the start of the control block): the independent sources
+  rise from 0 in the ramp time (a raised cosine), and the last point of the analysis is the
+  operating point of `op` and the start of `tran`, `dc` and `ac`. It is not a DC solution: choose
+  a stop time after the circuit settles. An RC filter with τ = 1 ms gave 0.095 V instead of 1 V
+  with a stop time of 100 µs.
+
+**When the operating point does not converge.** ngspice tries the Newton iteration, gmin
+stepping, source stepping and then, by default, `optran` with a stop time of 10 µs and no ramp. A
+circuit with many macro models may fail all of them (`Error: The operating point could not be
+simulated successfully`, `op simulation(s) aborted`) or end with a wrong point after the warnings
+`... stepping failed`. In that order:
+
+1. `optran(Optran::new(step, stop).ramp(ramp))` with a stop time longer than the start-up of the
+   circuit (references, soft starts, integrators), the operating point of a power-up.
+2. `SimOptions::new().method(Method::Gear)` if the transient analysis stops with `Timestep too
+   small`.
+3. `Tran::with_uic` with `initial_condition` on the nodes that matter (integrators of a closed
+   loop), skipping the operating point.
+
+`.options ramptime=` does not ramp the sources in ngspice 44.2 (only some XSPICE code models), so
+`SimOptions` has no setter for it; use `optran` with a ramp, or ramp the source itself
+(`Waveform::Pwl` or `Waveform::Pulse`).
+
 ### Digital stimuli
 
 `cuprite_wire::spice::digital` drives a circuit with logic levels through the electrical model
@@ -302,8 +346,17 @@ trace of the part or the label):
 The run fails with `SimulationError::Ngspice` (the log and the kept run directory) if ngspice exits
 with an error, prints a line starting with `Error`, or reports an analysis that stopped
 (`tran simulation(s) aborted`, e.g. after `Timestep too small` in the middle of a transient
-analysis, which ngspice reports without an `Error` line and with exit status 0). Otherwise the
-directory is removed when the `Simulation` is dropped.
+analysis, which ngspice reports without an `Error` line and with exit status 0). Its message
+starts with the lines of the log that tell why (the errors, `doAnalyses: TRAN:  Timestep too
+small; ...: trouble with node "1"`, `singular matrix:  check node c`), each once, and then the
+whole log after `log:`. Otherwise the directory is removed when the `Simulation` is dropped.
+
+**Keeping the run directories.** With the environment variable `CUPRITE_WIRE_KEEP_RUNS` set to
+anything but empty or `0`, the directories of successful runs are kept too, and their paths logged
+at the `info` level of the `log` crate (enable it with a logger such as `env_logger`, or find the
+`cuprite_wire-sim-*` directories in the temporary directory). Each holds `deck.cir` and the
+`.spiceinit`, so `ngspice deck.cir` there runs the deck again, e.g. to look at a waveform of a test
+that failed on its result. They are not removed afterwards: delete them by hand.
 
 **Compatibility mode.** If models are marked as PSpice or LTspice, the deck needs ngspice's
 `ngbehavior` mode (`SpiceNetlist::ngbehavior()`): `ps`, `lt` or `ltps` when the models are included,

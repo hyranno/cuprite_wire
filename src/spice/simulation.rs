@@ -51,6 +51,10 @@ impl Ngspice {
     /// Since ngspice reads only one `.spiceinit` and prefers the one in its working directory,
     /// the user's `~/.spiceinit` does not affect the run.
     ///
+    /// The directory is removed with the [`Simulation`], and kept after an error. With the
+    /// environment variable `CUPRITE_WIRE_KEEP_RUNS` set (to anything but empty or `0`), it is
+    /// kept after a successful run too, and its path logged with [`log::info!`].
+    ///
     /// # Errors
     /// [`SimulationError::Io`] if the program cannot be run or the run directory cannot be
     /// prepared, and [`SimulationError::Ngspice`] if ngspice fails or prints an error.
@@ -135,11 +139,25 @@ pub(crate) fn finish_run(
             dir: dir.keep(),
         });
     }
+    let mut dir = dir;
+    if keep_runs() {
+        dir.keep_in_place();
+        log::info!("kept the run directory {}", dir.display());
+    }
     Ok(Simulation {
         dir,
         log,
         analyses: analyses.clone(),
     })
+}
+
+/// The environment variable that keeps the run directories of successful runs as well, when set
+/// to anything but empty or `0`.
+pub(crate) const KEEP_RUNS_VAR: &str = "CUPRITE_WIRE_KEEP_RUNS";
+
+/// Whether [`KEEP_RUNS_VAR`] asks to keep the run directories.
+fn keep_runs() -> bool {
+    std::env::var_os(KEEP_RUNS_VAR).is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 /// Whether ngspice reports an error with `line`: it starts with the word `error` (`Error: ...`,
@@ -156,6 +174,28 @@ fn is_error_line(line: &str) -> bool {
         .unwrap_or(line.len());
     let (word, rest) = line.split_at(end);
     word.eq_ignore_ascii_case("error") && !rest.trim_start().starts_with('=')
+}
+
+/// The lines of `log` that tell why a run failed: errors, aborted analyses and what ngspice
+/// reports with them (`doAnalyses: TRAN:  Timestep too small; ...: trouble with node "1"`,
+/// `singular matrix:  check node c`), each once, in order.
+fn log_summary(log: &str) -> Vec<&str> {
+    const REASONS: [&str; 5] = [
+        "doAnalyses:",
+        "trouble with node",
+        "singular matrix",
+        "Timestep too small",
+        "DC solution failed",
+    ];
+    let mut summary: Vec<&str> = Vec::new();
+    for line in log.lines().map(str::trim) {
+        if (is_error_line(line) || REASONS.iter().any(|reason| line.contains(reason)))
+            && !summary.contains(&line)
+        {
+            summary.push(line);
+        }
+    }
+    summary
 }
 
 /// The results of a successful run. The run directory is removed when this is dropped.
@@ -336,7 +376,9 @@ pub(crate) fn interpolate(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
 pub enum SimulationError {
     /// ngspice cannot be run. The run directory, if any, is removed.
     Io(io::Error),
-    /// ngspice failed or printed an error. The run directory is kept.
+    /// ngspice failed or printed an error. The run directory is kept. The message starts with
+    /// the lines of the log that tell why (errors, `Timestep too small`, `trouble with node`,
+    /// `singular matrix`, ...), followed by the whole log.
     Ngspice {
         /// The output of ngspice.
         log: String,
@@ -375,11 +417,19 @@ impl fmt::Display for SimulationError {
         match self {
             SimulationError::Io(e) => write!(f, "cannot run ngspice: {e}"),
             SimulationError::Ngspice { log, dir } => {
-                write!(
+                writeln!(
                     f,
-                    "ngspice reported an error (run directory: {})\n{log}",
+                    "ngspice reported an error (run directory: {})",
                     dir.display()
-                )
+                )?;
+                let summary = log_summary(log);
+                if !summary.is_empty() {
+                    for line in summary {
+                        writeln!(f, "  {line}")?;
+                    }
+                    writeln!(f, "log:")?;
+                }
+                f.write_str(log)
             }
             SimulationError::Table { file, reason } => write!(f, "cannot read {file}: {reason}"),
             SimulationError::Analysis(reason) => write!(f, "cannot read the result of {reason}"),
@@ -464,6 +514,54 @@ mod tests {
         assert!(matches!(&error, SimulationError::Ngspice { dir, .. } if *dir == path));
         assert!(path.is_dir());
         fs::remove_dir(&path).unwrap();
+    }
+
+    #[test]
+    fn test_log_summary() {
+        let log = "Note: No compatibility mode selected!\n\
+            Initial Transient Solution\n\
+            doAnalyses: TRAN:  Timestep too small; time = 0.000200158, timestep = 1.25e-18: \
+            trouble with node \"1\"\n\
+            tran simulation(s) aborted\n\
+            No. of Data Rows : 247\n";
+        assert_eq!(
+            log_summary(log),
+            [
+                "doAnalyses: TRAN:  Timestep too small; time = 0.000200158, timestep = 1.25e-18: \
+                 trouble with node \"1\"",
+                "tran simulation(s) aborted",
+            ]
+        );
+        let log = "Warning: singular matrix:  check node c\n\
+            Note: Starting dynamic gmin stepping\n\
+            Warning: singular matrix:  check node c\n\
+            Error: The operating point could not be simulated successfully.\n\
+            doAnalyses: Too many iterations without convergence\n\
+            op simulation(s) aborted\n";
+        assert_eq!(
+            log_summary(log),
+            [
+                "Warning: singular matrix:  check node c",
+                "Error: The operating point could not be simulated successfully.",
+                "doAnalyses: Too many iterations without convergence",
+                "op simulation(s) aborted",
+            ]
+        );
+        let error = SimulationError::Ngspice {
+            log: log.into(),
+            dir: "/run".into(),
+        };
+        assert!(
+            error.to_string().starts_with(
+                "ngspice reported an error (run directory: /run)\n  \
+                 Warning: singular matrix:  check node c\n"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("\nlog:\nWarning: singular"),
+            "{error}"
+        );
     }
 
     #[cfg(unix)]

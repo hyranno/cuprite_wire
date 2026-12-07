@@ -329,6 +329,31 @@ Notes (verified with ngspice 44.2):
   1 V DC through 10 kΩ is 1e-4 V at the capacitor, not exactly 0.
 - A lossless transmission line (`T1 p1 n1 p2 n2 z0=50 td=1n`) does not limit the time step by
   its delay: a `tran` gave the same number of points with `td` of 1 ps and of 10 ns.
+- `.temp 125` wins over `.options temp=50` in either order; of two `.temp` lines, the last wins.
+  Reproduce with a diode in series with a resistor and `print v(b)` after `op`.
+- `.options ramptime=` does not ramp independent sources: in `vsrcload.c` and `isrcload.c` the
+  ramp factor (`cm_analog_ramp_factor`) applies only `#ifdef XSPICE_EXP`, which the release builds
+  do not define; it is used by a few XSPICE code models. A `V1 a 0 DC 5` with
+  `.options ramptime=1m` stays at 5 V from the first point of `tran`, with or without `uic`.
+- `optran <noopiter> <gminsteps> <srcsteps> <step> <stop> <ramp>` (front-end command,
+  `src/spicelib/analysis/optran.c`) sets how `CKTop` finds an operating point: `0 0 0` skips the
+  Newton iteration and the stepping and goes to a transient analysis of `<step>`/`<stop>`, during
+  which `CKTsrcFact` rises as `0.5 * (1 - cos(pi * t / ramp))`. ngspice's initialization
+  (`frontend/init.c`) sets `optran 1 1 1 100n 10u 0`, so by default the transient operating point
+  is the last fallback after source stepping. The operating point is the end of the transient
+  analysis: an RC filter (τ = 1 ms) driven by 1 V gave 0.095 V with a stop time of 100 µs. Given in
+  a control block, the command applies to the loaded circuit; its step, stop and ramp are static
+  variables of the library, which the shared library keeps until it is unloaded.
+- TI's TLV6001 macro model (`examples/optran/TLV6001-test.cir` in the ngspice source, with
+  `set ngbehavior=ps`) fails the gmin and source stepping: with `optran 1 1 1 0 10u 0` (no
+  transient fallback) `op` prints `Error: The operating point could not be simulated
+  successfully` and `tran` starts from 3.24 V at the output; with `optran 0 0 0 100n 10u 5u` the
+  output is 0.58 V.
+- Lines that tell why a run failed, as ngspice 44.2 prints them: `doAnalyses: TRAN:  Timestep too
+  small; time = ..., timestep = ...: trouble with node "1"` followed by `tran simulation(s)
+  aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);
+  `doAnalyses: Too many iterations without convergence` with `op simulation(s) aborted`; and
+  `DC solution failed -` before the table of the last node voltages.
 
 KiCad copies `.control` blocks from schematic text items verbatim; cuprite_wire tests can instead
 append a generated control block to the netlist body.

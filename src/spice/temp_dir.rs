@@ -9,8 +9,9 @@ use std::{
 /// A new, empty directory, removed with its contents when dropped unless kept.
 #[derive(Debug)]
 pub(crate) struct TempDir {
-    /// `None` once kept.
-    path: Option<PathBuf>,
+    path: PathBuf,
+    /// Whether the directory is removed when dropped.
+    remove: bool,
 }
 
 impl TempDir {
@@ -29,7 +30,9 @@ impl TempDir {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{prefix}-{}-{n}", std::process::id()));
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(TempDir { path: Some(path) }),
+                Ok(()) => {
+                    return Ok(TempDir { path, remove: true });
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
@@ -37,12 +40,18 @@ impl TempDir {
     }
 
     pub(crate) fn path(&self) -> &Path {
-        self.path.as_deref().expect("the directory is not kept yet")
+        &self.path
     }
 
     /// The path of the directory, which is no longer removed.
     pub(crate) fn keep(mut self) -> PathBuf {
-        self.path.take().expect("the directory is not kept yet")
+        self.remove = false;
+        std::mem::take(&mut self.path)
+    }
+
+    /// Keeps the directory when this is dropped.
+    pub(crate) fn keep_in_place(&mut self) {
+        self.remove = false;
     }
 }
 
@@ -56,8 +65,8 @@ impl std::ops::Deref for TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        if let Some(path) = &self.path {
-            let _ = fs::remove_dir_all(path);
+        if self.remove {
+            let _ = fs::remove_dir_all(&self.path);
         }
     }
 }
@@ -77,6 +86,13 @@ mod tests {
         assert!(!path.exists());
 
         let path = other.keep();
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+
+        let mut dir = TempDir::new("test").unwrap();
+        dir.keep_in_place();
+        let path = dir.to_path_buf();
+        drop(dir);
         assert!(path.is_dir());
         fs::remove_dir(&path).unwrap();
     }

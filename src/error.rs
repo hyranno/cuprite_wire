@@ -306,7 +306,9 @@ impl fmt::Display for CircuitErrorKind {
             }
             CircuitErrorKind::SpicePinUnmapped { ref_name, pin_id } => write!(
                 f,
-                "{ref_name}: pin ID {pin_id:?} is not used by the SPICE model (declare it in `unused_pins` if intended)"
+                "{ref_name}: pin ID {pin_id:?} is not used by the SPICE model (if intended, declare it unused: \
+                 `SpicePartInfo::with_unused_pins`, or `unused` in `spice_part!` and in the `sim` of \
+                 `kicad_part!`)"
             ),
             CircuitErrorKind::InvalidSpiceNodeName { name, reason } => {
                 write!(f, "net {name:?} cannot be a SPICE node: {reason}")
