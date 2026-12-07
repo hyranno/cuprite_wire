@@ -442,6 +442,23 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
   about 8 ns late with `tran 10n`, and exactly on time with a breakpoint.
 - The callbacks run in the thread that called `ngSpice_Command` (the run is not in the background
   thread unless `bg_run` is used).
+- A breakpoint asked for just before the stop time can stop the analysis. ngspice keeps the
+  breakpoints in a sorted table that starts as `[0, tstop]`. A new one within `CKTminBreak` before
+  an existing one takes its place ("very close together - take earlier point"), the stop time
+  included. When a breakpoint is passed, it is removed; with only two left, the second moves first
+  and the stop time is put back as the second. So one request near the stop time is repaired, but
+  asking for the same time again (every point, as a model asking for its next sample at each step
+  does) replaces the stop time a second time, and a later breakpoint asked for after that point
+  leaves the table without the stop time and out of order: the run fails with `Timestep too
+  small; time = 1, timestep = 0`. In the XSPICE build (libngspice) `CKTminBreak` is
+  `10 * delmin`, `delmin` is `1e-11 * tmax`, and `tmax` is the step of `tran` or `(tstop - tstart)
+  / 50` if smaller (unless given or set by `.options minbreak` / `delmin`): `1e-13` s for
+  `tran 1m 1`. Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within it. Seen with ngspice 44.2,
+  reproduced by `test_wake_just_before_stop` in `src/spice/cosim/tests.rs`; the table is handled in
+  `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak` (`cktclrbk.c`), `DCtran` (`dctran.c`) and `TRANinit`
+  (`traninit.c`). The co-simulation leaves out the breakpoints at, after or less than `1e-9 *
+  tstop` before the stop time, reading `tstop` from the `tran` commands of the deck (the
+  shared library gives no access to it), and `Periodic` computes its runs as `start + n * period`.
 
 ## 7. Minimal form
 
@@ -469,6 +486,7 @@ export.
 | 3 | KiCad source `eeschema/sim/spice_generator.cpp` (9.0 branch) <https://gitlab.com/kicad/code/kicad/-/blob/9.0/eeschema/sim/spice_generator.cpp> | Element-name prefixing rule | GPL-2.0-or-later |
 | 4 | ngspice 44.2 (`libngspice0`), runs of test decks written for this document | Case-insensitivity, forbidden characters, floating-node behavior, `meas`/`wrdata` behavior | The tests and results are this project's own. |
 | 5 | ngspice User's Manual <https://ngspice.sourceforge.io/docs/ngspice-html-manual/manual.xhtml> | General syntax, element and analysis forms | Manual of the ngspice project; text is not reproduced |
+| 6 | ngspice 44 source (`src/spicelib/analysis/cktsetbk.c`, `cktclrbk.c`, `dctran.c`, `traninit.c`) <https://sourceforge.net/projects/ngspice/> | The breakpoint table (section 6.3) | Read for reference only; no code is reproduced |
 
 ### License notes
 

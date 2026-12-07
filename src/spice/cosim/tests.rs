@@ -7,7 +7,7 @@ use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        IndependentSource, SimulationError, Waveform,
+        IndependentSource, SimulationError, SpiceDeck, Waveform,
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics, Pull,
@@ -872,4 +872,77 @@ fn test_control_set_level() {
 #[should_panic(expected = "the transition time of a control must be positive: 0")]
 fn test_control_without_transition() {
     let _ = CosimDevice::new("panel").control("vin", ControlCharacteristics::new(0.0));
+}
+
+/// `CosimDevice` "mcu" with an output into a load, in a deck running `analyses`.
+fn output_deck(analyses: &[&str]) -> SpiceDeck {
+    let mut circuit = CircuitBuilder::new();
+    let device = circuit
+        .instantiate_part(CosimDevice::new("mcu").output("out", OutputCharacteristics::cmos(3.3)));
+    let load = circuit.instantiate_part(DigitalLoad::new(InputCharacteristics::cmos(3.3)));
+    circuit.connect(device["out"], load[DigitalLoad::IN]);
+    circuit.label(device[CosimDevice::GND], NetLabel::global("GND"));
+    circuit.label(load[DigitalLoad::GND], NetLabel::global("GND"));
+    deck_of(&circuit).control(analyses.iter().copied())
+}
+
+/// A model asking at every point for a time accumulated by adding 0.1 ms, which comes a little
+/// before the stop time (1 - 9.4e-14 s after 10000 additions): within `CKTminBreak` (1e-13 s
+/// here) of it, the breakpoint asked for again and again took the place of the stop time and
+/// the analysis stopped with "Timestep too small" (`doc/dev/spice_netlist_format.md` 6.3).
+#[test]
+fn test_wake_just_before_stop() {
+    #[derive(Default)]
+    struct Accumulate {
+        next: f64,
+        last: Vec<f64>,
+    }
+    impl DeviceModel for Accumulate {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            if io.is_first_point() {
+                self.next = 0.0;
+                self.last.push(0.0);
+            }
+            *self.last.last_mut().unwrap() = io.time();
+            if io.time() >= self.next - 1e-12 {
+                self.next += 1e-4;
+            }
+            io.wake_at(self.next);
+        }
+    }
+    // 0.5 - 3.9e-14 s in the second analysis.
+    let deck = output_deck(&["tran 1m 1", "tran 1m 0.5"]);
+    let mut model = Accumulate::default();
+    deck.run_with(DeviceModels::new().with("mcu", &mut model))
+        .unwrap();
+    assert_eq!(model.last, [1.0, 0.5]);
+}
+
+/// The runs of a periodic task over many periods not exact in binary stay at multiples of the
+/// period.
+#[test]
+fn test_periodic_runs_do_not_drift() {
+    struct Tick {
+        timer: super::peripherals::Periodic,
+        runs: Vec<f64>,
+    }
+    impl DeviceModel for Tick {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            if self.timer.due(io) {
+                self.runs.push(io.time());
+            }
+        }
+    }
+    let mut tick = Tick {
+        timer: super::peripherals::Periodic::new(1e-4, 0.0),
+        runs: Vec::new(),
+    };
+    output_deck(&["tran 1m 1"])
+        .run_with(DeviceModels::new().with("mcu", &mut tick))
+        .unwrap();
+    assert_eq!(tick.runs.len(), 10001);
+    for (n, &run) in tick.runs.iter().enumerate() {
+        let expected = n as f64 * 1e-4;
+        assert!((run - expected).abs() <= 1e-15, "run {n} at {run:e}");
+    }
 }

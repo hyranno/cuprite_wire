@@ -518,6 +518,31 @@ fn test_deck() {
     check_golden("deck.cir", &deck);
 }
 
+/// The stop times of the transient analyses, in the order they run.
+#[cfg(feature = "shared-ngspice")]
+#[test]
+fn test_transient_stops() {
+    let deck = || deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    assert_eq!(deck().transient_stops(), []);
+    assert_eq!(
+        deck().directive(".tran 1u 2m").transient_stops(),
+        [Some(2e-3)]
+    );
+    let with_control = deck()
+        .directive(".TRAN 1u 2m 0 1u uic")
+        .control(["op", "tran 10n 5u\nTran 1n $stop", "run"])
+        .analysis(&crate::spice::analysis::Tran::new(1e-3, 1.5));
+    assert_eq!(
+        with_control.transient_stops(),
+        [Some(5e-6), None, Some(2e-3), Some(1.5)]
+    );
+    // Without control commands, `optran` is followed by `run`.
+    let with_optran = deck()
+        .directive(".tran 1u 3m")
+        .optran(crate::spice::options::Optran::new(1e-6, 1e-5));
+    assert_eq!(with_optran.transient_stops(), [Some(3e-3)]);
+}
+
 // Simulations.
 
 /// The -3 dB frequency of the RC filter is 1 / (2 pi R C).

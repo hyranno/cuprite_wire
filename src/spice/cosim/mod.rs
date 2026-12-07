@@ -379,7 +379,12 @@ impl DeviceIo<'_> {
     }
 
     /// Asks for an accepted time point at `time` (a breakpoint of ngspice), so that the model is
-    /// called then. Times not after the current one are ignored.
+    /// called then. Times not after the current one are ignored, and so are times at or after
+    /// the stop time of the transient analysis or less than a billionth of it before (the analysis
+    /// ends with a point at the stop time anyway, which [`reached`](peripherals::reached) takes as
+    /// reaching them): ngspice would take such a breakpoint for the one at the stop time and fail
+    /// with "Timestep too small". The stop time is read from the `tran` commands of the deck;
+    /// with a stop time that is not a number (a variable), times near it are asked for as they are.
     pub fn wake_at(&mut self, time: f64) {
         if time > self.time {
             self.wakes.push(time);
@@ -452,8 +457,12 @@ impl SharedNgspice {
         deck: &SpiceDeck,
         models: DeviceModels<'_>,
     ) -> Result<Simulation, SimulationError> {
-        let mut session = CosimSession::new(deck.netlist().cosim_devices(), models.models)
-            .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })?;
+        let mut session = CosimSession::new(
+            deck.netlist().cosim_devices(),
+            models.models,
+            deck.transient_stops(),
+        )
+        .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })?;
         let result = self.run_session(deck, Some(&mut session));
         // The error of the session comes first: an error of ngspice may follow from it.
         let Some(reason) = session.take_error() else {

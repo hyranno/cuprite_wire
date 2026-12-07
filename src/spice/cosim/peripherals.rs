@@ -33,7 +33,9 @@ pub fn reached(time: f64, target: f64) -> bool {
 pub struct Periodic {
     period: f64,
     start: f64,
-    next: f64,
+    /// The index of the next run, whose time is computed from it rather than accumulated, so
+    /// that the error does not grow with the number of runs.
+    next: u64,
     scheduled: bool,
 }
 
@@ -53,7 +55,7 @@ impl Periodic {
         Periodic {
             period,
             start,
-            next: start,
+            next: 0,
             scheduled: false,
         }
     }
@@ -63,24 +65,30 @@ impl Periodic {
         self.period
     }
 
+    /// The time of the run `index`.
+    fn run_time(&self, index: u64) -> f64 {
+        self.start + index as f64 * self.period
+    }
+
     /// Whether the task is due at the current time; call it at every step. Asks for a time point
-    /// at the next run. Runs missed (when the time points are further apart than the period) are
+    /// at the next run, at `start + n * period` for the `n`-th run (computed, not accumulated, so
+    /// that it does not drift over many runs). Runs missed (when the time points are further apart than the period) are
     /// dropped. At the first point of a transient analysis, the timer starts over.
     pub fn due(&mut self, io: &mut DeviceIo<'_>) -> bool {
         if io.is_first_point() {
-            self.next = self.start;
+            self.next = 0;
             self.scheduled = false;
         }
         let time = io.time();
-        let due = reached(time, self.next);
+        let due = reached(time, self.run_time(self.next));
         if due {
-            while reached(time, self.next) {
-                self.next += self.period;
+            while reached(time, self.run_time(self.next)) {
+                self.next += 1;
             }
             self.scheduled = false;
         }
         if !self.scheduled {
-            io.wake_at(self.next);
+            io.wake_at(self.run_time(self.next));
             self.scheduled = true;
         }
         due

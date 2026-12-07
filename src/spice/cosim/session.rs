@@ -177,6 +177,19 @@ fn peer_owners(models: &[ModelBinding<'_>]) -> Result<HashMap<String, String>, S
     Ok(owners)
 }
 
+/// How close before the stop time of a transient analysis, relative to it, a time point is not
+/// asked for: ngspice takes a breakpoint within `CKTminBreak` (by default `1e-10 * tmax`, with
+/// `tmax` at most the stop time) before another for the earlier one, and losing the breakpoint
+/// at the stop time stops the analysis with "Timestep too small". The analysis ends at its stop
+/// time anyway, where [`reached`](super::peripherals::reached) takes the time as reached.
+const STOP_MARGIN: f64 = 1e-9;
+
+/// Whether a breakpoint at `time` is left out in an analysis stopping at `stop`: at the stop
+/// time, after it or too close before it ([`STOP_MARGIN`]).
+fn near_stop(time: f64, stop: f64) -> bool {
+    time >= stop - stop * STOP_MARGIN
+}
+
 /// The models of a run and the state of their devices.
 pub(crate) struct CosimSession<'m> {
     devices: Vec<DeviceRun<'m>>,
@@ -186,6 +199,13 @@ pub(crate) struct CosimSession<'m> {
     time: Option<usize>,
     /// The time of the last accepted point of the transient analysis.
     last_time: Option<f64>,
+    /// The stop times of the transient analyses of the deck in the order they run
+    /// ([`SpiceDeck::transient_stops`](crate::spice::SpiceDeck::transient_stops)).
+    stops: Vec<Option<f64>>,
+    /// The number of transient analyses begun.
+    transients: usize,
+    /// The stop time of the current transient analysis, if known.
+    stop: Option<f64>,
     wakes: Vec<f64>,
     /// Why the models cannot be run (a node of a pin is not in the plot); the models are not
     /// called after it.
@@ -198,10 +218,12 @@ impl<'m> CosimSession<'m> {
         self.error.take()
     }
 
-    /// Binds the models to the devices of a netlist by name.
+    /// Binds the models to the devices of a netlist by name. `stops` are the stop times of the
+    /// transient analyses in the order they run, to keep breakpoints off them.
     pub(crate) fn new(
         instances: &[CosimInstance],
         models: Vec<ModelBinding<'m>>,
+        stops: Vec<Option<f64>>,
     ) -> Result<Self, String> {
         let owners = peer_owners(&models)?;
         let peer_names: Vec<(String, Vec<String>)> = models
@@ -297,6 +319,9 @@ impl<'m> CosimSession<'m> {
             sources,
             time: None,
             last_time: None,
+            stops,
+            transients: 0,
+            stop: None,
             wakes: Vec::new(),
             error: None,
         })
@@ -377,6 +402,10 @@ impl Session for CosimSession<'_> {
             .collect();
         self.time = index.get("time").copied().filter(|_| transient);
         self.last_time = None;
+        if self.time.is_some() {
+            self.stop = self.stops.get(self.transients).copied().flatten();
+            self.transients += 1;
+        }
         for device in &mut self.devices {
             device.vectors = device
                 .nodes
@@ -408,6 +437,14 @@ impl Session for CosimSession<'_> {
             return;
         }
         self.last_time = Some(time);
+        // A point after the stop time: the analysis is not the one expected (a `tran` in a loop
+        // of the control block).
+        if self
+            .stop
+            .is_some_and(|stop| time > stop + stop * STOP_MARGIN)
+        {
+            self.stop = None;
+        }
         for device in &mut self.devices {
             let voltage = |vector: Option<usize>| vector.and_then(|i| values.get(i)).copied();
             let gnd = voltage(*device.vectors.last().expect("gnd is a node")).unwrap_or(0.0);
@@ -425,6 +462,12 @@ impl Session for CosimSession<'_> {
                 pin.request = None;
             }
         }
+        let stop = self.stop;
+        let breakpoint = &mut |time: f64| {
+            if !stop.is_some_and(|stop| near_stop(time, stop)) {
+                breakpoint(time);
+            }
+        };
         for index in 0..self.devices.len() {
             if self.devices[index].model.is_some() {
                 self.step(index, time, breakpoint);
