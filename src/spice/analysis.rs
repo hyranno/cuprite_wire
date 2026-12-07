@@ -170,8 +170,12 @@ impl SpiceDeck {
     }
 
     /// The current through the voltage source `name` (an [`IndependentSource`] or an [`Ammeter`]),
-    /// flowing into its positive pin, `i(<element>)`: a source supplying power to the circuit has
-    /// a negative current.
+    /// flowing into its positive pin, `i(<element>)`. The same rule reads differently for the two:
+    ///
+    /// - An [`IndependentSource`] supplying power to the circuit has a **negative** current
+    ///   (the current leaves its positive pin): a 5 V supply delivering 10 mA reads -0.01.
+    /// - An [`Ammeter`] reads a **positive** current flowing from its pin `p` to its pin `n`
+    ///   through it: put it in series with `p` on the side the current comes from.
     ///
     /// `name` is the element name (`V1`, case-insensitively), or the instance path of the part
     /// ([`Component::instance_path`]): the names of the subcircuit instances and of the part,

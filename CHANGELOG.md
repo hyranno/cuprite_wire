@@ -96,6 +96,16 @@ break the API).
 - `PartExt::with_spice_params`: instance parameters on the SPICE elements of a part, e.g. the
   `params:` of a `spice_part!` subcircuit set per instance.
 - `cuprite_wire_kicad_lib::binding::check_param_value` is public.
+- `Interface::get(name)`: the value of an interface by its field name (or array index), to wire a
+  block from a table of names (`doc/circuits.md` section 3).
+- `netlist::Net::labels` (every label of the net, with the path of the instance it is in) and
+  `Net::label_names()`, the names a `MultipleNetNames` warning reports, to compare without reading
+  the warnings.
+- `KicadBom::row(reference)` and `KicadBom::cell(row, label)`: the row of a component and its cell
+  in a column, to check a BOM by its structure.
+- Documentation: the `.model` ports (`D G S`) in the `sim` block of `kicad_part!`, the default
+  capacitances of ngspice's `VDMOS` (an IRF540's), the sign of `SpiceDeck::current` for sources
+  and `Ammeter`s, net ties (`Device:NetTie_2`), and checking `Op` against the end of a `Tran`.
 
 ### Changed
 
@@ -104,6 +114,9 @@ break the API).
   whole log.
 - The message of `CircuitErrorKind::SpicePinUnmapped` names the ways to declare a pin unused
   (`SpicePartInfo::with_unused_pins`, `unused` in `spice_part!` and `kicad_part!`).
+- ERC takes a net with a virtual pin named like a ground (the port `gnd` of `check_subcircuit`)
+  for a ground net in `GroundPinNotGround`, so a subcircuit with an isolated ground on a port
+  needs no `GND` label.
 - A `Waveform::Pwl` leaves out of the netlist the points in the middle of a flat stretch (with the
   same value as both neighbors), which ngspice made breakpoints without changing the waveform.
 

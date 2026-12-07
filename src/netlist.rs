@@ -155,6 +155,10 @@ pub struct Net {
     pub trace: Trace,
     /// Whether the name is given by a label.
     pub labeled: bool,
+    /// Every label on the net, in the order of the nodes they are on: the one giving
+    /// [`name`](Net::name) and the others, which [`CircuitWarningKind::MultipleNetNames`] reports.
+    /// Each has the path of the subcircuit instance it was attached in.
+    pub labels: Vec<NodeLabel>,
     /// ERC marks attached to the net. The exporters ignore them, except that the KiCad netlist
     /// writes the pin type of a single pin on a net with a no-connect mark with the suffix `+no_connect`.
     pub marks: Vec<NodeMark>,
@@ -162,6 +166,15 @@ pub struct Net {
     ///
     /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
     pub sim_aliases: Vec<NodeLabel>,
+}
+
+impl Net {
+    /// The distinct names the labels of the net give it, sorted: [`name`](Net::name) for a
+    /// labeled net, and the other names a [`CircuitWarningKind::MultipleNetNames`] lists.
+    /// Empty for a net without labels.
+    pub fn label_names(&self) -> Vec<String> {
+        distinct_names(&self.labels.iter().collect::<Vec<_>>())
+    }
 }
 
 /// A group of connected nodes without part pins, which is not a [`Net`] but is checked by ERC.
@@ -357,6 +370,7 @@ impl BuiltCircuit {
             nodes,
             trace,
             labeled: !labels.is_empty(),
+            labels: labels.into_iter().cloned().collect(),
             marks,
             sim_aliases,
         })
@@ -808,6 +822,24 @@ mod tests {
             ]
         );
         assert_eq!(netlist.warnings[0].notes.len(), 1);
+
+        // Every net lists all its names, with the path of the instance each label is in.
+        let names: Vec<_> = netlist.nets.iter().map(Net::label_names).collect();
+        assert_eq!(
+            names,
+            vec![
+                vec!["/ZZZ", "/first/IN"],
+                vec!["/first/MID", "/second/IN"],
+                vec!["/second/MID"],
+                vec!["GND"],
+            ]
+        );
+        let scopes: Vec<_> = netlist.nets[0]
+            .labels
+            .iter()
+            .map(|label| label.scope.to_string())
+            .collect();
+        assert_eq!(scopes, vec!["/", "/first/"]);
     }
 
     #[test]

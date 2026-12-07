@@ -144,7 +144,7 @@ The output is checked against pcbnew and Eeschema by the tools described in `doc
 use cuprite_wire::kicad::BomOptions;
 
 let bom = netlist.to_kicad()?.bom(&BomOptions::default().with_field("MPN"));
-bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the data
+bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the data (below)
 ```
 
 ```text
@@ -171,3 +171,14 @@ bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the 
   `description`, which `kicad_part!` takes from the symbol), the quantity, the DNP flag and any
   part field, with any label.
 - Rows are sorted by their first reference in natural order.
+
+In tests, check the rows by their structure rather than by the CSV text: `bom.rows()` gives each
+row's `references` (in natural order), `dnp` and `cells` (one per column), `bom.row("R5")` the row
+of a component, and `bom.cell(row, "MPN")` the cell of a row in the column with that label:
+
+```rust
+let row = bom.row("R7").expect("R7 is in the BOM");
+assert!(row.dnp);
+assert_eq!(bom.cell(row, "Value"), Some("0"));
+assert!(bom.row("TP1").is_none()); // excluded from the BOM
+```

@@ -112,6 +112,24 @@ impl SubcircuitGenerator for Follower {
 The same struct holding other values gives them per interface node, e.g. the pin types of
 `check_subcircuit` (`doc/erc.md` section 5).
 
+`names()` lists the field names (or the indices of an array) in order, and `get(name)` looks a
+value up by its name. They let a table of names wire a block with many ports, such as the pin
+assignment of a microcontroller:
+
+```rust
+const PIN_ASSIGNMENT: [(&str, &str); 3] = [("sda", "PB7"), ("scl", "PB6"), ("led", "PA5")];
+
+let mcu = circuit.instantiate_part(Named("mcu", Stm32g031()));
+let ports = circuit.instantiate_subcircuit(Named("io", IoBlock));
+for (signal, pin) in PIN_ASSIGNMENT {
+    let port = ports.get(signal).expect("a port of IoBlock");
+    circuit.connect(*port, mcu[pin]);
+}
+```
+
+`from_fn` builds the struct from a function of the index, which with `names()` gives a value per
+name (`doc/erc.md` section 5).
+
 The generator is run when the circuit is built. `instantiate_subcircuit(generator)` gives it the
 options the circuit is built with (its `Options` must be the same type, e.g. `()`);
 `generator.with_options(f)` instead derives its own options from them with the function `f`:
@@ -160,6 +178,10 @@ Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over
   global over local, then the label in the shallower subcircuit instance, then the smallest name.
   A `MultipleNetNames` warning is reported, and the other names still connect nets
   (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`).
+  `netlist::Net::labels` keeps every label of the net with the path of the instance it is in,
+  and `Net::label_names()` lists the names: e.g. to check that a cable connects signals of the
+  same name on two boards, compare them on the nets of `circuit.build(&options).to_netlist()?`
+  instead of reading the warnings.
 - An unnamed net is named after one of its pins, as Eeschema does: `Net-(<ref>-<pin name>)`, or
   `Net-(<ref>-Pad<number>)` for a pin without a name or named as its pad number. A pin name shared
   by several pins of the part is followed by the pad (`Net-(U1-GND-Pad5)`); duplicate pins (on the
