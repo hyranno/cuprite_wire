@@ -1,8 +1,8 @@
 # Changelog
 
 All notable changes to the crates of this workspace (`cuprite_wire`, `cuprite_wire_macros`,
-`cuprite_wire_kicad_lib`, `cuprite_wire_embedded_hal` and `cuprite_wire_ibis`) are documented in
-this file. The crates are released together with the same version.
+`cuprite_wire_kicad_lib`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis` and `cuprite_wire_web`)
+are documented in this file. The crates are released together with the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (before 1.0, a minor version may
