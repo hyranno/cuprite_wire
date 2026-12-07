@@ -195,6 +195,49 @@ impl SpiceElement {
     }
 }
 
+/// Checks an instance or subcircuit parameter `name=value`: `name` made of ASCII letters, digits
+/// and `_`, and `value` one token that can be written in a deck.
+pub(crate) fn check_param(name: &str, value: &str) -> Result<(), String> {
+    if !crate::spice::subcircuit::is_identifier(name) {
+        return Err(format!(
+            "a parameter name may only contain ASCII letters, digits and '_': {name:?}"
+        ));
+    }
+    cuprite_wire_kicad_lib::binding::check_param_value(name, value).map_err(|e| e.message)
+}
+
+/// Sets the entry `name` of `entries` to `value`: replaces the value of an entry of that name
+/// (case-insensitively, like SPICE), or appends the entry.
+pub(crate) fn set_named<V>(entries: &mut Vec<(String, V)>, name: &str, value: V) {
+    match entries
+        .iter_mut()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+    {
+        Some(entry) => entry.1 = value,
+        None => entries.push((name.to_string(), value)),
+    }
+}
+
+/// `args` with the parameter `name` set to `value`: a token `name=...` (case-insensitively) is
+/// replaced, otherwise `name=value` is appended.
+pub(crate) fn set_param(args: &str, name: &str, value: &str) -> String {
+    let mut found = false;
+    let mut tokens: Vec<String> = args
+        .split_whitespace()
+        .map(|token| match token.split_once('=') {
+            Some((key, _)) if key.eq_ignore_ascii_case(name) => {
+                found = true;
+                format!("{name}={value}")
+            }
+            _ => token.to_string(),
+        })
+        .collect();
+    if !found {
+        tokens.push(format!("{name}={value}"));
+    }
+    tokens.join(" ")
+}
+
 /// Characters that end the element line early or break it.
 fn check_args(args: &str) -> Option<&'static str> {
     if args.chars().any(|c| c.is_control()) {

@@ -212,7 +212,8 @@ library. For digital models built by your crate, `spice::xspice::DCosim` is simp
   reported when the deck runs (`SimulationError::Ngspice` with the log).
 - Verilog-A, the `.model` of an XSPICE code model as a part by itself (wrap it in a
   `.subckt`, section 5) and TINA-TI's own formats.
-- Parameters as constructor arguments (`params` are fixed values).
+- Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
+  instance with `PartExt::with_spice_params` (`doc/spice_netlist_usage.md` section 3).
 - IBIS models are not SPICE libraries: use `ibis_part!` (`doc/ibis_part_macro.md`).
 - Mappings taken from vendor symbol files (`.olb`) or from header comments
   (`* PINOUT ORDER ...`), which follow no common format.

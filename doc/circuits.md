@@ -63,7 +63,7 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   skip unsupported parts; for SPICE, parts that should not be simulated are excluded explicitly
   (`SpicePartInfo::Excluded`).
 - An instance can override the value, footprint, fields, flags (DNP, ...) and SPICE description
-  (`with_spice`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
+  (`with_spice`, `with_spice_params`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
   (`doc/kicad_netlist_usage.md` section 2).
 
 ## 3. Nodes, parts and subcircuits
