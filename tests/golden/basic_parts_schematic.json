@@ -1,0 +1,28 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "/IN": {"direction": "output", "bits": [5]},
+        "/OUT": {"direction": "output", "bits": [6]}
+      },
+      "cells": {
+        "C1": {"type": "c_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [14], "B": [7]}, "attributes": {"value": "100n"}},
+        "D1": {"type": "d_v", "port_directions": {"+": "input", "-": "output"}, "connections": {"+": [6], "-": [2]}, "attributes": {"value": "1N4148"}},
+        "D2": {"type": "d_v", "port_directions": {"+": "input", "-": "output"}, "connections": {"+": [12], "-": [8]}, "attributes": {"value": "red"}},
+        "L1": {"type": "l_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [5], "B": [14]}, "attributes": {"value": "10u"}},
+        "R1": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [13], "B": [12]}, "attributes": {"value": "10k"}},
+        "U1": {"type": "U1", "port_directions": {"out": "output", "vee:V-": "input", "in_p:+": "input", "in_n:-": "input", "vcc:V+": "input"}, "connections": {"out": [13], "vee:V-": [9], "in_p:+": [5], "in_n:-": [13], "vcc:V+": [3]}, "attributes": {"value": "LMV321"}},
+        "U2": {"type": "U2", "port_directions": {"out_a": "output", "in_n_a:-": "input", "in_p_a:+": "input", "vee:V-": "input", "in_p_b:+": "input", "in_n_b:-": "input", "out_b": "output", "vcc:V+": "input"}, "connections": {"out_a": [6], "in_n_a:-": [6], "in_p_a:+": [14], "vee:V-": [11], "in_p_b:+": [10], "in_n_b:-": [15], "out_b": [15], "vcc:V+": [4]}, "attributes": {"value": "LM358"}},
+        "#PWR1": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [2]}, "attributes": {"name": "+5V"}},
+        "#PWR2": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [3]}, "attributes": {"name": "+5V"}},
+        "#PWR3": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [4]}, "attributes": {"name": "+5V"}},
+        "#PWR4": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [7]}, "attributes": {"name": "GND"}},
+        "#PWR5": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [8]}, "attributes": {"name": "GND"}},
+        "#PWR6": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [9]}, "attributes": {"name": "GND"}},
+        "#PWR7": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [10]}, "attributes": {"name": "GND"}},
+        "#PWR8": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [11]}, "attributes": {"name": "GND"}}
+      }
+    }
+  }
+}

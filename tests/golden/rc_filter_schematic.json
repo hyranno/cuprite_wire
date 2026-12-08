@@ -1,0 +1,16 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "/IN": {"direction": "output", "bits": [2]},
+        "/OUT": {"direction": "output", "bits": [3]}
+      },
+      "cells": {
+        "C1": {"type": "c_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [3], "B": [4]}, "attributes": {"value": "100n"}},
+        "R1": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [2], "B": [3]}, "attributes": {"value": "10k"}},
+        "#PWR1": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [4]}, "attributes": {"name": "GND"}}
+      }
+    }
+  }
+}

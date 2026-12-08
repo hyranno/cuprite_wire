@@ -95,6 +95,7 @@ review, not rules.
 | [`doc/dev/kicad_netlist_format.md`](doc/dev/kicad_netlist_format.md) | the KiCad netlist format, as observed in KiCad 9 and 10 |
 | [`doc/dev/kicad_bom_format.md`](doc/dev/kicad_bom_format.md) | the BOM (CSV) of `kicad-cli sch export bom`, as observed in KiCad 10 |
 | [`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md) | the SPICE netlist format and ngspice's behavior |
+| [`doc/dev/netlistsvg.md`](doc/dev/netlistsvg.md) | how netlistsvg / netlist2svg read the schematic output (`cuprite_wire::schematic`), how to check a drawing, and why the output is shaped as it is |
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
 | [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses), co-simulation in WebAssembly (static ngspice, `.save none`, controls, the web panel) |
 | [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), CI and GitHub Pages, and the speed of its solvers |

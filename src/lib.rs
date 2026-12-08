@@ -53,6 +53,7 @@ pub mod kicad;
 pub mod naming;
 pub mod netlist;
 pub mod parts;
+pub mod schematic;
 mod sexpr;
 pub mod spice;
 pub mod subcircuit;
