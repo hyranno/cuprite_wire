@@ -10,6 +10,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Added
 
 - New crate `cuprite_wire_web`: runs a co-simulation in a browser. The program (the circuit, its
@@ -119,7 +121,6 @@ break the API).
   needs no `GND` label.
 - A `Waveform::Pwl` leaves out of the netlist the points in the middle of a flat stretch (with the
   same value as both neighbors), which ngspice made breakpoints without changing the waveform.
-
 - **Breaking** (`cuprite_wire_embedded_hal`): `Firmware::new(&board, period, make_task, step)`
   takes a closure making the task instead of the task. The run calls it once, at time 0 of the
   first transient analysis, so the firmware's initialization sees and drives the circuit; move the
@@ -548,7 +549,8 @@ Initial release: describing circuits in Rust, ERC, export to KiCad 9 (pcbnew) an
 simulation with ngspice, and parts generated from KiCad libraries and SPICE models
 (`kicad_part!`, `spice_part!`).
 
-[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hyranno/cuprite_wire/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hyranno/cuprite_wire/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hyranno/cuprite_wire/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hyranno/cuprite_wire/compare/v0.1.0...v0.2.0
