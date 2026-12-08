@@ -140,7 +140,36 @@ initial value), `set` sets a control by name, `setSpeed` changes the speed (0 pa
 runs as fast as it can), and `stop` ends the run. A run that ended (or was stopped) is started
 again with `start`, from time 0: ngspice cannot be reset within a module.
 
-### 3.1 Cross-origin isolation
+### 3.1 Where `js/` is
+
+The JavaScript comes with the crate: `js/` is next to the `Cargo.toml` of `cuprite_wire_web`, in
+the directory where Cargo keeps it (for a dependency from crates.io, under
+`~/.cargo/registry/src/`). `cargo metadata`, run in the package of the program, gives that
+directory for the version in `Cargo.lock`, whether the dependency comes from crates.io, a path,
+git or `cargo vendor`. A script building the page copies the files from it:
+
+```sh
+manifest=$(cargo metadata --format-version 1 \
+  | jq -r '.packages[] | select(.name == "cuprite_wire_web") | .manifest_path')
+js=$(dirname "$manifest")/js
+mkdir -p www/cuprite
+cp "$js/client.js" "$js/layout.js" "$js/worker.js" www/cuprite/
+cp "$js/coi-sw.js" www/
+```
+
+Without `jq`, Node reads the same JSON:
+
+```sh
+cargo metadata --format-version 1 | node -e 'console.log(JSON.parse(require("fs").readFileSync(0))
+  .packages.find((p) => p.name === "cuprite_wire_web").manifest_path)'
+```
+
+The JavaScript must be of the same version as the crate the module is built with: copy it each
+time the page is built rather than once. The other files of `js/` are not for the page:
+`library.js` is linked into the module (it is among the link arguments of section 2) and
+`package.json` marks the files as modules for Node.
+
+### 3.2 Cross-origin isolation
 
 The page and the worker share memory (`SharedArrayBuffer`), which browsers allow only in a page
 that is cross-origin isolated: served with the headers
