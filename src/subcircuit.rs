@@ -51,6 +51,9 @@ pub trait Interface<T = Node>: Sized {
 
     /// The value named `name` in [`names`](Interface::names), if any.
     ///
+    /// Not named `get`, which would hide `get(index)` of arrays (slices) wherever the trait is in
+    /// scope.
+    ///
     /// Useful to wire a subcircuit from a table of names, such as a pin assignment:
     ///
     /// ```
@@ -58,10 +61,10 @@ pub trait Interface<T = Node>: Sized {
     /// # #[derive(Interface)]
     /// # pub struct I2cPorts<T = Node> { pub sda: T, pub scl: T }
     /// let ports = I2cPorts::<u8>::from_fn(|index| index as u8);
-    /// assert_eq!(ports.get("scl"), Some(&1));
-    /// assert_eq!(ports.get("miso"), None);
+    /// assert_eq!(ports.value("scl"), Some(&1));
+    /// assert_eq!(ports.value("miso"), None);
     /// ```
-    fn get(&self, name: &str) -> Option<&T> {
+    fn value(&self, name: &str) -> Option<&T> {
         Self::names()
             .iter()
             .position(|candidate| candidate == name)
@@ -365,6 +368,10 @@ mod tests {
         assert_eq!(nodes, [0, 1, 2]);
         assert_eq!(nodes.values(), nodes.iter().collect::<Vec<_>>());
         assert_eq!(<[Node; 3] as Interface>::names(), ["0", "1", "2"]);
+        assert_eq!(nodes.value("1"), Some(&1));
+        assert_eq!(nodes.value("3"), None);
+        // The trait in scope leaves `get(index)` of arrays to the slice.
+        assert_eq!(nodes.get(1), Some(&1));
         <() as Interface>::from_fn(|_| unreachable!());
         assert!(Interface::<Node>::values(&()).is_empty());
         assert!(<() as Interface>::names().is_empty());

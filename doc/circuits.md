@@ -112,7 +112,7 @@ impl SubcircuitGenerator for Follower {
 The same struct holding other values gives them per interface node, e.g. the pin types of
 `check_subcircuit` (`doc/erc.md` section 5).
 
-`names()` lists the field names (or the indices of an array) in order, and `get(name)` looks a
+`names()` lists the field names (or the indices of an array) in order, and `value(name)` looks a
 value up by its name. They let a table of names wire a block with many ports, such as the pin
 assignment of a microcontroller:
 
@@ -122,7 +122,7 @@ const PIN_ASSIGNMENT: [(&str, &str); 3] = [("sda", "PB7"), ("scl", "PB6"), ("led
 let mcu = circuit.instantiate_part(Named("mcu", Stm32g031()));
 let ports = circuit.instantiate_subcircuit(Named("io", IoBlock));
 for (signal, pin) in PIN_ASSIGNMENT {
-    let port = ports.get(signal).expect("a port of IoBlock");
+    let port = ports.value(signal).expect("a port of IoBlock");
     circuit.connect(*port, mcu[pin]);
 }
 ```
