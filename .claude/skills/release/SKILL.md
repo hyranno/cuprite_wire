@@ -21,6 +21,8 @@ the PR; the user merges it and pushes the tag.
 2. **Bump the version** in the root `Cargo.toml`: `workspace.package.version` and the five
    `workspace.dependencies` entries (`cuprite_wire`, `cuprite_wire_ibis`,
    `cuprite_wire_kicad_lib`, `cuprite_wire_macros`, `cuprite_wire_web`). Then `cargo update --workspace` to update `Cargo.lock`.
+   Also `VERSION` in `crates/web/js/layout.js` (the module checks the JavaScript against it;
+   `crates/web/tests/js_version.rs` fails until it matches).
 3. **Regenerate the goldens**, which contain `(tool "cuprite_wire X.Y.Z")`:
    ```bash
    UPDATE_GOLDEN=1 cargo test --workspace

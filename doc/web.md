@@ -165,7 +165,8 @@ cargo metadata --format-version 1 | node -e 'console.log(JSON.parse(require("fs"
 ```
 
 The JavaScript must be of the same version as the crate the module is built with: copy it each
-time the page is built rather than once. The other files of `js/` are not for the page:
+time the page is built rather than once. The module checks it: with JavaScript of another
+version, the run ends as it starts, with status 101 and the versions in the `stderr` of `onEnd`. The other files of `js/` are not for the page:
 `library.js` is linked into the module (it is among the link arguments of section 2) and
 `package.json` marks the files as modules for Node.
 

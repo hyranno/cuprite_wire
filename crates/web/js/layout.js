@@ -11,6 +11,12 @@
 //
 // `capacity` gives the room: { controls, reads, slots }.
 
+/**
+ * The version of cuprite_wire_web this JavaScript belongs to. The module checks it against its
+ * own when the run starts (library.js); a test checks it against the version of the crate.
+ */
+export const VERSION = '0.4.0';
+
 export const HEAD = 0;
 export const WAKE = 1;
 export const SPEED = 0;

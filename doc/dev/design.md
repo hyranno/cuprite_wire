@@ -237,6 +237,14 @@ times do not drift) blocks the run with `Atomics.wait` until its time is due.
 - **The exit status** reaches the page through `onExit`, which Emscripten calls only with
   `-sEXIT_RUNTIME=1`; a panic of a model ends `main` with 101 after `run_with` resumes it, and the
   page gets the last lines of stderr.
+- **Errors of the page's side are panics.** A JavaScript exception thrown out of a function of
+  `library.js` into the module aborts it (`RuntimeError: unreachable`) and its message is lost, so
+  `cuprite_web_begin` catches it and returns the message, which `Host::begin` panics with
+  (status 101, the message in stderr).
+- **The JavaScript checks its version.** The page serves a copy of `js/` while `library.js` is
+  linked from the crate the module is built with: the module sends the version of the crate at the
+  start of the run and `library.js` compares it with `VERSION` of `js/layout.js`, which a test of
+  the crate (`tests/js_version.rs`) keeps equal to the version of the crate.
 - **Link arguments from the crate.** Cargo passes `rustc-link-lib` of a library on to the program
   but not `rustc-link-arg`. The crate's build script links `libngspice.a` itself (from
   `CUPRITE_NGSPICE_WASM_DIR`) and gives the other arguments to the build script of the program as
