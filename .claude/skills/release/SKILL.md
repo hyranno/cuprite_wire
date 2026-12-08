@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release a new version of the cuprite_wire workspace crates (cuprite_wire, cuprite_wire_macros, cuprite_wire_kicad_lib, cuprite_wire_embedded_hal, cuprite_wire_ibis) to crates.io and GitHub. Use when preparing or performing a release - version bump, goldens, CHANGELOG, package checks, the release PR and the tag - or when checking the public API against the previous release.
+description: Release a new version of the cuprite_wire workspace crates (cuprite_wire, cuprite_wire_macros, cuprite_wire_kicad_lib, cuprite_wire_embedded_hal, cuprite_wire_ibis, cuprite_wire_web) to crates.io and GitHub. Use when preparing or performing a release - version bump, goldens, CHANGELOG, package checks, the release PR and the tag - or when checking the public API against the previous release.
 ---
 
 # Releasing cuprite_wire
@@ -18,9 +18,9 @@ the PR; the user merges it and pushes the tag.
    previous release and check that every removed or changed item is under a Breaking/Changed
    entry (see "Public API diff" and "Semver checks" below). Pick the version: before 1.0, a
    breaking change bumps the minor version.
-2. **Bump the version** in the root `Cargo.toml`: `workspace.package.version` and the four
+2. **Bump the version** in the root `Cargo.toml`: `workspace.package.version` and the five
    `workspace.dependencies` entries (`cuprite_wire`, `cuprite_wire_ibis`,
-   `cuprite_wire_kicad_lib`, `cuprite_wire_macros`). Then `cargo update --workspace` to update `Cargo.lock`.
+   `cuprite_wire_kicad_lib`, `cuprite_wire_macros`, `cuprite_wire_web`). Then `cargo update --workspace` to update `Cargo.lock`.
 3. **Regenerate the goldens**, which contain `(tool "cuprite_wire X.Y.Z")`:
    ```bash
    UPDATE_GOLDEN=1 cargo test --workspace
@@ -32,6 +32,7 @@ the PR; the user merges it and pushes the tag.
    (`[Unreleased]: .../compare/vX.Y.Z...HEAD`, `[X.Y.Z]: .../compare/vPREV...vX.Y.Z`).
 5. **Check the packages** (see "`cargo package`" below) and the docs.rs rendering:
    `RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc -p cuprite_wire --features ibis,shared-ngspice --no-deps`
+   and `RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc -p cuprite_wire_web --no-deps`
    (the settings of `[package.metadata.docs.rs]`; nightly is in the devcontainer).
 6. **Run the usual checks**: `cargo xtask all` (the checks of CI; the pre-push hook runs it
    too), and the tests with the vendor models, which CI does not run:
@@ -70,7 +71,8 @@ CARGO_HOME=$TMPDIR/cargo-home cargo semver-checks --workspace --exclude cuprite_
 ```
 
 Exclude a crate that has never been published (`--exclude <crate>`; otherwise it fails with
-"not found in registry"). Proc-macro crates are skipped. Before 1.0, "requires new major
+"not found in registry"): for 0.5.0, `--exclude cuprite_wire_web` (first published with 0.5.0;
+drop the exclusion afterwards). Proc-macro crates are skipped. Before 1.0, "requires new major
 version" means a minor bump.
 
 ## Gotchas
