@@ -14,6 +14,11 @@ pub struct Footprint {
 }
 
 impl Footprint {
+    /// Parses the text of a `.kicad_mod` file.
+    ///
+    /// # Errors
+    ///
+    /// If it is not an S-expression or not a footprint.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let root = sexpr::parse(text)?;
         // `module` is the head used before KiCad 6.

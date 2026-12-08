@@ -128,6 +128,13 @@ pub struct ModelInfo {
     pub dialect_reason: String,
 }
 
+/// Binds each of `bindings` to its library model: one element per binding, in order, with the
+/// pins of the part mapped to the ports of the model.
+///
+/// # Errors
+///
+/// A [`BindingError`] naming the binding and its option if a library or model cannot be found or
+/// read, a pin or port is mapped wrongly, a parameter is invalid, or two elements share a suffix.
 pub fn bind(
     bindings: &[ModelBinding],
     options: &BindOptions,
@@ -710,6 +717,10 @@ fn instance_args(
 
 /// Checks that a parameter value can be written in a deck as one token. Expressions (`{...}`,
 /// `'...'`) are left to ngspice.
+///
+/// # Errors
+///
+/// If the value is empty or has whitespace, control characters, `;`, `$`, `\` or `"`.
 pub fn check_param_value(name: &str, value: &str) -> Result<(), Error> {
     if value.is_empty()
         || value.contains(|c: char| {

@@ -135,6 +135,10 @@ impl Sexpr {
 }
 
 /// Parses a whole file: a single top-level expression, optionally surrounded by whitespace.
+///
+/// # Errors
+///
+/// A [`ParseError`] at the position of the first syntax error.
 pub fn parse(text: &str) -> Result<Sexpr, ParseError> {
     let mut parser = Parser {
         chars: text.chars().peekable(),

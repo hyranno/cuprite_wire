@@ -9,7 +9,7 @@ use crate::{
     naming::LibId,
     resolve::Resolver,
     sim::{
-        self, Elements, ModelMode, SimInput, SpiceDef, Value,
+        self, ElementDef, Elements, ModelMode, SimInput, SpiceDef, Value,
         ibis::{IbisDef, IbisField, IbisSource, ibis_def},
     },
     spice_lib::spice_path,
@@ -195,6 +195,13 @@ pub struct KicadDef {
     pub units: Vec<String>,
 }
 
+/// Makes a part from a KiCad symbol: its pins, footprint and fields, and its SPICE model from the
+/// `Sim.*` fields or the options.
+///
+/// # Errors
+///
+/// A [`PartError`] naming the option if a file cannot be found or read, or the options do not fit
+/// the symbol, its footprint or its model.
 pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartDef, PartError> {
     use OptionKey::*;
     let common = &options.common;
@@ -577,6 +584,11 @@ fn footprint(
 
 /// Makes a part from a SPICE model: its pins are the ports of the `.subckt` (or the terminals of the
 /// `.model`). It has no KiCad information.
+///
+/// # Errors
+///
+/// A [`PartError`] naming the option if the model cannot be found or read, or the options do not
+/// fit its ports.
 pub fn load_spice_part(
     options: &SpicePartOptions,
     resolver: &mut Resolver,
@@ -596,7 +608,14 @@ pub fn load_spice_part(
     };
     let Elements { mut elements, .. } =
         binding::bind(&[model], &bind_options, resolver).map_err(model_error)?;
-    let info = elements[0].info.clone().expect("a library model");
+    let info = match elements.as_slice() {
+        [
+            ElementDef {
+                info: Some(info), ..
+            },
+        ] => info.clone(),
+        _ => unreachable!("`bind` makes one element per binding, with the info of its model"),
+    };
     let mut pins: Vec<PinDef> = info
         .ports
         .iter()
