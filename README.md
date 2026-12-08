@@ -38,8 +38,9 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   (feature `ibis`, read by `cuprite_wire_ibis`), and a Rust model of a microcontroller's firmware can
   read and drive it in a closed loop (co-simulation), including firmware code written against the
   `embedded-hal` traits (`cuprite_wire_embedded_hal`), and Verilog designs run in the circuit
-  through XSPICE (built with Verilator). Vendor models written for PSpice or LTspice are read as
-  they are, through ngspice's compatibility modes.
+  through XSPICE (built with Verilator). A co-simulation can also run in a web page, built for
+  WebAssembly, with controls the page changes while the circuit runs (`cuprite_wire_web`). Vendor
+  models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes.
 - **KiCad netlist.** The board is exported as a KiCad S-expression netlist (`.net`) that pcbnew
   imports directly. The output is deterministic. A bill of materials is written as CSV in the
   format of KiCad's BOM export.
