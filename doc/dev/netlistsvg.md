@@ -70,19 +70,37 @@ so the advisories of the parsers do not apply to untrusted input.
 
 ## 3. The shape of the output
 
-- A component is a cell named by its reference. A part simulated as a single two-terminal
-  element (`R`, `C`, `L`, `D`, `V`, `I`) whose nodes are all its pins is drawn with its symbol,
-  the first SPICE node at the top (the anode of a diode, `+` of a source). The SPICE information is
-  used because it says what a part is and in which order its pins go, which the KiCad symbol
-  does not say in a form that can be read reliably.
+- A component is drawn with the symbols of `Part::schematic_symbols` (or
+  `PartExt::with_schematic_symbols`), one cell for each, and a box with the pins on none of them.
+  A component with one cell names it by its reference, one with several appends `A`, `B`, ... in
+  order (the box last), like the units of a KiCad symbol.
+- Without symbols from the part, they are inferred, in this order:
+  1. From the KiCad pins, op-amps: one for each unit with an `input` pin `+`, an `input` pin `-`
+     and an `output` pin, besides the `power_in` pins `V+` and `V-`, which are drawn on each of
+     them (`OPAMP_DUAL` of the basic library and `LM2904` of KiCad have them in a separate unit,
+     a single op-amp in its only unit).
+  2. From the KiCad symbol name (`lib_source`) and pin names: an LED (a name starting with `LED`)
+     or a Schottky diode (with `Schottky`) with pins `A` and `K`, an NPN or PNP transistor (with
+     `NPN` / `PNP`) with pins `B`, `C` and `E`. A symbol derived from another (`BC547` from
+     `Q_NPN_CBE`) does not tell what it is by its name, so it is not inferred: KiCad's netlist and
+     `lib_source` carry the derived name.
+  3. A part simulated as a single two-terminal element (`R`, `C`, `L`, `D`, `V`, `I`) whose nodes
+     are all its pins gets its symbol, the first SPICE node at the top (the anode of a diode, `+`
+     of a source). The SPICE information says what such a part is and in which order its pins
+     go, which the KiCad symbol does not say in a form that can be read reliably.
+- The two-terminal symbols are the vertical ones (`_v`), which fit the downward layout.
 - Any other part is a box. Its pins are named `<pin ID>:<KiCad pin name>` (the pin ID alone if the
   name is missing, `~` or the ID): the pin ID is what the code uses, the name what the symbol
   shows. `Output`, `PowerOut` and `TriState` pins are on the right, the others on the left.
+- The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
+  part has them and an instance can replace them like its other information (`doc/dev/design.md`
+  section 1); the parts of the basic library get theirs by the inference above.
 - A net is a supply if it has a global label and the name looks like a supply (`+…`, `-…`, `0`,
   `…GND…`, `VCC…`, `VDD…`, `VSS…`, `VEE…`, `VBAT…`), or a power pin or power flag is on it. Each pin
   on it gets its own bit and its own `vcc` / `vee` / `gnd` cell (named `#PWR<n>`, as `#` cannot be
   in a reference), as KiCad schematics repeat power symbols instead of drawing the wires: with
-  wires, the supply nets connect everything and the layout gets unreadable.
+  wires, the supply nets connect everything and the layout gets unreadable. A supply pin drawn
+  on several cells (the supplies of op-amp units) gets a symbol on each cell.
 - The other labeled nets (local, or global without a supply name) are module ports named after
   the net.
 - The JSON is written by hand (escaping strings only), to keep the crate free of a JSON
@@ -98,6 +116,13 @@ npm install --prefix /tmp/nsvg @johnnycubides/netlist2svg@1.2.1
 /tmp/nsvg/node_modules/.bin/netlist2svg tests/golden/basic_parts_schematic.json \
     --skin /tmp/nsvg/node_modules/@johnnycubides/netlist2svg/skin/analog.svg -o basic_parts.svg
 ```
+
+netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal` (from
+`removeDummyEdges` in `built/drawModule.js`, which moves the junction of a net with three or more
+ends to the bend point nearest to it, for every edge of the net, though the edges may come from
+other sides). It depends on the layout, not on a particular cell: `basic_parts_schematic.json` with the
+op-amps drawn as boxes (PR #146) fails, with the op-amp symbols it draws. netlistsvg 1.0.2 draws
+both.
 
 For netlistsvg, install `netlistsvg@1.0.2` and use `node_modules/netlistsvg/lib/analog.svg`.
 To get a PNG, any SVG renderer does (for example `resvg`, with a monospace font given by

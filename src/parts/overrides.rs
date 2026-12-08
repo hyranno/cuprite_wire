@@ -1,11 +1,12 @@
-//! Overriding the value, footprint, fields, flags and SPICE description of a part instance, e.g.
-//! marking it DNP.
+//! Overriding the value, footprint, fields, flags, SPICE description and schematic symbols of a
+//! part instance, e.g. marking it DNP.
 
 use std::{any::Any, collections::BTreeMap};
 
 use crate::{
     kicad::{KicadPartInfo, LibId},
     parts::{Part, PinType},
+    schematic::SchematicSymbol,
     spice::{
         SpicePartInfo,
         part::{check_param, set_named, set_param},
@@ -41,6 +42,8 @@ pub struct PartOverrides {
     /// [`PartOverrides::spice`]: each replaces a parameter of that name in the arguments, or is
     /// appended.
     pub spice_params: Vec<(String, String)>,
+    /// The symbols of the schematic ([`Part::schematic_symbols`]).
+    pub schematic_symbols: Option<Vec<SchematicSymbol>>,
 }
 
 impl PartOverrides {
@@ -124,6 +127,12 @@ impl Part for Overridden {
     }
     fn extra_pin_types(&self) -> BTreeMap<String, PinType> {
         self.part.extra_pin_types()
+    }
+    fn schematic_symbols(&self) -> Option<Vec<SchematicSymbol>> {
+        match &self.overrides.schematic_symbols {
+            Some(symbols) => Some(symbols.clone()),
+            None => self.part.schematic_symbols(),
+        }
     }
 }
 
@@ -223,6 +232,27 @@ pub trait PartExt: Sized {
             }
             set_named(&mut part.overrides.spice_params, &name, value);
         }
+        part
+    }
+    /// The part drawn in a [schematic](crate::schematic) with `symbols`, one cell for each, and
+    /// a box with the pins on none of them; no symbols draw it as a box. See
+    /// [`Part::schematic_symbols`].
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::DiodeSod123, circuit::CircuitBuilder, parts::PartExt, schematic::SchematicSymbol,
+    /// };
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// let schottky = SchematicSymbol::schottky(DiodeSod123::A, DiodeSod123::K);
+    /// c.instantiate_part(DiodeSod123::new("BAT54").with_schematic_symbols([schottky]));
+    /// ```
+    fn with_schematic_symbols(
+        self,
+        symbols: impl IntoIterator<Item = SchematicSymbol>,
+    ) -> Overridden {
+        let mut part = self.into_overridden();
+        part.overrides.schematic_symbols = Some(symbols.into_iter().collect());
         part
     }
     /// The part marked as not populated (DNP). It is still simulated.
