@@ -15,7 +15,7 @@
 //! ```
 
 use std::{
-    fmt,
+    fmt::{self, Write},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -517,10 +517,10 @@ impl sealed::Sealed for Tran {
         );
         // The maximum step is the fourth argument, after the start.
         if self.start.is_some() || self.max_step.is_some() {
-            command.push_str(&format!(" {}", spice_number(self.start.unwrap_or(0.0))));
+            let _ = write!(command, " {}", spice_number(self.start.unwrap_or(0.0)));
         }
         if let Some(max_step) = self.max_step {
-            command.push_str(&format!(" {}", spice_number(max_step)));
+            let _ = write!(command, " {}", spice_number(max_step));
         }
         if self.uic {
             command.push_str(" uic");
@@ -717,9 +717,9 @@ pub(crate) fn wrdata_command(analysis: &dyn sealed::Sealed, file: &str) -> Optio
     let mut command = format!("wrdata {file}");
     for probe in probes {
         if analysis.complex() {
-            command.push_str(&format!(" real({probe}) imag({probe})"));
+            let _ = write!(command, " real({probe}) imag({probe})");
         } else {
-            command.push_str(&format!(" {probe}"));
+            let _ = write!(command, " {probe}");
         }
     }
     Some(command)

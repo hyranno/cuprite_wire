@@ -70,7 +70,7 @@
 
 mod edges;
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 pub use edges::{Drive, Edge, Edges, Weights};
 
@@ -636,7 +636,7 @@ pub fn series_subcircuit(
     );
     let mut empty = true;
     if let Some(r) = value(series.r) {
-        text.push_str(&format!("RS {PIN1} {PIN2} {}\n", num(r)));
+        let _ = writeln!(text, "RS {PIN1} {PIN2} {}", num(r));
         empty = false;
     }
     // A branch of an element in series with optional others, from PIN1 to PIN2.
@@ -656,7 +656,7 @@ pub fn series_subcircuit(
             } else {
                 format!("{}{}", id.to_ascii_lowercase(), i + 1)
             };
-            text.push_str(&format!("{kind}{id}{i} {from} {to} {}\n", num(*v)));
+            let _ = writeln!(text, "{kind}{id}{i} {from} {to} {}", num(*v));
         }
     };
     if let Some(l) = value(series.l) {
@@ -679,7 +679,7 @@ pub fn series_subcircuit(
             "a `Series` model needs [R Series], [L Series] or [C Series]",
         ));
     }
-    text.push_str(&format!(".ends {name}\n"));
+    let _ = writeln!(text, ".ends {name}");
     Ok(Subcircuit {
         name: name.to_string(),
         ports: vec![PIN1, PIN2],

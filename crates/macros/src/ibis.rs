@@ -9,6 +9,7 @@ use cuprite_wire_kicad_lib::{
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
+use std::fmt::Write;
 use syn::{
     Ident, LitStr, Token, braced, bracketed,
     parse::{Parse, ParseStream},
@@ -406,7 +407,7 @@ fn doc_lines(part: &IbisPartDef) -> Vec<String> {
             if !models.is_empty() {
                 models.push_str(", ");
             }
-            models.push_str(&format!("`{series}` (Series)"));
+            let _ = write!(models, "`{series}` (Series)");
         }
         lines.push(format!(
             "| [`{name}`](Self::{name}) | {pins} | {signals} | {models} |",

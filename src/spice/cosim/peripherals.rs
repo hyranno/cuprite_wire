@@ -72,8 +72,9 @@ impl Periodic {
 
     /// Whether the task is due at the current time; call it at every step. Asks for a time point
     /// at the next run, at `start + n * period` for the `n`-th run (computed, not accumulated, so
-    /// that it does not drift over many runs). Runs missed (when the time points are further apart than the period) are
-    /// dropped. At the first point of a transient analysis, the timer starts over.
+    /// that it does not drift over many runs). Runs missed (when the time points are further apart
+    /// than the period) are dropped. At the first point of a transient analysis, the timer starts
+    /// over.
     pub fn due(&mut self, io: &mut DeviceIo<'_>) -> bool {
         if io.is_first_point() {
             self.next = 0;

@@ -4,6 +4,8 @@
 //! the `Value` field may use the RKM code (`4k7`, `2R2`, `1n5`), which SPICE reads only up to the
 //! letter (`4k7` is 4k). KiCad converts both when it writes a SPICE netlist; so does this module.
 
+use std::fmt::Write;
+
 /// SI prefixes: the letter, the power of ten, and how SPICE writes it (`None`: as an exponent).
 const PREFIXES: &[(char, i32, Option<&str>)] = &[
     ('a', -18, None),
@@ -136,7 +138,7 @@ pub fn to_spice(text: &str, device: char) -> Option<String> {
             // An exponent that overflows with the prefix is not a number.
             let power = exponent.unwrap_or(0).checked_add(power)?;
             if power != 0 {
-                out.push_str(&format!("e{power}"));
+                let _ = write!(out, "e{power}");
             }
         }
     }

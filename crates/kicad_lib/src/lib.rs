@@ -10,6 +10,8 @@
 //! it: its API is not covered by semantic versioning and may change in any release. Use
 //! `cuprite_wire` instead; the items it needs from here are re-exported there.
 
+#![warn(clippy::format_push_string)]
+
 pub mod binding;
 pub mod footprint;
 pub mod ibis_part;

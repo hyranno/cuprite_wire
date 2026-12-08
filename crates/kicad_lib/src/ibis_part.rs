@@ -2,7 +2,7 @@
 //! each pin and its model (or the model chosen from its `[Model Selector]`), the differential
 //! pairs and series models, and that each model can be simulated at every corner.
 
-use std::path::PathBuf;
+use std::{fmt::Write, path::PathBuf};
 
 use cuprite_wire_ibis::{
     Component, Corner, IbisFile, LookupError, Model, ModelLookupError, PinModel,
@@ -155,7 +155,7 @@ fn find_component<'a>(file: &'a IbisFile, name: Option<&str>) -> Result<&'a Comp
             let mut message = format!("{e}; the components of the file: {}", component_names(file));
             let similar = similar_names(name, file.components.iter().map(|c| c.name.as_str()));
             if !similar.is_empty() {
-                message.push_str(&format!("; similar names: {}", similar.join(", ")));
+                let _ = write!(message, "; similar names: {}", similar.join(", "));
             }
             Error::new(message)
         }),
@@ -325,15 +325,16 @@ fn explain(file: &IbisFile, component: &Component, error: &LookupError) -> Error
                 .map(|p| format!("`{}`", p.name))
                 .collect();
             if !by_signal.is_empty() {
-                message.push_str(&format!(
+                let _ = write!(
+                    message,
                     "; pins are named by number: the signal `{pin}` is on the pin {}",
                     by_signal.join(", ")
-                ));
+                );
             } else if pin.chars().count() >= 3 {
                 // Short pin numbers are all alike.
                 let similar = similar_names(pin, component.pins.iter().map(|p| p.name.as_str()));
                 if !similar.is_empty() {
-                    message.push_str(&format!("; similar pins: {}", similar.join(", ")));
+                    let _ = write!(message, "; similar pins: {}", similar.join(", "));
                 }
             }
         }
@@ -342,17 +343,20 @@ fn explain(file: &IbisFile, component: &Component, error: &LookupError) -> Error
             ..
         } => match file.model_selector(name) {
             Some(selector) => {
-                message.push_str(&format!("; the models of [Model Selector] `{name}`:"));
+                let _ = write!(message, "; the models of [Model Selector] `{name}`:");
                 for option in &selector.options {
-                    message.push_str(&format!("\n  {}", option.model));
+                    let _ = write!(message, "\n  {}", option.model);
                     if !option.description.is_empty() {
-                        message.push_str(&format!("  ({})", option.description));
+                        let _ = write!(message, "  ({})", option.description);
                     }
                 }
             }
-            None => message.push_str(&format!(
-                "; the pin uses the model `{name}`, which is not a [Model Selector]"
-            )),
+            None => {
+                let _ = write!(
+                    message,
+                    "; the pin uses the model `{name}`, which is not a [Model Selector]"
+                );
+            }
         },
         LookupError::NoDiffPin { .. } => {
             let pairs: Vec<String> = component
@@ -360,11 +364,11 @@ fn explain(file: &IbisFile, component: &Component, error: &LookupError) -> Error
                 .iter()
                 .map(|d| format!("{}/{}", d.pin, d.inv_pin))
                 .collect();
-            message.push_str(&if pairs.is_empty() {
-                "; the component has no [Diff Pin]".to_string()
+            if pairs.is_empty() {
+                message.push_str("; the component has no [Diff Pin]");
             } else {
-                format!("; the pairs: {}", pairs.join(", "))
-            });
+                let _ = write!(message, "; the pairs: {}", pairs.join(", "));
+            }
         }
         LookupError::NoSeriesPinMapping { .. } => {
             let mappings: Vec<String> = component
@@ -372,11 +376,11 @@ fn explain(file: &IbisFile, component: &Component, error: &LookupError) -> Error
                 .iter()
                 .map(|m| format!("{}-{} ({})", m.pin1, m.pin2, m.model))
                 .collect();
-            message.push_str(&if mappings.is_empty() {
-                "; the component has no [Series Pin Mapping]".to_string()
+            if mappings.is_empty() {
+                message.push_str("; the component has no [Series Pin Mapping]");
             } else {
-                format!("; the mappings: {}", mappings.join(", "))
-            });
+                let _ = write!(message, "; the mappings: {}", mappings.join(", "));
+            }
         }
         _ => {}
     }

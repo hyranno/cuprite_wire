@@ -5,6 +5,8 @@
 //! `cuprite_wire::spice_part!`, `cuprite_wire::ibis_part!` with the feature `ibis`,
 //! `#[derive(cuprite_wire::subcircuit::Interface)]`), which documents them.
 
+#![warn(clippy::format_push_string)]
+
 mod ibis;
 mod input;
 mod interface;

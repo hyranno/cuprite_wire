@@ -7,6 +7,7 @@ use crate::spice::{
     spice_number,
     subcircuit::{SUBCIRCUIT_REFERENCE, internal_node},
 };
+use std::fmt::Write;
 
 /// A source of the output stage of a pin ([`OutputCharacteristics::stage_lines`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,16 +119,19 @@ impl OutputCharacteristics {
         );
         let resistance = spice_number(self.resistance);
         match enable {
-            None => text.push_str(&format!("RO_{pin} {drive_node} {pin} {resistance}\n")),
+            None => {
+                let _ = writeln!(text, "RO_{pin} {drive_node} {pin} {resistance}");
+            }
             Some(enable) => {
                 let enable_node = StageSource::Enable.node(pin);
-                text.push_str(&format!(
+                let _ = write!(
+                    text,
                     "{} {enable_node} {SUBCIRCUIT_REFERENCE} {enable}\n\
                      SO_{pin} {drive_node} {pin} {enable_node} {SUBCIRCUIT_REFERENCE} hiz_{pin}\n\
                      .model hiz_{pin} SW( vt=0.5 vh=0 ron={resistance} roff={} )\n",
                     StageSource::Enable.element('V', pin),
                     spice_number(HIZ_RESISTANCE)
-                ));
+                );
             }
         }
         text
