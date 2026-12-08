@@ -73,8 +73,7 @@ CARGO_HOME=$TMPDIR/cargo-home cargo semver-checks --workspace --exclude cuprite_
 ```
 
 Exclude a crate that has never been published (`--exclude <crate>`; otherwise it fails with
-"not found in registry"): for 0.5.0, `--exclude cuprite_wire_web` (first published with 0.5.0;
-drop the exclusion afterwards). Proc-macro crates are skipped. Before 1.0, "requires new major
+"not found in registry"). Proc-macro crates are skipped. Before 1.0, "requires new major
 version" means a minor bump.
 
 ## Gotchas
@@ -88,12 +87,18 @@ version" means a minor bump.
 - **Tag push**: a tag ruleset restricts tag creation, and the required status checks rejected
   the first push. The user pushes the tag.
 - **A crate never published before**: crates.io trusted publishing cannot do the first publish
-  (403). Before pushing the tag, have the user publish the new crate by hand from the release
-  commit (`cargo publish -p <crate>` with their API token, scope `publish-new`) and configure its
-  trusted publisher on crates.io (repository `hyranno/cuprite_wire`, workflow `release.yml`,
-  and environment `crates-io` as the other crates). The workflow skips versions already on
-  crates.io and publishes the rest. Do not have the user publish the other crates by hand: they accept only trusted
+  (403), and the user can publish only that crate by hand: the other crates accept only trusted
   publishing (403 "New versions of this crate can only be published using Trusted Publishing").
+  If the new crate depends on no workspace crate whose new version is not on crates.io yet,
+  have the user publish it by hand from the release commit (`cargo publish -p <crate>` with
+  their API token, scope `publish-new`) before pushing the tag. Otherwise (as
+  `cuprite_wire_web` in 0.5.0, which needs `cuprite_wire` of the same version; `cargo publish`
+  fails with "failed to select a version for the requirement"), push the tag first: the
+  workflow publishes in dependency order and fails at the new crate, possibly before some
+  others, and creates no GitHub release. Then the user publishes the new crate by hand and
+  retries the workflow (next item). Either way, the user also configures its trusted publisher
+  on crates.io (repository `hyranno/cuprite_wire`, workflow `release.yml`, and environment
+  `crates-io` as the other crates).
 - **Retrying a failed release**: re-running the failed job uses the workflow of the tag, so fix
   the cause on `main` and run the workflow by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
   It skips the CI jobs and the versions already on crates.io, and then creates the GitHub release.
