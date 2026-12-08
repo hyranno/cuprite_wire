@@ -29,7 +29,11 @@
 //!
 //! The nets of power supplies (a global label with a power-like name, or a power pin or
 //! power flag on the net) get a supply or ground symbol at each pin instead of wires. The other
-//! nets with a label are named by a flag. See
+//! nets with a label are named by a flag.
+//!
+//! A large circuit is easier to read one subcircuit at a time: [`Netlist::to_schematic_with`]
+//! with [`SchematicOptions::subcircuit`] draws a subcircuit instance alone, with flags named
+//! after its interface values. See
 //! [the behavior of netlistsvg](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/netlistsvg.md).
 
 use std::{
@@ -53,9 +57,47 @@ use symbol::symbols_of;
 /// A circuit drawing, written as a Yosys JSON netlist with [`Schematic::write`] or `Display`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schematic {
-    /// Flags naming labeled nets: (net name, bit).
-    ports: Vec<(String, u32)>,
+    /// Flags naming nets: labeled nets and, in a drawing of a subcircuit, the nets crossing its
+    /// boundary.
+    ports: Vec<CellPort>,
     cells: Vec<Cell>,
+}
+
+/// How [`Netlist::to_schematic_with`] draws a netlist. The default is what
+/// [`Netlist::to_schematic`] does: the whole circuit, flat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SchematicOptions {
+    /// The path of the subcircuit instance to draw alone, as in [`Component::path`] (`/amp/` for
+    /// the instance `amp` at the root, `/amp/stage#1/` for `stage#1` in it; the last `/` may be
+    /// left out). `None` (or `/`) draws the whole circuit.
+    pub subcircuit: Option<String>,
+}
+
+impl SchematicOptions {
+    /// The default options.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Draws only the subcircuit instance at `path` (see [`SchematicOptions::subcircuit`]).
+    #[must_use]
+    pub fn subcircuit(mut self, path: impl Into<String>) -> Self {
+        self.subcircuit = Some(path.into());
+        self
+    }
+
+    /// The path of the drawn subcircuit, `/…/` (`/` for the whole circuit).
+    fn scope(&self) -> String {
+        let path = self.subcircuit.as_deref().unwrap_or("/");
+        let path = path.trim_end_matches('/');
+        let path = path.strip_prefix('/').unwrap_or(path);
+        if path.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{path}/")
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,20 +208,86 @@ fn box_pin_name(component: &Component, pin_id: &str) -> String {
     }
 }
 
+/// Whether `pin_type` drives a net: such pins are on the right of a box, and a subcircuit
+/// boundary with one inside is drawn as an output of the drawing.
+fn is_output(pin_type: Option<&PinType>) -> bool {
+    matches!(
+        pin_type,
+        Some(PinType::Output | PinType::PowerOut | PinType::TriState)
+    )
+}
+
+/// The name of the flag of a net in the drawing of the subcircuit at `scope`, if it has one: the
+/// name of the subcircuit's interface value for a net crossing the boundary (or the net name if
+/// it crosses through a global label), the name of the label for a labeled net, relative to the
+/// subcircuit for a local one.
+fn flag_name(net: &Net, scope: &str, crosses: bool) -> Option<String> {
+    let interface_name = net
+        .interface_ports
+        .iter()
+        .find(|port| port.instance.to_string() == scope)
+        .map(|port| port.name.clone());
+    if scope != "/"
+        && let Some(name) = interface_name
+    {
+        return Some(name);
+    }
+    if net.labeled {
+        let name = net.name.strip_prefix(scope).filter(|_| scope != "/");
+        return Some(name.unwrap_or(&net.name).to_string());
+    }
+    crosses.then(|| net.name.clone())
+}
+
+/// Makes `name` unique among `names` by appending `_2`, `_3`, ...
+fn unique_name(name: String, names: &mut HashSet<String>) -> String {
+    let mut unique = name.clone();
+    let mut n = 1;
+    while !names.insert(unique.clone()) {
+        n += 1;
+        unique = format!("{name}_{n}");
+    }
+    unique
+}
+
 impl Netlist {
     /// Draws the netlist as a [`Schematic`] (see [the module](crate::schematic)).
     pub fn to_schematic(&self) -> Schematic {
+        self.to_schematic_with(&SchematicOptions::default())
+    }
+
+    /// Draws the netlist as a [`Schematic`] with `options`: the whole circuit, or a subcircuit
+    /// instance alone.
+    ///
+    /// A subcircuit is drawn with the components in it (and in the subcircuits inside it). The
+    /// nets connected to its interface are named by flags with the names of the interface values
+    /// (the names of the fields of the interface struct); a flag is an output of the drawing (at
+    /// the bottom) if an output pin inside drives the net, an input (at the top) otherwise. A path
+    /// without components gives an empty drawing.
+    pub fn to_schematic_with(&self, options: &SchematicOptions) -> Schematic {
+        let scope = options.scope();
+        let inside: Vec<bool> = self
+            .components
+            .iter()
+            .map(|component| component.path.to_string().starts_with(&scope))
+            .collect();
         let mut next_bit = 2;
         let mut new_bit = || {
             next_bit += 1;
             next_bit - 1
         };
         let mut pin_bits: HashMap<(usize, &str), u32> = HashMap::new();
+        // Flags, with whether the net crosses the boundary of the drawing.
         let mut ports = Vec::new();
         let mut supply_cells = Vec::new();
         for net in &self.nets {
+            let (nodes, outside): (Vec<_>, Vec<_>) =
+                net.nodes.iter().partition(|node| inside[node.component]);
+            if nodes.is_empty() {
+                continue;
+            }
             if let Some((supply, name)) = supply_of(net, &self.components) {
-                for node in &net.nodes {
+                for node in nodes {
                     let bit = new_bit();
                     pin_bits.insert((node.component, &node.pin_id), bit);
                     supply_cells.push(Cell {
@@ -199,16 +307,49 @@ impl Netlist {
                 }
             } else {
                 let bit = new_bit();
-                for node in &net.nodes {
+                for node in &nodes {
                     pin_bits.insert((node.component, &node.pin_id), bit);
                 }
-                if net.labeled {
-                    ports.push((net.name.clone(), bit));
+                let crosses = !outside.is_empty()
+                    || (scope != "/"
+                        && net
+                            .interface_ports
+                            .iter()
+                            .any(|port| port.instance.to_string() == scope));
+                if let Some(name) = flag_name(net, &scope, crosses) {
+                    // A flag of a net crossing the boundary of the drawing is an input unless
+                    // the net is driven from inside; a flag of a label only names the net.
+                    let driven = nodes.iter().any(|node| {
+                        is_output(self.components[node.component].pin_types.get(&node.pin_id))
+                    });
+                    ports.push((
+                        crosses,
+                        CellPort {
+                            name,
+                            direction: if crosses && !driven {
+                                Direction::Input
+                            } else {
+                                Direction::Output
+                            },
+                            bit,
+                        },
+                    ));
                 }
             }
         }
+        // Flags must have unique names; those of the boundary keep theirs.
+        let mut port_names = HashSet::new();
+        for crossing in [true, false] {
+            for (_, port) in ports.iter_mut().filter(|(crosses, _)| *crosses == crossing) {
+                port.name = unique_name(std::mem::take(&mut port.name), &mut port_names);
+            }
+        }
+        let ports = ports.into_iter().map(|(_, port)| port).collect();
         let mut cells = Vec::new();
         for (index, component) in self.components.iter().enumerate() {
+            if !inside[index] {
+                continue;
+            }
             // Every pin is on a net; a pin missing from them is left out.
             let bit = |pin_id: &str| pin_bits.get(&(index, pin_id)).copied();
             let symbols = symbols_of(component);
@@ -255,11 +396,10 @@ impl Netlist {
                         .filter_map(|pin_id| {
                             Some(CellPort {
                                 name: box_pin_name(component, pin_id),
-                                direction: match component.pin_types.get(pin_id) {
-                                    Some(
-                                        PinType::Output | PinType::PowerOut | PinType::TriState,
-                                    ) => Direction::Output,
-                                    _ => Direction::Input,
+                                direction: if is_output(component.pin_types.get(pin_id)) {
+                                    Direction::Output
+                                } else {
+                                    Direction::Input
                                 },
                                 bit: bit(pin_id)?,
                             })
@@ -364,11 +504,13 @@ impl fmt::Display for Schematic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("{\n  \"modules\": {\n    \"schematic\": {\n")?;
         f.write_str("      \"attributes\": {\"top\": 1},\n      \"ports\": ")?;
-        write_members(f, "        ", &self.ports, |f, (name, bit)| {
+        write_members(f, "        ", &self.ports, |f, port| {
             write!(
                 f,
-                "{}: {{\"direction\": \"output\", \"bits\": [{bit}]}}",
-                Json(name)
+                "{}: {{\"direction\": \"{}\", \"bits\": [{}]}}",
+                Json(&port.name),
+                port.direction.as_str(),
+                port.bit
             )
         })?;
         f.write_str(",\n      \"cells\": ")?;

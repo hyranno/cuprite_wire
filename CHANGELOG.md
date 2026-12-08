@@ -20,6 +20,10 @@ break the API).
   NPN / PNP transistors are recognized from their KiCad pins and symbol names; a part gives its
   own symbols with `Part::schematic_symbols` (`SchematicSymbol`), and an instance with
   `PartExt::with_schematic_symbols`.
+  `Netlist::to_schematic_with` with `SchematicOptions::subcircuit` draws a subcircuit instance
+  alone, the nets connected to its interface named by flags after the interface values.
+- `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
+  instances a net is connected to.
 
 ### Changed
 

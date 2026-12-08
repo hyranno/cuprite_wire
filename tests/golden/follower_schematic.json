@@ -1,0 +1,18 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "MID": {"direction": "output", "bits": [3]},
+        "input": {"direction": "input", "bits": [5]},
+        "output": {"direction": "input", "bits": [6]}
+      },
+      "cells": {
+        "R2": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [3], "B": [6]}, "attributes": {"value": "100"}},
+        "U1": {"type": "op", "port_directions": {"+": "input", "-": "input", "OUT": "output", "VCC": "input", "VEE": "output"}, "connections": {"+": [5], "-": [3], "OUT": [3], "VCC": [2], "VEE": [4]}, "attributes": {"value": "OpAmp"}},
+        "#PWR1": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [2]}, "attributes": {"name": "+5V"}},
+        "#PWR2": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [4]}, "attributes": {"name": "GND"}}
+      }
+    }
+  }
+}
