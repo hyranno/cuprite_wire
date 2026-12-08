@@ -54,6 +54,16 @@ if (await ensureCrossOriginIsolated('./coi-sw.js')) {
 }
 ```
 
+The page serves `client.js`, `layout.js` and `worker.js` of `js/` under `cuprite/`, and
+`coi-sw.js` beside the page. `js/` is next to the `Cargo.toml` of this crate, which
+`cargo metadata` finds for the version in `Cargo.lock`; the JavaScript must be of the same
+version as the crate:
+
+```sh
+cargo metadata --format-version 1 \
+  | jq -r '.packages[] | select(.name == "cuprite_wire_web") | .manifest_path'
+```
+
 The deck runs a transient analysis as long as the page may run, with `.save none` so that
 ngspice keeps no results, and refers to no file: the module has its own file system, so models
 are written into the deck (`sim_model: inline`). The guide
