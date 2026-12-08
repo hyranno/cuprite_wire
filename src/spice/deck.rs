@@ -6,7 +6,7 @@ use std::{borrow::Cow, fmt};
 use std::path::Path;
 
 #[cfg(feature = "shared-ngspice")]
-use crate::spice::spice_path;
+use crate::spice::{spice_path, value::parse_spice_number};
 
 use crate::spice::{
     Ngspice, Simulation, SimulationError, SpiceNetlist,
@@ -193,6 +193,42 @@ impl SpiceDeck {
                     .get(..3)
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bg_"))
             })
+    }
+
+    #[cfg(feature = "shared-ngspice")]
+    /// The stop times of the transient analyses in the order they run: the `tran` commands of the
+    /// control block and the `.tran` directives where they run (without control commands, or at
+    /// a `run` command). `None` for a stop time that is not a number (a variable).
+    pub(crate) fn transient_stops(&self) -> Vec<Option<f64>> {
+        let stop = |line: &str, command: &str| {
+            let mut words = line.split_whitespace();
+            words
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(command))
+                .then(|| words.nth(1).and_then(parse_spice_number))
+        };
+        let directives: Vec<Option<f64>> = self
+            .directives
+            .iter()
+            .flat_map(|directives| directives.lines())
+            .filter_map(|line| stop(line, ".tran"))
+            .collect();
+        if self.control.is_empty() {
+            return directives;
+        }
+        let mut stops = Vec::new();
+        for line in self.control.iter().flat_map(|commands| commands.lines()) {
+            if let Some(tran) = stop(line, "tran") {
+                stops.push(tran);
+            } else if line
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("run"))
+            {
+                stops.extend(&directives);
+            }
+        }
+        stops
     }
 
     #[cfg(feature = "shared-ngspice")]

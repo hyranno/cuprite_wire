@@ -102,7 +102,10 @@ impl DeviceModel for Sram {
   at the end of each edge.
 - **Ask for the times you need.** Between accepted points the model is not called. A clock, a
   timer or a sampling instant needs `wake_at(time)` (a breakpoint of ngspice), or the change lands
-  on whatever point comes next. Reacting to an input happens at the first accepted point after it
+  on whatever point comes next. Times at or just before the stop time of the analysis (less than a
+  billionth of it) are not asked for: ngspice would lose its point at the stop time and fail
+  (`peripherals::reached` takes them as reached at the stop time). The stop time is read from the
+  `tran` commands of the deck. Reacting to an input happens at the first accepted point after it
   crosses the threshold, so the reaction time depends on the time step (`tran <step>`, `.options`).
   `rose` and `fell` compare the reads of two accepted points, so they report an edge at that
   point too; a pulse shorter than the time between two points can be missed.

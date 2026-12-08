@@ -134,6 +134,12 @@ break the API).
 
 ### Fixed
 
+- `spice::cosim`: a time point asked for just before the stop time of a transient analysis (a
+  model adding its sampling period at each sample: `1 - 9.4e-14` s after 10000 additions of
+  0.1 ms) no longer stops the analysis with "Timestep too small". `DeviceIo::wake_at` and the ends
+  of output edges leave out times at, after or less than a billionth of the stop time before it,
+  read from the `tran` commands of the deck. `Periodic` computes its runs as `start + n * period`
+  instead of adding the period, so they no longer drift.
 - SPICE node names replace KiCad's text markup by its text as KiCad 10 does (`~{CS}` -> `~CS`,
   hence `_CS`; `V_{OUT}` -> `VOUT`), so a net named after a pin with an overbar
   (`Net-(U1-~{CS})`) no longer stops `to_spice` with `InvalidSpiceNodeName`.
