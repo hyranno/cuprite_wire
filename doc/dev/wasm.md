@@ -81,12 +81,16 @@ cargo xtask wasm
 builds `libngspice.a` if `target/ngspice-wasm` has none (or uses `CUPRITE_NGSPICE_WASM_DIR`),
 builds the example `panel_check` of `crates/web` and the program of `examples/web_backup_supply`
 for `wasm32-unknown-emscripten`, puts that example's page together in
-`target/web/web_backup_supply/`, and runs `crates/web/tests/node/panel.test.mjs` and
-`examples/web_backup_supply/tests/site.test.mjs` with `node --test`. The first runs
-`panel_check` in a worker thread with `CosimClient`, checking the readings, the pace at real
-time, a value changed and a pause during the run, the end after a panic (waiting with
-`Atomics.wait`) and after an error of ngspice, and a new run after `stop`. The second checks
-that the files the page's scripts import are in the page, and runs the example's circuit. Node reads a `.js` file as CommonJS outside a package of ES modules:
+`target/web/web_backup_supply/`, and runs `crates/web/tests/node/client.test.mjs`,
+`crates/web/tests/node/panel.test.mjs` and `examples/web_backup_supply/tests/site.test.mjs` with
+`node --test`. The first needs no module (`node --test crates/web/tests/node/client.test.mjs`
+runs it alone): it gives `CosimClient` a fake worker and writes the readings into the shared
+memory itself, checking that a reading the worker is writing over is dropped and that the readings
+lost are counted. The second runs `panel_check` in a worker thread with `CosimClient`, checking the
+readings, the pace at real time, a value changed and a pause during the run, the end after a panic
+(waiting with `Atomics.wait`) and after an error of ngspice, and a new run after `stop`. The third
+checks that the files the page's scripts import are in the page, and runs the example's circuit.
+Node reads a `.js` file as CommonJS outside a package of ES modules:
 `crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
 module built by Emscripten as `.mjs`.
 
