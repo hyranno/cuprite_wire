@@ -96,7 +96,7 @@ break the API).
 - `PartExt::with_spice_params`: instance parameters on the SPICE elements of a part, e.g. the
   `params:` of a `spice_part!` subcircuit set per instance.
 - `cuprite_wire_kicad_lib::binding::check_param_value` is public.
-- `Interface::get(name)`: the value of an interface by its field name (or array index), to wire a
+- `Interface::value(name)`: the value of an interface by its field name (or array index), to wire a
   block from a table of names (`doc/circuits.md` section 3).
 - `netlist::Net::labels` (every label of the net, with the path of the instance it is in) and
   `Net::label_names()`, the names a `MultipleNetNames` warning reports, to compare without reading
