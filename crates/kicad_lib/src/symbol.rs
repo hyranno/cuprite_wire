@@ -167,6 +167,11 @@ pub struct SymbolLib {
 }
 
 impl SymbolLib {
+    /// Parses the text of a `.kicad_sym` file.
+    ///
+    /// # Errors
+    ///
+    /// If it is not an S-expression, not a symbol library, or has a symbol without a name.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let root = sexpr::parse(text)?;
         if root.head() != Some("kicad_symbol_lib") {
@@ -183,9 +188,16 @@ impl SymbolLib {
     }
 
     /// The symbol `name`, with properties and flags of its `extends` chain resolved.
+    ///
+    /// # Errors
+    ///
+    /// If the symbol or one it extends is missing, the chain is longer than 16, or the pins or
+    /// units of its base symbol are invalid.
     pub fn symbol(&self, name: &str) -> Result<Symbol, Error> {
-        let mut chain = vec![self.raw(name)?];
-        while let Some(parent) = chain.last().unwrap().child("extends") {
+        let mut base_name = name;
+        let mut base = self.raw(name)?;
+        let mut chain = vec![base];
+        while let Some(parent) = base.child("extends") {
             let parent_name = parent
                 .arg(0)
                 .ok_or_else(|| Error::new(format!("{}: extends without a name", parent.pos())))?;
@@ -194,10 +206,10 @@ impl SymbolLib {
                     "symbol {name:?}: extends chain is too long"
                 )));
             }
-            chain.push(self.raw(parent_name)?);
+            base = self.raw(parent_name)?;
+            base_name = parent_name;
+            chain.push(base);
         }
-        let base = *chain.last().unwrap();
-        let base_name = base.arg(0).unwrap();
 
         // Properties: from the base, overridden from parent to child.
         let mut properties: Vec<(String, String)> = Vec::new();
@@ -373,6 +385,10 @@ pub const MAX_STACKED_PADS: usize = 10_000;
 /// KiCad's `ExpandStackedPinNotation` does; KiCad keeps an invalid notation as a single pad number
 /// (with an ERC warning), while this is an error. So is a notation of more than
 /// [`MAX_STACKED_PADS`] pads, for which KiCad has no limit.
+///
+/// # Errors
+///
+/// If the notation is invalid or stands for more than [`MAX_STACKED_PADS`] pads.
 pub fn expand_stacked_pin_number(number: &str) -> Result<Vec<String>, Error> {
     if !number.contains(['[', ']']) {
         return Ok(vec![number.to_string()]);

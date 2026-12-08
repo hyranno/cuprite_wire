@@ -97,6 +97,11 @@ impl Resolver {
         )
     }
 
+    /// Reads the symbol library `library` from [`Self::symbol_dir`].
+    ///
+    /// # Errors
+    ///
+    /// If the file is not found, cannot be read or is not a symbol library.
     pub fn symbol_lib(&mut self, library: &str) -> Result<Arc<SymbolLib>, Error> {
         let path = self.symbol_dir().join(format!("{library}.kicad_sym"));
         self.load(
@@ -106,6 +111,11 @@ impl Resolver {
         )
     }
 
+    /// Reads the footprint `name` of the library `library` from [`Self::footprint_dir`].
+    ///
+    /// # Errors
+    ///
+    /// If the file is not found, cannot be read or is not a footprint.
     pub fn footprint(&mut self, library: &str, name: &str) -> Result<Arc<Footprint>, Error> {
         let path = self
             .footprint_dir()
@@ -118,6 +128,11 @@ impl Resolver {
         )
     }
 
+    /// Reads a SPICE library.
+    ///
+    /// # Errors
+    ///
+    /// If the file is not found, cannot be read or cannot be parsed.
     pub fn spice_lib(&mut self, path: &Path) -> Result<Arc<SpiceLib>, Error> {
         self.load(
             path,
@@ -128,6 +143,10 @@ impl Resolver {
 
     /// Reads an IBIS file. Bytes that are not UTF-8 (in the comments of some vendor files) are
     /// replaced, as `cuprite_wire::spice::ibis::read_file` does at run time.
+    ///
+    /// # Errors
+    ///
+    /// If the file is not found, cannot be read or cannot be parsed.
     pub fn ibis_file(&mut self, path: &Path) -> Result<Arc<IbisFile>, Error> {
         self.load(
             path,
@@ -139,6 +158,10 @@ impl Resolver {
     /// Resolves a `Sim.Library` value: expands `${VAR}` and makes relative paths absolute.
     /// `${KIPRJMOD}`, the project directory for KiCad, is the directory relative paths are
     /// resolved against (`sim_library_dir`, or the manifest directory).
+    ///
+    /// # Errors
+    ///
+    /// If a variable in the value is not set.
     pub fn sim_library_path(&mut self, value: &str) -> Result<PathBuf, Error> {
         let base = match &self.sim_library_dir {
             Some(dir) => self.manifest_dir.join(dir),

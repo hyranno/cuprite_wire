@@ -127,6 +127,13 @@ pub struct SimInput<'a> {
     pub model_mode: ModelMode,
 }
 
+/// The SPICE model of a symbol, from its `Sim.*` fields (or KiCad's inferred model when it has
+/// none).
+///
+/// # Errors
+///
+/// If the fields are invalid or do not fit the symbol, or a library they name cannot be found or
+/// read.
 pub fn spice_def(input: &SimInput, resolver: &mut Resolver) -> Result<SpiceDef, Error> {
     let symbol = input.symbol;
     if symbol.exclude_from_sim || symbol.property("Sim.Enable") == Some("0") {
@@ -555,6 +562,10 @@ fn library_model(
 }
 
 /// Parses `Sim.Pins` (`1=K 2=A`).
+///
+/// # Errors
+///
+/// If an entry is not `pin=port`.
 pub fn parse_sim_pins(text: &str) -> Result<Vec<(String, String)>, Error> {
     text.split_whitespace()
         .map(|pair| {

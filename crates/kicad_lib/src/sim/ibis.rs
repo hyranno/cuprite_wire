@@ -236,6 +236,11 @@ pub enum IbisField {
 }
 
 /// The model of `source`, connected to the symbol by its `Sim.Pins`.
+///
+/// # Errors
+///
+/// The part of `source` at fault and the error, if the file cannot be read, the component, pin or
+/// model does not fit, or the symbol's `Sim.Pins` do not.
 pub fn ibis_def(
     symbol: &Symbol,
     source: IbisSource,

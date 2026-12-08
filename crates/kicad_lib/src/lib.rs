@@ -10,7 +10,11 @@
 //! it: its API is not covered by semantic versioning and may change in any release. Use
 //! `cuprite_wire` instead; the items it needs from here are re-exported there.
 
-#![warn(clippy::format_push_string)]
+#![warn(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::format_push_string
+)]
 
 pub mod binding;
 pub mod footprint;

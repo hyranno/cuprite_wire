@@ -42,6 +42,10 @@ fn units(device: char) -> &'static [&'static str] {
 }
 
 /// [`to_spice`], with an error if the text is not a number.
+///
+/// # Errors
+///
+/// If the text is not a number, with or without the units of `device`.
 pub fn try_to_spice(text: &str, device: char) -> Result<String, crate::Error> {
     to_spice(text, device).ok_or_else(|| {
         crate::Error::new(format!(

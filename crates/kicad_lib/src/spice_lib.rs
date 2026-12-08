@@ -357,6 +357,11 @@ impl<'a> Parser<'a> {
 }
 
 impl SpiceLib {
+    /// Parses the text of a SPICE library.
+    ///
+    /// # Errors
+    ///
+    /// If a statement is malformed.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let statements = statements(text);

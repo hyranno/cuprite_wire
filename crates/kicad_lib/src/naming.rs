@@ -153,6 +153,10 @@ pub fn unit_letters(unit: u32) -> String {
 
 /// Checks the suffix appended to a part's name to name one of its SPICE elements: ASCII letters,
 /// digits and `_` (it may be empty).
+///
+/// # Errors
+///
+/// The message, if the suffix has another character.
 pub fn check_element_suffix(suffix: &str) -> Result<(), String> {
     if suffix
         .chars()

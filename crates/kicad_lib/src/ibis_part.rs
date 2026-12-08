@@ -115,6 +115,11 @@ pub struct BufferDef {
 const CORNERS: [Corner; 3] = [Corner::Typ, Corner::Min, Corner::Max];
 
 /// Reads the file and checks the pins asked for.
+///
+/// # Errors
+///
+/// An [`IbisPartError`] naming the option if the file cannot be read or parsed, or the component,
+/// a pin or a model is missing or does not fit the kind of pin asked for.
 pub fn load_ibis_part(
     options: &IbisPartOptions,
     resolver: &mut Resolver,
