@@ -195,10 +195,10 @@ impl SpiceDeck {
             })
     }
 
-    #[cfg(feature = "shared-ngspice")]
     /// The stop times of the transient analyses in the order they run: the `tran` commands of the
     /// control block and the `.tran` directives where they run (without control commands, or at
     /// a `run` command). `None` for a stop time that is not a number (a variable).
+    #[cfg(feature = "shared-ngspice")]
     pub(crate) fn transient_stops(&self) -> Vec<Option<f64>> {
         let stop = |line: &str, command: &str| {
             let mut words = line.split_whitespace();

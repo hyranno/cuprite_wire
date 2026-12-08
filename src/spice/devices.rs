@@ -27,9 +27,10 @@ use crate::{
         ModelSource, SpiceElement, SpicePartInfo,
         part::{check_param, set_named},
         spice_number,
-        subcircuit::{hashed_definition, is_identifier},
+        subcircuit::{hashed_text, is_identifier},
     },
 };
+use std::fmt::Write;
 
 /// What controls a [`ControlledSource`] and what it drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,19 +260,15 @@ impl SwitchModel {
         } else {
             self.threshold
         };
-        let Ok((name, text)) = hashed_definition(
-            "sw",
-            |name| {
-                Ok::<_, std::convert::Infallible>(format!(
-                    ".model {name} SW( vt={} vh={} ron={} roff={} )",
-                    spice_number(threshold),
-                    spice_number(self.hysteresis),
-                    spice_number(self.on_resistance),
-                    spice_number(self.off_resistance)
-                ))
-            },
-            String::as_str,
-        );
+        let (name, text) = hashed_text("sw", |name| {
+            format!(
+                ".model {name} SW( vt={} vh={} ron={} roff={} )",
+                spice_number(threshold),
+                spice_number(self.hysteresis),
+                spice_number(self.on_resistance),
+                spice_number(self.off_resistance)
+            )
+        });
         (name.clone(), ModelSource::inline(name, text))
     }
 
@@ -506,18 +503,14 @@ impl DiodeModel {
 
     /// A `D` element from the pin `anode` to the pin `cathode`, with its model.
     pub fn element(&self, anode: &str, cathode: &str) -> SpiceElement {
-        let Ok((name, text)) = hashed_definition(
-            "d",
-            |name| {
-                let mut text = format!(".model {name} D(");
-                for (param, value) in &self.params {
-                    text.push_str(&format!(" {param}={}", spice_number(*value)));
-                }
-                text.push_str(" )");
-                Ok::<_, std::convert::Infallible>(text)
-            },
-            String::as_str,
-        );
+        let (name, text) = hashed_text("d", |name| {
+            let mut text = format!(".model {name} D(");
+            for (param, value) in &self.params {
+                let _ = write!(text, " {param}={}", spice_number(*value));
+            }
+            text.push_str(" )");
+            text
+        });
         SpiceElement::new('D', [anode, cathode], name.clone())
             .with_model(ModelSource::inline(name, text))
     }
@@ -657,27 +650,22 @@ impl Behavioral {
 
     /// The name and the definition of the subcircuit.
     fn subcircuit(&self) -> (String, String) {
-        let Ok(subcircuit) = hashed_definition(
-            "behavioral",
-            |name| {
-                let mut text = format!(".subckt {name} {}", self.pins.join(" "));
-                if !self.params.is_empty() {
-                    text.push_str(" params:");
-                    for (param, value) in &self.params {
-                        text.push_str(&format!(" {param}={value}"));
-                    }
+        hashed_text("behavioral", |name| {
+            let mut text = format!(".subckt {name} {}", self.pins.join(" "));
+            if !self.params.is_empty() {
+                text.push_str(" params:");
+                for (param, value) in &self.params {
+                    let _ = write!(text, " {param}={value}");
                 }
+            }
+            text.push('\n');
+            for line in &self.lines {
+                text.push_str(line);
                 text.push('\n');
-                for line in &self.lines {
-                    text.push_str(line);
-                    text.push('\n');
-                }
-                text.push_str(&format!(".ends {name}\n"));
-                Ok::<_, std::convert::Infallible>(text)
-            },
-            String::as_str,
-        );
-        subcircuit
+            }
+            let _ = writeln!(text, ".ends {name}");
+            text
+        })
     }
 }
 

@@ -11,6 +11,7 @@ use crate::{
         },
     },
 };
+use std::fmt::Write;
 
 /// The value of the sources the models set.
 const EXTERNAL: &str = "DC 0 EXTERNAL";
@@ -252,10 +253,11 @@ impl CosimDevice {
                 body.push_str(&input.load_lines(p));
             }
             if pin.control.is_some() {
-                body.push_str(&format!(
-                    "{} {p} {SUBCIRCUIT_REFERENCE} {EXTERNAL}\n",
+                let _ = writeln!(
+                    body,
+                    "{} {p} {SUBCIRCUIT_REFERENCE} {EXTERNAL}",
                     StageSource::Drive.element('V', p)
-                ));
+                );
             }
         }
         subcircuit_text(&self.subcircuit_name(), &ports, &body)

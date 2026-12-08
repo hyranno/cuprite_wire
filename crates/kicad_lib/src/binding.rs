@@ -8,6 +8,7 @@
 
 use std::{
     collections::BTreeSet,
+    fmt::Write,
     path::{Path, PathBuf},
 };
 
@@ -702,7 +703,7 @@ fn instance_args(
             entry: Some(entry),
             error: e,
         })?;
-        args.push_str(&format!(" {name}={value}"));
+        let _ = write!(args, " {name}={value}");
     }
     Ok(args)
 }

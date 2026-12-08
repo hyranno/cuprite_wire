@@ -6,7 +6,7 @@
 //! built with [`Verilator`]. Unlike `spice::cosim` (Rust models, with the `shared-ngspice`
 //! feature), it runs in the ngspice CLI as well.
 
-use std::path::PathBuf;
+use std::{fmt::Write, path::PathBuf};
 
 use crate::{
     parts::Part,
@@ -157,13 +157,14 @@ impl DCosim {
         let mut body = String::new();
         for (pin, input) in &self.inputs {
             let (analog, digital) = (internal_node(pin, "ai"), internal_node(pin, "di"));
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "EI_{pin} {analog} 0 {pin} {SUBCIRCUIT_REFERENCE} 1\n\
                  AI_{pin} [{analog}] [{digital}] adc_{pin}\n\
                  .model adc_{pin} adc_bridge( in_low={} in_high={} )\n",
                 spice_number(input.threshold_low),
                 spice_number(input.threshold_high)
-            ));
+            );
             body.push_str(&input.load_lines(pin));
         }
         let ports = |role: &str, pins: &mut dyn Iterator<Item = &String>| {
@@ -174,11 +175,12 @@ impl DCosim {
                 format!("[{}]", nodes.join(" "))
             }
         };
-        body.push_str(&format!(
-            "AC {} {} cosim\n",
+        let _ = writeln!(
+            body,
+            "AC {} {} cosim",
             ports("di", &mut self.inputs.iter().map(|p| &p.0)),
             ports("do", &mut self.outputs.iter().map(|p| &p.0))
-        ));
+        );
         let strings = |values: &[String]| {
             let quoted: Vec<String> = values.iter().map(|v| format!("\"{v}\"")).collect();
             format!("[{}]", quoted.join(" "))
@@ -188,19 +190,20 @@ impl DCosim {
             spice_path(&self.simulation)
         );
         if !self.sim_args.is_empty() {
-            model.push_str(&format!(" sim_args={}", strings(&self.sim_args)));
+            let _ = write!(model, " sim_args={}", strings(&self.sim_args));
         }
         if !self.lib_args.is_empty() {
-            model.push_str(&format!(" lib_args={}", strings(&self.lib_args)));
+            let _ = write!(model, " lib_args={}", strings(&self.lib_args));
         }
         if let Some(delay) = self.delay {
-            model.push_str(&format!(" delay={}", spice_number(delay)));
+            let _ = write!(model, " delay={}", spice_number(delay));
         }
         body.push_str(&model);
         body.push_str(" )\n");
         for (pin, output) in &self.outputs {
             let (digital, analog) = (internal_node(pin, "do"), internal_node(pin, "ao"));
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "AO_{pin} [{digital}] [{analog}] dac_{pin}\n\
                  .model dac_{pin} dac_bridge( out_low={} out_high={} out_undef={} t_rise={} t_fall={} )\n",
                 spice_number(output.low),
@@ -208,7 +211,7 @@ impl DCosim {
                 spice_number((output.low + output.high) / 2.0),
                 spice_number(output.rise_time),
                 spice_number(output.fall_time),
-            ));
+            );
             body.push_str(&output.stage_lines(pin, 'E', &format!("{analog} 0 1"), None));
         }
         hashed_subcircuit("dcosim", &self.pin_names(), &body)

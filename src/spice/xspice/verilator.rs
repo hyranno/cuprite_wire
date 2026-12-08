@@ -4,7 +4,8 @@
 
 use std::{
     ffi::OsString,
-    fmt, fs, io,
+    fmt::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -380,7 +381,7 @@ fn record_inputs(files: &str) -> io::Result<String> {
             )));
         };
         let path = std::path::absolute(path)?;
-        record.push_str(&format!("{size} {secs} {nanos} {}\n", path.display()));
+        let _ = writeln!(record, "{size} {secs} {nanos} {}", path.display());
     }
     Ok(record)
 }

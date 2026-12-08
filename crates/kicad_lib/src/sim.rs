@@ -15,7 +15,7 @@
 
 pub mod ibis;
 
-use std::path::PathBuf;
+use std::{fmt::Write, path::PathBuf};
 
 use crate::{
     Error,
@@ -398,7 +398,7 @@ fn semiconductor(
                 .ok_or_else(|| fields.unsupported_type())?;
             let mut definition = model_type.to_string();
             for (key, value) in &fields.params {
-                definition.push_str(&format!(" {key}={}", value::param_to_spice(value)));
+                let _ = write!(definition, " {key}={}", value::param_to_spice(value));
             }
             let hash = crate::fnv1a(definition.as_bytes());
             let name = format!("{}_{hash:016x}", input.builtin_model_name);

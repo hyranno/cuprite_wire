@@ -2,6 +2,8 @@
 
 pub(crate) use cuprite_wire_kicad_lib::fnv1a;
 
+use std::convert::Infallible;
+
 use crate::spice::{GROUND, ModelSource, SpiceElement, SpicePartInfo};
 
 /// The node of the generated subcircuits that their `gnd` pin connects to. ngspice reads a node
@@ -86,15 +88,20 @@ pub(crate) fn hashed_definition<T, E>(
     Ok((name, definition))
 }
 
+/// [`hashed_definition`] of a text that `define` writes without failing.
+pub(crate) fn hashed_text(prefix: &str, define: impl Fn(&str) -> String) -> (String, String) {
+    let Ok(definition) = hashed_definition(
+        prefix,
+        |name| Ok::<_, Infallible>(define(name)),
+        String::as_str,
+    );
+    definition
+}
+
 /// The name `cuprite_<prefix>_<hash>` and the definition ([`subcircuit_text`]) of a subcircuit
 /// ([`hashed_definition`]).
 pub(crate) fn hashed_subcircuit(prefix: &str, ports: &[&str], body: &str) -> (String, String) {
-    let Ok(subcircuit) = hashed_definition(
-        prefix,
-        |name| Ok::<_, std::convert::Infallible>(subcircuit_text(name, ports, body)),
-        String::as_str,
-    );
-    subcircuit
+    hashed_text(prefix, |name| subcircuit_text(name, ports, body))
 }
 
 /// The SPICE information of a part written as the subcircuit `name` defined by `text`, with the

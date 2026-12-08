@@ -8,6 +8,7 @@ use crate::{
     parts::Part,
     spice::{SpiceElement, SpicePartInfo, spice_number},
 };
+use std::fmt::Write;
 
 /// Whether an [`IndependentSource`] is a voltage or a current source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,7 +311,7 @@ impl IndependentSource {
         self.validate();
         let mut args = format!("DC {}", spice_number(self.dc));
         if let Some(ac) = self.ac {
-            args.push_str(&format!(" AC {}", spice_number(ac)));
+            let _ = write!(args, " AC {}", spice_number(ac));
         }
         if let Some(waveform) = &self.waveform {
             args.push(' ');

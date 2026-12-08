@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write,
     path::Path,
 };
 
@@ -29,7 +30,7 @@ pub(super) fn not_found(name: &str, path: &Path, libs: &[LibFile]) -> Error {
     let mut message = format!("no .subckt or .model named {name:?} in {}", path.display());
     let similar = similar_names(name, definitions.iter().map(|d| d.name.as_str()));
     if !similar.is_empty() {
-        message.push_str(&format!("; similar names: {}", similar.join(", ")));
+        let _ = write!(message, "; similar names: {}", similar.join(", "));
     }
     // Subcircuits no other definition uses are likely the products of the library.
     let used: BTreeSet<String> = definitions
@@ -51,26 +52,29 @@ pub(super) fn not_found(name: &str, path: &Path, libs: &[LibFile]) -> Error {
         .take(10)
         .collect();
     if !top.is_empty() {
-        message.push_str(&format!(
+        let _ = write!(
+            message,
             "; subcircuits not used by others: {}",
             top.join(", ")
-        ));
+        );
     }
     let encrypted: usize = libs.iter().map(|(lib, _, _)| lib.encrypted_blocks).sum();
     if encrypted > 0 {
-        message.push_str(&format!(
+        let _ = write!(
+            message,
             "; the library has {encrypted} encrypted blocks, which may hide it"
-        ));
+        );
     }
     let sections: Vec<&str> = libs
         .iter()
         .flat_map(|(lib, _, _)| lib.sections.iter().map(String::as_str))
         .collect();
     if !sections.is_empty() {
-        message.push_str(&format!(
+        let _ = write!(
+            message,
             "; definitions in `.lib` sections ({}) are found only through `.lib file section`",
             sections.join(", ")
-        ));
+        );
     }
     Error::new(message)
 }
@@ -93,7 +97,7 @@ pub(super) fn pin_table(pins: &[PartPin], ports_of: impl Fn(&str) -> Vec<String>
         } else {
             ports.join(", ")
         };
-        text.push_str(&format!("\n  {:<16} => {ports}", describe_pin(pin)));
+        let _ = write!(text, "\n  {:<16} => {ports}", describe_pin(pin));
     }
     text
 }
