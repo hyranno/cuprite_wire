@@ -9,7 +9,7 @@ use petgraph::graph::NodeIndex;
 
 use crate::{
     circuit::{CircuitBuilder, ExpandedCircuit, Node},
-    naming::short_type_name,
+    naming::{HierPath, short_type_name},
     trace::Loc,
 };
 
@@ -100,6 +100,18 @@ impl<T> Interface<T> for () {
     fn names() -> Vec<String> {
         Vec::new()
     }
+}
+
+/// An interface value of a subcircuit instance connected to a [`Net`](crate::netlist::Net): the
+/// name the subcircuit gives the net.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct InterfacePort {
+    /// The path of the subcircuit instance, ending with its own name (`/amp/stage#1/` for the
+    /// instance `stage#1` in `amp`).
+    pub instance: HierPath,
+    /// The name of the value in the interface ([`Interface::names`]).
+    pub name: String,
 }
 
 /// The values of `G`'s interface holding `U`s, e.g. `FollowerPorts<Option<PinType>>`.
@@ -307,6 +319,8 @@ pub(crate) struct SubcircuitInstance<B = ()> {
     /// The nodes in the circuit around the instance, connected to the subcircuit's interface nodes
     /// in order.
     pub(crate) interface: Vec<NodeIndex>,
+    /// The names of the interface values ([`Interface::names`]), in the order of `interface`.
+    pub(crate) interface_names: Vec<String>,
     /// Explicit or automatic instance name.
     pub(crate) name: String,
     /// Where the subcircuit was instantiated.
@@ -318,6 +332,7 @@ impl<B> Clone for SubcircuitInstance<B> {
         Self {
             generator: dyn_clone::clone_box(&*self.generator),
             interface: self.interface.clone(),
+            interface_names: self.interface_names.clone(),
             name: self.name.clone(),
             location: self.location,
         }

@@ -103,6 +103,19 @@ so the advisories of the parsers do not apply to untrusted input.
   on several cells (the supplies of op-amp units) gets a symbol on each cell.
 - The other labeled nets (local, or global without a supply name) are module ports named after
   the net.
+- A subcircuit instance drawn alone (`SchematicOptions::subcircuit`) has the components whose path
+  starts with its path. A net with a pin outside, or connected to the instance's interface, is a
+  module port named after the interface value (`Net::interface_ports`, recorded when the
+  subcircuit is merged into the circuit around it, since the netlist has no other trace of the
+  interface), or after the net if it crosses through a global label only. Without the names,
+  the ports would show automatic net names such as `Net-(U1--)`. A port is an `output` (a flag at
+  the bottom) if an `Output`, `PowerOut` or `TriState` pin inside is on the net, an `input` (at
+  the top) otherwise: the pin types given to `check_subcircuit` are not in the netlist. The
+  labels inside are named relative to the subcircuit (`MID` for `/a/MID`). Port names are made
+  unique with `_2`, `_3`, ..., the interface ports first. Supply nets stay supply symbols.
+- Each subcircuit is drawn as its own module rather than as Yosys submodules of one netlist:
+  netlistsvg draws a single module, and the hierarchy of netlist2svg 1.2 (submodules drawn
+  inline) is specific to it.
 - The JSON is written by hand (escaping strings only), to keep the crate free of a JSON
   dependency.
 

@@ -17,6 +17,7 @@ use crate::{
     kicad::{KicadPartInfo, PinInfoProblem},
     naming::{HierPath, NetLabel, NodeLabel, escape_name, natural_cmp},
     parts::{Part, PartPins, PinType},
+    subcircuit::InterfacePort,
     trace::Trace,
 };
 
@@ -166,6 +167,9 @@ pub struct Net {
     ///
     /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
     pub sim_aliases: Vec<NodeLabel>,
+    /// The interface values of subcircuit instances the net is connected to, in the order of the
+    /// nodes they are on: the names the subcircuits give the net.
+    pub interface_ports: Vec<InterfacePort>,
 }
 
 impl Net {
@@ -342,6 +346,10 @@ impl BuiltCircuit {
             .iter()
             .flat_map(|&node| self.nets[node].sim_aliases.iter().cloned())
             .collect();
+        let interface_ports: Vec<InterfacePort> = group
+            .iter()
+            .flat_map(|&node| self.nets[node].interface_ports.iter().cloned())
+            .collect();
         if nodes.is_empty() {
             let names = distinct_names(&labels);
             if let Some(first) = labels.first() {
@@ -373,6 +381,7 @@ impl BuiltCircuit {
             labels: labels.into_iter().cloned().collect(),
             marks,
             sim_aliases,
+            interface_ports,
         })
     }
 

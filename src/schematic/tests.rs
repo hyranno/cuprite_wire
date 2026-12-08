@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
     basic::DualOpAmpSoic8,
-    circuit::{CircuitBuilder, Named},
+    circuit::{CircuitBuilder, Named, Node},
     kicad::KicadPinInfo,
     parts::PartExt,
+    subcircuit::{Interface, SubcircuitGenerator},
     test_parts::{self, Capacitor, CustomPart, OpAmp, Resistor},
 };
 
@@ -231,8 +232,8 @@ fn test_kicad_symbols() {
         }
         let schematic = schematic(&circuit);
         let flag = |bit: u32| {
-            let (name, _) = schematic.ports.iter().find(|(_, b)| *b == bit).unwrap();
-            name.trim_start_matches("/N").to_string()
+            let port = schematic.ports.iter().find(|port| port.bit == bit).unwrap();
+            port.name.trim_start_matches("/N").to_string()
         };
         let x = cell(&schematic, "X1");
         assert_eq!(x.cell_type, cell_type);
@@ -309,7 +310,7 @@ fn test_supplies() {
         schematic
             .ports
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|port| port.name.as_str())
             .collect::<Vec<_>>(),
         ["SIG"]
     );
@@ -356,4 +357,206 @@ fn test_empty() {
         "{\n  \"modules\": {\n    \"schematic\": {\n      \"attributes\": {\"top\": 1},\n      \
          \"ports\": {},\n      \"cells\": {}\n    }\n  }\n}\n"
     );
+}
+
+#[derive(Interface)]
+struct FollowerPorts<T = Node> {
+    input: T,
+    output: T,
+    vcc: T,
+    gnd: T,
+}
+
+/// A voltage follower: an op-amp with its output labeled `MID` inside, through a resistor to
+/// `output`.
+#[derive(Debug, Clone)]
+struct Follower;
+
+impl SubcircuitGenerator for Follower {
+    type Options = ();
+    type Interface = FollowerPorts;
+
+    fn construct_subcircuit(
+        &self,
+        _options: &(),
+        circuit: &mut CircuitBuilder,
+        ports: FollowerPorts,
+    ) {
+        let u = circuit.instantiate_part(OpAmp);
+        let r = circuit.instantiate_part(Resistor("100"));
+        circuit.connect(ports.input, u["in_p"]);
+        circuit.connect(u["out"], u["in_n"]);
+        circuit.connect(u["out"], r["1"]);
+        circuit.label(u["out"], NetLabel::local("MID"));
+        circuit.connect(r["2"], ports.output);
+        circuit.connect(ports.vcc, u["vdd"]);
+        circuit.connect(ports.gnd, u["vss"]);
+    }
+}
+
+/// Two followers `a` and `b` in a chain, the input of `a` from a resistor, the supplies global.
+fn two_followers() -> Netlist {
+    let mut circuit = CircuitBuilder::new();
+    let a = circuit.instantiate_subcircuit(Named("a", Follower));
+    let b = circuit.instantiate_subcircuit(Named("b", Follower));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(r["2"], a.input);
+    circuit.connect(a.output, b.input);
+    for ports in [&a, &b] {
+        circuit.label(ports.vcc, NetLabel::global("+5V"));
+        circuit.label(ports.gnd, NetLabel::global("GND"));
+    }
+    circuit.label(r["1"], NetLabel::global("+5V"));
+    circuit.build(&()).to_netlist().unwrap()
+}
+
+/// Flags as (name, direction).
+fn flags(schematic: &Schematic) -> Vec<(&str, Direction)> {
+    schematic
+        .ports
+        .iter()
+        .map(|port| (port.name.as_str(), port.direction))
+        .collect()
+}
+
+/// A subcircuit is drawn alone, its interface as flags named after the interface values.
+#[test]
+fn test_subcircuit() {
+    let netlist = two_followers();
+    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/a/"));
+    test_parts::check_golden("follower_schematic.json", &schematic.to_string());
+    let mut names: Vec<_> = schematic
+        .cells
+        .iter()
+        .filter(|cell| !cell.name.starts_with("#PWR"))
+        .map(|cell| cell.name.as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["R2", "U1"]);
+    // The output is driven through a resistor (a passive pin), so it is an input of the
+    // drawing; the label inside is named relative to the subcircuit.
+    let mut actual = flags(&schematic);
+    actual.sort_by_key(|&(name, _)| name);
+    assert_eq!(
+        actual,
+        [
+            ("MID", Direction::Output),
+            ("input", Direction::Input),
+            ("output", Direction::Input),
+        ]
+    );
+    // The supplies are symbols, not flags.
+    assert_eq!(supplies(&schematic), [("vcc", "+5V"), ("gnd", "GND")]);
+    // The path may be written without the slashes.
+    for path in ["a", "/a", "a/"] {
+        let other = netlist.to_schematic_with(&SchematicOptions::new().subcircuit(path));
+        assert_eq!(other, schematic, "{path}");
+    }
+    // The whole circuit is drawn flat, the labels named by their net names.
+    let whole = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/"));
+    assert_eq!(whole, netlist.to_schematic());
+    assert_eq!(
+        flags(&whole),
+        [("/a/MID", Direction::Output), ("/b/MID", Direction::Output)]
+    );
+    // An unknown path gives an empty drawing.
+    let empty = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/c/"));
+    assert!(empty.cells.is_empty() && empty.ports.is_empty());
+}
+
+/// A net driven from inside is an output of the drawing; flags get unique names, those of the
+/// interface first.
+#[test]
+fn test_subcircuit_output_flag() {
+    #[derive(Debug, Clone)]
+    struct Buffer;
+
+    impl SubcircuitGenerator for Buffer {
+        type Options = ();
+        type Interface = [Node; 2];
+
+        fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 2]) {
+            let u = circuit.instantiate_part(OpAmp);
+            circuit.connect(ports[0], u["in_p"]);
+            circuit.connect(u["out"], u["in_n"]);
+            circuit.connect(u["out"], ports[1]);
+            // A global label that is not a supply, with the name of an interface value.
+            let r = circuit.instantiate_part(Resistor("1k"));
+            circuit.connect(u["out"], r["1"]);
+            circuit.label(r["2"], NetLabel::global("1"));
+        }
+    }
+
+    let mut circuit = CircuitBuilder::new();
+    let [input, output] = circuit.instantiate_subcircuit(Named("buf", Buffer));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(input, r["1"]);
+    circuit.connect(output, r["2"]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("buf"));
+    let mut actual = flags(&schematic);
+    actual.sort_by_key(|&(name, _)| name);
+    assert_eq!(
+        actual,
+        [
+            ("0", Direction::Input),
+            ("1", Direction::Output),
+            ("1_2", Direction::Output),
+        ]
+    );
+    // The interface value `1` (driven by the op-amp) keeps its name.
+    let u = cell(&schematic, "U1");
+    let out = u.ports.iter().find(|port| port.name == "OUT").unwrap();
+    let flag = schematic
+        .ports
+        .iter()
+        .find(|port| port.name == "1")
+        .unwrap();
+    assert_eq!(flag.bit, out.bit);
+}
+
+/// Nets record the interface values of the instances they connect to, nested ones included.
+#[test]
+fn test_interface_ports() {
+    #[derive(Debug, Clone)]
+    struct Outer;
+
+    impl SubcircuitGenerator for Outer {
+        type Options = ();
+        type Interface = [Node; 1];
+
+        fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 1]) {
+            let inner = circuit.instantiate_subcircuit(Named("inner", Follower));
+            circuit.connect(ports[0], inner.input);
+        }
+    }
+
+    let mut circuit = CircuitBuilder::new();
+    let [input] = circuit.instantiate_subcircuit(Named("outer", Outer));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(input, r["1"]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let net = netlist
+        .nets
+        .iter()
+        .find(|net| {
+            net.nodes.iter().any(|node| {
+                netlist.components[node.component].ref_name == "R1" && node.pin_id == "1"
+            })
+        })
+        .unwrap();
+    let ports: Vec<_> = net
+        .interface_ports
+        .iter()
+        .map(|port| (port.instance.to_string(), port.name.as_str()))
+        .collect();
+    assert_eq!(
+        ports,
+        [
+            ("/outer/".to_string(), "0"),
+            ("/outer/inner/".to_string(), "input"),
+        ]
+    );
+    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/outer/inner/"));
+    assert!(flags(&schematic).contains(&("input", Direction::Input)));
 }

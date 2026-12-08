@@ -23,7 +23,10 @@ use crate::{
         check_ref_prefix,
     },
     parts::{Part, PartInstance, PinType},
-    subcircuit::{BoundGenerator, Interface, IntoSubcircuit, SubcircuitInstance, interface_nodes},
+    subcircuit::{
+        BoundGenerator, Interface, InterfacePort, IntoSubcircuit, SubcircuitInstance,
+        interface_nodes,
+    },
     trace::{Loc, Trace},
 };
 
@@ -40,6 +43,9 @@ pub(crate) struct NodeInfo {
     /// Simulation aliases attached to the node (including those attached inside subcircuits),
     /// as local labels.
     pub(crate) sim_aliases: Vec<NodeLabel>,
+    /// The interface values of the subcircuit instances (inside this circuit) the node is
+    /// connected to as an interface node.
+    pub(crate) interface_ports: Vec<InterfacePort>,
 }
 
 impl NodeInfo {
@@ -49,6 +55,7 @@ impl NodeInfo {
             labels: Vec::new(),
             marks: Vec::new(),
             sim_aliases: Vec::new(),
+            interface_ports: Vec::new(),
         }
     }
 }
@@ -415,6 +422,7 @@ impl<B> CircuitBuilder<B> {
         self.subcircuits.push(SubcircuitInstance {
             generator: bound.generator,
             interface: interface_nodes(&interface),
+            interface_names: S::Interface::names(),
             name,
             location,
         });
@@ -551,6 +559,13 @@ impl ExpandedCircuit {
             .copied()
             .zip(instance.interface.iter().copied())
             .collect();
+        let instance_path = HierPath::default().prepended(name);
+        for (&outer, port_name) in instance.interface.iter().zip(&instance.interface_names) {
+            self.nets[outer].interface_ports.push(InterfacePort {
+                instance: instance_path.clone(),
+                name: port_name.clone(),
+            });
+        }
         let mut index_map = HashMap::<NodeIndex, NodeIndex>::new();
         for node in other.nets.node_indices() {
             let inner = &other.nets[node];
@@ -560,12 +575,19 @@ impl ExpandedCircuit {
                 mark: mark.mark.clone(),
                 trace: mark.trace.prepended(location),
             });
+            let interface_ports = inner.interface_ports.iter().map(|port| InterfacePort {
+                instance: port.instance.prepended(name),
+                name: port.name.clone(),
+            });
             let merged_node = match outer_node.get(&node) {
                 // The interface node keeps its own trace and collects the labels and marks from both sides.
                 Some(&merged_node) => {
                     self.nets[merged_node].labels.extend(labels);
                     self.nets[merged_node].marks.extend(marks);
                     self.nets[merged_node].sim_aliases.extend(sim_aliases);
+                    self.nets[merged_node]
+                        .interface_ports
+                        .extend(interface_ports);
                     merged_node
                 }
                 None => self.nets.add_node(NodeInfo {
@@ -573,6 +595,7 @@ impl ExpandedCircuit {
                     labels: labels.collect(),
                     marks: marks.collect(),
                     sim_aliases: sim_aliases.collect(),
+                    interface_ports: interface_ports.collect(),
                 }),
             };
             index_map.insert(node, merged_node);
