@@ -27,12 +27,13 @@ function listen(worker, onMessage, onError) {
  * - `createWorker()`: makes the worker that serves the module (worker.js), e.g.
  *   `() => new Worker('./worker.js', { type: 'module' })`.
  * - `capacity`: the room in the shared memory: `{ controls, reads, slots }` (DEFAULT_CAPACITY);
- *   `slots` readings are kept until the page polls them, once a frame.
+ *   `slots` readings are kept until the page polls them, once a frame. `slots` must be 2 or more:
+ *   the page cannot tell the last reading in a single slot from one the worker is writing over.
  * - `onLayout({ controls, reads, interval })`: the names of the panel, when the analysis starts.
  * - `onSample(time, reads)`: each reading, in order: the simulated time and the voltages by pin name.
- * - `onFrame({ time, lag, shifted, dropped })`: once a frame with new readings: the last time, how
- *   late it was and how far the pace has moved on (seconds), and the readings lost so far because
- *   the page polled too late.
+ * - `onFrame({ time, lag, shifted, dropped })`: once a frame with new readings: the time of the last
+ *   one passed to `onSample`, how late the last reading was and how far the pace has moved on
+ *   (seconds), and the readings lost so far because the page polled too late.
  * - `onPrint(text, error)`: a line of the program's stdout (stderr if `error`).
  * - `onEnd({ status, error, stderr })`: the program ended (not after `stop()`): its exit status
  *   (non-zero after an error or a panic), the JavaScript error that stopped it, and the last lines
@@ -55,6 +56,9 @@ export class CosimClient {
     if (typeof options?.createWorker !== 'function') throw new TypeError('createWorker is required');
     this.#options = options;
     this.#capacity = { ...DEFAULT_CAPACITY, ...options.capacity };
+    if (!Number.isInteger(this.#capacity.slots) || this.#capacity.slots < 2) {
+      throw new RangeError(`capacity.slots must be an integer, 2 or more: ${this.#capacity.slots}`);
+    }
   }
 
   /** Whether a run is going on. */
@@ -184,26 +188,32 @@ export class CosimClient {
       count = shared.slots;
     }
     const names = this.#layout.reads;
-    let time;
+    let last;
     for (let n = 0; n < count; n++) {
       const at = ((this.#read + n) % shared.slots) * shared.stride;
-      time = shared.ring[at];
+      const time = shared.ring[at];
       const reads = {};
       names.forEach((name, index) => {
         reads[name] = shared.ring[at + 1 + index];
       });
-      // The worker may have written over this slot meanwhile.
+      // The worker writes reading k into slot k % slots and then sets HEAD to k + 1: while it writes
+      // over this reading (read + n), with reading read + n + slots, HEAD is that number already.
+      // Right after the readings were cut to `slots` above, this drops the first one even if the
+      // worker is not writing over it: the page cannot tell, so it drops it to be safe.
       const now = Atomics.load(shared.ints, HEAD);
-      if (((now - (this.#read & COUNT_MASK)) & COUNT_MASK) > shared.slots + n) {
+      if (((now - (this.#read & COUNT_MASK)) & COUNT_MASK) >= shared.slots + n) {
         this.#dropped += 1;
         continue;
       }
+      last = time;
       this.#latest = { time, reads, lag: shared.numbers[LAG], shifted: shared.numbers[SHIFTED] };
       this.#options.onSample?.(time, reads);
     }
     this.#read += count;
+    // Without a reading passed, the readings dropped are told at the next frame with one.
+    if (last === undefined) return;
     this.#options.onFrame?.({
-      time,
+      time: last,
       lag: shared.numbers[LAG],
       shifted: shared.numbers[SHIFTED],
       dropped: this.#dropped,

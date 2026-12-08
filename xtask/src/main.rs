@@ -168,7 +168,8 @@ fn test(kicad: KicadTests) -> Result<(), String> {
 }
 
 /// Builds the example `panel_check` of cuprite_wire_web for WebAssembly and runs
-/// `crates/web/tests/node/panel.test.mjs` with it.
+/// `crates/web/tests/node/panel.test.mjs` with it, with the tests of the JavaScript needing no
+/// module (`client.test.mjs`).
 fn wasm() -> Result<(), String> {
     let root = workspace_root();
     let ngspice = match env::var_os("CUPRITE_NGSPICE_WASM_DIR") {
@@ -200,6 +201,7 @@ fn wasm() -> Result<(), String> {
         Command::new("node")
             .args([
                 "--test",
+                "crates/web/tests/node/client.test.mjs",
                 "crates/web/tests/node/panel.test.mjs",
                 "examples/web_backup_supply/tests/site.test.mjs",
             ])
