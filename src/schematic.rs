@@ -261,9 +261,10 @@ impl Netlist {
     ///
     /// A subcircuit is drawn with the components in it (and in the subcircuits inside it). The
     /// nets connected to its interface are named by flags with the names of the interface values
-    /// (the names of the fields of the interface struct); a flag is an output of the drawing (at
-    /// the bottom) if an output pin inside drives the net, an input (at the top) otherwise. A path
-    /// without components gives an empty drawing.
+    /// (the names of the fields of the interface struct); a flag is an output of the drawing if an
+    /// output pin inside drives the net, an input (driving the wires from it) otherwise. The layout
+    /// places the flags anywhere around the drawing. A path without components gives an empty
+    /// drawing.
     pub fn to_schematic_with(&self, options: &SchematicOptions) -> Schematic {
         let scope = options.scope();
         let inside: Vec<bool> = self

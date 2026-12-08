@@ -108,9 +108,11 @@ so the advisories of the parsers do not apply to untrusted input.
   module port named after the interface value (`Net::interface_ports`, recorded when the
   subcircuit is merged into the circuit around it, since the netlist has no other trace of the
   interface), or after the net if it crosses through a global label only. Without the names,
-  the ports would show automatic net names such as `Net-(U1--)`. A port is an `output` (a flag at
-  the bottom) if an `Output`, `PowerOut` or `TriState` pin inside is on the net, an `input` (at
-  the top) otherwise: the pin types given to `check_subcircuit` are not in the netlist. The
+  the ports would show automatic net names such as `Net-(U1--)`. A port is an `output` if an
+  `Output`, `PowerOut` or `TriState` pin inside is on the net, an `input` (whose wires start from
+  the flag) otherwise: the pin types given to `check_subcircuit` are not in the netlist. The
+  direction only sets the direction of the wires; ELK places the flags of both directions
+  anywhere around the drawing (seen with sensor_frontend's subcircuits in both tools). The
   labels inside are named relative to the subcircuit (`MID` for `/a/MID`). Port names are made
   unique with `_2`, `_3`, ..., the interface ports first. Supply nets stay supply symbols.
 - Each subcircuit is drawn as its own module rather than as Yosys submodules of one netlist:
