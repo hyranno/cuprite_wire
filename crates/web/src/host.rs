@@ -56,7 +56,9 @@ mod js {
             interval: f64,
             values: *mut f64,
             count: usize,
-        );
+            error: *mut u8,
+            error_capacity: usize,
+        ) -> usize;
         fn cuprite_web_speed() -> f64;
         fn cuprite_web_now() -> f64;
         fn cuprite_web_wait(seconds: f64);
@@ -73,14 +75,16 @@ mod js {
 
     pub(super) struct Page;
 
-    /// The names as JSON. They are names of pins: ASCII letters, digits and `_`.
+    /// The version of this crate and the names, as JSON. The names are names of pins: ASCII
+    /// letters, digits and `_`.
     fn names_json(controls: &[String], reads: &[String]) -> String {
         let list = |names: &[String]| {
             let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
             format!("[{}]", quoted.join(","))
         };
         format!(
-            "{{\"controls\":{},\"reads\":{}}}",
+            "{{\"version\":\"{}\",\"controls\":{},\"reads\":{}}}",
+            env!("CARGO_PKG_VERSION"),
             list(controls),
             list(reads)
         )
@@ -95,15 +99,24 @@ mod js {
             values: &mut [f64],
         ) {
             let names = names_json(controls, reads);
-            // SAFETY: the function reads `names_len` bytes and writes `count` values.
-            unsafe {
+            let mut error = [0u8; 1024];
+            // SAFETY: the function reads `names_len` bytes, writes `count` values, and writes at
+            // most `error_capacity` bytes of `error`, returning the length of the message in it
+            // (less than the capacity).
+            let length = unsafe {
                 cuprite_web_begin(
                     names.as_ptr(),
                     names.len(),
                     interval,
                     values.as_mut_ptr(),
                     values.len(),
-                );
+                    error.as_mut_ptr(),
+                    error.len(),
+                )
+            };
+            if length > 0 {
+                let message = String::from_utf8_lossy(&error[..length.min(error.len())]);
+                panic!("the page cannot start the run: {message}");
             }
         }
 

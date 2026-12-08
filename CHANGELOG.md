@@ -19,8 +19,8 @@ break the API).
   held to a speed relative to real time (0 pauses); points later than a limit move the pace on
   instead of catching up. The JavaScript of the crate (`js/`) has the worker (`serve`), the page's
   side (`CosimClient`: `start`, `set`, `setSpeed`, `stop`, the readings and the end of the run)
-  and a Service Worker making the page cross-origin isolated on hosts like GitHub Pages.
-  `doc/web.md` is the guide (the program, building, the page, licenses); the example
+  and a Service Worker making the page cross-origin isolated on hosts like GitHub Pages; the
+  module checks that the JavaScript is of its version. `doc/web.md` is the guide (the program, building, the page, licenses); the example
   `examples/web_backup_supply/` is a page simulating a supply backed up by a battery.
 - `spice::cosim`: controls, values a model changes while the circuit runs (the voltage of a supply,
   a value in a behavioral source, a switch). `CosimDevice::control(pin, ControlCharacteristics)`

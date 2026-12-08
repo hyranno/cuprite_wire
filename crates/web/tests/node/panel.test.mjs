@@ -117,6 +117,35 @@ test('an error of ngspice ends the program with a failure', async () => {
   assert.equal(seen.samples.length, 0);
 });
 
+test('JavaScript of another version ends the run with an error', async () => {
+  const seen = await new Promise((resolve) => {
+    const client = new CosimClient({
+      createWorker: () =>
+        new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { module, version: '0.0.0' } }),
+      onSample: () => assert.fail('a reading with JavaScript of another version'),
+      onEnd: resolve,
+    });
+    client.start({ args: ['run', '0.01'], speed: Infinity });
+  });
+  assert.equal(seen.status, 101);
+  const message = /built with cuprite_wire_web \d+\.\d+\.\d+\S*, but its JavaScript \(js\/\) is version 0\.0\.0/;
+  assert.ok(seen.stderr.some((line) => message.test(line)), seen.stderr.join('\n'));
+});
+
+test('a panel larger than the shared memory ends the run with its message', async () => {
+  const seen = await new Promise((resolve) => {
+    const client = new CosimClient({
+      createWorker: () => new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { module } }),
+      capacity: { reads: 1 },
+      onSample: () => assert.fail('a reading beyond the capacity'),
+      onEnd: resolve,
+    });
+    client.start({ args: ['run', '0.01'], speed: Infinity });
+  });
+  assert.equal(seen.status, 101);
+  assert.ok(seen.stderr.some((line) => line.includes('more than the capacity')), seen.stderr.join('\n'));
+});
+
 test('stop ends the run without onEnd, and start runs again', async () => {
   let ended = false;
   const client = new CosimClient({

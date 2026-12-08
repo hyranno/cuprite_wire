@@ -13,7 +13,7 @@
 //                                                  JavaScript error that stopped it, if any, and
 //                                                  the last lines of its stderr
 
-import { COUNT_MASK, HEAD, LAG, SHIFTED, SPEED, WAKE, views } from './layout.js';
+import { COUNT_MASK, HEAD, LAG, SHIFTED, SPEED, VERSION, WAKE, views } from './layout.js';
 
 /** The last lines of stderr kept for the end message. */
 const STDERR_LINES = 50;
@@ -49,6 +49,7 @@ async function run(createModule, { sab, capacity, args, values }, post) {
   let written = 0;
   const stderr = [];
   const cuprite = {
+    version: VERSION,
     begin(controls, reads, interval, initial) {
       if (controls.length > capacity.controls || reads.length > capacity.reads) {
         throw new Error(
