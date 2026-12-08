@@ -72,7 +72,7 @@ A program using `cuprite_wire_web` gets the library and these arguments from tha
 making a module for its worker (`-sMODULARIZE=1 -sEXPORT_ES6=1 -sEXIT_RUNTIME=1` and its
 `--js-library`).
 
-## 2.1 Checking `cuprite_wire_web` in Node
+### 2.1 Checking `cuprite_wire_web` in Node
 
 ```sh
 cargo xtask wasm
@@ -94,7 +94,7 @@ Node reads a `.js` file as CommonJS outside a package of ES modules:
 `crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
 module built by Emscripten as `.mjs`.
 
-## 2.2 CI and GitHub Pages
+### 2.2 CI and GitHub Pages
 
 The `wasm` job of the CI workflow runs `cargo xtask wasm`, and the Pages workflow
 (`.github/workflows/pages.yml`) runs it on every push to `main` and publishes `target/web` on

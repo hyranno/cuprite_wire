@@ -220,7 +220,7 @@ Net names are arbitrary strings to pcbnew, but using Eeschema's naming fits bett
 - Components are written sheet by sheet in page order, and by reference in natural order in each
   sheet (a root `X1` comes before `C1` on page 2).
 
-### 6.1.1 Multi-unit symbols
+#### 6.1.1 Multi-unit symbols
 
 Observed with KiCad 10.0 on the `ecc83` demo (a three-unit valve) and on a copy with a
 `unit_name` added, and explained by `SCH_PIN::GetDefaultNetName` and `SCH_SYMBOL::GetRef` (ref. 9):

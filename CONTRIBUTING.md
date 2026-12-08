@@ -35,6 +35,7 @@ others get the same environment.
    [`CHANGELOG.md`](CHANGELOG.md) (mark breaking changes with **Breaking:**).
    Public items of `cuprite_wire`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis` and
    `cuprite_wire_web` need doc comments, with `# Errors` / `# Panics` sections where they apply (clippy checks this).
+   `cuprite_wire_kicad_lib` needs the `# Errors` / `# Panics` sections too, but not a doc comment on every item.
 3. Run the same checks as CI before opening the pull request:
 
    ```sh
