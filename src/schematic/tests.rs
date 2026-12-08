@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
+    basic::DualOpAmpSoic8,
     circuit::{CircuitBuilder, Named},
-    test_parts::{self, Capacitor, OpAmp, Resistor},
+    kicad::KicadPinInfo,
+    parts::PartExt,
+    test_parts::{self, Capacitor, CustomPart, OpAmp, Resistor},
 };
 
 fn schematic(circuit: &CircuitBuilder) -> Schematic {
@@ -57,11 +60,19 @@ fn test_two_terminal_symbols() {
     assert_ne!(r.ports[0].bit, c.ports[1].bit);
 }
 
-/// Other parts are boxes named by their reference, outputs on the right.
+/// Ports as (name, direction).
+fn ports(cell: &Cell) -> Vec<(&str, Direction)> {
+    cell.ports
+        .iter()
+        .map(|port| (port.name.as_str(), port.direction))
+        .collect()
+}
+
+/// Parts without symbols are boxes named by their reference, outputs on the right.
 #[test]
 fn test_box() {
     let mut circuit = CircuitBuilder::new();
-    let u = circuit.instantiate_part(OpAmp);
+    let u = circuit.instantiate_part(OpAmp.with_schematic_symbols([]));
     circuit.connect(u["out"], u["in_n"]);
     let schematic = schematic(&circuit);
     let u = cell(&schematic, "U1");
@@ -82,6 +93,190 @@ fn test_box() {
         ]
     );
     assert_eq!(u.ports[0].bit, u.ports[3].bit);
+}
+
+/// An op-amp is inferred from the KiCad pins, with its supplies.
+#[test]
+fn test_op_amp() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(OpAmp);
+    circuit.connect(u["out"], u["in_n"]);
+    let schematic = schematic(&circuit);
+    let u = cell(&schematic, "U1");
+    assert_eq!(u.cell_type, "op");
+    assert_eq!(
+        ports(u),
+        [
+            ("+", Direction::Input),
+            ("-", Direction::Input),
+            ("OUT", Direction::Output),
+            ("VCC", Direction::Input),
+            ("VEE", Direction::Output),
+        ]
+    );
+    assert_eq!(u.ports[1].bit, u.ports[2].bit);
+}
+
+/// Each unit of a dual op-amp is a cell, with the supplies of the power unit.
+#[test]
+fn test_op_amp_units() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(DualOpAmpSoic8::new("LM358"));
+    circuit.connect(u["out_a"], u["in_n_a"]);
+    let schematic = schematic(&circuit);
+    let names: Vec<_> = schematic
+        .cells
+        .iter()
+        .map(|cell| cell.name.as_str())
+        .collect();
+    assert_eq!(names, ["U1A", "U1B"]);
+    let (a, b) = (cell(&schematic, "U1A"), cell(&schematic, "U1B"));
+    assert_eq!((a.cell_type.as_str(), b.cell_type.as_str()), ("op", "op"));
+    assert_eq!(a.ports[1].bit, a.ports[2].bit);
+    assert_ne!(a.ports[0].bit, b.ports[0].bit);
+    // Both draw the shared supply pins.
+    assert_eq!(a.ports[3..], b.ports[3..]);
+}
+
+/// A supply pin drawn on several cells gets a supply symbol on each.
+#[test]
+fn test_shared_supply_pins() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(DualOpAmpSoic8::new("LM358"));
+    circuit.label(u["vcc"], NetLabel::global("+5V"));
+    circuit.label(u["vee"], NetLabel::global("GND"));
+    let schematic = schematic(&circuit);
+    assert_eq!(
+        supplies(&schematic),
+        [
+            ("vcc", "+5V"),
+            ("gnd", "GND"),
+            ("vcc", "+5V"),
+            ("gnd", "GND")
+        ]
+    );
+    let (a, b) = (cell(&schematic, "U1A"), cell(&schematic, "U1B"));
+    let bits: BTreeSet<u32> = a.ports[3..]
+        .iter()
+        .chain(&b.ports[3..])
+        .map(|port| port.bit)
+        .collect();
+    assert_eq!(bits.len(), 4);
+    for supply in schematic
+        .cells
+        .iter()
+        .filter(|cell| cell.name.starts_with("#PWR"))
+    {
+        assert!(bits.contains(&supply.ports[0].bit));
+    }
+}
+
+/// LEDs, Schottky diodes and transistors are inferred from the KiCad symbol and pin names.
+#[test]
+fn test_kicad_symbols() {
+    let two_pin = |symbol: &str| {
+        let mut info = test_parts::two_pin_kicad_info("Diode_SMD:D_SOD-123", symbol);
+        for (pin, name) in [("1", "K"), ("2", "A")] {
+            info.pins.get_mut(pin).unwrap().name = Some(name.to_string());
+        }
+        CustomPart {
+            kicad: Some(info),
+            ..CustomPart::valid()
+        }
+    };
+    let three_pin = |symbol: &str| {
+        let mut info = test_parts::two_pin_kicad_info("Package_TO_SOT_SMD:SOT-23", symbol);
+        info.pins = [("1", "B"), ("2", "E"), ("3", "C")]
+            .into_iter()
+            .map(|(pin, name)| {
+                let pin_info = KicadPinInfo::new(pin, Some(name), PinType::Passive);
+                (pin.to_string(), pin_info)
+            })
+            .collect();
+        CustomPart {
+            pin_ids: vec!["1", "2", "3"],
+            kicad: Some(info),
+            spice: None,
+            ..CustomPart::valid()
+        }
+    };
+    for (part, cell_type, ports) in [
+        (
+            two_pin("Device:LED"),
+            "d_led_v",
+            vec![("+", "2"), ("-", "1")],
+        ),
+        (
+            two_pin("Device:D_Schottky"),
+            "d_sk_v",
+            vec![("+", "2"), ("-", "1")],
+        ),
+        (
+            three_pin("Device:Q_NPN_BEC"),
+            "q_npn",
+            vec![("C", "3"), ("B", "1"), ("E", "2")],
+        ),
+        (
+            three_pin("Device:Q_PNP_BEC"),
+            "q_pnp",
+            vec![("C", "3"), ("B", "1"), ("E", "2")],
+        ),
+    ] {
+        // Each pin is told by the flag of its net.
+        let pin_ids = part.pin_ids.clone();
+        let mut circuit = CircuitBuilder::new();
+        let x = circuit.instantiate_part(part);
+        for pin in pin_ids {
+            circuit.label(x[pin], NetLabel::local(format!("N{pin}")));
+        }
+        let schematic = schematic(&circuit);
+        let flag = |bit: u32| {
+            let (name, _) = schematic.ports.iter().find(|(_, b)| *b == bit).unwrap();
+            name.trim_start_matches("/N").to_string()
+        };
+        let x = cell(&schematic, "X1");
+        assert_eq!(x.cell_type, cell_type);
+        let actual: Vec<_> = x
+            .ports
+            .iter()
+            .map(|port| (port.name.as_str(), flag(port.bit)))
+            .collect();
+        let expected: Vec<_> = ports
+            .iter()
+            .map(|(port, pin)| (*port, pin.to_string()))
+            .collect();
+        assert_eq!(actual, expected, "{cell_type}");
+    }
+    // A diode or transistor without a telling symbol name is not inferred from KiCad.
+    let mut circuit = CircuitBuilder::new();
+    circuit.instantiate_part(three_pin("Transistor_BJT:BC547"));
+    assert_eq!(cell(&schematic(&circuit), "X1").cell_type, "X1");
+}
+
+/// The symbols of a part replace the inferred ones; the pins on none of them form a box.
+#[test]
+fn test_override() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(
+        OpAmp.with_schematic_symbols([SchematicSymbol::op_amp("in_p", "in_n", "out")]),
+    );
+    circuit.connect(u["out"], u["in_n"]);
+    let schematic = schematic(&circuit);
+    let names: Vec<_> = schematic
+        .cells
+        .iter()
+        .map(|cell| cell.name.as_str())
+        .collect();
+    assert_eq!(names, ["U1A", "U1B"]);
+    let a = cell(&schematic, "U1A");
+    assert_eq!(a.cell_type, "op");
+    assert_eq!(a.ports.len(), 3);
+    let b = cell(&schematic, "U1B");
+    assert_eq!(b.cell_type, "U1B");
+    assert_eq!(
+        ports(b),
+        [("vss:V-", Direction::Input), ("vdd:V+", Direction::Input)]
+    );
 }
 
 /// Supply nets get a symbol at each pin; other global nets are flags.

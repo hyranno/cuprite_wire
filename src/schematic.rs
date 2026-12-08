@@ -14,26 +14,41 @@
 //! # }
 //! ```
 //!
-//! Each component is a cell. A part simulated as a single resistor, capacitor, inductor, diode,
-//! voltage source or current source is drawn with its symbol, in the order of its SPICE nodes from
-//! the top; any other part is a box with its pins, outputs on the right and the other pins on the
-//! left. The nets of power supplies (a global label with a power-like name, or a power pin or
+//! Each component is drawn with its [`SchematicSymbol`]s, one cell for each, and a box with the
+//! pins on none of them (outputs on the right, the other pins on the left). A part gives them with
+//! [`Part::schematic_symbols`](crate::parts::Part::schematic_symbols), an instance with
+//! [`PartExt::with_schematic_symbols`](crate::parts::PartExt::with_schematic_symbols); otherwise
+//! they are inferred:
+//! - op-amps, one for each KiCad unit with an input pin `+`, an input pin `-` and an output pin,
+//!   with the power input pins `V+` and `V-` on each;
+//! - an LED or Schottky diode with KiCad pins `A` and `K` whose symbol name starts with `LED` or
+//!   contains `Schottky`, an NPN or PNP transistor with pins `B`, `C` and `E` whose symbol name
+//!   contains `NPN` or `PNP`;
+//! - a part simulated as a single resistor, capacitor, inductor, diode, voltage source or current
+//!   source, in the order of its SPICE nodes from the top.
+//!
+//! The nets of power supplies (a global label with a power-like name, or a power pin or
 //! power flag on the net) get a supply or ground symbol at each pin instead of wires. The other
 //! nets with a label are named by a flag. See
 //! [the behavior of netlistsvg](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/netlistsvg.md).
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt, io,
 };
 
 use crate::{
     erc::ErcMark,
+    kicad::unit_letters,
     naming::NetLabel,
     netlist::{Component, Net, Netlist},
     parts::PinType,
-    spice::SpicePartInfo,
 };
+
+mod symbol;
+
+pub use symbol::SchematicSymbol;
+use symbol::symbols_of;
 
 /// A circuit drawing, written as a Yosys JSON netlist with [`Schematic::write`] or `Display`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,32 +153,6 @@ fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
     (is_supply_name(&name) || power_pin || power_flag).then(|| (Supply::of_name(&name), name))
 }
 
-/// The skin symbol of a component and its ports from the top, as pin IDs: for a part simulated
-/// as one two-terminal element whose nodes are all its pins.
-fn symbol_of(component: &Component) -> Option<(&'static str, [&'static str; 2], Vec<String>)> {
-    let Some(SpicePartInfo::Elements { elements, .. }) = component.part.spice() else {
-        return None;
-    };
-    let [element] = elements.as_slice() else {
-        return None;
-    };
-    let pins: BTreeSet<&str> = component.pins.ids().iter().map(String::as_str).collect();
-    let nodes: BTreeSet<&str> = element.nodes.iter().map(String::as_str).collect();
-    if element.nodes.len() != 2 || nodes != pins || pins.len() != 2 {
-        return None;
-    }
-    let (cell_type, ports) = match element.device.to_ascii_uppercase() {
-        'R' => ("r_v", ["A", "B"]),
-        'C' => ("c_v", ["A", "B"]),
-        'L' => ("l_v", ["A", "B"]),
-        'D' => ("d_v", ["+", "-"]),
-        'V' => ("v", ["+", "-"]),
-        'I' => ("i", ["+", "-"]),
-        _ => return None,
-    };
-    Some((cell_type, ports, element.nodes.clone()))
-}
-
 /// The name of a pin of a box: `<pin ID>:<KiCad pin name>`, or the pin ID if the pin has no name
 /// (or `~`) or the name is the ID.
 fn box_pin_name(component: &Component, pin_id: &str) -> String {
@@ -218,58 +207,88 @@ impl Netlist {
                 }
             }
         }
-        let mut cells: Vec<Cell> = self
-            .components
+        let mut cells = Vec::new();
+        for (index, component) in self.components.iter().enumerate() {
+            // Every pin is on a net; a pin missing from them is left out.
+            let bit = |pin_id: &str| pin_bits.get(&(index, pin_id)).copied();
+            let symbols = symbols_of(component);
+            let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
+            let box_pins: Vec<&String> = component
+                .pins
+                .ids()
+                .iter()
+                .filter(|pin_id| !on_symbols.contains(pin_id.as_str()))
+                .collect();
+            let has_box = symbols.is_empty() || !box_pins.is_empty();
+            let count = symbols.len() + usize::from(has_box);
+            let name = |unit: usize| match count {
+                1 => component.ref_name.clone(),
+                _ => format!("{}{}", component.ref_name, unit_letters(unit as u32 + 1)),
+            };
+            let value = component.part.value();
+            for (unit, symbol) in symbols.iter().enumerate() {
+                cells.push(Cell {
+                    name: name(unit),
+                    cell_type: symbol.cell_type().to_string(),
+                    ports: symbol
+                        .ports()
+                        .into_iter()
+                        .filter_map(|(port, pin_id, direction)| {
+                            Some(CellPort {
+                                name: port.to_string(),
+                                direction,
+                                bit: bit(pin_id)?,
+                            })
+                        })
+                        .collect(),
+                    attributes: vec![("value", value.clone())],
+                });
+            }
+            if has_box {
+                let name = name(symbols.len());
+                cells.push(Cell {
+                    // The type of a box is shown on it.
+                    cell_type: name.clone(),
+                    name,
+                    ports: box_pins
+                        .into_iter()
+                        .filter_map(|pin_id| {
+                            Some(CellPort {
+                                name: box_pin_name(component, pin_id),
+                                direction: match component.pin_types.get(pin_id) {
+                                    Some(
+                                        PinType::Output | PinType::PowerOut | PinType::TriState,
+                                    ) => Direction::Output,
+                                    _ => Direction::Input,
+                                },
+                                bit: bit(pin_id)?,
+                            })
+                        })
+                        .collect(),
+                    attributes: vec![("value", value.clone())],
+                });
+            }
+        }
+        // A supply pin on several cells (the shared supplies of op-amp units) gets a symbol on
+        // each, as every other supply pin does.
+        let supply_of_bit: HashMap<u32, usize> = supply_cells
             .iter()
             .enumerate()
-            .map(|(index, component)| {
-                // Every pin is on a net; a pin missing from them is left out.
-                let bit = |pin_id: &str| pin_bits.get(&(index, pin_id)).copied();
-                let (cell_type, ports) = match symbol_of(component) {
-                    Some((cell_type, names, nodes)) => (
-                        cell_type.to_string(),
-                        names
-                            .iter()
-                            .zip(&nodes)
-                            .zip([Direction::Input, Direction::Output])
-                            .filter_map(|((name, pin_id), direction)| {
-                                Some(CellPort {
-                                    name: name.to_string(),
-                                    direction,
-                                    bit: bit(pin_id)?,
-                                })
-                            })
-                            .collect(),
-                    ),
-                    None => (
-                        component.ref_name.clone(),
-                        component
-                            .pins
-                            .ids()
-                            .iter()
-                            .filter_map(|pin_id| {
-                                Some(CellPort {
-                                    name: box_pin_name(component, pin_id),
-                                    direction: match component.pin_types.get(pin_id) {
-                                        Some(
-                                            PinType::Output | PinType::PowerOut | PinType::TriState,
-                                        ) => Direction::Output,
-                                        _ => Direction::Input,
-                                    },
-                                    bit: bit(pin_id)?,
-                                })
-                            })
-                            .collect(),
-                    ),
-                };
-                Cell {
-                    name: component.ref_name.clone(),
-                    cell_type,
-                    ports,
-                    attributes: vec![("value", component.part.value())],
-                }
-            })
+            .map(|(index, cell)| (cell.ports[0].bit, index))
             .collect();
+        let mut used = HashSet::new();
+        for port in cells.iter_mut().flat_map(|cell| &mut cell.ports) {
+            let Some(&index) = supply_of_bit.get(&port.bit) else {
+                continue;
+            };
+            if !used.insert(port.bit) {
+                let mut copy = supply_cells[index].clone();
+                port.bit = new_bit();
+                copy.name = format!("#PWR{}", supply_cells.len() + 1);
+                copy.ports[0].bit = port.bit;
+                supply_cells.push(copy);
+            }
+        }
         cells.extend(supply_cells);
         Schematic { ports, cells }
     }

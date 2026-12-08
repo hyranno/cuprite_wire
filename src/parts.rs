@@ -11,7 +11,10 @@ use std::{
 use dyn_clone::DynClone;
 use petgraph::{graph::NodeIndex, unionfind::UnionFind};
 
-use crate::{kicad::KicadPartInfo, naming::HierPath, spice::SpicePartInfo, trace::Trace};
+use crate::{
+    kicad::KicadPartInfo, naming::HierPath, schematic::SchematicSymbol, spice::SpicePartInfo,
+    trace::Trace,
+};
 
 mod overrides;
 
@@ -78,6 +81,13 @@ pub trait Part: Any + Debug + DynClone {
     /// default.
     fn extra_pin_types(&self) -> BTreeMap<String, PinType> {
         BTreeMap::new()
+    }
+    /// The symbols the part is drawn with in a [schematic](crate::schematic), one cell for each
+    /// (e.g. the units of a dual op-amp); the pins on none of them are drawn in a box. `None`
+    /// (the default) infers them from the KiCad information and the SPICE description, and
+    /// `Some(vec![])` draws the part as a box.
+    fn schematic_symbols(&self) -> Option<Vec<SchematicSymbol>> {
+        None
     }
 }
 dyn_clone::clone_trait_object!(Part);

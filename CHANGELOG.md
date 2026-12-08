@@ -16,7 +16,14 @@ break the API).
   netlist2svg (or netlistsvg) and its analog skin, which lay it out as an SVG. Two-terminal parts
   get their symbol from their SPICE element (resistor, capacitor, inductor, diode, sources), other
   parts are boxes with their pins, supply nets get a supply or ground symbol at each pin, and the
-  other labeled nets are named by a flag.
+  other labeled nets are named by a flag. Op-amps (one cell per unit), LEDs, Schottky diodes and
+  NPN / PNP transistors are recognized from their KiCad pins and symbol names; a part gives its
+  own symbols with `Part::schematic_symbols` (`SchematicSymbol`), and an instance with
+  `PartExt::with_schematic_symbols`.
+
+### Changed
+
+- `PartOverrides` has a new field, `schematic_symbols`.
 
 ## [0.5.0] - 2026-12-08
 

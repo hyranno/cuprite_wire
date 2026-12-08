@@ -1,0 +1,432 @@
+//! The symbols of the analog skin a part is drawn with, given by the part or inferred.
+
+use std::collections::BTreeSet;
+
+use super::Direction;
+use crate::{
+    kicad::{KicadPartInfo, KicadPinInfo},
+    netlist::Component,
+    parts::{PartPins, PinType},
+    spice::SpicePartInfo,
+};
+
+/// A symbol of the analog skin of netlistsvg, with the pin IDs of the part on its terminals.
+///
+/// A part is drawn with the symbols of [`Part::schematic_symbols`](crate::parts::Part::schematic_symbols)
+/// (or [`PartExt::with_schematic_symbols`](crate::parts::PartExt::with_schematic_symbols)), one
+/// cell for each, and a box with the pins on none of them. Without them, the symbols are inferred
+/// (see [the module](crate::schematic)).
+///
+/// The two-terminal symbols are vertical, the first terminal on top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SchematicSymbol {
+    /// A resistor (`r_v`): the pins on top and at the bottom.
+    Resistor([String; 2]),
+    /// A capacitor (`c_v`): the pins on top and at the bottom.
+    Capacitor([String; 2]),
+    /// An inductor (`l_v`): the pins on top and at the bottom.
+    Inductor([String; 2]),
+    /// A crystal (`xtal`): the pins on the left and on the right.
+    Crystal([String; 2]),
+    /// A diode (`d_v`), the anode on top.
+    Diode {
+        /// The anode.
+        anode: String,
+        /// The cathode.
+        cathode: String,
+    },
+    /// An LED (`d_led_v`), the anode on top.
+    Led {
+        /// The anode.
+        anode: String,
+        /// The cathode.
+        cathode: String,
+    },
+    /// A Schottky diode (`d_sk_v`), the anode on top.
+    Schottky {
+        /// The anode.
+        anode: String,
+        /// The cathode.
+        cathode: String,
+    },
+    /// A voltage source (`v`), the positive terminal on top.
+    VoltageSource {
+        /// The positive terminal.
+        positive: String,
+        /// The negative terminal.
+        negative: String,
+    },
+    /// A current source (`i`), the positive terminal on top: the current flows out of it
+    /// through the circuit.
+    CurrentSource {
+        /// The positive terminal.
+        positive: String,
+        /// The negative terminal.
+        negative: String,
+    },
+    /// An NPN transistor (`q_npn`): the collector on top, the base on the left, the emitter at
+    /// the bottom.
+    Npn {
+        /// The collector.
+        collector: String,
+        /// The base.
+        base: String,
+        /// The emitter.
+        emitter: String,
+    },
+    /// A PNP transistor (`q_pnp`): the collector on top, the base on the left, the emitter at
+    /// the bottom.
+    Pnp {
+        /// The collector.
+        collector: String,
+        /// The base.
+        base: String,
+        /// The emitter.
+        emitter: String,
+    },
+    /// An op-amp (`op`): the inputs on the left, the output on the right, the supplies on top
+    /// and at the bottom.
+    OpAmp {
+        /// The non-inverting input.
+        non_inverting: String,
+        /// The inverting input.
+        inverting: String,
+        /// The output.
+        output: String,
+        /// The positive supply, if drawn on this symbol.
+        positive_supply: Option<String>,
+        /// The negative supply, if drawn on this symbol.
+        negative_supply: Option<String>,
+    },
+}
+
+impl SchematicSymbol {
+    /// A resistor between `top` and `bottom`.
+    pub fn resistor(top: impl Into<String>, bottom: impl Into<String>) -> Self {
+        SchematicSymbol::Resistor([top.into(), bottom.into()])
+    }
+
+    /// A capacitor between `top` and `bottom`.
+    pub fn capacitor(top: impl Into<String>, bottom: impl Into<String>) -> Self {
+        SchematicSymbol::Capacitor([top.into(), bottom.into()])
+    }
+
+    /// An inductor between `top` and `bottom`.
+    pub fn inductor(top: impl Into<String>, bottom: impl Into<String>) -> Self {
+        SchematicSymbol::Inductor([top.into(), bottom.into()])
+    }
+
+    /// A crystal between `left` and `right`.
+    pub fn crystal(left: impl Into<String>, right: impl Into<String>) -> Self {
+        SchematicSymbol::Crystal([left.into(), right.into()])
+    }
+
+    /// A diode.
+    pub fn diode(anode: impl Into<String>, cathode: impl Into<String>) -> Self {
+        SchematicSymbol::Diode {
+            anode: anode.into(),
+            cathode: cathode.into(),
+        }
+    }
+
+    /// An LED.
+    pub fn led(anode: impl Into<String>, cathode: impl Into<String>) -> Self {
+        SchematicSymbol::Led {
+            anode: anode.into(),
+            cathode: cathode.into(),
+        }
+    }
+
+    /// A Schottky diode.
+    pub fn schottky(anode: impl Into<String>, cathode: impl Into<String>) -> Self {
+        SchematicSymbol::Schottky {
+            anode: anode.into(),
+            cathode: cathode.into(),
+        }
+    }
+
+    /// A voltage source.
+    pub fn voltage_source(positive: impl Into<String>, negative: impl Into<String>) -> Self {
+        SchematicSymbol::VoltageSource {
+            positive: positive.into(),
+            negative: negative.into(),
+        }
+    }
+
+    /// A current source.
+    pub fn current_source(positive: impl Into<String>, negative: impl Into<String>) -> Self {
+        SchematicSymbol::CurrentSource {
+            positive: positive.into(),
+            negative: negative.into(),
+        }
+    }
+
+    /// An NPN transistor.
+    pub fn npn(
+        collector: impl Into<String>,
+        base: impl Into<String>,
+        emitter: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::Npn {
+            collector: collector.into(),
+            base: base.into(),
+            emitter: emitter.into(),
+        }
+    }
+
+    /// A PNP transistor.
+    pub fn pnp(
+        collector: impl Into<String>,
+        base: impl Into<String>,
+        emitter: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::Pnp {
+            collector: collector.into(),
+            base: base.into(),
+            emitter: emitter.into(),
+        }
+    }
+
+    /// An op-amp without supply pins (e.g. a unit of a dual op-amp whose supplies are drawn
+    /// elsewhere).
+    pub fn op_amp(
+        non_inverting: impl Into<String>,
+        inverting: impl Into<String>,
+        output: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::OpAmp {
+            non_inverting: non_inverting.into(),
+            inverting: inverting.into(),
+            output: output.into(),
+            positive_supply: None,
+            negative_supply: None,
+        }
+    }
+
+    /// An op-amp with its supply pins.
+    pub fn op_amp_with_supplies(
+        non_inverting: impl Into<String>,
+        inverting: impl Into<String>,
+        output: impl Into<String>,
+        positive_supply: impl Into<String>,
+        negative_supply: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::OpAmp {
+            non_inverting: non_inverting.into(),
+            inverting: inverting.into(),
+            output: output.into(),
+            positive_supply: Some(positive_supply.into()),
+            negative_supply: Some(negative_supply.into()),
+        }
+    }
+
+    /// The pin IDs on the symbol.
+    pub fn pins(&self) -> Vec<&str> {
+        self.ports().into_iter().map(|(_, pin, _)| pin).collect()
+    }
+
+    /// The skin type of the symbol.
+    pub(super) fn cell_type(&self) -> &'static str {
+        match self {
+            SchematicSymbol::Resistor(_) => "r_v",
+            SchematicSymbol::Capacitor(_) => "c_v",
+            SchematicSymbol::Inductor(_) => "l_v",
+            SchematicSymbol::Crystal(_) => "xtal",
+            SchematicSymbol::Diode { .. } => "d_v",
+            SchematicSymbol::Led { .. } => "d_led_v",
+            SchematicSymbol::Schottky { .. } => "d_sk_v",
+            SchematicSymbol::VoltageSource { .. } => "v",
+            SchematicSymbol::CurrentSource { .. } => "i",
+            SchematicSymbol::Npn { .. } => "q_npn",
+            SchematicSymbol::Pnp { .. } => "q_pnp",
+            SchematicSymbol::OpAmp { .. } => "op",
+        }
+    }
+
+    /// The ports of the skin symbol, as (port, pin ID, direction): a port on top or on the left
+    /// is an input, one at the bottom or on the right an output.
+    pub(super) fn ports(&self) -> Vec<(&'static str, &str, Direction)> {
+        use Direction::{Input, Output};
+        match self {
+            SchematicSymbol::Resistor([a, b])
+            | SchematicSymbol::Capacitor([a, b])
+            | SchematicSymbol::Inductor([a, b])
+            | SchematicSymbol::Crystal([a, b]) => vec![("A", a.as_str(), Input), ("B", b, Output)],
+            SchematicSymbol::Diode { anode, cathode }
+            | SchematicSymbol::Led { anode, cathode }
+            | SchematicSymbol::Schottky { anode, cathode } => {
+                vec![("+", anode.as_str(), Input), ("-", cathode, Output)]
+            }
+            SchematicSymbol::VoltageSource { positive, negative }
+            | SchematicSymbol::CurrentSource { positive, negative } => {
+                vec![("+", positive.as_str(), Input), ("-", negative, Output)]
+            }
+            SchematicSymbol::Npn {
+                collector,
+                base,
+                emitter,
+            }
+            | SchematicSymbol::Pnp {
+                collector,
+                base,
+                emitter,
+            } => vec![
+                ("C", collector.as_str(), Input),
+                ("B", base, Input),
+                ("E", emitter, Output),
+            ],
+            SchematicSymbol::OpAmp {
+                non_inverting,
+                inverting,
+                output,
+                positive_supply,
+                negative_supply,
+            } => {
+                let mut ports = vec![
+                    ("+", non_inverting.as_str(), Input),
+                    ("-", inverting.as_str(), Input),
+                    ("OUT", output.as_str(), Output),
+                ];
+                if let Some(pin) = positive_supply {
+                    ports.push(("VCC", pin, Input));
+                }
+                if let Some(pin) = negative_supply {
+                    ports.push(("VEE", pin, Output));
+                }
+                ports
+            }
+        }
+    }
+}
+
+/// The symbols of a component: the part's own, or inferred from its KiCad information, or from
+/// its SPICE description.
+pub(super) fn symbols_of(component: &Component) -> Vec<SchematicSymbol> {
+    if let Some(symbols) = component.part.schematic_symbols() {
+        return symbols;
+    }
+    if let Some(symbols) = component
+        .kicad
+        .as_ref()
+        .and_then(|info| from_kicad(info, &component.pins))
+    {
+        return symbols;
+    }
+    from_spice(component).into_iter().collect()
+}
+
+/// The symbols inferred from the KiCad information: op-amps, LEDs, Schottky diodes and
+/// transistors.
+fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymbol>> {
+    let pins: Vec<_> = pins
+        .ids()
+        .iter()
+        .filter_map(|pin_id| {
+            let pin = info.pins.get(pin_id)?;
+            Some((pin_id.as_str(), pin.name.as_deref().unwrap_or(""), pin))
+        })
+        .collect();
+    let op_amps = op_amps(&pins);
+    if !op_amps.is_empty() {
+        return Some(op_amps);
+    }
+    let symbol_name = info.lib_source.as_ref().map_or("", |lib_id| lib_id.name());
+    let pin = |name: &str| {
+        pins.iter()
+            .find(|(_, pin_name, _)| *pin_name == name)
+            .map(|(id, _, _)| *id)
+    };
+    let symbol = match pins.len() {
+        2 => {
+            let (anode, cathode) = (pin("A")?, pin("K")?);
+            if symbol_name.starts_with("LED") {
+                SchematicSymbol::led(anode, cathode)
+            } else if symbol_name.contains("Schottky") {
+                SchematicSymbol::schottky(anode, cathode)
+            } else {
+                return None;
+            }
+        }
+        3 => {
+            let (c, b, e) = (pin("C")?, pin("B")?, pin("E")?);
+            if symbol_name.contains("NPN") {
+                SchematicSymbol::npn(c, b, e)
+            } else if symbol_name.contains("PNP") {
+                SchematicSymbol::pnp(c, b, e)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some(vec![symbol])
+}
+
+/// The op-amps of a part, one for each unit with an input `+`, an input `-` and one output,
+/// besides the supply pins: power inputs named `V+` and `V-`, which are drawn on each of them.
+fn op_amps(pins: &[(&str, &str, &KicadPinInfo)]) -> Vec<SchematicSymbol> {
+    let supply = |name: &str| {
+        pins.iter()
+            .find(|(_, pin_name, pin)| *pin_name == name && pin.pin_type == PinType::PowerIn)
+            .map(|(id, _, _)| *id)
+    };
+    let (positive_supply, negative_supply) = (supply("V+"), supply("V-"));
+    let signal: Vec<_> = pins
+        .iter()
+        .filter(|(id, _, _)| Some(*id) != positive_supply && Some(*id) != negative_supply)
+        .collect();
+    let units: BTreeSet<u32> = signal.iter().map(|(_, _, pin)| pin.unit).collect();
+    units
+        .into_iter()
+        .filter_map(|unit| {
+            let unit_pins: Vec<_> = signal
+                .iter()
+                .filter(|(_, _, pin)| pin.unit == unit)
+                .collect();
+            let [_, _, _] = unit_pins.as_slice() else {
+                return None;
+            };
+            let find = |f: &dyn Fn(&str, PinType) -> bool| {
+                unit_pins
+                    .iter()
+                    .find(|(_, name, pin)| f(name, pin.pin_type))
+                    .map(|(id, _, _)| *id)
+            };
+            Some(SchematicSymbol::OpAmp {
+                non_inverting: find(&|name, t| name == "+" && t == PinType::Input)?.to_string(),
+                inverting: find(&|name, t| name == "-" && t == PinType::Input)?.to_string(),
+                output: find(&|_, t| t == PinType::Output)?.to_string(),
+                positive_supply: positive_supply.map(str::to_string),
+                negative_supply: negative_supply.map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// The symbol of a part simulated as one two-terminal element whose nodes are all its pins.
+fn from_spice(component: &Component) -> Option<SchematicSymbol> {
+    let Some(SpicePartInfo::Elements { elements, .. }) = component.part.spice() else {
+        return None;
+    };
+    let [element] = elements.as_slice() else {
+        return None;
+    };
+    let pins: BTreeSet<&str> = component.pins.ids().iter().map(String::as_str).collect();
+    let nodes: BTreeSet<&str> = element.nodes.iter().map(String::as_str).collect();
+    let [top, bottom] = element.nodes.as_slice() else {
+        return None;
+    };
+    if nodes != pins || pins.len() != 2 {
+        return None;
+    }
+    Some(match element.device.to_ascii_uppercase() {
+        'R' => SchematicSymbol::resistor(top, bottom),
+        'C' => SchematicSymbol::capacitor(top, bottom),
+        'L' => SchematicSymbol::inductor(top, bottom),
+        'D' => SchematicSymbol::diode(top, bottom),
+        'V' => SchematicSymbol::voltage_source(top, bottom),
+        'I' => SchematicSymbol::current_source(top, bottom),
+        _ => return None,
+    })
+}
