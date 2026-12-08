@@ -10,6 +10,14 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `schematic`: `Netlist::to_schematic` draws the circuit as a Yosys JSON netlist for
+  netlist2svg (or netlistsvg) and its analog skin, which lay it out as an SVG. Two-terminal parts
+  get their symbol from their SPICE element (resistor, capacitor, inductor, diode, sources), other
+  parts are boxes with their pins, supply nets get a supply or ground symbol at each pin, and the
+  other labeled nets are named by a flag.
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

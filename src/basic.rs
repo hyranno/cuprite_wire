@@ -229,5 +229,9 @@ mod tests {
         test_parts::check_golden("basic_parts.net", &String::from_utf8(out).unwrap());
         let spice = netlist.to_spice().unwrap().with_title("basic_parts");
         test_parts::check_golden("basic_parts.cir", &spice.to_string());
+        test_parts::check_golden(
+            "basic_parts_schematic.json",
+            &netlist.to_schematic().to_string(),
+        );
     }
 }
