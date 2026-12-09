@@ -121,6 +121,23 @@ jobs:
       # Builds the examples of cuprite_wire_web and runs their tests in Node (doc/dev/wasm.md).
       - run: cargo xtask wasm
 
+  schematic:
+    name: schematic renderers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # netlist2svg and netlistsvg at the versions of the devcontainer, with the runner's Node.
+      - name: Install the renderers
+        run: |
+          renderers=$(sed -n 's/^ARG SCHEMATIC_RENDERERS=//p' .devcontainer/Dockerfile | tr -d '"')
+          npm install -g --prefix "${HOME}/npm-global" ${renderers}
+          echo "${HOME}/npm-global/bin" >> "${GITHUB_PATH}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Draws the schematic goldens and the drawings of sensor_frontend (doc/dev/netlistsvg.md).
+      - run: cargo xtask schematic
+
   test-other-os:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
