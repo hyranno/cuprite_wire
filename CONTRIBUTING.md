@@ -57,6 +57,11 @@ others get the same environment.
    together in `target/web/web_backup_supply/`, to try in a browser. CI runs it in its `wasm` job,
    and the Pages workflow publishes the page from `main`.
 
+   After changing `src/schematic*` or the schematic goldens, run `cargo xtask schematic`: it
+   draws them with netlist2svg and netlistsvg (the devcontainer has both) into
+   `target/schematic/`, to look at, and fails if a renderer rejects one. CI runs it in its
+   `schematic` job.
+
    The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting and
    `pre-push` runs `cargo xtask all` (`SKIP_TESTS=1 git push` skips the tests,
    `git push --no-verify` all the checks). Enable them with

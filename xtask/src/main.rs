@@ -29,6 +29,8 @@ Tasks:
               tests in Node and put the page of web_backup_supply together in
               target/web/web_backup_supply (needs Emscripten; builds libngspice.a with
               tools/build_ngspice_wasm.sh unless CUPRITE_NGSPICE_WASM_DIR is set)
+  schematic   Draw the schematic goldens and the drawings of sensor_frontend with netlist2svg
+              and netlistsvg into target/schematic (needs both on PATH, as in the devcontainer)
 
 Options:
   --no-kicad        test: skip the tests (and clippy) reading the KiCad libraries and demos
@@ -44,6 +46,7 @@ enum Task {
     Advisories,
     Test,
     Wasm,
+    Schematic,
 }
 
 /// The tests reading the KiCad installation that `test` runs.
@@ -80,6 +83,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             "advisories" => tasks.push(Task::Advisories),
             "test" => tasks.push(Task::Test),
             "wasm" => tasks.push(Task::Wasm),
+            "schematic" => tasks.push(Task::Schematic),
             "all" => tasks.extend([Task::Fmt, Task::Lint, Task::Deny, Task::Test]),
             "--no-kicad" => kicad = KicadTests::None,
             "--no-kicad-demos" => kicad = kicad.min(KicadTests::Libraries),
@@ -100,6 +104,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             Task::Advisories => deny("advisories")?,
             Task::Test => test(kicad)?,
             Task::Wasm => wasm()?,
+            Task::Schematic => schematic()?,
         }
     }
     Ok(())
@@ -263,6 +268,145 @@ fn web_example_site(built: &Path) -> Result<PathBuf, String> {
     }
     copy(js.join("coi-sw.js"), site.join("coi-sw.js"))?;
     Ok(site)
+}
+
+/// The renderers `schematic` runs: the program and the skin in its package.
+const RENDERERS: [(&str, &str); 2] = [
+    ("netlist2svg", "skin/analog.svg"),
+    ("netlistsvg", "lib/analog.svg"),
+];
+
+/// The error of netlist2svg 1.2.1 on some layouts, which netlistsvg draws: a warning, not a failure.
+const KNOWN_NETLIST2SVG_BUG: &str = "Points must be orthogonal";
+
+/// The subcircuit instances of sensor_frontend `schematic` draws alone, besides the whole board.
+const SENSOR_FRONTEND_SUBCIRCUITS: [&str; 3] = ["bias", "preamp", "filter"];
+
+/// Draws the schematic goldens (`tests/golden/*_schematic.json`) and the drawings of the example
+/// sensor_frontend with every renderer, into `target/schematic`. A renderer validates the JSON
+/// against its schema and fails on a netlist it cannot lay out (`doc/dev/netlistsvg.md`).
+fn schematic() -> Result<(), String> {
+    let root = workspace_root();
+    let out = root.join("target/schematic");
+    fs::create_dir_all(&out)
+        .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
+    let skins = RENDERERS
+        .iter()
+        .map(|(program, skin)| Ok((*program, package_dir(program)?.join(skin))))
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let mut inputs = Vec::new();
+    let golden = root.join("tests/golden");
+    let entries = fs::read_dir(&golden)
+        .map_err(|error| format!("cannot read {}: {error}", golden.display()))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("cannot read {}: {error}", golden.display()))?
+            .path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if let Some(stem) = name.strip_suffix("_schematic.json") {
+            inputs.push((stem.to_string(), path));
+        }
+    }
+    let boards = std::iter::once(("sensor_frontend".to_string(), None)).chain(
+        SENSOR_FRONTEND_SUBCIRCUITS
+            .iter()
+            .map(|name| (format!("sensor_frontend_{name}"), Some(format!("/{name}/")))),
+    );
+    for (name, subcircuit) in boards {
+        let mut command = Command::new(cargo_program());
+        command.args([
+            "run",
+            "-q",
+            "--example",
+            "sensor_frontend",
+            "--",
+            "--schematic",
+        ]);
+        command.args(subcircuit);
+        let path = out.join(format!("{name}.json"));
+        let json = command_output(&mut command)?;
+        fs::write(&path, json)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        inputs.push((name, path));
+    }
+    inputs.sort();
+
+    let mut failed = Vec::new();
+    for (name, input) in &inputs {
+        for (program, skin) in &skins {
+            let svg = out.join(format!("{name}.{program}.svg"));
+            let _ = fs::remove_file(&svg);
+            let mut command = Command::new(program);
+            command
+                .arg(input)
+                .arg("--skin")
+                .arg(skin)
+                .arg("-o")
+                .arg(&svg);
+            let shown = format!("{command:?}");
+            eprintln!("$ {shown}");
+            let output = command
+                .current_dir(root)
+                .output()
+                .map_err(|error| format!("cannot run {shown}: {error}"))?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            eprint!("{stderr}");
+            if output.status.success() && fs::metadata(&svg).is_ok_and(|meta| meta.len() > 0) {
+                continue;
+            }
+            if *program == "netlist2svg" && stderr.contains(KNOWN_NETLIST2SVG_BUG) {
+                eprintln!(
+                    "xtask: warning: netlist2svg cannot lay out {name} (its known bug; \
+                     doc/dev/netlistsvg.md section 4)"
+                );
+            } else {
+                failed.push(format!("{name} ({program})"));
+            }
+        }
+    }
+    if !failed.is_empty() {
+        return Err(format!("cannot draw: {}", failed.join(", ")));
+    }
+    eprintln!("xtask: the drawings are in {}", out.display());
+    Ok(())
+}
+
+/// The directory of the npm package of `program`: the program on PATH is a link to `bin/` in it.
+fn package_dir(program: &str) -> Result<PathBuf, String> {
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let found = env::split_paths(&paths)
+        .map(|dir| dir.join(program))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            format!("{program} is not on PATH (the devcontainer has it; doc/schematic.md)")
+        })?;
+    let script = fs::canonicalize(&found)
+        .map_err(|error| format!("cannot resolve {}: {error}", found.display()))?;
+    script
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .ok_or_else(|| format!("{} is not in an npm package", script.display()))
+}
+
+/// Runs `command` in the workspace root and returns its standard output; fails if it fails.
+fn command_output(command: &mut Command) -> Result<Vec<u8>, String> {
+    let shown = format!("{command:?}");
+    eprintln!("$ {shown}");
+    let output = command
+        .current_dir(workspace_root())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|error| format!("cannot run {shown}: {error}"))?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(format!("failed: {shown}"))
+    }
 }
 
 /// Runs `command` in the workspace root, and fails if it fails.

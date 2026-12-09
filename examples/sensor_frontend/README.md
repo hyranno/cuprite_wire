@@ -20,6 +20,8 @@ J1 IN ──> [preamp: AC coupling, gain 11] ──> [filter: 2nd-order low-pass
 ```sh
 cargo run --example sensor_frontend > sensor_frontend.net   # ERC, then the netlist
 cargo run --example sensor_frontend -- --bom > bom.csv      # ERC, then the bill of materials
+cargo run --example sensor_frontend -- --schematic > board.json            # a drawing of the board
+cargo run --example sensor_frontend -- --schematic /preamp/ > preamp.json  # of one subcircuit
 cargo test --example sensor_frontend                          # the tests (needs ngspice)
 ```
 
@@ -37,11 +39,15 @@ To import the netlist into pcbnew, add these footprint libraries to the footprin
 (`examples/sensor_frontend/libs/footprints/sensor_frontend.pretty`). The check scripts in `tools/`
 find both: `python3 tools/check_netlist_import.py sensor_frontend.net`.
 
+The drawings are drawn as SVG by netlist2svg (`doc/schematic.md`); in a drawing of a subcircuit,
+the nets of its interface are flags named after the fields of the interface (`input`, `vref`,
+`output`).
+
 ## Files
 
 | File | Contents |
 |---|---|
-| `main.rs` | the board: connector J1, the subcircuits, power flags; ERC and the netlist |
+| `main.rs` | the board: connector J1, the subcircuits, power flags; ERC, the netlist and the drawings |
 | `parts.rs` | parts generated with `kicad_part!` from `libs/` |
 | `bias.rs` | `MidSupply`: divider, filter and follower giving VREF |
 | `preamp.rs` | `Preamp`: AC-coupled non-inverting amplifier biased at VREF |

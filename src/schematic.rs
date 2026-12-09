@@ -34,6 +34,8 @@
 //! A large circuit is easier to read one subcircuit at a time: [`Netlist::to_schematic_with`]
 //! with [`SchematicOptions::subcircuit`] draws a subcircuit instance alone, with flags named
 //! after its interface values. See
+//! [the guide](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md) (installing
+//! and running the renderers) and
 //! [the behavior of netlistsvg](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/netlistsvg.md).
 
 use std::{

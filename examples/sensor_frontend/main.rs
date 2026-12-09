@@ -9,8 +9,10 @@
 //!
 //! Run `cargo run --example sensor_frontend > sensor_frontend.net` to check the board with ERC
 //! and write its KiCad netlist, `cargo run --example sensor_frontend -- --bom > bom.csv` to write
-//! its bill of materials instead, and `cargo test --example sensor_frontend` to test the
-//! subcircuits. See `examples/sensor_frontend/README.md`.
+//! its bill of materials instead, `cargo run --example sensor_frontend -- --schematic > board.json`
+//! to write a drawing of the board for netlist2svg (`--schematic /preamp/` for a subcircuit
+//! alone), and `cargo test --example sensor_frontend` to test the subcircuits. See
+//! `examples/sensor_frontend/README.md`.
 
 mod bias;
 mod filter;
@@ -28,6 +30,7 @@ use cuprite_wire::{
     erc::ErcSettings,
     kicad::BomOptions,
     naming::NetLabel,
+    schematic::SchematicOptions,
 };
 
 use crate::{bias::MidSupply, filter::LowPass, parts::Header1x04, preamp::Preamp};
@@ -81,10 +84,22 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         eprintln!("ERC failed; the netlist is not written");
         return Ok(ExitCode::FAILURE);
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(at) = args.iter().position(|arg| arg == "--schematic") {
+        // The whole board, or the subcircuit instance whose path follows (`/preamp/`).
+        let mut options = SchematicOptions::new();
+        if let Some(path) = args.get(at + 1) {
+            options = options.subcircuit(path);
+        }
+        netlist
+            .to_schematic_with(&options)
+            .write(&mut io::stdout().lock())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let kicad = netlist
         .to_kicad()?
         .with_source("examples/sensor_frontend/main.rs");
-    if std::env::args().any(|arg| arg == "--bom") {
+    if args.iter().any(|arg| arg == "--bom") {
         kicad
             .bom(&BomOptions::default())
             .write(&mut io::stdout().lock())?;
@@ -128,5 +143,20 @@ mod tests {
         let text = bom.to_string();
         assert!(text.starts_with("\"Refs\",\"Value\",\"Footprint\",\"Qty\",\"DNP\"\n"));
         assert!(text.contains("\"U1-U3\",\"OPAMP_RRIO\",\"cuprite_basic:SOT-23-5\",\"3\",\"\"\n"));
+    }
+
+    /// The drawing of a subcircuit names its interface: the op-amp of the preamp is drawn with its
+    /// symbol, and the nets crossing the boundary are flags named after the fields of
+    /// `StagePorts`.
+    #[test]
+    fn preamp_schematic() {
+        let netlist = board().build(&()).to_netlist().unwrap();
+        let json = netlist
+            .to_schematic_with(&SchematicOptions::new().subcircuit("/preamp/"))
+            .to_string();
+        assert!(json.contains(r#""type": "op""#));
+        for port in ["input", "output", "vref"] {
+            assert!(json.contains(&format!(r#""{port}": {{"#)), "{port}");
+        }
     }
 }

@@ -2,7 +2,8 @@
 
 This document explains how to describe a circuit with cuprite_wire: parts, nodes, labels and
 subcircuits, and how errors are reported. The same circuit is exported to KiCad
-(`doc/kicad_netlist_usage.md`), simulated (`doc/spice_netlist_usage.md`) and checked (`doc/erc.md`).
+(`doc/kicad_netlist_usage.md`), simulated (`doc/spice_netlist_usage.md`), checked (`doc/erc.md`)
+and drawn (`doc/schematic.md`).
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 `examples/sensor_frontend/` shows a whole board with subcircuits, parts from its own libraries, and tests.
 
@@ -15,6 +16,7 @@ let netlist = circuit             // CircuitBuilder
 netlist.to_kicad()?;              // KicadNetlist (doc/kicad_netlist_usage.md)
 netlist.to_spice()?;              // SpiceNetlist (doc/spice_netlist_usage.md)
 netlist.erc(&ErcSettings::default());   // ErcReport (doc/erc.md)
+netlist.to_schematic();                 // Schematic: a drawing for netlist2svg (doc/schematic.md)
 ```
 
 - `build()` always succeeds. Problems found while describing the circuit (invalid names, ...) are

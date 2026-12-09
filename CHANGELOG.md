@@ -22,6 +22,9 @@ break the API).
   `PartExt::with_schematic_symbols`.
   `Netlist::to_schematic_with` with `SchematicOptions::subcircuit` draws a subcircuit instance
   alone, the nets connected to its interface named by flags after the interface values.
+  `doc/schematic.md` is the guide (writing the drawing, the renderers, the symbols); the example
+  `sensor_frontend` writes its drawings with `--schematic`. The devcontainer has netlist2svg and
+  netlistsvg, and `cargo xtask schematic` draws the goldens and the example with both.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 
