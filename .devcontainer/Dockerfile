@@ -80,6 +80,14 @@ RUN \
 ENV EM_CONFIG=/opt/emsdk/.emscripten
 ENV PATH=$PATH:/opt/emsdk/upstream/emscripten
 
+# The renderers of the schematic output (doc/schematic.md), with the npm of emsdk's node:
+# netlist2svg, and netlistsvg for the layouts netlist2svg 1.2.1 fails on. `cargo xtask schematic`
+# runs both. CI reads the versions on the next line: keep it in this form.
+ARG SCHEMATIC_RENDERERS="@johnnycubides/netlist2svg@1.2.1 netlistsvg@1.0.2"
+RUN \
+  "$EMSDK"/node/*/bin/npm install -g --prefix /usr/local $SCHEMATIC_RENDERERS && \
+  "$EMSDK"/node/*/bin/npm cache clean --force
+
 # Refactoring aids (not run by CI): duplicate detection, unused dependencies and the public API.
 # cargo-public-api builds rustdoc JSON, which needs a nightly toolchain.
 # cargo-semver-checks compares the public API with a release for breaking changes.

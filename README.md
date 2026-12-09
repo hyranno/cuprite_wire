@@ -44,6 +44,8 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
 - **KiCad netlist.** The board is exported as a KiCad S-expression netlist (`.net`) that pcbnew
   imports directly. The output is deterministic. A bill of materials is written as CSV in the
   format of KiCad's BOM export.
+- **Schematic drawings.** The circuit, or one subcircuit, is written as a netlist that
+  netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
 `examples/sensor_frontend/` shows all of this on a small board: an analog front end made of
 subcircuits, each with its own ERC and SPICE tests, checked as a whole and exported to pcbnew.
@@ -112,6 +114,7 @@ program or shim with this note.
 | [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers |
 | [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |
 | [`doc/erc.md`](doc/erc.md) | the electrical rules check |
+| [`doc/schematic.md`](doc/schematic.md) | drawing a circuit as a schematic (netlist2svg) |
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;

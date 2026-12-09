@@ -24,8 +24,11 @@ is shaped as it is.
   same, and netlist2svg leaves room for the labels, which netlistsvg cuts at the edge.
 
 The output is kept readable by both, so that it does not depend on either. The documentation
-recommends netlist2svg. The input is JSON that cuprite_wire writes and a skin from the package,
-so the advisories of the parsers do not apply to untrusted input.
+(`doc/schematic.md`) recommends netlist2svg, and netlistsvg for the layouts netlist2svg 1.2.1
+fails on (section 4): netlistsvg has drawn every netlist tried so far. The devcontainer installs
+both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and CI installs the same
+versions from there. The input is JSON that cuprite_wire writes and a skin from the package, so
+the advisories of the parsers do not apply to untrusted input.
 
 ## 2. How netlistsvg reads the netlist
 
@@ -124,10 +127,20 @@ so the advisories of the parsers do not apply to untrusted input.
 ## 4. Checking a drawing
 
 The tests compare the JSON with golden files (`tests/golden/*_schematic.json`); they do not need
-Node. To look at a drawing:
+Node. `cargo xtask schematic` draws the goldens and the drawings of `examples/sensor_frontend/`
+(the board, and `bias`, `preamp` and `filter` alone) with both renderers into
+`target/schematic/<name>.<renderer>.svg`. The renderers validate the JSON against their schema
+(`lib/yosys.schema.json5`), so the task catches output they would reject; it cannot catch a
+dropped port (section 2), so look at the drawings after changing the output. It finds the skins
+from the programs on `PATH`, which are links into their npm packages. CI runs it in the
+`schematic` job (Linux only); `cargo xtask all` leaves it out, as it needs Node and the renderers.
+
+Outside the devcontainer, install the renderers where `cargo xtask schematic` finds them, or run
+one by hand:
 
 ```sh
-npm install --prefix /tmp/nsvg @johnnycubides/netlist2svg@1.2.1
+npm install --prefix /tmp/nsvg @johnnycubides/netlist2svg@1.2.1 netlistsvg@1.0.2
+PATH=/tmp/nsvg/node_modules/.bin:$PATH cargo xtask schematic
 /tmp/nsvg/node_modules/.bin/netlist2svg tests/golden/basic_parts_schematic.json \
     --skin /tmp/nsvg/node_modules/@johnnycubides/netlist2svg/skin/analog.svg -o basic_parts.svg
 ```
@@ -137,7 +150,9 @@ netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal` 
 ends to the bend point nearest to it, for every edge of the net, though the edges may come from
 other sides). It depends on the layout, not on a particular cell: `basic_parts_schematic.json` with the
 op-amps drawn as boxes (PR #146) fails, with the op-amp symbols it draws. netlistsvg 1.0.2 draws
-both.
+both. `cargo xtask schematic` reports this error of netlist2svg as a warning, not a failure, so
+that CI does not fail on the renderer's bug; netlistsvg must still draw the netlist. When it
+appears, look for a newer netlist2svg before working around it.
 
 For netlistsvg, install `netlistsvg@1.0.2` and use `node_modules/netlistsvg/lib/analog.svg`.
 To get a PNG, any SVG renderer does (for example `resvg`, with a monospace font given by
