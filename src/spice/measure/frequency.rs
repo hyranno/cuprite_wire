@@ -109,6 +109,18 @@ fn invalid(reason: impl std::fmt::Display) -> SimulationError {
     SimulationError::Analysis(format!("the frequency response: {reason}"))
 }
 
+/// A hint for `values` that are all 0, or all NaN (the ratio of two such responses): the AC
+/// analysis had nothing to drive the circuit.
+fn ac_hint(values: &[Complex]) -> &'static str {
+    let undriven = |v: &Complex| v.norm() == 0.0 || (v.re.is_nan() && v.im.is_nan());
+    if values.iter().all(undriven) {
+        " (as at every frequency: does the deck have a source with an AC value, \
+         IndependentSource::with_ac?)"
+    } else {
+        ""
+    }
+}
+
 impl FrequencyResponse {
     /// The response of `values` at the frequencies `frequency` in hertz.
     ///
@@ -140,12 +152,16 @@ impl FrequencyResponse {
             .iter()
             .find(|v| !(v.re.is_finite() && v.im.is_finite()))
         {
-            return Err(invalid(format_args!("a value is {v:?}")));
+            return Err(invalid(format_args!(
+                "a value is {v:?}{}",
+                ac_hint(&values)
+            )));
         }
         if let Some(i) = values.iter().position(|v| v.norm() == 0.0) {
             return Err(invalid(format_args!(
-                "the value at {} Hz is 0, with no gain in decibels",
-                frequency[i]
+                "the value at {} Hz is 0, with no gain in decibels{}",
+                frequency[i],
+                ac_hint(&values)
             )));
         }
         let scale: Vec<f64> = frequency.iter().map(|f| f.log10()).collect();

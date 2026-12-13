@@ -171,7 +171,9 @@ assert!(band.high.unwrap() > 20e3);
 
 `AcResult::response` and the others fail (`SimulationError::Analysis`) for a probe the analysis
 does not record, for a frequency of 0 (an `Ac::linear` analysis from 0, which has no logarithm:
-start it above 0) and for a value of 0, which has no gain in dB. `FrequencyResponse::new`
+start it above 0) and for a value of 0, which has no gain in dB. If every value is 0, the deck has
+probably no source with an AC value (`IndependentSource::with_ac`): ngspice runs the analysis
+without a warning, and `Simulation::result` logs one. `FrequencyResponse::new`
 makes a response from other values, with the same checks.
 
 ### 2.2 Stability margins

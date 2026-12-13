@@ -185,7 +185,8 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - **Initial conditions**: `deck.initial_condition("/cc/INT", 0.005)?` adds `.ic v("/cc/INT")=0.005`
   (the voltage at the start of a `Tran` with `with_uic`) and `deck.nodeset(net, volts)?` adds
   `.nodeset` (a first guess for the operating point). The net is checked like a probe, whereas
-  ngspice ignores a `.ic` directive on an unknown node and starts from 0 V.
+  ngspice ignores a `.ic` directive on an unknown node and starts from 0 V, with a warning only
+  (`Simulation::warnings()`, section 5).
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
@@ -437,6 +438,8 @@ trace of the part or the label):
   AC vectors through `vdb()`, `vm()`, `vp()`, `real()` or `imag()`.
 - `value("f3db")` finds a value printed as `name = value` (by `meas`, or `print` of a `let` vector).
 - `log()` is ngspice's output.
+- `warnings()` are the warnings in it, each once (see "Results without errors can still be wrong"
+  below).
 
 The run fails with `SimulationError::Ngspice` (the log and the kept run directory) if ngspice exits
 with an error, prints a line starting with `Error`, or reports an analysis that stopped
@@ -470,7 +473,20 @@ program can be given with `Ngspice::new(program).run(&deck)`.
 **Results without errors can still be wrong.** For a floating node or a node without a DC path to
 ground, ngspice falls back to gmin and source stepping and then to a transient operating point, and
 may report a plausible-looking result instead of failing. ERC (`doc/erc.md`) catches unconnected
-pins but not a missing DC path; check results against what the circuit can do.
+pins but not a missing DC path, but ngspice prints a warning for it (`Warning: singular matrix:
+check node /mid`). `Simulation::warnings()` returns the warnings of the run, and they are logged at
+the `warn` level of the `log` crate, once per run. In a test of a circuit that should have none:
+
+```rust
+let sim = deck.run()?;
+assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+```
+
+The texts are ngspice's and differ between its versions: look for a node name in them rather than
+compare whole lines. A run without warnings can still be wrong (ngspice is silent about an unknown
+`.options` name, for instance); check results against what the circuit can do. An `Ac` analysis
+of a deck without a source with an AC value (`IndependentSource::with_ac`) is 0 everywhere, without
+a warning of ngspice: `Simulation::result` logs one if every probe is 0 at every frequency.
 
 **Shared library.** With the `shared-ngspice` feature, `SharedNgspice::default().run(&deck)` runs
 the same deck in the ngspice shared library (`libngspice.so.0`, `libngspice.0.dylib` on macOS and
@@ -492,7 +508,8 @@ should keep using the CLI:
 - The library reads the user's `.spiceinit` when it is loaded: the one in the working directory of
   the process, or else `~/.spiceinit`. The CLI does not (see above), so settings there can make the
   two differ. ngspice cannot be told to skip it on Linux and macOS (`ngSpice_nospiceinit` only
-  works in the Windows build).
+  works in the Windows build). On Linux and macOS the first run of the process logs a warning with
+  the path of the file, if there is one.
 - The library is loaded for each run and unloaded after it, so nothing a run sets (`set`,
   `option`, `define`, ...) carries over to the next run, also after an error ngspice cannot recover
   from (it reports `cannot recover and awaits to be reset`).

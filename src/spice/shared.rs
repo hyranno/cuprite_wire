@@ -66,7 +66,8 @@ const DEFAULT_LIBRARY: &str = if cfg!(windows) {
 /// Unlike the CLI, the library is affected by the user's `.spiceinit`: when loaded, it reads the
 /// one in the working directory of the process, or else the one in the home directory.
 /// ngspice offers no way to prevent this on Linux and macOS (`ngSpice_nospiceinit` works only in
-/// the Windows build).
+/// the Windows build). When such a file may be read, the first run of the process logs a warning
+/// ([`log::warn!`]) with its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SharedNgspice {
@@ -140,6 +141,7 @@ impl SharedNgspice {
         }
         fs::write(&deck_path, deck.for_shared_library(&dir))?;
 
+        warn_user_spiceinit();
         let running = lock(&RUNNING);
         lock(&OUTPUT).clear();
         let loaded = Loaded::load(&self.library)?;
@@ -171,6 +173,39 @@ impl SharedNgspice {
         let succeeded = status? == 0;
         finish_run(deck.analyses(), dir, log, succeeded && !exited)
     }
+}
+
+/// Logs a warning, once per process, if the library may read a `.spiceinit` of the user. The home
+/// directory is taken from `HOME`, whereas ngspice takes it from the user database.
+#[cfg(not(any(windows, target_os = "emscripten")))]
+fn warn_user_spiceinit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let cwd = std::env::current_dir().ok();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(path) = user_spiceinit(cwd.as_deref(), home.as_deref()) {
+            log::warn!(
+                "the ngspice shared library may read {}, which can change the results (the ngspice \
+                 program, run by Ngspice, does not read it)",
+                path.display()
+            );
+        }
+    });
+}
+
+/// The Windows build would also look elsewhere, and Emscripten has no user.
+#[cfg(any(windows, target_os = "emscripten"))]
+fn warn_user_spiceinit() {}
+
+/// The `.spiceinit` the library reads when it is loaded: the one in the working directory, or else
+/// the one in the home directory.
+#[cfg(not(any(windows, target_os = "emscripten")))]
+fn user_spiceinit(cwd: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    [cwd, home]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(".spiceinit"))
+        .find(|path| path.exists())
 }
 
 /// Receives the data of a run as it progresses: the callbacks of the shared library, called in
@@ -630,4 +665,22 @@ unsafe fn c_string(text: *const c_char) -> String {
 /// Runs are not started in the background thread (`bg_run`), so its state is not needed.
 unsafe extern "C" fn bg_thread_running(_running: bool, _id: c_int, _user: *mut c_void) -> c_int {
     0
+}
+
+#[cfg(all(test, not(any(windows, target_os = "emscripten"))))]
+mod tests {
+    use super::*;
+    use crate::spice::temp_dir::TempDir;
+
+    #[test]
+    fn test_user_spiceinit() {
+        let (cwd, home) = (TempDir::new("cwd").unwrap(), TempDir::new("home").unwrap());
+        let find = || user_spiceinit(Some(cwd.path()), Some(home.path()));
+        assert_eq!(find(), None);
+        fs::write(home.join(".spiceinit"), "").unwrap();
+        assert_eq!(find(), Some(home.join(".spiceinit")));
+        fs::write(cwd.join(".spiceinit"), "").unwrap();
+        assert_eq!(find(), Some(cwd.join(".spiceinit")));
+        assert_eq!(user_spiceinit(None, None), None);
+    }
 }

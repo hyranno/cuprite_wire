@@ -122,6 +122,12 @@ break the API).
 - `Netlist::to_spice` warns about a part with units that are not placed whose pins are alone on
   their nets, which float in the SPICE netlist (`CircuitWarningKind::UnplacedUnitPinsFloating`,
   logged and in the new `SpiceNetlist::warnings`).
+- `Simulation::warnings`: the warnings ngspice printed in a run that succeeded (a node without a DC
+  path to ground, a `.ic` on an unknown node, ...), each once. They are also logged with
+  `log::warn!`, once per run.
+- Warnings (`log::warn!`) for an `Ac` analysis whose probes are all 0 at every frequency, as without
+  a source with an AC value (the errors of `AcResult::response`, `transfer` and `loop_gain` name
+  this cause too), and for a `.spiceinit` of the user that `SharedNgspice` may read.
 
 ### Changed
 

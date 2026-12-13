@@ -871,11 +871,19 @@ impl sealed::Sealed for Ac {
                     .collect(),
             );
         }
-        AcResult {
+        let result = AcResult {
             probes: self.probes.probes.clone(),
             frequency,
             values,
+        };
+        if result.is_zero() {
+            log::warn!(
+                "every probe of `{}` is 0 at every frequency: does the deck have a source with an \
+                 AC value (IndependentSource::with_ac)?",
+                self.command()
+            );
         }
+        result
     }
 }
 
@@ -1057,6 +1065,12 @@ pub struct AcResult {
 }
 
 impl AcResult {
+    /// Whether every probe is 0 at every frequency, as without a source with an AC value (ngspice
+    /// runs the analysis without a warning).
+    fn is_zero(&self) -> bool {
+        self.values.iter().flatten().all(|v| v.norm() == 0.0)
+    }
+
     /// The frequencies in hertz.
     pub fn frequency(&self) -> &[f64] {
         &self.frequency
@@ -1082,7 +1096,9 @@ impl AcResult {
 
     /// The frequency response of `probe` (the gain from the AC source of the deck, with an AC
     /// magnitude of 1) to measure: its gain at a frequency, bandwidth, peak, ... (see
-    /// [`FrequencyResponse`]).
+    /// [`FrequencyResponse`]). Without a source with an AC value
+    /// ([`IndependentSource::with_ac`](crate::spice::IndependentSource::with_ac)), every value
+    /// is 0.
     ///
     /// # Errors
     /// [`SimulationError::Analysis`] if `probe` is not a probe of the analysis, or the result
