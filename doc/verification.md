@@ -1,7 +1,7 @@
 # Verifying a Circuit by Simulation
 
 This document explains how to check a circuit's behavior in tests: measuring waveforms and
-asserting on the measurements. It builds on test benches and the typed analyses of
+frequency responses, and asserting on the measurements. It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -97,3 +97,108 @@ analyses are read one way, from `wrdata` files, and measured in Rust: a measurem
 any probe (also a voltage between two nodes, which `meas ... WHEN` does not take), runs on both
 backends and with co-simulation models alike, and can be repeated on the same result with other
 windows without running ngspice again.
+
+## 2. Measuring frequency responses
+
+An AC analysis (`Ac`) gives an `AcResult`: the complex value of each probe at each frequency.
+Three methods return a `FrequencyResponse` (`cuprite_wire::spice::measure`) to measure:
+
+| Method | The response |
+|---|---|
+| `response(&probe)` | the probe itself: the gain from the AC source of the deck when its AC magnitude is 1 |
+| `transfer(&output, &input)` | `output / input`: the gain of a stage, whatever drives it |
+| `loop_gain(&returned, &driven)` | `-returned / driven`: the loop gain by an injected source (2.3) |
+
+```rust
+use cuprite_wire::spice::{analysis::Ac, measure::Reference};
+
+let deck = bench.deck();
+let (input, out) = (deck.voltage("/IN")?, deck.voltage("/OUT")?);
+let ac = Ac::decade(50, 10.0, 1e6).probes([input.clone(), out.clone()]);
+let result = deck.analysis(&ac).run()?.result(&ac)?;
+
+let h = result.transfer(&out, &input)?;
+let gain = h.gain_at(1e3).unwrap();                    // Gain { db, phase } at 1 kHz
+assert!((gain.db - 20.0).abs() < 0.1);
+let band = h.band(Reference::Lowest, 3.0).unwrap();    // the -3 dB band of a low-pass
+assert!(band.high.unwrap() > 20e3);
+```
+
+### 2.1 The measurements
+
+| Measurement | Returns |
+|---|---|
+| `gain_at(f)` | `Gain { db, phase }` at a frequency (phase in radians, `phase_degrees()`); `None` outside |
+| `peak()` | `Extremum { at, value }`: the frequency and the gain in dB of the highest gain |
+| `db_crossings(threshold)` | the frequencies where the gain crosses a level in dB, as `Signal::crossings` |
+| `band(reference, drop_db)` | `Band { center, level, low, high }` around a reference; `width()`, `q()` |
+| `phase_margin()` | `PhaseMargin { frequency, degrees }` of a loop gain, or `None` |
+| `gain_margin()` | `GainMargin { frequency, db }` of a loop gain, or `None` |
+| `frequency()`, `db()`, `phase()` | the values at the frequencies of the analysis |
+
+- **Between the frequencies** the response is what a Bode plot shows: the gain in dB and the
+  phase, each a straight line over the logarithm of the frequency. `gain_at` and the crossings
+  interpolate on those lines, which follow a first-order roll-off closely at 20 or more points per
+  decade.
+- **The phase** is continuous, as `AcResult::continuous_phase`: from -180° to 180° at the
+  lowest frequency, then without jumps of 360°, so three poles go down to -270°.
+- **`peak`** refines the highest point a little with a parabola through it and its neighbors,
+  since a resonance peaks between the frequencies of the analysis. A sharp resonance still needs
+  the points: about 10 Q points per decade to measure its peak within 0.1 dB.
+- **`band`** finds the nearest crossings of a level on either side of a frequency. The
+  `Reference` sets both the gain the drop is measured from and the frequency:
+  `Reference::Lowest` (the gain at the lowest frequency, for a low-pass: `high` is the cutoff),
+  `Reference::Highest` (for a high-pass: `low` is the cutoff), `Reference::Peak` (a band-pass or a
+  resonance: `q()` is `center / width`), or `Reference::Db(gain)` (a nominal passband gain, around
+  the peak). An edge the gain does not cross within the analysis is `None`, so start and stop
+  the analysis beyond the edges you measure.
+
+`AcResult::response` and the others fail (`SimulationError::Analysis`) for a probe the analysis
+does not record, for a frequency of 0 (an `Ac::linear` analysis from 0, which has no logarithm:
+start it above 0) and for a value of 0, which has no gain in dB. `FrequencyResponse::new`
+makes a response from other values, with the same checks.
+
+### 2.2 Stability margins
+
+`phase_margin` and `gain_margin` read the response as the loop gain `T` of a negative feedback
+loop, the `T` of `1 + T`, which starts near 0° at low frequencies:
+
+- the **phase margin** is 180° plus the phase where `|T|` crosses 0 dB;
+- the **gain margin** is how far `|T|` is below 0 dB where the phase crosses -180°.
+
+If the gain or the phase crosses more than once, the smallest margin is returned with its
+frequency. A margin is `None` when its crossing is not within the analysis: a loop with one or two
+poles never reaches -180°, so it has no gain margin. Run the analysis well past the crossover.
+
+### 2.3 Measuring the loop gain
+
+Break the loop with a voltage source carrying the AC signal (Middlebrook's method): place it
+in series where a low impedance drives a high one, such as between an op-amp output and its
+feedback network. Its positive pin drives the loop (`driven`); its negative pin is the node the
+loop returns to (`returned`). `loop_gain(&returned, &driven)` is `-returned / driven`:
+
+```rust
+use cuprite_wire::{basic::OpAmpSot23, spice::{IndependentSource, analysis::Ac}};
+
+// A follower whose feedback goes through an RC low-pass.
+let inject = c.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+c.connect(inject[IndependentSource::N], amp[OpAmpSot23::OUT]);
+c.label(amp[OpAmpSot23::OUT], NetLabel::local("OUT"));
+c.connect(inject[IndependentSource::P], r["1"]);
+c.label(inject[IndependentSource::P], NetLabel::local("X"));
+c.connect(r["2"], amp[OpAmpSot23::IN_N]);
+// ...
+
+let (out, x) = (deck.voltage("/OUT")?, deck.voltage("/X")?);
+let ac = Ac::decade(50, 1.0, 100e6).probes([out.clone(), x.clone()]);
+let t = deck.analysis(&ac).run()?.result(&ac)?.loop_gain(&out, &x)?;
+let pm = t.phase_margin().unwrap();
+assert!(pm.degrees > 45.0, "{pm:?}");
+```
+
+The source's DC value of 0 leaves the operating point as it is. The method is accurate when the
+impedance looking back from the source (the op-amp output) is much lower than the one it drives;
+the test in `src/basic.rs` measures 52.4° for the single-pole `OpAmpSot23` with a second pole
+of 1 MHz in its feedback: 51.8° from the two poles, and the rest from its 50 Ω output
+resistance driving the 1 kΩ of the RC. The source belongs to the test bench,
+not to the circuit: add it in the bench, or pass a flag to the subcircuit generator.

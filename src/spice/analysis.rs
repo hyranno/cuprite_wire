@@ -19,7 +19,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::spice::{GROUND, SimulationError, SpiceDeck, Waveform, measure::Signal, spice_number};
+use crate::spice::{
+    GROUND, SimulationError, SpiceDeck, Waveform,
+    measure::{FrequencyResponse, Signal},
+    spice_number,
+};
 
 /// A vector to record in an analysis: a node voltage, the voltage between two nodes, or the
 /// current through a voltage source. Get one from [`SpiceDeck::voltage`],
@@ -863,6 +867,36 @@ impl Complex {
     pub fn phase_degrees(self) -> f64 {
         self.phase().to_degrees()
     }
+
+    /// `self / other`.
+    pub(crate) fn div(self, other: Complex) -> Complex {
+        let d = other.re * other.re + other.im * other.im;
+        Complex {
+            re: (self.re * other.re + self.im * other.im) / d,
+            im: (self.im * other.re - self.re * other.im) / d,
+        }
+    }
+}
+
+/// The phases of `values` in radians without the jumps of 2π of [`Complex::phase`]: the first
+/// one from -π to π, and each step to the next taken between -π and π.
+pub(crate) fn continuous_phase(values: &[Complex]) -> Vec<f64> {
+    let mut phase = Vec::with_capacity(values.len());
+    let mut previous: Option<f64> = None;
+    for value in values {
+        let wrapped = value.phase();
+        let continuous = match previous {
+            None => wrapped,
+            Some(previous) => {
+                let step = wrapped - previous;
+                let turns = (step / std::f64::consts::TAU).round();
+                previous + step - turns * std::f64::consts::TAU
+            }
+        };
+        phase.push(continuous);
+        previous = Some(continuous);
+    }
+    phase
 }
 
 /// The complex values of the probes over the frequencies of an AC analysis.
@@ -894,22 +928,62 @@ impl AcResult {
     /// # Errors
     /// [`SimulationError::Analysis`] if `probe` is not a probe of the analysis.
     pub fn continuous_phase(&self, probe: &Probe) -> Result<Vec<f64>, SimulationError> {
-        let mut phase = Vec::new();
-        let mut previous: Option<f64> = None;
-        for value in self.get(probe)? {
-            let wrapped = value.phase();
-            let continuous = match previous {
-                None => wrapped,
-                Some(previous) => {
-                    let step = wrapped - previous;
-                    let turns = (step / std::f64::consts::TAU).round();
-                    previous + step - turns * std::f64::consts::TAU
+        Ok(continuous_phase(self.get(probe)?))
+    }
+
+    /// The frequency response of `probe` (the gain from the AC source of the deck, with an AC
+    /// magnitude of 1) to measure: its gain at a frequency, bandwidth, peak, ... (see
+    /// [`FrequencyResponse`]).
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if `probe` is not a probe of the analysis, or the result
+    /// cannot be measured ([`FrequencyResponse::new`]): fewer than 2 frequencies, a frequency of 0
+    /// (an [`Ac::linear`] analysis from 0), or a value that is 0 or not finite.
+    pub fn response(&self, probe: &Probe) -> Result<FrequencyResponse, SimulationError> {
+        FrequencyResponse::new(self.frequency.clone(), self.get(probe)?.to_vec())
+    }
+
+    /// The frequency response from `input` to `output`, `output / input`: the gain of a stage
+    /// whatever drives it.
+    ///
+    /// # Errors
+    /// As [`Self::response`], for either probe.
+    pub fn transfer(
+        &self,
+        output: &Probe,
+        input: &Probe,
+    ) -> Result<FrequencyResponse, SimulationError> {
+        let (output, input) = (self.get(output)?, self.get(input)?);
+        let values = output.iter().zip(input).map(|(&o, &i)| o.div(i)).collect();
+        FrequencyResponse::new(self.frequency.clone(), values)
+    }
+
+    /// The loop gain `T = -returned / driven` measured by a voltage source injected into the loop
+    /// (Middlebrook's method): `driven` is the node on the side the source drives into the loop,
+    /// `returned` the node on the other side, where the loop comes back. The minus sign makes
+    /// `T` of a negative feedback loop start near 0° at low frequencies, as
+    /// [`FrequencyResponse::phase_margin`] takes it.
+    ///
+    /// # Errors
+    /// As [`Self::response`], for either probe.
+    pub fn loop_gain(
+        &self,
+        returned: &Probe,
+        driven: &Probe,
+    ) -> Result<FrequencyResponse, SimulationError> {
+        let (returned, driven) = (self.get(returned)?, self.get(driven)?);
+        let values = returned
+            .iter()
+            .zip(driven)
+            .map(|(&r, &d)| {
+                let t = r.div(d);
+                Complex {
+                    re: -t.re,
+                    im: -t.im,
                 }
-            };
-            phase.push(continuous);
-            previous = Some(continuous);
-        }
-        Ok(phase)
+            })
+            .collect();
+        FrequencyResponse::new(self.frequency.clone(), values)
     }
 
     /// The group delay of `probe` in seconds at [`Self::frequency`], `-dφ/dω` of

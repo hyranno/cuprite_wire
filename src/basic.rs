@@ -182,6 +182,85 @@ mod tests {
         }
     }
 
+    /// The loop gain of a follower with an RC low-pass (1k, 159p: a pole at 1 MHz) in its
+    /// feedback, measured by a voltage source injected between the output and the RC (Middlebrook's
+    /// method): the phase margin of the single-pole model and the second pole.
+    #[test]
+    fn test_loop_gain_phase_margin() {
+        use crate::spice::{
+            analysis::{Ac, Complex},
+            measure::FrequencyResponse,
+        };
+        let mut circuit = CircuitBuilder::new();
+        let amp = circuit.instantiate_part(OpAmpSot23::new("LMV321"));
+        let r = circuit.instantiate_part(Resistor0603::new("1k"));
+        let c = circuit.instantiate_part(Capacitor0603::new("159p"));
+        let inject = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+        let gnd = NetLabel::global("GND");
+        for pin in ["in_p", "vcc", "vee"] {
+            circuit.label(amp[pin], gnd.clone());
+        }
+        circuit.label(amp[OpAmpSot23::OUT], NetLabel::local("OUT"));
+        circuit.connect(inject[IndependentSource::N], amp[OpAmpSot23::OUT]);
+        circuit.label(inject[IndependentSource::P], NetLabel::local("X"));
+        circuit.connect(inject[IndependentSource::P], r["1"]);
+        circuit.connect(r["2"], c["1"]);
+        circuit.connect(r["2"], amp[OpAmpSot23::IN_N]);
+        circuit.label(c["2"], gnd);
+        let deck = deck_of(&circuit);
+        let (out, x) = (deck.voltage("/OUT").unwrap(), deck.voltage("/X").unwrap());
+        let ac = Ac::decade(50, 1.0, 100e6).probes([out.clone(), x.clone()]);
+        let sim = deck.analysis(&ac).run().unwrap();
+        let t = sim.result(&ac).unwrap().loop_gain(&out, &x).unwrap();
+        let pm = t.phase_margin().unwrap();
+        assert_eq!(t.gain_margin(), None);
+
+        // The model: T = A H + Rout / (R + Zc), with the open-loop gain A (100k, a pole at
+        // 10 Hz), the RC low-pass H and the output resistance of 50 ohm loaded by the RC.
+        let div = |a: Complex, b: Complex| {
+            let d = b.re * b.re + b.im * b.im;
+            Complex {
+                re: (a.re * b.re + a.im * b.im) / d,
+                im: (a.im * b.re - a.re * b.im) / d,
+            }
+        };
+        let expected = t
+            .frequency()
+            .iter()
+            .map(|&f| {
+                let w = std::f64::consts::TAU * f;
+                let gain = div(
+                    Complex { re: 1e5, im: 0.0 },
+                    Complex {
+                        re: 1.0,
+                        im: w * 100e6 * 159e-12,
+                    },
+                );
+                let zc = Complex {
+                    re: 0.0,
+                    im: -1.0 / (w * 159e-12),
+                };
+                let total = Complex { re: 1e3, im: zc.im };
+                let h = div(zc, total);
+                let loaded = div(Complex { re: 50.0, im: 0.0 }, total);
+                Complex {
+                    re: gain.re * h.re - gain.im * h.im + loaded.re,
+                    im: gain.re * h.im + gain.im * h.re + loaded.im,
+                }
+            })
+            .collect();
+        let model = FrequencyResponse::new(t.frequency().to_vec(), expected).unwrap();
+        let expected = model.phase_margin().unwrap();
+        assert!(
+            (pm.degrees - expected.degrees).abs() < 0.1
+                && (pm.frequency / expected.frequency - 1.0).abs() < 1e-3,
+            "{pm:?} for {expected:?}"
+        );
+        // 180 - 90 - atan(786 kHz / 1 MHz), with a little more from the output resistance.
+        assert!((50.0..54.0).contains(&pm.degrees), "{pm:?}");
+        assert!((0.7e6..0.85e6).contains(&pm.frequency), "{pm:?}");
+    }
+
     /// A circuit with every basic part; its netlists are compared with KiCad's export by
     /// `tools/compare_kicad_cli_netlist.py --library-symbols [--spice] tests/golden/basic_parts.net`.
     #[test]

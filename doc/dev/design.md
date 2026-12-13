@@ -55,10 +55,19 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   instead of recording `cph()` and `group_delay()` of ngspice: the probes stay the vectors, any
   probe (including a voltage between nodes) gets them, and the ends of the scale use a plain
   one-sided difference (see [SPICE netlist format](spice_netlist_format.md) 6).
-- `AcResult` has no `interpolate`: between frequencies, linear interpolation of the real and
-  imaginary parts on a linear frequency is not what a Bode plot shows (dB and phase on a log
-  frequency), and no choice fits all uses. A value at a frequency is asked for with the scale
-  (`Ac::linear`, or a frequency on the `Ac::decade` grid), and a crossing with `meas`.
+- `AcResult` has no `interpolate` of the complex values: linear interpolation of the real and
+  imaginary parts on a linear frequency is not what a Bode plot shows. `FrequencyResponse`
+  (`spice::measure`, from `AcResult::response`, `transfer` and `loop_gain`) interpolates the gain
+  in dB and the continuous phase each linearly over `log10` of the frequency, as a Bode plot draws
+  them: it holds the two as `Signal`s over that scale, so crossings, windows and values reuse the
+  waveform measurements. A frequency of 0 has no logarithm and is refused (`Ac::linear` from 0).
+  `transfer` and `loop_gain` divide in Rust rather than recording an expression `v(a)/v(b)`: the
+  probes stay the vectors, the same probes give several ratios, and the sign of the loop gain is
+  fixed in one place. `peak` refines the highest point with a parabola in dB over the log
+  frequency; a parabola of `1 / |H|²` (exact at a resonance) was tried and extrapolates badly when
+  the points are coarse, while the parabola in dB never overshot in the cases tried (second-order
+  low-pass and band-pass, Q 2 to 30, 10 to 100 points per decade). The margins take the smallest
+  over all crossings, so a conditionally stable loop reports its worst crossing.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
 - Waveforms are measured in Rust (`spice::measure`, `SweepResult::signal`) from the values read,
   not by writing `meas` into the deck: the results stay on the one path of `wrdata`, any probe
