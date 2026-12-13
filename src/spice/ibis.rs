@@ -45,15 +45,18 @@
 //! [`IbisSeries`] is such a model as a part of its own.
 //!
 //! `Polarity` and `Enable` of the models are ignored: the sequence is the level of the pad (of
-//! the non-inverting pin of a pair).
+//! the non-inverting pin of a pair). [`IbisBuffer::notes`] lists an inverting `Polarity`, and the
+//! keywords of the model that are not supported.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use cuprite_wire_ibis::{
-    Corner, IbisFile, LookupError, Model, ModelType,
+    Corner, IbisFile, LookupError, Model, ModelType, Polarity,
     spice::{Drive, Edges, Parasitics, SubcircuitError, series_subcircuit, subcircuit},
 };
 
@@ -186,6 +189,15 @@ impl IbisBuffer {
                 }
             }
         }
+        if model.polarity == Some(Polarity::Inverting) {
+            notes.push(
+                "`Polarity Inverting` is not applied: the levels are those of the pin, not of the \
+                 logic inside the device"
+                    .to_string(),
+            );
+        }
+        notes.extend(unsupported_notes(model));
+        warn_unsupported(model);
         Ok(IbisBuffer {
             model_name: model.name.clone(),
             model_type: model.model_type,
@@ -270,9 +282,15 @@ impl IbisBuffer {
         self.edges.as_ref()
     }
 
-    /// What of the model was left out, such as waveforms with an unsupported fixture
-    /// ([`cuprite_wire_ibis::spice::Subcircuit::notes`]), or assumed, such as the default `Vinl`
-    /// and `Vinh` of an input without them.
+    /// What of the model was left out or assumed, and may change the results:
+    ///
+    /// - waveforms with an unsupported fixture
+    ///   ([`cuprite_wire_ibis::spice::Subcircuit::notes`]);
+    /// - the default `Vinl` and `Vinh` of an input without them;
+    /// - `Polarity Inverting`, as the levels are those of the pin;
+    /// - the keywords that are not supported, such as `[Add Submodel]`
+    ///   ([`Model::unsupported_keywords`]). These are also logged with [`log::warn!`], once per
+    ///   process for a model name.
     pub fn notes(&self) -> &[String] {
         &self.notes
     }
@@ -374,6 +392,47 @@ impl IbisBuffer {
             )
         } else {
             format!("XB{id} {pin} {reference} {}\n", self.name)
+        }
+    }
+}
+
+/// A note for each keyword of the model that is not simulated ([`Model::unsupported_keywords`]).
+fn unsupported_notes(model: &Model) -> Vec<String> {
+    model
+        .unsupported_keywords()
+        .into_iter()
+        .map(|keyword| {
+            let effect = match keyword {
+                "[Add Submodel]" => "the submodels (bus hold, dynamic clamps) are left out",
+                "[Driver Schedule]" => {
+                    "the tables and edges of the model itself are used, not the scheduled models"
+                }
+                "[Receiver Thresholds]" => "the thresholds are `Vinl` and `Vinh`",
+                "[External Model]" => "the tables of the model are used",
+                // `[Composite Current]` and `[ISSO PU]` / `[ISSO PD]`.
+                _ => "the supplies of the buffer are ideal",
+            };
+            format!("{keyword} is not supported: {effect}")
+        })
+        .collect()
+}
+
+/// The warning about the keywords of the model that are not simulated, if it has any.
+fn unsupported_warning(model: &Model) -> Option<String> {
+    let notes = unsupported_notes(model);
+    (!notes.is_empty()).then(|| format!("IBIS model `{}`: {}", model.name, notes.join("; ")))
+}
+
+/// Logs [`unsupported_warning`], once per process for a model name: a buffer is usually made
+/// again for each corner, pin and test.
+fn warn_unsupported(model: &Model) {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if let Some(warning) = unsupported_warning(model) {
+        let mut warned = WARNED.lock().unwrap_or_else(PoisonError::into_inner);
+        if warned.insert(model.name.clone()) {
+            // A logger may panic or make buffers.
+            drop(warned);
+            log::warn!("{warning}");
         }
     }
 }

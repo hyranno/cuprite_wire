@@ -239,6 +239,61 @@ fn test_skipped() {
     assert_eq!(skipped, expected);
 }
 
+/// The skipped keywords are listed by the model they belong to, up to the next scope.
+#[test]
+fn test_model_skipped() {
+    let ibs = parse(
+        "\
+[IBIS Ver] 5.0
+[Unknown] before
+[Model] a
+Model_type Input
+Vinl = 0.8
+S_overshoot = 1
+[add_submodel]
+hold All
+[Receiver Thresholds]
+Vth = 1.0
+[Unknown]
+[Model] b
+Model_type Input
+[ADD  SUBMODEL]
+hold All
+[Add Submodel]
+clamp All
+[Submodel] hold
+Submodel_type Bus_hold
+[Driver Schedule]
+[END]
+",
+    )
+    .unwrap();
+    let names = |model: &str| -> Vec<_> {
+        let skipped = &ibs.model(model).unwrap().skipped;
+        skipped.iter().map(|s| (s.name.as_str(), s.line)).collect()
+    };
+    assert_eq!(
+        names("a"),
+        [
+            ("S_overshoot", 6),
+            ("[add_submodel]", 7),
+            ("[Receiver Thresholds]", 9),
+            ("[Unknown]", 11),
+        ]
+    );
+    assert_eq!(
+        names("b"),
+        [("[ADD  SUBMODEL]", 14), ("[Add Submodel]", 16)]
+    );
+    assert_eq!(ibs.skipped.len(), 9);
+    let unsupported = |model: &str| ibs.model(model).unwrap().unsupported_keywords();
+    assert_eq!(
+        unsupported("a"),
+        ["[Add Submodel]", "[Receiver Thresholds]"]
+    );
+    assert_eq!(unsupported("b"), ["[Add Submodel]"]);
+}
+
 #[test]
 fn test_diff_and_series() {
     let ibs = parse(

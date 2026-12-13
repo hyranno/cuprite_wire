@@ -166,6 +166,48 @@ fn test_default_thresholds() {
     );
 }
 
+/// The keywords that are not simulated and `Polarity Inverting` are noted; only the keywords are
+/// logged.
+#[test]
+fn test_unsupported_notes() {
+    let model = |extra: &str| {
+        let text = format!(
+            "[IBIS Ver] 5.0\n[Model] in\nModel_type Input\nVinl = 0.8\nVinh = 2.0\n\
+             C_comp 1p NA NA\n{extra}\n[END]\n"
+        );
+        parse(&text).unwrap().models.remove(0)
+    };
+    let notes = |model: &Model| {
+        let buffer = IbisBuffer::new(model, &Parasitics::NONE, Corner::Typ).unwrap();
+        buffer.notes().to_vec()
+    };
+
+    let submodel = model("[Add Submodel]\nhold All\n[ISSO_PU]\n0 1 NA NA");
+    let expected = [
+        "[Add Submodel] is not supported: the submodels (bus hold, dynamic clamps) are left out",
+        "[ISSO PU] is not supported: the supplies of the buffer are ideal",
+    ];
+    assert_eq!(notes(&submodel), expected);
+    assert_eq!(
+        unsupported_warning(&submodel).unwrap(),
+        format!("IBIS model `in`: {}; {}", expected[0], expected[1])
+    );
+
+    let inverting = model("Polarity Inverting");
+    let [note] = &notes(&inverting)[..] else {
+        panic!("{:?}", notes(&inverting));
+    };
+    assert!(note.contains("`Polarity Inverting`"), "{note}");
+    assert_eq!(unsupported_warning(&inverting), None);
+
+    // Neither a subparameter that is read nor one for measurements is noted.
+    let quiet = model(
+        "Polarity Non-Inverting\nEnable Active-Low\n[Unknown]\n[Model Spec]\nS_overshoot_high 4 NA NA",
+    );
+    assert!(!quiet.skipped.is_empty());
+    assert_eq!(notes(&quiet), [] as [String; 0]);
+}
+
 #[test]
 fn test_buffer() {
     let io = buffer("1");

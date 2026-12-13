@@ -67,7 +67,9 @@ after them, and `NA` marks missing min/max values. It reads:
 
 Other keywords and subparameters (`[Package Model]`, `[Submodel]`, `[Series Current]`,
 `[Receiver Thresholds]`, IBIS-AMI, ...) are skipped without an error and listed in
-`IbisFile::skipped`. The parser is lenient about what does not change the meaning: it does
+`IbisFile::skipped`, and those of a model in `Model::skipped` too
+(`Model::unsupported_keywords` picks the ones that describe behavior of the buffer, such as
+`[Add Submodel]`). The parser is lenient about what does not change the meaning: it does
 not check line lengths, keywords may be indented, and the keywords of text (`[Notes]`, ...)
 may repeat.
 
