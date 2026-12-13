@@ -9,6 +9,10 @@ review the changes of a netlist with snapshots (section 8). The simulations buil
 and the typed analyses of [Exporting a SPICE netlist and simulating](spice_netlist_usage.md)
 (section 3); read that first.
 
+These tests check the circuit, not its layout: the parasitics of traces, coupling between parts and
+radiation are not simulated unless the test bench adds them ("What is not simulated" in section 3
+of the same document).
+
 `examples/sensor_frontend/` uses each section (`cargo test --example sensor_frontend`):
 
 | Section | Test |
