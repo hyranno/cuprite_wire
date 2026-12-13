@@ -552,6 +552,41 @@ pub enum CircuitWarningKind {
         /// The names of the units (`B`, ...).
         units: Vec<String>,
     },
+    /// The value of a part was replaced by [`PartExt::with_value`], which does not change what is
+    /// simulated: its `R`, `C` or `L` element in the SPICE netlist has another value. Give the
+    /// value to the part itself, or replace the SPICE description too with
+    /// [`PartExt::with_spice`], which silences the warning.
+    ///
+    /// [`PartExt::with_value`]: crate::parts::PartExt::with_value
+    /// [`PartExt::with_spice`]: crate::parts::PartExt::with_spice
+    SimulatedValueDiffers {
+        /// The reference of the part.
+        ref_name: String,
+        /// The value given by `with_value`.
+        value: String,
+        /// The value in the SPICE netlist.
+        simulated: String,
+    },
+    /// A part marked as not populated (DNP) is in the SPICE netlist. Leave it out with
+    /// [`PartExt::with_spice`] and [`SpicePartInfo::Excluded`]; any SPICE description given by
+    /// `with_spice` silences the warning.
+    ///
+    /// [`PartExt::with_spice`]: crate::parts::PartExt::with_spice
+    /// [`SpicePartInfo::Excluded`]: crate::spice::SpicePartInfo::Excluded
+    DnpSimulated {
+        /// The reference of the part.
+        ref_name: String,
+    },
+    /// No net has the name given to
+    /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net), so it connects nothing
+    /// to the ground.
+    UnknownGroundNet {
+        /// The name.
+        name: String,
+        /// The names of the nets it may be meant for: those that differ in case or in the path, or
+        /// have the name as another label.
+        similar: Vec<String>,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -568,6 +603,28 @@ impl fmt::Display for CircuitWarningKind {
                 "part {ref_name} has units that are not placed, whose pins float in the SPICE netlist: {}",
                 units.join(", ")
             ),
+            CircuitWarningKind::SimulatedValueDiffers {
+                ref_name,
+                value,
+                simulated,
+            } => write!(
+                f,
+                "{ref_name}: the value {value:?} given by `with_value` is not simulated, the SPICE netlist has {simulated:?} (give the value to the part itself, or use `with_spice`)"
+            ),
+            CircuitWarningKind::DnpSimulated { ref_name } => write!(
+                f,
+                "{ref_name}: the part is marked DNP but is simulated (leave it out with `with_spice(SpicePartInfo::Excluded)`, or keep it with its description in `with_spice`)"
+            ),
+            CircuitWarningKind::UnknownGroundNet { name, similar } => {
+                write!(
+                    f,
+                    "no net is named {name:?}, given to `SpiceOptions::ground_net`"
+                )?;
+                if !similar.is_empty() {
+                    write!(f, " (similar: {})", quoted_list(similar))?;
+                }
+                Ok(())
+            }
         }
     }
 }

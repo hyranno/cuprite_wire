@@ -122,6 +122,10 @@ break the API).
 - `Netlist::to_spice` warns about a part with units that are not placed whose pins are alone on
   their nets, which float in the SPICE netlist (`CircuitWarningKind::UnplacedUnitPinsFloating`,
   logged and in the new `SpiceNetlist::warnings`).
+- `Netlist::to_spice` also warns about a value given by `PartExt::with_value` that the `R`, `C` or
+  `L` element of the part does not have (`CircuitWarningKind::SimulatedValueDiffers`), a DNP part
+  that is simulated (`DnpSimulated`), and a `SpiceOptions::ground_net` no net has
+  (`UnknownGroundNet`). A `PartExt::with_spice` on the instance silences the first two.
 - `Simulation::warnings`: the warnings ngspice printed in a run that succeeded (a node without a DC
   path to ground, a `.ic` on an unknown node, ...), each once. They are also logged with
   `log::warn!`, once per run.
@@ -139,6 +143,8 @@ break the API).
   `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
 - `SpicePartInfo::Elements` has new fields, `tolerances` and `ratings`, and is
   `#[non_exhaustive]`: make it with `SpicePartInfo::element` / `elements`, and match it with `..`.
+- `SimOptions::other` and `SimOptions::flag` panic for `ngbehavior` and `ramptime`, which ngspice
+  accepts in `.options` without the expected effect. The message names what to use instead.
 
 ## [0.5.0] - 2026-12-08
 

@@ -233,7 +233,8 @@ let deck = netlist
 - `SimOptions` writes one `.options` line: `method` (`Trap`, `Gear`), `reltol`, `abstol`, `vntol`,
   `gmin`, `itl1`, `itl4` and `rshunt`, and any other option with `other(key, value)` or
   `flag(key)`. A setter called again replaces the value. Not to be confused with `SpiceOptions`,
-  which sets how the netlist is converted (ground nets, section 4).
+  which sets how the netlist is converted (ground nets, section 4). `ngbehavior` and `ramptime`,
+  which do not do in `.options` what they seem to, panic with what to use instead.
 - `optran(Optran::new(step, stop).ramp(time))` finds the operating point by a transient analysis
   (ngspice's `optran` command, put at the start of the control block): the independent sources
   rise from 0 in the ramp time (a raised cosine), and the last point of the analysis is the
@@ -274,7 +275,7 @@ Models with internal correction loops (zero-drift amplifiers) may take milliseco
 after the start, so choose a stop time after that.
 
 `.options ramptime=` does not ramp the sources in ngspice 44.2 (only some XSPICE code models), so
-`SimOptions` has no setter for it; use `optran` with a ramp, or ramp the source itself
+`SimOptions` rejects it; use `optran` with a ramp, or ramp the source itself
 (`Waveform::Pwl` or `Waveform::Pulse`).
 
 ### Solving a circuit in parts
@@ -386,6 +387,15 @@ next to `GND`, which ties the grounds together in the simulation only:
 ```rust
 let spice = netlist.to_spice_with(&SpiceOptions::new().ground_net("AGND").ground_net("PGND"))?;
 ```
+
+A name no net has connects nothing to the ground. `to_spice_with` warns about it (`UnknownGroundNet`)
+with the nets of similar names, e.g. `/AGND` for `AGND`.
+
+The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
+can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
+they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
+`DnpSimulated`, `doc/kicad_netlist_usage.md` section 2) and about floating pins of units that are not
+placed (`UnplacedUnitPinsFloating`, `doc/circuits.md` section 3).
 
 `SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3) do this for you.

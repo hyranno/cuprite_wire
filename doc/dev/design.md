@@ -23,7 +23,17 @@ there is one place to look for them.
   overridden part makes it reusable) and of a missing description being found when the SPICE
   netlist is made rather than at compile time.
 - The KiCad overrides (`with_value`, ...) do not change the SPICE description, which is replaced
-  only by `with_spice`, so that what is simulated never changes implicitly.
+  only by `with_spice`, so that what is simulated never changes implicitly. `to_spice` warns
+  instead where the two disagree (`SimulatedValueDiffers`, `DnpSimulated`). `with_value` is not
+  linked to the element, because the value is free text (`10k 1%`, a part number) and the element
+  may differ on purpose (a capacitance reduced by the DC bias). Likewise a DNP part is not left
+  out implicitly, because the rest of the circuit may then have no DC path. The warning about the
+  value is given only when the mistake is certain: both values are numbers, no parameter (`r=`)
+  overrides the one of the element, and the part has one element or one with its original value.
+  A `with_spice` states what is simulated, so it silences both; there is no separate way to
+  silence them.
+- A `SpiceOptions::ground_net` no net has is a warning (`UnknownGroundNet`), not an error: the same
+  `SpiceOptions` may serve several test benches, of which some lack the net.
 
 ## 2. Typed analyses and probes
 

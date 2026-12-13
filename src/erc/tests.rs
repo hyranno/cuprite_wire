@@ -158,6 +158,7 @@ fn ground_pins_part() -> CustomPart {
         ("shield", "4", "GND", PinType::Passive),
     ];
     CustomPart {
+        value: "custom",
         ref_prefix: "U",
         pin_ids: pins.iter().map(|pin| pin.0).collect(),
         internal_connections: vec![],
@@ -207,6 +208,7 @@ fn test_ground_pin_not_ground() {
 /// A part with a passive pin named `A`, which names an unlabeled net before a pin named `GND`.
 fn named_pin_part() -> CustomPart {
     CustomPart {
+        value: "custom",
         ref_prefix: "J",
         pin_ids: vec!["a"],
         internal_connections: vec![],
@@ -368,6 +370,7 @@ fn test_overlapping_internal_connections() {
         ("in", PinType::Input),
     ];
     let part = CustomPart {
+        value: "custom",
         ref_prefix: "U",
         pin_ids: pins.iter().map(|pin| pin.0).collect(),
         internal_connections: vec![vec!["4", "5"], vec!["4", "ep"]],

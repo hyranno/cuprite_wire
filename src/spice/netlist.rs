@@ -3,6 +3,7 @@
 //! See [SPICE Netlist Format](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/spice_netlist_format.md) for the format.
 
 use std::{
+    any::Any,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
     fmt, io,
     path::PathBuf,
@@ -14,6 +15,7 @@ use crate::{
     },
     naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
+    parts::{Overridden, PartOverrides},
     spice::{
         ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
         spice_number, spice_path,
@@ -22,6 +24,7 @@ use crate::{
         variation::{Parameter, Toleranced, Variation},
     },
     trace::Trace,
+    values::parse_value,
 };
 
 /// The node name of the ground.
@@ -32,7 +35,8 @@ pub const GROUND: &str = "0";
 #[non_exhaustive]
 pub struct SpiceOptions {
     /// Nets connected to the ground (node [`GROUND`]) besides `GND` (in any case) and `0`, by their
-    /// exact net names (e.g. `AGND`, or `/sensor/AGND` for a local label in a subcircuit).
+    /// exact net names (e.g. `AGND`, or `/sensor/AGND` for a local label in a subcircuit). A name no
+    /// net has is reported ([`CircuitWarningKind::UnknownGroundNet`]).
     pub ground_nets: Vec<String>,
 }
 
@@ -412,7 +416,125 @@ fn floating_unplaced_units(
     })
 }
 
+/// The overrides of the part of `component`, if it has any.
+fn overrides(component: &Component) -> Option<&PartOverrides> {
+    let part: &dyn Any = component.part.as_ref();
+    part.downcast_ref::<Overridden>()
+        .map(|part| &part.overrides)
+}
+
+/// The warning about `component` marked DNP but simulated, unless its SPICE description is given
+/// for the instance.
+fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
+    let overrides = overrides(component);
+    let dnp = overrides
+        .and_then(|o| o.dnp)
+        .unwrap_or_else(|| component.kicad.as_ref().is_some_and(|info| info.flags.dnp));
+    if !dnp || overrides.is_some_and(|o| o.spice.is_some()) {
+        return None;
+    }
+    Some(CircuitWarning::new(
+        CircuitWarningKind::DnpSimulated {
+            ref_name: component.ref_name.clone(),
+        },
+        component.trace.clone(),
+    ))
+}
+
+/// The warning about the value of `component` replaced by
+/// [`PartExt::with_value`](crate::parts::PartExt::with_value) while its `elements` keep another
+/// one. Only certain cases are reported: both values are numbers, and the element the value
+/// belongs to is known.
+fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option<CircuitWarning> {
+    let part: &dyn Any = component.part.as_ref();
+    let Overridden { part, overrides } = part.downcast_ref()?;
+    if overrides.spice.is_some() {
+        return None;
+    }
+    let value = overrides.value.as_ref()?;
+    let number = parse_value(value)?;
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
+    let own = parse_value(&part.value());
+    if own.is_some_and(|own| same(own, number)) {
+        return None;
+    }
+    let simulated: Vec<(&str, f64)> = elements.iter().filter_map(element_value).collect();
+    if simulated.iter().any(|&(_, v)| same(v, number)) {
+        return None;
+    }
+    // Of several elements (a capacitor with its series resistance), the one with the value of the
+    // part before the override.
+    let (text, _) = match (simulated.as_slice(), elements) {
+        ([only], [_]) => only,
+        _ => simulated
+            .iter()
+            .find(|(_, v)| own.is_some_and(|own| same(own, *v)))?,
+    };
+    Some(CircuitWarning::new(
+        CircuitWarningKind::SimulatedValueDiffers {
+            ref_name: component.ref_name.clone(),
+            value: value.clone(),
+            simulated: (*text).to_string(),
+        },
+        component.trace.clone(),
+    ))
+}
+
+/// The value of an `R`, `C` or `L` element, as written and as a number. `None` if a parameter
+/// (`r=`, `resistance=`, ...) gives it, which ngspice prefers to the first argument.
+fn element_value(element: &SpiceElement) -> Option<(&str, f64)> {
+    let names = match element.device {
+        'R' => ["r", "resistance"],
+        'C' => ["c", "capacitance"],
+        'L' => ["l", "inductance"],
+        _ => return None,
+    };
+    let text = element.args.split_whitespace().next()?;
+    let by_parameter = element.args.split_whitespace().any(|token| {
+        let name = token.split('=').next().unwrap_or_default();
+        names.iter().any(|n| name.eq_ignore_ascii_case(n))
+    });
+    if by_parameter {
+        return None;
+    }
+    Some((text, parse_spice_number(text)?))
+}
+
 impl Netlist {
+    /// The warnings about the names of [`SpiceOptions::ground_nets`] no net has. Nets without part
+    /// pins are known by name too: [`CircuitWarningKind::LabelOnlyNet`] reports them.
+    fn unknown_ground_nets(&self, options: &SpiceOptions) -> Vec<CircuitWarning> {
+        let last_part = |name: &str| name.rsplit('/').next().map(str::to_ascii_lowercase);
+        options
+            .ground_nets
+            .iter()
+            .filter(|&name| {
+                // A name of the ground has no effect, whether there is a net or not.
+                spice_node_name(name) != GROUND
+                    && !self.nets.iter().any(|net| &net.name == name)
+                    && !self.pinless_nets.iter().any(|net| net.names.contains(name))
+            })
+            .map(|name| {
+                let similar = self
+                    .nets
+                    .iter()
+                    .filter(|net| {
+                        (net.labeled && last_part(&net.name) == last_part(name))
+                            || net.label_names().contains(name)
+                    })
+                    .map(|net| net.name.clone())
+                    .collect();
+                CircuitWarning::new(
+                    CircuitWarningKind::UnknownGroundNet {
+                        name: name.clone(),
+                        similar,
+                    },
+                    Trace::default(),
+                )
+            })
+            .collect()
+    }
+
     /// Resolves the SPICE information of every component and checks it, with the default
     /// [`SpiceOptions`].
     ///
@@ -435,7 +557,7 @@ impl Netlist {
     )]
     pub fn to_spice_with(&self, options: &SpiceOptions) -> Result<SpiceNetlist, CircuitErrors> {
         let mut errors = Vec::new();
-        let mut warnings = Vec::new();
+        let mut warnings = self.unknown_ground_nets(options);
         let net_of_pin: HashMap<(usize, &str), usize> = self
             .nets
             .iter()
@@ -467,6 +589,8 @@ impl Netlist {
             }) {
                 warnings.push(warning);
             }
+            warnings.extend(simulated_dnp(component));
+            warnings.extend(unsimulated_value(component, &elements));
             if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
                 errors.push(CircuitError::new(
                     CircuitErrorKind::InvalidRating {
@@ -787,8 +911,10 @@ impl SpiceNetlist {
         &self.cosim_devices
     }
 
-    /// The warnings of the conversion to SPICE, also logged: the pins of units that are not placed
-    /// and float ([`CircuitWarningKind::UnplacedUnitPinsFloating`]). Those of the netlist are in
+    /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
+    /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
+    /// [`CircuitWarningKind::UnknownGroundNet`]), or pins of units that are not placed float
+    /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]). Those of the netlist are in
     /// [`Netlist::warnings`].
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
