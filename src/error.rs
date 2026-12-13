@@ -95,6 +95,26 @@ pub enum CircuitErrorKind {
     /// A node created by another [`CircuitBuilder`](crate::circuit::CircuitBuilder) is used, e.g.
     /// a node of the circuit around a subcircuit inside the subcircuit. The use is ignored.
     ForeignNode,
+    /// A unit of a shared part ([`CircuitBuilder::shared_part`]) is placed more than once
+    /// ([`CircuitBuilder::place_unit`]). The second placement is ignored.
+    ///
+    /// [`CircuitBuilder::shared_part`]: crate::circuit::CircuitBuilder::shared_part
+    /// [`CircuitBuilder::place_unit`]: crate::circuit::CircuitBuilder::place_unit
+    DuplicateUnitPlacement {
+        /// The instance name of the shared part.
+        part: String,
+        /// The unit, from 1.
+        unit: u32,
+    },
+    /// A unit of a shared part is placed outside the circuit that has the part and the
+    /// subcircuits inside it, e.g. with a [`SharedPart`](crate::circuit::SharedPart) of another
+    /// circuit. The placement is ignored.
+    ForeignSharedPart {
+        /// The instance name of the shared part.
+        part: String,
+        /// The unit, from 1.
+        unit: u32,
+    },
     /// A part lists the same pin ID more than once.
     DuplicatePinId {
         /// Reference designator of the part.
@@ -291,6 +311,18 @@ impl fmt::Display for CircuitErrorKind {
             }
             CircuitErrorKind::ForeignNode => {
                 write!(f, "a node of another circuit is used in this circuit")
+            }
+            CircuitErrorKind::DuplicateUnitPlacement { part, unit } => {
+                write!(
+                    f,
+                    "unit {unit} of the shared part {part:?} is placed more than once"
+                )
+            }
+            CircuitErrorKind::ForeignSharedPart { part, unit } => {
+                write!(
+                    f,
+                    "unit {unit} of the shared part {part:?} is placed outside the circuit that has the part"
+                )
             }
             CircuitErrorKind::DuplicatePinId { ref_name, pin_id } => {
                 write!(f, "{ref_name}: pin ID {pin_id:?} is listed more than once")
