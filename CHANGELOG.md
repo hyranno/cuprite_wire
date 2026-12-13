@@ -115,6 +115,10 @@ break the API).
   Like KiCad, the pins of a unit that is not placed are left out of the other rules and of the
   KiCad netlist (no nets, no UUID in `tstamps`); `Component::unplaced_units` and
   `Component::is_pin_placed` tell them.
+- `check_subcircuit` checks a subcircuit that places units of a shared part of the circuit around
+  it, given a `SharedPart` made by another builder: the part stands in the subcircuit, with the
+  units placed elsewhere and the unconnected common pins left out (`doc/erc.md` section 5).
+  `examples/comparator_bank.rs` checks a channel alone.
 
 ### Changed
 

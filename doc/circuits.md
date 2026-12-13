@@ -146,18 +146,22 @@ for unit in 1..=4 {
   nodes of a placement are connected to the part when that circuit is built. The pins common to
   every unit are in every placement, and are one net.
 - A unit can be placed in that circuit and in any subcircuit inside it, at any depth. A
-  `SharedPart` placed in another circuit (one built separately, or the subcircuit alone in
-  `check_subcircuit`, below) is reported as `ForeignSharedPart`. A subcircuit is generated for each of its instances, so a
-  shared part made inside a subcircuit is a different part in each instance.
+  `SharedPart` placed in another circuit (one built separately) is reported as
+  `ForeignSharedPart`. A subcircuit is generated for each of its instances, so a shared part made
+  inside a subcircuit is a different part in each instance.
 - A unit placed twice is reported as `DuplicateUnitPlacement`, and a unit the part does not have
   panics.
 - A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC and of the
   KiCad netlist, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
-  SPICE netlist keeps them, since the model has every pin. A shared part none of whose units are
-  placed is still a component, with no UUID in its `tstamps`; KiCad has no such state.
-- A subcircuit that places a unit of a part outside it cannot be checked alone with
-  `check_subcircuit` (`doc/erc.md` section 5), which reports the placement as
-  `ForeignSharedPart`: check the circuit that has the part.
+  SPICE netlist keeps them, since the model has every pin, and their inputs float: ngspice cannot
+  find the operating point of a model whose inputs have no DC path ("singular matrix"). A test
+  bench that simulates one channel with a part of its own places the other units too and ties
+  their inputs, or sets `rshunt` (`doc/spice_netlist_usage.md` section 3). A shared part none of
+  whose units are placed is still a component, with no UUID in its `tstamps`; KiCad has no such
+  state.
+- A subcircuit that places a unit of a part outside it is checked alone with `check_subcircuit`
+  (`doc/erc.md` section 5) by giving it a `SharedPart` of its own, made by another builder:
+  `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
 
 `examples/comparator_bank.rs` places the four comparators of an LM339 in four channels.
 

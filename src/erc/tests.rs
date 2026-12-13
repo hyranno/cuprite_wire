@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     basic::{OpAmpSot23, Resistor0603},
-    circuit::{CircuitBuilder, Named, Node},
+    circuit::{CircuitBuilder, Named, Node, SharedPart},
     error::CircuitErrorKind,
     kicad::{KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
@@ -788,5 +788,149 @@ fn test_placed_units_are_checked() {
             error("net \"unconnected-(U1-Pad6)\": U1.6 (input) is not connected to anything"),
             error("net \"unconnected-(U1-Pad7)\": U1.7 (output) is not connected to anything"),
         ]
+    );
+}
+
+/// A channel placing unit `unit` of a dual comparator outside it: `input` on `in_p`, `threshold`
+/// on `in_n` and `output` on `out`, and with `supply` the common pins 4 and 8 on `vcc` and `gnd`.
+#[derive(Debug, Clone)]
+struct ComparatorChannel {
+    comparator: SharedPart,
+    unit: u32,
+    supply: bool,
+}
+
+#[derive(Interface)]
+struct ComparatorChannelPorts<T = Node> {
+    input: T,
+    threshold: T,
+    output: T,
+    vcc: T,
+    gnd: T,
+}
+
+impl SubcircuitGenerator for ComparatorChannel {
+    type Options = ();
+    type Interface = ComparatorChannelPorts;
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: ComparatorChannelPorts) {
+        let u = c.place_unit(&self.comparator, self.unit);
+        c.connect(u["in_p"], ports.input);
+        c.connect(u["in_n"], ports.threshold);
+        c.connect(u["out"], ports.output);
+        if self.supply {
+            c.connect(u["4"], ports.vcc);
+            c.connect(u["8"], ports.gnd);
+        }
+    }
+}
+
+/// A shared dual comparator of a circuit of its own, for a channel checked alone.
+fn outer_comparator() -> SharedPart {
+    CircuitBuilder::<()>::new().shared_part(Named(
+        "U_CMP",
+        typed_dual_comparator(PinType::Output, PinType::Input, PinType::PowerIn),
+    ))
+}
+
+#[test]
+fn test_check_subcircuit_with_an_outer_shared_part() {
+    let settings = ErcSettings::default();
+    let mut channel = ComparatorChannel {
+        comparator: outer_comparator(),
+        unit: 2,
+        supply: false,
+    };
+    let mut ports = ComparatorChannelPorts {
+        input: Some(PinType::Output),
+        threshold: Some(PinType::Output),
+        output: Some(PinType::Input),
+        vcc: None,
+        gnd: None,
+    };
+    // The part stands in the channel: unit 1 is placed outside, and so are the supply pins,
+    // which the channel does not connect.
+    check_subcircuit(&channel, &(), &ports, &settings)
+        .unwrap()
+        .assert_clean();
+
+    // The pins of the placed unit are checked.
+    ports.input = None;
+    let report = check_subcircuit(&channel, &(), &ports, &settings).unwrap();
+    assert_eq!(
+        summary(&report),
+        vec![
+            error(
+                "net \"unconnected-(U1-Pad5)\": input pin U1.5 (input) is not driven by any output pin"
+            ),
+            error("net \"unconnected-(U1-Pad5)\": U1.5 (input) is not connected to anything"),
+        ]
+    );
+    // The violation points at the placement.
+    let trace = &report.violations[0].diagnostic.trace;
+    assert_eq!(trace.0.last().unwrap().file(), file!());
+
+    // The common pins that the channel connects are checked too.
+    ports.input = Some(PinType::Output);
+    channel.supply = true;
+    let report = check_subcircuit(&channel, &(), &ports, &settings).unwrap();
+    assert_eq!(
+        summary(&report),
+        vec![
+            error(
+                "net \"unconnected-(U1-Pad4)\": U1.4 (power_in) is not driven by any power_out pin (add a `power_flag` if it is powered from outside)"
+            ),
+            error("net \"unconnected-(U1-Pad4)\": U1.4 (power_in) is not connected to anything"),
+            error(
+                "net \"unconnected-(U1-Pad8)\": U1.8 (power_in) is not driven by any power_out pin (add a `power_flag` if it is powered from outside)"
+            ),
+            error("net \"unconnected-(U1-Pad8)\": U1.8 (power_in) is not connected to anything"),
+        ]
+    );
+    ports.vcc = Some(PinType::PowerOut);
+    ports.gnd = Some(PinType::PowerOut);
+    check_subcircuit(&channel, &(), &ports, &settings)
+        .unwrap()
+        .assert_clean();
+}
+
+/// Two channels with the units of one comparator, checked alone.
+#[derive(Debug, Clone)]
+struct TwoChannels(SharedPart);
+
+impl SubcircuitGenerator for TwoChannels {
+    type Options = ();
+    type Interface = [Node; 3];
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [a, b, out]: [Node; 3]) {
+        for (unit, input) in [(1, a), (2, b)] {
+            let channel = c.instantiate_subcircuit(ComparatorChannel {
+                comparator: self.0.clone(),
+                unit,
+                supply: false,
+            });
+            c.connect(channel.input, input);
+            c.connect(channel.threshold, input);
+            c.connect(channel.output, out);
+        }
+    }
+}
+
+#[test]
+fn test_check_subcircuit_with_units_placed_in_its_subcircuits() {
+    // Both placements connect to one stand-in.
+    let ports = [Some(PinType::Output), Some(PinType::Output), None];
+    let report = check_subcircuit(
+        &TwoChannels(outer_comparator()),
+        &(),
+        &ports,
+        &ErcSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        summary(&report),
+        vec![error(
+            "net \"Net-(U1-Pad1)\": pins of type output and output are connected: U1.1 (output) and U1.7 (output)"
+        )]
     );
 }

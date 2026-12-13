@@ -166,12 +166,14 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use cuprite_wire::erc::ErcViolationKind;
+    use cuprite_wire::{
+        erc::{ErcViolationKind, check_subcircuit},
+        parts::PinType,
+    };
 
     use super::*;
 
-    /// The board passes ERC. A channel cannot be checked alone with `check_subcircuit`: the
-    /// comparator it places a unit of belongs to the board.
+    /// The board passes ERC.
     #[test]
     fn board_erc() {
         board(CHANNELS)
@@ -179,6 +181,28 @@ mod tests {
             .to_netlist()
             .unwrap()
             .erc(&ErcSettings::default())
+            .assert_clean();
+    }
+
+    /// A channel passes ERC alone. The comparator belongs to the board, so the test gives it one
+    /// of its own; `check_subcircuit` checks it as a part of the channel, with only the unit
+    /// the channel places.
+    #[test]
+    fn channel_erc() {
+        let comparator = CircuitBuilder::<()>::new().shared_part(Lm339::new());
+        let channel = Channel {
+            comparator,
+            unit: 2,
+        };
+        // The board's sense connector pin, threshold divider and pull-up are passive.
+        let ports = ChannelPorts {
+            sense: Some(PinType::Passive),
+            threshold: Some(PinType::Passive),
+            fault: Some(PinType::Passive),
+            gnd: Some(PinType::PowerOut),
+        };
+        check_subcircuit(&channel, &(), &ports, &ErcSettings::default())
+            .unwrap()
             .assert_clean();
     }
 

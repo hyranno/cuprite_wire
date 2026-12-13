@@ -237,6 +237,14 @@ impl<B> CircuitBuilder<B> {
         expanded.into()
     }
 
+    /// Expands all subcircuits of a subcircuit built alone, with stand-ins for the shared parts
+    /// outside it whose units it places ([`ExpandedCircuit::stand_in_foreign_parts`]).
+    pub(crate) fn build_alone(&self, options: &B) -> BuiltCircuit {
+        let mut expanded = self.clone().expand(options);
+        expanded.stand_in_foreign_parts();
+        expanded.into()
+    }
+
     pub(crate) fn expand(self, options: &B) -> ExpandedCircuit {
         let CircuitBuilder {
             id: _,
@@ -472,31 +480,7 @@ impl<B> CircuitBuilder<B> {
         let name = self
             .part_names
             .assign(name.as_deref(), &prefix, &trace, &mut self.errors);
-        let mut pin_mapping = HashMap::new();
-        for pin in part.pin_ids() {
-            pin_mapping.insert(pin, self.nets.add_node(NodeInfo::new(trace.clone())));
-        }
-        // Unknown pin IDs are skipped here and reported when the netlist is created.
-        for group in part.internal_connections() {
-            let nodes: Vec<_> = group
-                .iter()
-                .filter_map(|pin| pin_mapping.get(pin))
-                .collect();
-            for pair in nodes.windows(2) {
-                self.nets.add_edge(*pair[0], *pair[1], trace.0[0]);
-            }
-        }
-        // Unknown pin IDs are skipped here too.
-        for (pin, name) in part.global_labels() {
-            check_name(&name, check_label_name, &trace, &mut self.errors);
-            if let Some(&node) = pin_mapping.get(&pin) {
-                self.nets[node].labels.push(NodeLabel {
-                    label: NetLabel::Global(name),
-                    scope: HierPath::default(),
-                    trace: trace.clone(),
-                });
-            }
-        }
+        let pin_mapping = add_pin_nodes(&mut self.nets, part.as_ref(), &trace, &mut self.errors);
         let mut seen = std::collections::HashSet::new();
         let pins = part
             .pin_ids()
@@ -676,6 +660,42 @@ fn get_unit(units: &[UnitNodes], unit: u32) -> Option<&UnitNodes> {
 
 /// The unit `unit` (from 1) of `units`; panics with `owner` (e.g. "the part") if there is none.
 #[track_caller]
+/// Adds a node for each pin of `part` instantiated at `trace` to `nets`, with the part's internal
+/// connections and global labels. Returns the node of each pin ID.
+fn add_pin_nodes(
+    nets: &mut NetGraph,
+    part: &dyn Part,
+    trace: &Trace,
+    errors: &mut Vec<CircuitError>,
+) -> HashMap<String, NodeIndex> {
+    let mut pin_mapping = HashMap::new();
+    for pin in part.pin_ids() {
+        pin_mapping.insert(pin, nets.add_node(NodeInfo::new(trace.clone())));
+    }
+    // Unknown pin IDs are skipped here and reported when the netlist is created.
+    for group in part.internal_connections() {
+        let nodes: Vec<_> = group
+            .iter()
+            .filter_map(|pin| pin_mapping.get(pin))
+            .collect();
+        for pair in nodes.windows(2) {
+            nets.add_edge(*pair[0], *pair[1], trace.0[0]);
+        }
+    }
+    // Unknown pin IDs are skipped here too.
+    for (pin, name) in part.global_labels() {
+        check_name(&name, check_label_name, trace, errors);
+        if let Some(&node) = pin_mapping.get(&pin) {
+            nets[node].labels.push(NodeLabel {
+                label: NetLabel::Global(name),
+                scope: HierPath::default(),
+                trace: trace.clone(),
+            });
+        }
+    }
+    pin_mapping
+}
+
 fn unit_or_panic(units: &[UnitNodes], unit: u32, owner: impl std::fmt::Display) -> &UnitNodes {
     match get_unit(units, unit) {
         Some(nodes) => nodes,

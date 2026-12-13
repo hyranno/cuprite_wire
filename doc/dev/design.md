@@ -472,6 +472,17 @@ component, one reference, one model. The units are a view of its pins, not parts
   placements to join are all in that subtree, siblings included; one left at the top of `build`
   is `ForeignSharedPart`. `SharedPartId` is unique in the program, not per builder, because a
   builder's id does not tell the instances of one subcircuit apart.
+- **A subcircuit with units of an outer part, checked alone**: users run `check_subcircuit` on
+  each channel, and a quad comparator shared by the channels must not stop that. The part, not
+  virtual pins, stands in the subcircuit (`ExpandedCircuit::stand_in_foreign_parts`, only in
+  `check_subcircuit`; `build` still reports `ForeignSharedPart`): virtual pins on the unit's pins
+  would check less than the board does, since a dangling one is `VirtualPinDangling` (a warning)
+  where an unconnected part pin is `PinNotConnected`, and a no-connect mark on it would be
+  dangling. The `SharedPart` carries the part and its pin nodes for this. The units placed
+  elsewhere are left out like unplaced units but not reported. A pin common to every unit that no
+  placement connects is left out too: the board connects it, often through another placement,
+  and reporting it on every channel would only push users to add ports for it. One the
+  subcircuit connects is checked.
 - **Units that are not placed** follow KiCad 10 (checked with kicad-cli on schematics with some
   units of `LM339` and `4011` not placed): their pins exist nowhere, so they are not reported as
   not connected and are not in the KiCad netlist's nets, and ERC reports the part once per rule
