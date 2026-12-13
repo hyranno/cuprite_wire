@@ -71,7 +71,8 @@ pub struct Component {
     pub trace: Trace,
     /// The units of a shared part that are not placed ([`Component::unplaced_units`]).
     unplaced_units: Vec<u32>,
-    /// The pins of [`Component::unplaced_units`].
+    /// The pins of [`Component::unplaced_units`], and those a stand-in for a part outside the
+    /// circuit leaves to it.
     unplaced_pins: HashSet<String>,
 }
 
@@ -403,7 +404,14 @@ impl BuiltCircuit {
                 let pins = unplaced
                     .iter()
                     .flat_map(|&unit| units[unit as usize - 1].pins.values().cloned())
+                    .chain(shared.outside_pins.iter().cloned())
                     .collect();
+                // The units of a stand-in that are not placed are placed outside the circuit.
+                let unplaced = if shared.stand_in {
+                    Vec::new()
+                } else {
+                    unplaced
+                };
                 (unplaced, pins)
             }
         };

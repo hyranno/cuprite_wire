@@ -14,6 +14,14 @@ use crate::{
 /// driven from outside, [`PinType::Input`] for one read from outside, and [`PinType::PowerOut`] for
 /// a supply. Nodes given `None` are checked as if nothing were connected to them.
 ///
+/// A subcircuit that places units of a shared part of the circuit around it
+/// ([`CircuitBuilder::place_unit`](crate::circuit::CircuitBuilder::place_unit)) is given a
+/// [`SharedPart`](crate::circuit::SharedPart) made by another builder. The part stands in the
+/// subcircuit, with its instance name, as if it were instantiated at the first placement of its
+/// units: ERC checks the pins of the units placed there, and leaves out the units placed outside
+/// (without reporting them as not placed) and the pins common to every unit that no placement
+/// connects to anything.
+///
 /// # Errors
 /// The errors of the netlist conversion ([`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist))
 /// if the subcircuit cannot be converted.
@@ -31,5 +39,5 @@ pub fn check_subcircuit<G: SubcircuitGenerator>(
             circuit.virtual_pin(node, *pin_type, &format!("port {name}"));
         }
     }
-    Ok(circuit.build(options).to_netlist()?.erc(settings))
+    Ok(circuit.build_alone(options).to_netlist()?.erc(settings))
 }

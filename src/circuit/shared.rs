@@ -2,16 +2,21 @@
 //! [`CircuitBuilder::place_unit`].
 
 use std::{
-    collections::{BTreeSet, HashMap, hash_map::Entry},
+    collections::{BTreeSet, HashMap, HashSet, hash_map::Entry},
     panic::Location,
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use petgraph::graph::NodeIndex;
 
-use super::{CircuitBuilder, ExpandedCircuit, IntoPart, KeyedNodes, UnitNodes, unit_or_panic};
+use super::{
+    CircuitBuilder, ExpandedCircuit, IntoPart, KeyedNodes, UnitNodes, add_pin_nodes, unit_or_panic,
+};
 use crate::{
     error::{CircuitError, CircuitErrorKind},
+    naming::HierPath,
+    parts::{Part, PartInstance},
     trace::{Loc, Trace},
 };
 
@@ -32,6 +37,21 @@ pub(crate) struct SharedUnits {
     id: SharedPartId,
     /// The placed units, from 1.
     pub placed: BTreeSet<u32>,
+    /// Whether the part stands in for a part outside the circuit
+    /// ([`ExpandedCircuit::stand_in_foreign_parts`]): its units that are not placed are not
+    /// reported.
+    pub stand_in: bool,
+    /// The pins of a stand-in that are left to the circuit outside, as those of units that are not
+    /// placed: the pins common to every unit that no placement connects.
+    pub outside_pins: BTreeSet<String>,
+}
+
+/// The part of a [`SharedPart`] and the nodes of its pins in the circuit that has it, to stand in
+/// for it where it is not ([`ExpandedCircuit::stand_in_foreign_parts`]).
+#[derive(Debug)]
+struct SharedPartSource {
+    part: Box<dyn Part>,
+    pin_mapping: HashMap<String, NodeIndex>,
 }
 
 /// A part instance whose units are placed one by one, possibly in different subcircuits, like the
@@ -40,13 +60,34 @@ pub(crate) struct SharedUnits {
 ///
 /// Pass it to the generators of the subcircuits that place its units (a field of the generator).
 /// It does not give the nodes of the part itself: place a unit to connect to its pins.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Two `SharedPart`s are equal if they are the same part (clones of the same `shared_part` result).
+#[derive(Clone)]
 pub struct SharedPart {
     id: SharedPartId,
     /// The instance name of the part.
     name: String,
     /// The nodes of each unit, in the circuit that has the part.
     units: Vec<UnitNodes>,
+    source: Rc<SharedPartSource>,
+}
+
+impl PartialEq for SharedPart {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for SharedPart {}
+
+impl std::fmt::Debug for SharedPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedPart")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("units", &self.units)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SharedPart {
@@ -55,7 +96,7 @@ impl SharedPart {
         &self.name
     }
 
-    /// The number of units ([`Part::unit_pins`](crate::parts::Part::unit_pins)).
+    /// The number of units ([`Part::unit_pins`]).
     pub fn unit_count(&self) -> u32 {
         u32::try_from(self.units.len()).unwrap_or(u32::MAX)
     }
@@ -67,6 +108,7 @@ pub(super) struct UnitPlacement {
     part: SharedPartId,
     /// The instance name of the part, for the errors.
     part_name: String,
+    source: Rc<SharedPartSource>,
     unit: u32,
     /// Each pin of the unit: the node of the part's pin in the circuit that has the part, and the
     /// node of the placement.
@@ -102,7 +144,7 @@ impl<B> CircuitBuilder<B> {
     /// that is not placed are left out of the KiCad netlist and of ERC, which reports the unit
     /// ([`ErcRule::MissingUnit`](crate::erc::ErcRule::MissingUnit) and the rules after it).
     ///
-    /// The units are those of [`Part::unit_pins`](crate::parts::Part::unit_pins). A subcircuit is
+    /// The units are those of [`Part::unit_pins`]. A subcircuit is
     /// generated for each of its instances, so a shared part made inside a subcircuit is a
     /// different part in each instance.
     ///
@@ -177,16 +219,23 @@ impl<B> CircuitBuilder<B> {
         let id = SharedPartId::new();
         self.shared_parts.push(id);
         // The part was just added.
-        if let Some(part) = self.parts.last_mut() {
-            part.shared = Some(SharedUnits {
-                id,
-                placed: BTreeSet::new(),
-            });
-        }
+        let index = self.parts.len() - 1;
+        let part = &mut self.parts[index];
+        part.shared = Some(SharedUnits {
+            id,
+            placed: BTreeSet::new(),
+            stand_in: false,
+            outside_pins: BTreeSet::new(),
+        });
+        let source = Rc::new(SharedPartSource {
+            part: part.part.clone(),
+            pin_mapping: part.pin_mapping.clone(),
+        });
         SharedPart {
             id,
             name,
             units: nodes.units,
+            source,
         }
     }
 
@@ -198,7 +247,8 @@ impl<B> CircuitBuilder<B> {
     /// ([`shared_part`](Self::shared_part)) is built. Placing a unit twice is reported as
     /// [`CircuitErrorKind::DuplicateUnitPlacement`], and placing it outside that circuit and the
     /// subcircuits inside it as [`CircuitErrorKind::ForeignSharedPart`]; such a placement is not
-    /// connected.
+    /// connected. A subcircuit that places units of a part outside it can be checked alone with
+    /// [`check_subcircuit`](crate::erc::check_subcircuit), which puts the part in it.
     ///
     /// # Panics
     ///
@@ -218,6 +268,7 @@ impl<B> CircuitBuilder<B> {
         self.placements.push(UnitPlacement {
             part: part.id,
             part_name: part.name.clone(),
+            source: Rc::clone(&part.source),
             unit,
             pins,
             location,
@@ -268,6 +319,87 @@ impl ExpandedCircuit {
                 }
             }
         }
+    }
+
+    /// Puts a stand-in for each part whose units are placed in this circuit but that is outside it,
+    /// and connects the placements to it: the part, with the same instance name, as if it were
+    /// instantiated in this circuit at the first placement of its units. ERC checks the pins of
+    /// the placed units as those of a part, and does not report the units that are not placed
+    /// (the part is outside), nor the pins common to every unit that no placement connects to
+    /// anything (the circuit outside may connect them). For
+    /// [`check_subcircuit`](crate::erc::check_subcircuit), on a subcircuit alone.
+    pub(crate) fn stand_in_foreign_parts(&mut self) {
+        // For each part, its nodes in the circuit that has it -> those of its stand-in.
+        let mut stand_in_nodes = HashMap::<SharedPartId, HashMap<NodeIndex, NodeIndex>>::new();
+        let mut stand_ins = Vec::new();
+        for placement in &self.placements {
+            let Entry::Vacant(entry) = stand_in_nodes.entry(placement.part) else {
+                continue;
+            };
+            let source = &placement.source;
+            let pin_mapping = add_pin_nodes(
+                &mut self.nets,
+                source.part.as_ref(),
+                &placement.trace,
+                &mut self.errors,
+            );
+            entry.insert(
+                source
+                    .pin_mapping
+                    .iter()
+                    .map(|(pin, &node)| (node, pin_mapping[pin]))
+                    .collect(),
+            );
+            self.parts.push(PartInstance {
+                part: source.part.clone(),
+                pin_mapping,
+                name: placement.part_name.clone(),
+                path: HierPath::default(),
+                trace: placement.trace.clone(),
+                shared: Some(SharedUnits {
+                    id: placement.part,
+                    placed: BTreeSet::new(),
+                    stand_in: true,
+                    outside_pins: BTreeSet::new(),
+                }),
+            });
+            stand_ins.push((placement.part, self.parts.len() - 1));
+        }
+        // The nodes of the stand-ins' pins that a placement connects to something.
+        let mut connected = HashSet::new();
+        for placement in &mut self.placements {
+            let nodes = &stand_in_nodes[&placement.part];
+            for (part_node, node) in &mut placement.pins {
+                *part_node = nodes[part_node];
+                let info = &self.nets[*node];
+                if self.nets.neighbors(*node).next().is_some()
+                    || !info.labels.is_empty()
+                    || !info.marks.is_empty()
+                {
+                    connected.insert(*part_node);
+                }
+            }
+        }
+        for &(_, index) in &stand_ins {
+            let part = &mut self.parts[index];
+            let in_units: HashSet<String> = part
+                .part
+                .unit_pins()
+                .into_iter()
+                .flat_map(|unit| unit.pins.into_values())
+                .collect();
+            let outside_pins = part
+                .pin_mapping
+                .iter()
+                .filter(|(pin, node)| !in_units.contains(*pin) && !connected.contains(*node))
+                .map(|(pin, _)| pin.clone())
+                .collect();
+            if let Some(shared) = &mut part.shared {
+                shared.outside_pins = outside_pins;
+            }
+        }
+        let ids: Vec<_> = stand_ins.into_iter().map(|(id, _)| id).collect();
+        self.resolve_placements(&ids);
     }
 
     /// Reports the placements left after building the circuit: their parts are not in it.
