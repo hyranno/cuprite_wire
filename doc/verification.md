@@ -1,7 +1,8 @@
 # Verifying a Circuit by Simulation
 
 This document explains how to check a circuit's behavior in tests: measuring waveforms,
-frequency responses and noise, and asserting on the measurements. It builds on test benches and the typed analyses of
+frequency responses and noise, and asserting on the measurements, and how to choose the standard
+values of parts (section 4). It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -252,3 +253,51 @@ two differ a little where the noise of elements with different slopes meets (few
 per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
 one analysis, and keeps the results read one way, from `wrdata` files (1.4). The whole-band kT/C
 noise of an RC low-pass needs the analysis to run from well below to well above its corner.
+
+## 4. Standard values
+
+Resistors and capacitors come in the preferred values of the E series (IEC 60063): E12 has 12
+values a decade (1.0, 1.2, 1.5 ... 8.2), E96 has 96. `cuprite_wire::values` rounds a computed
+value to a series, chooses pairs of values for a ratio, and reads and writes values in KiCad's
+notation, so a value computed in Rust can be written into a part, and the value of a part
+checked in a test. It depends on neither SPICE nor KiCad.
+
+```rust
+use cuprite_wire::values::{ESeries, Style, format_value, parse_value};
+
+// A corner of 1 kHz with 10 nF: 15.9 kΩ, 16k in E24.
+let r = ESeries::E24.nearest(1.0 / (2.0 * std::f64::consts::PI * 1e3 * 10e-9));
+let r1 = c.instantiate_part(Named("r1", Resistor0603::new(format_value(r, Style::Rkm))));
+
+// A divider from 5 V to 3.3 V, of E24 resistors between 1 kΩ and 100 kΩ.
+let best = &ESeries::E24.divider(1e3..=100e3, 3.3 / 5.0)[0];
+assert_eq!((best.top, best.bottom), (4.7e3, 9.1e3));        // 0.09 % low
+
+// Every resistor of the board is in E12.
+for component in &netlist.components {
+    if component.ref_name.starts_with('R') {
+        assert!(ESeries::E12.contains(parse_value(&component.part.value()).unwrap()));
+    }
+}
+```
+
+| Function | Returns |
+|---|---|
+| `ESeries::nearest(v)` | the value of the series nearest to `v` in ratio (on the side of the geometric mean of the two around it) |
+| `round_up(v)`, `round_down(v)` | the value at or above, at or below `v` |
+| `contains(v)` | whether `v` is a value of the series |
+| `values_in(range)` | the values within a range, e.g. `1e3..=100e3` |
+| `pairs(range, target, function)` | the pairs of values within a range sorted by how near `function` of them comes to `target` (`Pair` with `top`, `bottom`, `value` and the relative `error`) |
+| `divider(range, ratio)` | `pairs` for a divider, `bottom / (top + bottom)` |
+| `tolerance()` | the tolerance in percent the series is made for (5 for E24), `None` for E3 |
+| `parse_value(text)` | the number of a value in KiCad's notation (`4k7`, `100nF`, `1M` for mega), `None` for anything else |
+| `format_value(v, Style::Si)`, `Style::Rkm` | the value written as `4.7k` or as `4k7`, which KiCad and `parse_value` read |
+
+`pairs` tries every pair and lists those of equal ratio too (1k / 2k, 10k / 20k): choose among
+them by another condition, as the current through a divider:
+`divider(..).into_iter().find(|p| 12.0 / (p.top + p.bottom) <= 100e-6)`. The gain of a
+non-inverting amplifier is `pairs(1e3..=100e3, gain, |rf, rg| 1.0 + rf / rg)`.
+
+Values within a relative 1e-9 count as equal, so a computed value that is a value of the series
+but for its rounding error (`1.0 / (1.0 / 4.7e3)`) is one. The series of a value and the
+tolerance of a part are separate: a part of E24 may be 1 %.

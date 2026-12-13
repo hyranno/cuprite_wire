@@ -32,7 +32,7 @@
 //! | [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) | [`spice_part!`], the `sim` block, dialects |
 //! | [Pins of IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis_part_macro.md) | `ibis_part!` (feature `ibis`): the pins of IBIS models, checked at compile time |
 //! | [Exporting a SPICE netlist and simulating](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_netlist_usage.md) | test benches and ngspice ([`spice`]) |
-//! | [Verifying a circuit by simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md) | measuring waveforms in tests ([`spice::measure`]) |
+//! | [Verifying a circuit by simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md) | measuring waveforms, frequency responses and noise in tests ([`spice::measure`]), standard values ([`values`]) |
 //! | [Simulating I/O buffers with IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis.md) | signal integrity with IBIS models (`spice::ibis`, feature `ibis`), [`spice::TransmissionLine`] |
 //! | [Co-simulation with Rust models](https://github.com/hyranno/cuprite_wire/blob/main/doc/cosimulation.md) | microcontroller models driving the circuit (`spice::cosim`, feature `shared-ngspice`), XSPICE `d_cosim` ([`spice::xspice`]) |
 //! | [Co-simulation in a browser](https://github.com/hyranno/cuprite_wire/blob/main/doc/web.md) | a co-simulation running in a web page (`cuprite_wire_web`, `wasm32-unknown-emscripten`) |
@@ -59,6 +59,7 @@ mod sexpr;
 pub mod spice;
 pub mod subcircuit;
 pub mod trace;
+pub mod values;
 
 #[cfg(test)]
 mod test_parts;
