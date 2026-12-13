@@ -2415,7 +2415,8 @@ fn test_unknown_spice_params() {
         ["X1: the subcircuit none has no parameter \"x\" (it has none)"]
     );
     // An included library is checked only with its parameters declared.
-    let library = element("s c=4").with_model(ModelSource::include("/models/s.lib"));
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/s.lib");
+    let library = element("s c=4").with_model(ModelSource::include(path));
     assert_eq!(errors(library.clone()), [] as [String; 0]);
     assert_eq!(
         errors(library.with_declared_params(["A"])),
