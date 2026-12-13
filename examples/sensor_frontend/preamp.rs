@@ -3,13 +3,15 @@
 use cuprite_wire::{
     basic::{Capacitor0603, Resistor0603},
     circuit::{CircuitBuilder, Named},
+    parts::PartExt,
+    spice::variation::Tolerance,
     subcircuit::SubcircuitGenerator,
 };
 
 use crate::{parts::RrioOpAmp, stage::StagePorts};
 
 /// Gain `1 + feedback / ground` above the input high-pass corner (1.6 Hz with 1u and 100k).
-/// The output sits at `vref` without a signal.
+/// The output sits at `vref` without a signal. The gain resistors are 1 %.
 #[derive(Debug, Clone)]
 pub struct Preamp {
     /// The feedback resistor, from the output to the inverting input.
@@ -47,8 +49,11 @@ impl SubcircuitGenerator for Preamp {
         } = interface;
         let coupling = c.instantiate_part(Named("c_in", Capacitor0603::new("1u")));
         let bias = c.instantiate_part(Named("r_bias", Resistor0603::new("100k")));
-        let feedback = c.instantiate_part(Named("r_feedback", Resistor0603::new(self.feedback)));
-        let ground = c.instantiate_part(Named("r_ground", Resistor0603::new(self.ground)));
+        let one_percent = Tolerance::percent(1.0);
+        let feedback = Resistor0603::new(self.feedback).with_tolerance(one_percent);
+        let feedback = c.instantiate_part(Named("r_feedback", feedback));
+        let ground = Resistor0603::new(self.ground).with_tolerance(one_percent);
+        let ground = c.instantiate_part(Named("r_ground", ground));
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         let amp = c.instantiate_part(Named("amp", RrioOpAmp::new()));
         // Input coupling, biased at the reference.
@@ -72,7 +77,11 @@ impl SubcircuitGenerator for Preamp {
 
 #[cfg(test)]
 mod tests {
-    use cuprite_wire::spice::{IndependentSource, Waveform, analysis::Tran};
+    use cuprite_wire::spice::{
+        IndependentSource, Waveform,
+        analysis::{Ac, Tran},
+        variation::Samples,
+    };
 
     use super::*;
     use crate::bench::{Bench, assert_near, check_stage, run};
@@ -103,6 +112,34 @@ mod tests {
         );
         // 1 / (2 pi 100k 1u) = 1.59 Hz.
         assert_near("f_low (Hz)", sim.expect_value("f_low"), 1.59, 0.1);
+    }
+
+    /// The gain at 1 kHz stays within 11 ± 2 % over the tolerances of the gain resistors and
+    /// from -40 °C to 85 °C.
+    #[test]
+    fn gain_over_tolerances() {
+        let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let netlist = bench.netlist();
+        let samples = Samples::corners(&netlist).with_temperatures([-40.0, 25.0, 85.0]);
+        let results = samples
+            .run(&netlist, |deck| {
+                let out = deck.voltage("/OUT")?;
+                let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
+                let response = deck.analysis(&ac).run()?.result(&ac)?.response(&out)?;
+                let gain = response
+                    .gain_at(1e3)
+                    .ok_or("1 kHz is outside the analysis")?;
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(10f64.powf(gain.db / 20.0))
+            })
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (sample, low) = results.lowest_by(|gain| *gain);
+        assert!(*low > 11.0 * 0.98, "gain {low} at {sample}");
+        let (sample, high) = results.highest_by(|gain| *gain);
+        assert!(*high < 11.0 * 1.02, "gain {high} at {sample}");
+        // The ends: 1 + 99k / 10.1k and 1 + 101k / 9.9k.
+        let stats = results.stats(|gain| *gain);
+        assert_near("lowest gain", stats.min(), 1.0 + 99.0 / 10.1, 0.01);
+        assert_near("highest gain", stats.max(), 1.0 + 101.0 / 9.9, 0.01);
     }
 
     /// A 10 mV amplitude input gives 110 mV around the reference (this also fails if the

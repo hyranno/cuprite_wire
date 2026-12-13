@@ -1,0 +1,598 @@
+//! The samples of a corner or Monte Carlo analysis: a [`Variation`] and a temperature each.
+
+use std::{fmt, num::NonZeroUsize};
+
+use crate::spice::{
+    SpiceDeck, SpiceNetlist,
+    variation::{Distribution, Parameter, Toleranced, Variation},
+};
+
+/// The most samples [`Samples::corners`] makes: 2¹⁰, every combination of the ends of 10
+/// tolerances.
+pub const MAX_CORNERS: usize = 1 << 10;
+
+/// One sample of a [`Samples`]: the factors of the values with a tolerance, and the temperature.
+///
+/// Its [`Display`](fmt::Display) tells how it was made and lists its factors, e.g.
+/// `#5 (Monte Carlo, seed 42, draw 5) at 85 °C: /r1 value ×1.0032, /r2 value ×0.9971`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    index: usize,
+    origin: Origin,
+    variation: Variation,
+    temperature: Option<f64>,
+}
+
+/// How a sample was made, for its description.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Nominal,
+    Corner,
+    OneAtATime,
+    MonteCarlo { seed: u64, draw: usize },
+}
+
+impl Sample {
+    fn new(origin: Origin, variation: Variation) -> Self {
+        Sample {
+            index: 0,
+            origin,
+            variation,
+            temperature: None,
+        }
+    }
+
+    /// The position of the sample in its [`Samples`], from 0.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The factors of the values; the values without one are nominal.
+    pub fn variation(&self) -> &Variation {
+        &self.variation
+    }
+
+    /// The temperature in °C (`.temp`), or `None` for the default of the deck.
+    pub fn temperature(&self) -> Option<f64> {
+        self.temperature
+    }
+
+    /// The deck of the sample: `netlist` varied by the factors
+    /// ([`SpiceNetlist::vary`]), with `.temp` if the sample has a temperature. This is the deck
+    /// [`Samples::run`] gives to its closure, to run a sample again alone.
+    ///
+    /// # Panics
+    /// If a factor is for a value `netlist` has no tolerance on.
+    #[track_caller]
+    pub fn deck(&self, netlist: &SpiceNetlist) -> SpiceDeck {
+        let deck = netlist.vary(&self.variation).deck();
+        match self.temperature {
+            Some(celsius) => deck.temperature(celsius),
+            None => deck,
+        }
+    }
+}
+
+impl fmt::Display for Sample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{} (", self.index)?;
+        match self.origin {
+            Origin::Nominal => write!(f, "nominal")?,
+            Origin::Corner => write!(f, "corner")?,
+            Origin::OneAtATime => write!(f, "one at a time")?,
+            Origin::MonteCarlo { seed, draw } => {
+                write!(f, "Monte Carlo, seed {seed}, draw {draw}")?;
+            }
+        }
+        write!(f, ")")?;
+        if let Some(celsius) = self.temperature {
+            write!(f, " at {celsius} °C")?;
+        }
+        let mut separator = ": ";
+        for (instance, parameter, factor) in self.variation.iter() {
+            if factor != 1.0 {
+                write!(f, "{separator}{instance} {parameter} ×{factor}")?;
+                separator = ", ";
+            }
+        }
+        if separator == ": " {
+            write!(f, ": nominal values")?;
+        }
+        Ok(())
+    }
+}
+
+/// The samples of a corner or Monte Carlo analysis of a [`SpiceNetlist`], to run with
+/// [`Samples::run`].
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::{Capacitor0603, Resistor0603},
+///     circuit::{CircuitBuilder, Named},
+///     naming::NetLabel,
+///     parts::PartExt,
+///     spice::variation::{Samples, Tolerance},
+/// };
+///
+/// let mut c: CircuitBuilder = CircuitBuilder::new();
+/// let r = c.instantiate_part(Named("r1", Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0))));
+/// let cap = c.instantiate_part(Named("c1", Capacitor0603::new("10n").with_tolerance(Tolerance::percent(10.0))));
+/// c.connect(r["2"], cap["1"]);
+/// c.label(r["1"], NetLabel::global("IN"));
+/// c.label(cap["2"], NetLabel::global("GND"));
+/// let netlist = c.build(&()).to_netlist().unwrap().to_spice().unwrap();
+///
+/// // Both ends of both values, at three temperatures.
+/// let corners = Samples::corners(&netlist).with_temperatures([-40.0, 25.0, 85.0]);
+/// assert_eq!(corners.len(), 12);
+/// assert_eq!(
+///     corners.get(4).unwrap().to_string(),
+///     "#4 (corner) at 25 °C: /c1 value ×0.9, /r1 value ×0.99"
+/// );
+/// // 100 random samples and the nominal one.
+/// let monte_carlo = Samples::nominal().chain(Samples::monte_carlo(&netlist, 100, 42));
+/// assert_eq!(monte_carlo.len(), 101);
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct Samples {
+    samples: Vec<Sample>,
+    pub(super) threads: Option<NonZeroUsize>,
+}
+
+impl Samples {
+    fn from_samples(samples: Vec<Sample>) -> Self {
+        let mut samples = Samples {
+            samples,
+            threads: None,
+        };
+        samples.renumber();
+        samples
+    }
+
+    fn renumber(&mut self) {
+        for (index, sample) in self.samples.iter_mut().enumerate() {
+            sample.index = index;
+        }
+    }
+
+    /// One sample with every value nominal.
+    pub fn nominal() -> Self {
+        Self::from_samples(vec![Sample::new(Origin::Nominal, Variation::new())])
+    }
+
+    /// Every combination of the ends of the tolerances of `netlist`
+    /// ([`SpiceNetlist::tolerances`]): 2ⁿ samples for n tolerances, the first one with every
+    /// value at its low end, the last one with every value at its high end. A tolerance of ±0 %
+    /// is left out. The distributions are not used.
+    ///
+    /// The corners show the extremes when the result is monotonic in each value, as it is for
+    /// most passive networks; a result with a maximum inside a range (a resonance tuned by two
+    /// values) needs Monte Carlo samples too.
+    ///
+    /// # Panics
+    /// If `netlist` has no tolerances, or the samples would be more than [`MAX_CORNERS`]
+    /// (use [`Samples::one_at_a_time`] or [`Samples::monte_carlo`] then).
+    #[track_caller]
+    pub fn corners(netlist: &SpiceNetlist) -> Self {
+        let tolerances = varied_tolerances(netlist);
+        assert!(
+            tolerances.len() <= MAX_CORNERS.ilog2() as usize,
+            "{} tolerances make 2^{} corners, more than {MAX_CORNERS}; take \
+             `Samples::one_at_a_time` or `Samples::monte_carlo` instead",
+            tolerances.len(),
+            tolerances.len()
+        );
+        let samples = (0..1usize << tolerances.len())
+            .map(|bits| {
+                let mut variation = Variation::new();
+                for (i, t) in tolerances.iter().enumerate() {
+                    // The first tolerance is the most significant bit, so the samples go from
+                    // all low to all high in the order of the tolerances.
+                    let high = bits >> (tolerances.len() - 1 - i) & 1 == 1;
+                    let factor = if high {
+                        t.tolerance.high_factor()
+                    } else {
+                        t.tolerance.low_factor()
+                    };
+                    variation.set(t.instance.clone(), t.parameter.clone(), factor);
+                }
+                Sample::new(Origin::Corner, variation)
+            })
+            .collect();
+        Self::from_samples(samples)
+    }
+
+    /// Each tolerance of `netlist` at its low end, then at its high end, the other values
+    /// nominal: 2n samples for n tolerances, to see which values the result is sensitive to.
+    /// A tolerance of ±0 % is left out.
+    ///
+    /// # Panics
+    /// If `netlist` has no tolerances.
+    #[track_caller]
+    pub fn one_at_a_time(netlist: &SpiceNetlist) -> Self {
+        let samples = varied_tolerances(netlist)
+            .into_iter()
+            .flat_map(|t| {
+                [t.tolerance.low_factor(), t.tolerance.high_factor()].map(|factor| {
+                    let variation =
+                        Variation::new().with(t.instance.clone(), t.parameter.clone(), factor);
+                    Sample::new(Origin::OneAtATime, variation)
+                })
+            })
+            .collect();
+        Self::from_samples(samples)
+    }
+
+    /// `count` samples with each value drawn from its tolerance with its
+    /// [`Distribution`], independently.
+    ///
+    /// The draws are made from `seed`: the same seed gives the same samples with the same version
+    /// of this crate, to run a failing sample again. They may change between versions: a
+    /// result that holds with one seed but not with another asks for more samples or a wider
+    /// margin, not for a fixed seed. The draw of a value depends on the seed, the draw number and
+    /// the value (instance path and parameter) only, so adding or removing a part does not
+    /// change the draws of the others.
+    ///
+    /// # Panics
+    /// If `netlist` has no tolerances, or `count` is 0.
+    #[track_caller]
+    pub fn monte_carlo(netlist: &SpiceNetlist, count: usize, seed: u64) -> Self {
+        assert!(
+            count > 0,
+            "a Monte Carlo analysis needs at least one sample"
+        );
+        let tolerances = varied_tolerances(netlist);
+        let samples = (0..count)
+            .map(|draw| {
+                let mut variation = Variation::new();
+                for t in &tolerances {
+                    let mut rng = Rng::for_value(seed, draw, t);
+                    variation.set(t.instance.clone(), t.parameter.clone(), rng.factor(t));
+                }
+                Sample::new(Origin::MonteCarlo { seed, draw }, variation)
+            })
+            .collect();
+        Self::from_samples(samples)
+    }
+
+    /// The samples of `self` followed by those of `other`, numbered again. The number of threads
+    /// is that of `self`.
+    #[must_use]
+    pub fn chain(mut self, other: Samples) -> Self {
+        self.samples.extend(other.samples);
+        self.renumber();
+        self
+    }
+
+    /// Each sample at each of the `temperatures` (°C, `.temp`): the samples of the first
+    /// temperature come first.
+    ///
+    /// # Panics
+    /// If `temperatures` is empty or has a value that is not finite.
+    #[track_caller]
+    #[must_use]
+    pub fn with_temperatures(mut self, temperatures: impl IntoIterator<Item = f64>) -> Self {
+        let temperatures: Vec<f64> = temperatures.into_iter().collect();
+        assert!(
+            !temperatures.is_empty() && temperatures.iter().all(|t| t.is_finite()),
+            "the temperatures must be finite, and at least one: {temperatures:?}"
+        );
+        self.samples = temperatures
+            .iter()
+            .flat_map(|&celsius| {
+                self.samples.iter().map(move |sample| Sample {
+                    temperature: Some(celsius),
+                    ..sample.clone()
+                })
+            })
+            .collect();
+        self.renumber();
+        self
+    }
+
+    /// Runs the samples on `threads` threads in [`Samples::run`], instead of
+    /// [`std::thread::available_parallelism`].
+    #[must_use]
+    pub fn threads(mut self, threads: NonZeroUsize) -> Self {
+        self.threads = Some(threads);
+        self
+    }
+
+    /// The number of samples (never 0).
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Always `false`: every way of making samples makes one at least.
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// The sample at `index`.
+    pub fn get(&self, index: usize) -> Option<&Sample> {
+        self.samples.get(index)
+    }
+
+    /// The samples in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Sample> {
+        self.samples.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Samples {
+    type Item = &'a Sample;
+    type IntoIter = std::slice::Iter<'a, Sample>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// The tolerances of `netlist` that vary a value.
+#[track_caller]
+fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<&Toleranced> {
+    let tolerances: Vec<&Toleranced> = netlist
+        .tolerances()
+        .filter(|t| t.tolerance.low() != 0.0 || t.tolerance.high() != 0.0)
+        .collect();
+    assert!(
+        !tolerances.is_empty(),
+        "the netlist has no tolerances to vary (give them with `PartExt::with_tolerance`)"
+    );
+    tolerances
+}
+
+/// SplitMix64 (Steele, Lea and Flood, 2014): a small generator, good enough for drawing values
+/// and with no dependency. A generator is seeded for each value of each draw.
+struct Rng(u64);
+
+impl Rng {
+    /// The generator of the value `t` in the draw `draw` from `seed`, by FNV-1a over them
+    /// (a hash that does not change between platforms or Rust versions).
+    fn for_value(seed: u64, draw: usize, t: &Toleranced) -> Self {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        feed(&seed.to_le_bytes());
+        feed(&(draw as u64).to_le_bytes());
+        feed(t.instance.as_bytes());
+        feed(&[0]);
+        match &t.parameter {
+            Parameter::Value => feed(&[0]),
+            Parameter::Named(name) => {
+                feed(&[1]);
+                // Names match case-insensitively.
+                feed(name.to_ascii_lowercase().as_bytes());
+            }
+        }
+        Rng(hash)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number in [0, 1).
+    fn uniform(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A number of the standard normal distribution (Box–Muller).
+    fn normal(&mut self) -> f64 {
+        let u1 = 1.0 - self.uniform(); // (0, 1], for the logarithm
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    }
+
+    /// A factor drawn from the tolerance of `t`.
+    fn factor(&mut self, t: &Toleranced) -> f64 {
+        let (low, high) = (t.tolerance.low_factor(), t.tolerance.high_factor());
+        match t.tolerance.distribution() {
+            Distribution::Uniform => low + (high - low) * self.uniform(),
+            Distribution::Gaussian { sigmas } => {
+                let (center, half) = ((low + high) / 2.0, (high - low) / 2.0);
+                // Cut at the ends by drawing again: with the ends 1 σ away, 68 % are kept.
+                loop {
+                    let z = self.normal();
+                    if z.abs() <= sigmas {
+                        return center + half * z / sigmas;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        circuit::{CircuitBuilder, Named},
+        naming::NetLabel,
+        parts::PartExt,
+        spice::variation::Tolerance,
+        test_parts::{Capacitor, Resistor, spice_netlist},
+    };
+
+    /// Resistors in series from `GND` to `GND`, each with its tolerance.
+    fn chain(parts: &[(&str, Tolerance)]) -> SpiceNetlist {
+        let mut circuit = CircuitBuilder::new();
+        let mut previous = None;
+        for (name, tolerance) in parts {
+            let r =
+                circuit.instantiate_part(Named(name, Resistor("1k").with_tolerance(*tolerance)));
+            match previous {
+                Some(pin) => circuit.connect(pin, r["1"]),
+                None => circuit.label(r["1"], NetLabel::global("GND")),
+            }
+            previous = Some(r["2"]);
+        }
+        circuit.label(previous.unwrap(), NetLabel::global("GND"));
+        spice_netlist(&circuit)
+    }
+
+    fn factors(samples: &Samples, instance: &str) -> Vec<f64> {
+        samples
+            .iter()
+            .map(|s| s.variation().factor(instance, &Parameter::Value))
+            .collect()
+    }
+
+    #[test]
+    fn test_corners() {
+        let netlist = chain(&[
+            ("a", Tolerance::percent(1.0)),
+            ("b", Tolerance::range(-20.0, 80.0)),
+            ("zero", Tolerance::percent(0.0)),
+        ]);
+        let corners = Samples::corners(&netlist);
+        assert_eq!(factors(&corners, "/a"), [0.99, 0.99, 1.01, 1.01]);
+        assert_eq!(factors(&corners, "/b"), [0.8, 1.8, 0.8, 1.8]);
+        assert!(corners.iter().all(|s| s.variation().iter().count() == 2));
+        assert_eq!(
+            corners.get(1).unwrap().to_string(),
+            "#1 (corner): /a value ×0.99, /b value ×1.8"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "11 tolerances make 2^11 corners, more than 1024")]
+    fn test_too_many_corners() {
+        let names: Vec<String> = (0..11).map(|i| format!("r{i}")).collect();
+        let parts: Vec<_> = names
+            .iter()
+            .map(|name| (name.as_str(), Tolerance::percent(1.0)))
+            .collect();
+        let _ = Samples::corners(&chain(&parts));
+    }
+
+    #[test]
+    #[should_panic(expected = "the netlist has no tolerances")]
+    fn test_no_tolerances() {
+        let _ = Samples::one_at_a_time(&chain(&[("a", Tolerance::percent(0.0))]));
+    }
+
+    #[test]
+    fn test_one_at_a_time() {
+        let netlist = chain(&[
+            ("a", Tolerance::percent(1.0)),
+            ("b", Tolerance::percent(5.0)),
+        ]);
+        let samples = Samples::one_at_a_time(&netlist);
+        assert_eq!(factors(&samples, "/a"), [0.99, 1.01, 1.0, 1.0]);
+        assert_eq!(factors(&samples, "/b"), [1.0, 1.0, 0.95, 1.05]);
+        assert_eq!(
+            samples.get(2).unwrap().to_string(),
+            "#2 (one at a time): /b value ×0.95"
+        );
+    }
+
+    #[test]
+    fn test_monte_carlo() {
+        let tolerances = [
+            ("a", Tolerance::percent(1.0)),
+            (
+                "b",
+                Tolerance::range(-20.0, 80.0).with_distribution(Distribution::gaussian(2.0)),
+            ),
+        ];
+        let netlist = chain(&tolerances);
+        let samples = Samples::monte_carlo(&netlist, 4000, 7);
+        assert_eq!(samples.len(), 4000);
+        assert_eq!(samples, Samples::monte_carlo(&netlist, 4000, 7));
+        assert_ne!(samples, Samples::monte_carlo(&netlist, 4000, 8));
+        for (instance, (low, high), mean, std_dev) in [
+            // Uniform: the standard deviation of the range / √12.
+            ("/a", (0.99, 1.01), 1.0, 0.02 / 12f64.sqrt()),
+            // Gaussian with the ends 2 σ away from the centre 1.3, cut there: σ = 0.25, and
+            // 0.88 σ once cut.
+            ("/b", (0.8, 1.8), 1.3, 0.25 * 0.880),
+        ] {
+            let values = factors(&samples, instance);
+            assert!(
+                values.iter().all(|v| (low..=high).contains(v)),
+                "{instance}"
+            );
+            let n = values.len() as f64;
+            let m = values.iter().sum::<f64>() / n;
+            let s = (values.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+            assert!(
+                (m - mean).abs() < 4.0 * std_dev / n.sqrt(),
+                "{instance}: mean {m}"
+            );
+            assert!((s / std_dev - 1.0).abs() < 0.05, "{instance}: σ {s}");
+        }
+        assert!(
+            samples
+                .get(3)
+                .unwrap()
+                .to_string()
+                .starts_with("#3 (Monte Carlo, seed 7, draw 3): /a value ×")
+        );
+    }
+
+    #[test]
+    fn test_monte_carlo_stable_draws() {
+        // Adding a part changes no other draw; nor does the case of a parameter name.
+        let a = Tolerance::percent(1.0);
+        let one = Samples::monte_carlo(&chain(&[("a", a)]), 10, 1);
+        let two = Samples::monte_carlo(&chain(&[("a", a), ("b", a)]), 10, 1);
+        assert_eq!(factors(&one, "/a"), factors(&two, "/a"));
+
+        let named = |name: &str| {
+            let mut circuit = CircuitBuilder::new();
+            let c = circuit.instantiate_part(Named(
+                "c",
+                Capacitor("1n")
+                    .with_spice_params([(name, "1")])
+                    .with_param_tolerance(name, a),
+            ));
+            circuit.connect(c["1"], c["2"]);
+            circuit.label(c["1"], NetLabel::global("GND"));
+            Samples::monte_carlo(&spice_netlist(&circuit), 3, 1)
+                .iter()
+                .map(|s| s.variation().factor("/c", &Parameter::Named("ic".into())))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named("ic"), named("IC"));
+    }
+
+    #[test]
+    fn test_chain_and_temperatures() {
+        let netlist = chain(&[("a", Tolerance::percent(1.0))]);
+        let samples = Samples::nominal()
+            .chain(Samples::corners(&netlist))
+            .with_temperatures([-40.0, 85.0]);
+        let described: Vec<String> = samples.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            described,
+            [
+                "#0 (nominal) at -40 °C: nominal values",
+                "#1 (corner) at -40 °C: /a value ×0.99",
+                "#2 (corner) at -40 °C: /a value ×1.01",
+                "#3 (nominal) at 85 °C: nominal values",
+                "#4 (corner) at 85 °C: /a value ×0.99",
+                "#5 (corner) at 85 °C: /a value ×1.01",
+            ]
+        );
+        let deck = samples.get(5).unwrap().deck(&netlist).to_string();
+        assert!(deck.contains("R1 0 0 1010\n"), "{deck}");
+        assert!(deck.contains(".temp 85\n"), "{deck}");
+        let nominal = Samples::nominal().get(0).unwrap().deck(&netlist);
+        assert!(!nominal.to_string().contains(".temp"));
+    }
+
+    #[test]
+    #[should_panic(expected = "the temperatures must be finite, and at least one: []")]
+    fn test_no_temperatures() {
+        let _ = Samples::nominal().with_temperatures([]);
+    }
+}

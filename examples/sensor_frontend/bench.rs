@@ -5,7 +5,7 @@ use cuprite_wire::{
     erc::{ErcSettings, check_subcircuit},
     naming::NetLabel,
     parts::PinType,
-    spice::{IndependentSource, Simulation, SpiceDeck},
+    spice::{IndependentSource, Simulation, SpiceDeck, SpiceNetlist},
     subcircuit::{IntoSubcircuit, SubcircuitGenerator},
 };
 
@@ -63,10 +63,15 @@ impl Bench {
         self.circuit.label(node, NetLabel::local(name));
     }
 
+    /// The SPICE netlist of the bench.
+    pub fn netlist(&self) -> SpiceNetlist {
+        let netlist = self.circuit.build(&()).to_netlist().unwrap();
+        netlist.to_spice().unwrap()
+    }
+
     /// The deck of the bench, to add analyses to.
     pub fn deck(&self) -> SpiceDeck {
-        let netlist = self.circuit.build(&()).to_netlist().unwrap();
-        netlist.to_spice().unwrap().deck()
+        self.netlist().deck()
     }
 
     /// Runs ngspice with the front-end `commands`; panics with the log on failure.

@@ -2,8 +2,8 @@
 
 This document explains how to check a circuit's behavior in tests: measuring waveforms,
 frequency responses and noise, and asserting on the measurements, how to choose the standard
-values of parts (section 4), and how to give parts tolerances and simulate the circuit with its
-values varied (section 5). It builds on test benches and the typed analyses of
+values of parts (section 4), how to give parts tolerances and simulate the circuit with its
+values varied (section 5), and how to run corner and Monte Carlo analyses over them (section 6). It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -359,3 +359,61 @@ A varied netlist is a plain netlist: the varied values are written as numbers (`
 The tolerance of a part is separate from its E series (section 4) and from its `Value` field:
 KiCad's `Tolerance` field is not read, as the official libraries have none and its format differs
 between libraries.
+
+## 6. Corners and Monte Carlo
+
+`Samples` makes the samples of an analysis over the tolerances of a netlist, and runs a closure on
+the deck of each, in parallel. The closure adds the analyses, runs the deck and returns what to
+check; the results come back in the order of the samples, each with its sample.
+
+```rust
+use cuprite_wire::spice::{analysis::Ac, variation::Samples};
+
+let netlist = bench.build(&()).to_netlist()?.to_spice()?;
+let samples = Samples::corners(&netlist).with_temperatures([-40.0, 25.0, 85.0]);
+let results = samples.run(&netlist, |deck| {
+    let out = deck.voltage("/OUT")?;
+    let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
+    let response = deck.analysis(&ac).run()?.result(&ac)?.response(&out)?;
+    let gain = response.gain_at(1e3).ok_or("1 kHz is outside the analysis")?;
+    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(gain.db)
+})?;
+let (sample, low) = results.lowest_by(|db| *db);
+assert!(*low > 20.6, "{low} dB at {sample}");
+// #5 (corner) at 25 °C: /preamp/r_feedback value ×0.99, /preamp/r_ground value ×1.01
+```
+
+| Item | Meaning |
+|---|---|
+| `Samples::corners(&netlist)` | every combination of the low and high ends of the tolerances: 2ⁿ samples, at most `MAX_CORNERS` (1024, 10 tolerances) |
+| `Samples::one_at_a_time(&netlist)` | each tolerance at its low end, then its high end, the others nominal: 2n samples, to see what the result is sensitive to |
+| `Samples::monte_carlo(&netlist, count, seed)` | `count` samples, each value drawn from its tolerance and `Distribution` |
+| `Samples::nominal()` | one sample with the nominal values |
+| `chain(other)` | the samples followed by those of `other` (`Samples::nominal().chain(...)` to have the nominal one too) |
+| `with_temperatures(list)` | every sample at each temperature (°C, `.temp`) |
+| `threads(n)` | the number of threads, `available_parallelism` by default |
+| `run(&netlist, closure)` | the closure on each `SpiceDeck`, returning `SampleResults` or the first `SampleError` |
+| `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its factors |
+| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)` |
+| `Stats` | `min`, `max`, `mean`, `std_dev` (n - 1), `quantile(q)` (linear between the sorted values), `count` |
+
+The corners are the extremes when the result moves one way with each value, as it does for most
+passive networks; a result with a maximum inside the ranges, such as a resonance tuned by two
+values, needs Monte Carlo samples as well. Corners use the ends of the ranges whatever the
+distributions; Monte Carlo samples use the distributions. A tolerance of ±0 % is left out of both.
+
+The same seed gives the same Monte Carlo samples with the same version of the crate, so that a
+failing sample can be run again; the samples may change between versions. A check that passes
+with one seed and fails with another needs more samples or a wider margin, not a fixed seed. The
+draw of a value depends only on the seed, the draw number and the value (instance path and
+parameter): adding a part does not change the draws of the others.
+
+The samples run on several threads, which suits `Ngspice`: each run is a process of its own.
+`SharedNgspice` works too, but runs one deck at a time (the library is loaded once per process).
+
+When the closure fails on a sample, `run` returns the first failing sample (by index) with the
+error (`SampleError`, whose `Display` shows the sample), and does not start the samples left. A
+panic in the closure is raised again with the sample in its message. To look at one sample alone,
+take its deck with `sample.deck(&netlist)`: the varied netlist with its `.temp`, which can be
+written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN metric in
+`lowest_by`, `highest_by` or `stats` panics, naming the sample.
