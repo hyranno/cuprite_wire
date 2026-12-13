@@ -154,7 +154,8 @@ fn test_operating_point() {
     assert!(voltage.passed());
     assert!(!report.passed());
     assert_eq!(report.violations().count(), 2);
-    let text = report.to_string();
+    // The locations are written with the separator of the platform.
+    let text = report.to_string().replace('\\', "/");
     assert!(
         text.starts_with(
             "stress: 2 of 4 quantities over their limits\n\
