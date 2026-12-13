@@ -127,7 +127,8 @@ impl SimOptions {
     ///
     /// # Panics
     /// If `key` is not a single word or `value` is empty or has spaces (which would split the
-    /// line).
+    /// line), or if `key` is `ngbehavior` or `ramptime`, which do not do in `.options` what they
+    /// seem to.
     #[must_use]
     #[track_caller]
     pub fn other(self, key: &str, value: impl Into<String>) -> Self {
@@ -142,7 +143,7 @@ impl SimOptions {
     /// Any option without a value, e.g. `flag("klu")` or `flag("noopiter")`.
     ///
     /// # Panics
-    /// If `key` is not a single word.
+    /// If `key` is not a single word, or is `ngbehavior` or `ramptime` (see [`SimOptions::other`]).
     #[must_use]
     #[track_caller]
     pub fn flag(self, key: &str) -> Self {
@@ -165,10 +166,31 @@ impl SimOptions {
             is_word(key) && !key.contains('='),
             "an option name must be one word: {key:?}"
         );
+        if let Some((_, instead)) = INEFFECTIVE
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        {
+            panic!("{instead}");
+        }
         set_named(&mut self.options, key, value);
         self
     }
 }
+
+/// Options that ngspice accepts without doing what they seem to, with what to use instead.
+const INEFFECTIVE: [(&str, &str); 2] = [
+    (
+        "ngbehavior",
+        "`.options ngbehavior=` has no effect in ngspice: the compatibility mode is set by the \
+         dialect of the models (`ModelSource`, or `dialect:` of the macros)",
+    ),
+    (
+        "ramptime",
+        "`.options ramptime=` does not ramp the sources in ngspice: use `SpiceDeck::optran` with \
+         `Optran::ramp`, or a waveform that ramps (for the XSPICE code models that read the \
+         option, write the line with `SpiceDeck::directive`)",
+    ),
+];
 
 fn is_word(s: &str) -> bool {
     !s.is_empty() && !s.contains(char::is_whitespace)
@@ -283,6 +305,18 @@ mod tests {
     #[should_panic(expected = "must be one word")]
     fn test_option_value_with_space() {
         let _ = SimOptions::new().other("trtol", "1 2");
+    }
+
+    #[test]
+    #[should_panic(expected = "dialect of the models")]
+    fn test_ngbehavior_option() {
+        let _ = SimOptions::new().other("NgBehavior", "ps");
+    }
+
+    #[test]
+    #[should_panic(expected = "Optran::ramp")]
+    fn test_ramptime_option() {
+        let _ = SimOptions::new().other("ramptime", "1m");
     }
 
     #[test]

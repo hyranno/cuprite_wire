@@ -66,9 +66,12 @@ fn kicad(&self) -> Option<KicadPartInfo> {
 
   `with_value`, `with_footprint`, `with_field` (replaces a field of the part or appends one),
   `dnp`, `exclude_from_bom`, `exclude_from_board`, `with_spice` and `with_spice_params` return an `Overridden`, on
-  which they can be chained. The KiCad overrides do not change what is simulated: a DNP part is
-  still simulated, and `with_value` does not change the simulated value. `with_spice` replaces the
-  SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
+  which they can be chained. The KiCad overrides do not change what is simulated, and `to_spice`
+  warns where that may be a mistake: about a DNP part, which is still simulated (`DnpSimulated`),
+  and about a value given by `with_value` that the `R`, `C` or `L` element of the part does not have
+  (`SimulatedValueDiffers`). Both are silent if the instance has a `with_spice`, such as
+  `.dnp().with_spice(SpicePartInfo::Excluded)` to leave the part out of the simulation too.
+  `with_spice` replaces the SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
   `doc/spice_netlist_usage.md` section 2), e.g. of a part whose model `kicad_part!` cannot convert:
 
   ```rust

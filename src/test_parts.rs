@@ -240,6 +240,7 @@ pub fn dual_comparator() -> CustomPart {
         ("8", 0),
     ];
     CustomPart {
+        value: "custom",
         ref_prefix: "U",
         pin_ids: pins.iter().map(|pin| pin.0).collect(),
         internal_connections: vec![],
@@ -268,6 +269,7 @@ pub fn dual_comparator() -> CustomPart {
 #[derive(Debug, Clone)]
 pub struct CustomPart {
     pub ref_prefix: &'static str,
+    pub value: &'static str,
     pub pin_ids: Vec<&'static str>,
     pub internal_connections: Vec<Vec<&'static str>>,
     /// `(pin ID, net name)`.
@@ -283,6 +285,7 @@ impl CustomPart {
     pub fn valid() -> Self {
         CustomPart {
             ref_prefix: "X",
+            value: "custom",
             pin_ids: vec!["1", "2"],
             internal_connections: vec![],
             global_labels: vec![],
@@ -305,7 +308,7 @@ impl Part for CustomPart {
         self.pin_ids.iter().map(|s| s.to_string()).collect()
     }
     fn value(&self) -> String {
-        "custom".into()
+        self.value.into()
     }
     fn internal_connections(&self) -> Vec<Vec<String>> {
         self.internal_connections

@@ -345,6 +345,8 @@ Notes (verified with ngspice 44.2):
   its delay: a `tran` gave the same number of points with `td` of 1 ps and of 10 ns.
 - `.temp 125` wins over `.options temp=50` in either order; of two `.temp` lines, the last wins.
   Reproduce with a diode in series with a resistor and `print v(b)` after `op`.
+- A parameter wins over the value of an `R`, `C` or `L` element: `R1 a 0 10k r=22k` is 22 kΩ, and
+  `resistance=`, `c=` and `l=` do the same (`print @r1[resistance]` after `op`).
 - `.options ramptime=` does not ramp independent sources: in `vsrcload.c` and `isrcload.c` the
   ramp factor (`cm_analog_ramp_factor`) applies only `#ifdef XSPICE_EXP`, which the release builds
   do not define; it is used by a few XSPICE code models. A `V1 a 0 DC 5` with

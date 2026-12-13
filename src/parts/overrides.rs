@@ -179,7 +179,9 @@ pub trait PartExt: Sized {
     fn into_overridden(self) -> Overridden;
 
     /// The part with the value `value`. It does not change what is simulated (see
-    /// [`PartExt::with_spice`]).
+    /// [`PartExt::with_spice`]): [`Netlist::to_spice`](crate::netlist::Netlist::to_spice) warns if
+    /// the `R`, `C` or `L` element of the part has another value
+    /// ([`CircuitWarningKind::SimulatedValueDiffers`](crate::error::CircuitWarningKind::SimulatedValueDiffers)).
     fn with_value(self, value: impl Into<String>) -> Overridden {
         let mut part = self.into_overridden();
         part.overrides.value = Some(value.into());
@@ -353,7 +355,15 @@ pub trait PartExt: Sized {
         part.overrides.schematic_symbols = Some(symbols.into_iter().collect());
         part
     }
-    /// The part marked as not populated (DNP). It is still simulated.
+    /// The part marked as not populated (DNP). It is still simulated, with a warning
+    /// ([`CircuitWarningKind::DnpSimulated`](crate::error::CircuitWarningKind::DnpSimulated)):
+    /// leave it out of the simulation too with [`PartExt::with_spice`].
+    ///
+    /// ```
+    /// use cuprite_wire::{basic::Resistor0603, parts::PartExt, spice::SpicePartInfo};
+    ///
+    /// let not_populated = Resistor0603::new("10k").dnp().with_spice(SpicePartInfo::Excluded);
+    /// ```
     fn dnp(self) -> Overridden {
         let mut part = self.into_overridden();
         part.overrides.dnp = Some(true);

@@ -6,6 +6,7 @@ use crate::{
     circuit::{CircuitBuilder, Named},
     error::{CircuitErrorKind, CircuitWarningKind},
     naming::NetLabel,
+    parts::{Part, PartExt},
     spice::{
         Ammeter, IndependentSource, ModelSource, Simulator, SpiceElement, SpiceOptions,
         SpicePartInfo, Waveform,
@@ -15,8 +16,8 @@ use crate::{
         },
     },
     test_parts::{
-        self, CustomPart, IDEAL_OPAMP, Line, LineDeck, MultiGndIc, OpAmp, RcStage, Resistor,
-        deck_of, rc_filter, simulation_error_message, spice_netlist,
+        self, Capacitor, CustomPart, IDEAL_OPAMP, Line, LineDeck, MultiGndIc, OpAmp, RcStage,
+        Resistor, deck_of, rc_filter, simulation_error_message, spice_netlist,
     },
 };
 
@@ -670,6 +671,7 @@ fn simulate_pspice_model(simulator: &dyn Simulator) {
     let deck = |model: ModelSource| {
         let mut circuit = CircuitBuilder::new();
         let window = circuit.instantiate_part(CustomPart {
+            value: "custom",
             ref_prefix: "U",
             pin_ids: vec!["in", "out"],
             internal_connections: vec![],
@@ -2055,6 +2057,7 @@ fn simulate_instance_params(simulator: &dyn Simulator) {
         if pspice {
             // Any PSpice model makes the deck run in the PSpice mode.
             let window = c.instantiate_part(CustomPart {
+                value: "custom",
                 ref_prefix: "U",
                 pin_ids: vec!["in", "out"],
                 internal_connections: vec![],
@@ -2203,4 +2206,152 @@ fn test_floating_pins_of_unplaced_units() {
     circuit.label(u["4"], NetLabel::global("GND"));
     let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
     assert_eq!(spice.warnings(), []);
+}
+
+/// The warnings of the SPICE netlist of `part` (a two-terminal part) from `IN` to `GND`.
+fn warnings_of(part: impl crate::circuit::IntoPart) -> Vec<CircuitWarningKind> {
+    let mut circuit = CircuitBuilder::new();
+    let nodes = circuit.instantiate_part(part);
+    circuit.label(nodes["1"], NetLabel::local("IN"));
+    circuit.label(nodes["2"], NetLabel::global("GND"));
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    spice.warnings().iter().map(|w| w.kind.clone()).collect()
+}
+
+#[test]
+fn test_simulated_value_differs() {
+    let differs = |ref_name: &str, value: &str, simulated: &str| {
+        vec![CircuitWarningKind::SimulatedValueDiffers {
+            ref_name: ref_name.into(),
+            value: value.into(),
+            simulated: simulated.into(),
+        }]
+    };
+    let resistor = || Resistor("10k");
+    assert_eq!(
+        warnings_of(resistor().with_value("22k")),
+        differs("R1", "22k", "10k")
+    );
+    let boxed: Box<dyn Part> = Box::new(Capacitor("100n").with_value("1uF"));
+    assert_eq!(warnings_of(boxed), differs("C1", "1uF", "100n"));
+
+    // The same value written in another way, or one that is not a number.
+    assert_eq!(warnings_of(resistor()), []);
+    for value in ["10k", "10000", "10kΩ", "10k 1%", "PTC"] {
+        assert_eq!(warnings_of(resistor().with_value(value)), [], "{value}");
+    }
+    // What is simulated is given for the instance (here a capacitor with a DC bias).
+    let biased = SpicePartInfo::element(SpiceElement::new('C', ["1", "2"], "6u"));
+    assert_eq!(
+        warnings_of(Capacitor("1u").with_value("10u").with_spice(biased)),
+        []
+    );
+    assert_eq!(
+        warnings_of(
+            resistor()
+                .with_value("22k")
+                .with_spice_params([("R", "22k")])
+        ),
+        []
+    );
+
+    // Of several elements, the one with the value of the part.
+    let with_series_resistance = |value: &'static str| CustomPart {
+        spice: Some(SpicePartInfo::elements([
+            SpiceElement::new('C', ["1", "2"], "10u").with_suffix("A"),
+            SpiceElement::new('R', ["1", "2"], "1Meg").with_suffix("B"),
+        ])),
+        value,
+        ..CustomPart::valid()
+    };
+    let kinds = warnings_of(with_series_resistance("10u").with_value("22u"));
+    assert!(
+        matches!(
+            kinds.as_slice(),
+            [CircuitWarningKind::SimulatedValueDiffers { simulated, .. }] if simulated == "10u"
+        ),
+        "{kinds:?}"
+    );
+    // Not known which element the value belongs to.
+    assert_eq!(
+        warnings_of(with_series_resistance("MLCC").with_value("22u")),
+        []
+    );
+}
+
+#[test]
+fn test_dnp_simulated() {
+    let dnp = || Resistor("10k").dnp();
+    assert_eq!(
+        warnings_of(dnp()),
+        [CircuitWarningKind::DnpSimulated {
+            ref_name: "R1".into()
+        }]
+    );
+    // A description given for the instance keeps the part on purpose.
+    let spice = Resistor("10k").spice().unwrap();
+    assert_eq!(warnings_of(dnp().with_spice(spice)), []);
+
+    // An excluded part is not simulated.
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("10k"));
+    let excluded = circuit.instantiate_part(dnp().with_spice(SpicePartInfo::Excluded));
+    circuit.connect(r["1"], excluded["1"]);
+    circuit.connect(r["2"], excluded["2"]);
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    assert_eq!(spice.warnings(), []);
+    assert!(!spice.to_string().contains("R2"), "{spice}");
+}
+
+#[test]
+fn test_unknown_ground_net() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.label(r["1"], NetLabel::local("AGND"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let node = circuit.add_node();
+    circuit.label(node, NetLabel::global("PGND"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let warnings = |name: &str| -> Vec<String> {
+        let options = SpiceOptions::new().ground_net(name);
+        let spice = netlist.to_spice_with(&options).unwrap();
+        spice.warnings().iter().map(|w| w.to_string()).collect()
+    };
+    for name in ["agnd", "AGND", "/sensor/AGND"] {
+        assert_eq!(
+            warnings(name),
+            [format!(
+                "warning: no net is named {name:?}, given to `SpiceOptions::ground_net` (similar: \"/AGND\")"
+            )]
+        );
+    }
+    assert_eq!(
+        warnings("DGND"),
+        ["warning: no net is named \"DGND\", given to `SpiceOptions::ground_net`"]
+    );
+    // Known nets, also without part pins, and names that are the ground anyway.
+    for name in ["/AGND", "PGND", "GND", "0"] {
+        assert_eq!(warnings(name), [] as [String; 0], "{name}");
+    }
+
+    // The name of a net with another name.
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.label(r["1"], NetLabel::global("ANALOG"));
+    circuit.label(r["1"], NetLabel::global("VSSA"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let spice = circuit
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice_with(&SpiceOptions::new().ground_net("VSSA"))
+        .unwrap();
+    assert_eq!(
+        spice.warnings()[0].kind,
+        CircuitWarningKind::UnknownGroundNet {
+            name: "VSSA".into(),
+            similar: vec!["ANALOG".into()],
+        }
+    );
 }
