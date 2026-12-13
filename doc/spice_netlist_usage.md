@@ -169,7 +169,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `device_parameter` probes a parameter of a device (`p` and `i` of a resistor, `id` of a diode,
   `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
   `save all <vectors>` before an analysis with one, as ngspice records them only when saved
-  ([Verifying a circuit by simulation](verification.md) 7 checks the parts against their ratings
+  ([Verifying a circuit in tests](verification.md) 7 checks the parts against their ratings
   with them).
 - **The sign of a current**: `current` is the current flowing into the positive pin of the
   voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
@@ -190,7 +190,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
   `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records
-  its noise densities without probes ([Verifying a circuit by simulation](verification.md) 3).
+  its noise densities without probes ([Verifying a circuit in tests](verification.md) 3).
   Add the probes with `probe` or
   `probes`, then add the analysis to the deck. Invalid values panic when the analysis is made
   (a step or stop time that is not finite and positive, a start time not before the stop, a DC
@@ -200,10 +200,10 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`),
   `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
   `interpolate`; `signal` to measure crossings, rise times, averages and more, see
-  [Verifying a circuit by simulation](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
+  [Verifying a circuit in tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
   `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
   `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
-  [Verifying a circuit by simulation](verification.md) 2) or `NoiseResult` for `Noise`. The
+  [Verifying a circuit in tests](verification.md) 2) or `NoiseResult` for `Noise`. The
   result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
   analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.

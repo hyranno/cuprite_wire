@@ -24,7 +24,7 @@
 //! committed snapshot, with that difference as the message, and rewrites the file instead when
 //! the environment variable `CUPRITE_WIRE_UPDATE_SNAPSHOTS` is set.
 //!
-//! See the guide [Verifying a Circuit by Simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
+//! See the guide [Verifying a Circuit in Tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 
 use std::{
     cmp::Ordering,

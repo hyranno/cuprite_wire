@@ -12,7 +12,7 @@
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
 //! find the worst sample and the [`Stats`] of a result.
 //!
-//! See the guide [Verifying a Circuit by Simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
+//! See the guide [Verifying a Circuit in Tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 
 use std::fmt;
 

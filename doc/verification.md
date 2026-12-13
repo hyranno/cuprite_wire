@@ -1,13 +1,25 @@
-# Verifying a Circuit by Simulation
+# Verifying a Circuit in Tests
 
-This document explains how to check a circuit's behavior in tests: measuring waveforms,
-frequency responses and noise, and asserting on the measurements, how to choose the standard
-values of parts (section 4), how to give parts tolerances and simulate the circuit with its
-values varied (section 5), how to run corner and Monte Carlo analyses over them (section 6),
-how to check that no part is stressed beyond its ratings (section 7), and how to review the
-changes of a netlist with snapshots (section 8). It builds on test benches and the typed analyses of
-[Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
-A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
+This document explains how to check a circuit in tests: how to measure the waveforms, frequency
+responses and noise that simulations give and assert on the measurements (sections 1-3), how to
+choose the standard values of parts (section 4), how to give parts tolerances and simulate the
+circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them
+(section 6), how to check that no part is stressed beyond its ratings (section 7), and how to
+review the changes of a netlist with snapshots (section 8). The simulations build on test benches
+and the typed analyses of [Exporting a SPICE netlist and simulating](spice_netlist_usage.md)
+(section 3); read that first.
+
+`examples/sensor_frontend/` uses each section (`cargo test --example sensor_frontend`):
+
+| Section | Test |
+|---|---|
+| 1. Waveforms | `filter::tests::step_response`: the final value and the overshoot of a step |
+| 2. Frequency responses | `preamp::tests::gain_and_high_pass`, `filter::tests::frequency_response`: gains and -3 dB corners |
+| 3. Noise | `preamp::tests::input_noise`: the input-referred density and the output noise in the pass band |
+| 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
+| 5, 6. Tolerances, corners | `preamp::tests::gain_over_tolerances`: the gain over 1 % resistors and -40 °C to 85 °C |
+| 7. Ratings and stress | `preamp::tests::stress_when_clipping`: the parts within 90 % of their ratings with the output clipping |
+| 8. Snapshots | `tests::board_snapshot`: the board against `board.snapshot` |
 
 ## 1. Measuring waveforms
 

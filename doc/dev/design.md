@@ -429,3 +429,13 @@ the text of a `Value` field.
 - **The update is opt-in by an environment variable**, like `UPDATE_GOLDEN` of the repository's
   own goldens, and a missing file fails rather than being written: CI would otherwise pass a test
   whose snapshot was never committed. No dependency (insta) is added for it.
+
+## 10. Result types with public fields
+
+The results of the verification modules are read through public fields, and those that may gain
+a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `Pair`, `StressItem`,
+`NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change. The
+value pairs that are complete by definition stay exhaustive, so that they can be destructured
+and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }` and
+`Threshold { level, edge }`. Users do not construct results; inputs are made by constructors and
+builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).

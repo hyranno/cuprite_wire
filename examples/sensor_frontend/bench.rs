@@ -73,11 +73,6 @@ impl Bench {
     pub fn deck(&self) -> SpiceDeck {
         self.netlist().deck()
     }
-
-    /// Runs ngspice with the front-end `commands`; panics with the log on failure.
-    pub fn simulate<S: Into<String>>(&self, commands: impl IntoIterator<Item = S>) -> Simulation {
-        run(&self.deck().control(commands))
-    }
 }
 
 /// Checks a signal stage with ERC, its input and reference driven and its output read.

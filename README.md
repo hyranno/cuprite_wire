@@ -41,6 +41,11 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   through XSPICE (built with Verilator). A co-simulation can also run in a web page, built for
   WebAssembly, with controls the page changes while the circuit runs (`cuprite_wire_web`). Vendor
   models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes.
+- **Verification.** Tests measure what the simulations give (rise times, overshoot, gains,
+  bandwidths, stability margins, noise), run them over the tolerances of the parts (corners and
+  Monte Carlo), check that no part goes beyond its ratings, and check the values of parts against
+  the E series. A committed snapshot of the netlist shows each change of the circuit in the diff
+  of a pull request.
 - **KiCad netlist.** The board is exported as a KiCad S-expression netlist (`.net`) that pcbnew
   imports directly. The output is deterministic. A bill of materials is written as CSV in the
   format of KiCad's BOM export.
@@ -48,7 +53,8 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
 `examples/sensor_frontend/` shows all of this on a small board: an analog front end made of
-subcircuits, each with its own ERC and SPICE tests, checked as a whole and exported to pcbnew.
+subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances, stress),
+checked as a whole and exported to pcbnew.
 
 ```sh
 cargo run --example sensor_frontend > sensor_frontend.net   # ERC, then the netlist
@@ -110,7 +116,7 @@ program or shim with this note.
 | [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
-| [`doc/verification.md`](doc/verification.md) | verifying a circuit by simulation: measuring waveforms and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo; ratings and stress; netlist snapshots and their differences |
+| [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo; ratings and stress; netlist snapshots and their differences |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
 | [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers |
 | [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |

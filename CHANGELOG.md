@@ -50,7 +50,8 @@ break the API).
   `crossings` / `first_crossing` / `last_crossing` of a `Threshold` (`rising`, `falling`, `either`),
   `rise_time` / `fall_time` between `Levels`, `delay` to another signal, `overshoot`,
   `settling_time`, `final_value`, `period`, `frequency` and `duty_cycle`. The new guide
-  `doc/verification.md` covers verifying a circuit by simulation.
+  `doc/verification.md` covers verifying a circuit in tests, and `examples/sensor_frontend`
+  uses each of its sections.
 - `spice::measure::FrequencyResponse`: measurements of an AC analysis, from
   `AcResult::response(&probe)`, `transfer(&output, &input)` or `loop_gain(&returned, &driven)`
   (Middlebrook's injection). The gain in dB and the continuous phase are interpolated over the

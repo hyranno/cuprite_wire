@@ -50,7 +50,7 @@ once.
 | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields: `{ library, component, pin, model, diff, driver }` (feature `ibis`, section 4) | the `Sim.*` fields |
 | `sim_model` | `include` or `inline` (section 4) | `include` |
 | `fields` | `{ "MPN" => "..." }`: fields written to the footprint; not `Sim.*`, which come from the symbol, `sim` or `ibis` | none |
-| `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings (W, V, A) for the stress check; see [Verifying a Circuit by Simulation](verification.md#7-ratings-and-stress) | none |
+| `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings (W, V, A) for the stress check; see [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress) | none |
 | `symbol_dir` / `footprint_dir` | library directories, relative to the crate (`CARGO_MANIFEST_DIR`) | `$KICAD10_SYMBOL_DIR`, else `$KICAD9_SYMBOL_DIR` (relative to the crate if relative), else `/usr/share/kicad/symbols` (and `FOOTPRINT` / `footprints`) |
 | `sim_library_dir` | base of relative `Sim.Library` / `sim` / `ibis` library paths, relative to the crate | the crate |
 
@@ -357,7 +357,7 @@ nominal dimensions; nothing is copied from the KiCad libraries. Regenerate it af
 `cuprite_wire::basic` has the parts generated from it (`Resistor0603`, `Capacitor0603`,
 `Inductor0603`, `DiodeSod123`, `Led0603`, `OpAmpSot23`, `DualOpAmpSoic8`; all take the value as a
 constructor argument, the op-amps' models are inlined). They have typical ratings for the stress
-check (`ratings`, [Verifying a Circuit by Simulation](verification.md#7-ratings-and-stress)). To import their netlists into pcbnew, add
+check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress)). To import their netlists into pcbnew, add
 `libs/footprints/cuprite_basic.pretty` to the footprint library table as `cuprite_basic`
 (the check scripts in `tools/` do this themselves).
 

@@ -57,7 +57,8 @@ impl SubcircuitGenerator for LowPass {
 mod tests {
     use cuprite_wire::spice::{
         IndependentSource, Waveform,
-        analysis::{Op, Tran},
+        analysis::{Ac, Op, Tran},
+        measure::Reference,
     };
 
     use super::*;
@@ -79,22 +80,18 @@ mod tests {
         let deck = bench.deck();
         let out = deck.voltage("/OUT").unwrap();
         let op = Op::new().probe(&out);
-        // `meas ... WHEN` needs the node in `vdb(...)`, which the typed probes do not write.
-        let deck = deck.analysis(&op).control([
-            "ac dec 50 10 100k",
-            r#"meas ac pass FIND vdb("/OUT") AT=100"#,
-            r#"meas ac f3db WHEN vdb("/OUT")=-3"#,
-            r#"meas ac stop FIND vdb("/OUT") AT=10k"#,
-        ]);
-        let sim = run(&deck);
+        let ac = Ac::decade(50, 10.0, 100e3).probe(&out);
+        let sim = run(&deck.analysis(&op).analysis(&ac));
         // The output follows the input at DC.
         let vout = sim.result(&op).unwrap().get(&out).unwrap();
         assert_near("vout", vout, 2.5, 1e-3);
-        assert_near("pass (dB)", sim.expect_value("pass"), 0.0, 0.1);
+        let response = sim.result(&ac).unwrap().response(&out).unwrap();
+        assert_near("pass (dB)", response.gain_at(100.0).unwrap().db, 0.0, 0.1);
         // With Q = 0.74 the -3 dB point is a little above the natural frequency.
-        assert_near("f3db (Hz)", sim.expect_value("f3db"), 1120.0, 50.0);
+        let band = response.band(Reference::Lowest, 3.0).unwrap();
+        assert_near("f3db (Hz)", band.high.unwrap(), 1120.0, 50.0);
         // -40 dB/decade: about -40 dB one decade above the corner.
-        let stop = sim.expect_value("stop");
+        let stop = response.gain_at(10e3).unwrap().db;
         assert!(stop < -38.0, "stop = {stop} dB");
     }
 

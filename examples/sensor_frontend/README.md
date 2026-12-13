@@ -6,7 +6,9 @@ written the way a board is meant to be written with cuprite_wire:
 - the board is made of **subcircuits**, each in its own module;
 - some parts are **generated from library files** with `kicad_part!`;
 - each subcircuit has **tests**: ERC on the subcircuit alone, and SPICE simulations in a test bench
-  with simulation-only sources;
+  with simulation-only sources, measuring gains, corners, noise and step responses, over the
+  tolerances of the parts, and checking the parts against their ratings
+  ([`doc/verification.md`](../../doc/verification.md));
 - `main` checks the **whole board** with ERC and writes its **KiCad netlist** for pcbnew.
 - a **snapshot** of the board's netlist is committed, so a change of the circuit shows in the diff of
   a pull request.
@@ -71,6 +73,8 @@ The libraries are written for this example and released under the license of cup
 - `RrioOpAmp`: the symbol has no `Sim.*` fields, as vendor symbols often do, so a `sim` block maps
   each symbol pin to a port of the `.subckt` by name. Its footprint is the SOT-23-5 of the basic
   library (`footprint_dir: "libs/footprints"`). The model clips the output at the supply rails.
+  `ratings: { voltage: 6 }` gives it a maximum supply for the stress check; the resistors and
+  capacitors of `cuprite_wire::basic` have typical ratings of their own.
 - `Header1x04`: excluded from simulation by its symbol (`exclude_from_sim`); its footprint is in the
   example's own footprint library.
 
@@ -97,9 +101,9 @@ nets inside a subcircuit are prefixed with its instance name (`/preamp/...`).
 | Subcircuit | ERC (`check_subcircuit`) | Simulation |
 |---|---|---|
 | `bias` | supply ports `power_out`, VREF read as `input` | power-up transient: VREF settles at half of 3.3 V and 5 V, under a 1 mA load |
-| `preamp` | input and VREF driven (`output`) | AC: gain 20.8 dB and high-pass corner 1.6 Hz; transient: 110 mV out for 10 mV in, clipping at the rails |
+| `preamp` | input and VREF driven (`output`) | AC: gain 20.8 dB and high-pass corner 1.6 Hz; the gain within 11 ± 2 % over the corners of its 1 % resistors and -40 °C to 85 °C; noise: 12.3 nV/√Hz at the input; transient: 110 mV out for 10 mV in, clipping at the rails, and no part over 90 % of its ratings while clipping |
 | `filter` | input and VREF driven (`output`) | AC: 0 dB pass band, -3 dB at 1.12 kHz, < -38 dB at 10 kHz; step response: final value and 5.7 % overshoot |
-| board (`main.rs`) | the whole board, clean | (the connector is not simulated) |
+| board (`main.rs`) | the whole board, clean | (the connector is not simulated); every R and C value in E12; the netlist matches `board.snapshot` |
 
 The test benches use ideal sources (`IndependentSource`) for the supply, VREF and the input; they
 cannot be exported to KiCad, which keeps them out of the board. Analyses that only look at a
