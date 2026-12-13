@@ -1,4 +1,7 @@
-//! Format-independent netlist, the common input of the KiCad and SPICE exporters.
+//! Format-independent netlist, the common input of the KiCad and SPICE exporters, and its
+//! [snapshots](snapshot).
+
+pub mod snapshot;
 
 use std::{
     cmp::Ordering,
@@ -20,6 +23,8 @@ use crate::{
     subcircuit::InterfacePort,
     trace::Trace,
 };
+
+pub use snapshot::{NetlistDiff, NetlistSnapshot};
 
 /// A resolved netlist. Components are grouped by subcircuit instance (in the order of their first
 /// parts, like the pages of a KiCad schematic) and sorted by reference in each, and nets are sorted

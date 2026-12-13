@@ -1,0 +1,21 @@
+# cuprite_wire netlist snapshot 1
+
+component /c C1
+  value 100n
+  footprint Capacitor_SMD:C_0603_1608Metric
+  symbol Device:C
+
+component /r R1
+  value 10k
+  footprint Resistor_SMD:R_0603_1608Metric
+  symbol Device:R
+
+net /IN
+  /r 1
+
+net /OUT
+  /c 1
+  /r 2
+
+net GND
+  /c 2

@@ -164,6 +164,19 @@ mod tests {
         }
     }
 
+    /// The board matches its committed snapshot, `board.snapshot`: a change of a part or a
+    /// connection fails until the snapshot is updated, and the update shows in the diff of the
+    /// pull request. After an intended change, run
+    /// `CUPRITE_WIRE_UPDATE_SNAPSHOTS=1 cargo test --example sensor_frontend board_snapshot`.
+    #[test]
+    fn board_snapshot() {
+        let netlist = board().build(&()).to_netlist().unwrap();
+        netlist.snapshot().assert_matches(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/sensor_frontend/board.snapshot"
+        ));
+    }
+
     /// The drawing of a subcircuit names its interface: the op-amp of the preamp is drawn with its
     /// symbol, and the nets crossing the boundary are flags named after the fields of
     /// `StagePorts`.

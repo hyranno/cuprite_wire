@@ -1,0 +1,269 @@
+use super::*;
+use crate::{
+    circuit::{CircuitBuilder, Named},
+    naming::NetLabel,
+    parts::PartExt,
+    test_parts::{Capacitor, Resistor, check_golden, rc_filter},
+};
+
+fn snapshot(circuit: &CircuitBuilder) -> NetlistSnapshot {
+    circuit.build(&()).to_netlist().unwrap().snapshot()
+}
+
+/// The RC filter with a second resistor `r2` from `OUT` to `GND`, instantiated first so that
+/// the references of the filter shift.
+fn rc_filter_with_load() -> CircuitBuilder {
+    let mut circuit = CircuitBuilder::new();
+    let load = circuit.instantiate_part(Named("r2", Resistor("100k")));
+    circuit.label(load["1"], NetLabel::local("OUT"));
+    circuit.label(load["2"], NetLabel::global("GND"));
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    let c = circuit.instantiate_part(Named("c", Capacitor("100n")));
+    circuit.label(r["1"], NetLabel::local("IN"));
+    circuit.connect(r["2"], c["1"]);
+    circuit.label(c["1"], NetLabel::local("OUT"));
+    circuit.label(c["2"], NetLabel::global("GND"));
+    circuit
+}
+
+#[test]
+fn test_golden() {
+    check_golden("rc_filter.snapshot", &snapshot(&rc_filter()).to_string());
+}
+
+#[test]
+fn test_round_trip() {
+    let mut circuit = rc_filter();
+    let odd = circuit.instantiate_part(Named(
+        "odd name",
+        Resistor("1k")
+            .with_field("Note", "say \"hi\"\\")
+            .with_field("Empty", "")
+            .dnp(),
+    ));
+    circuit.label(odd["1"], NetLabel::local("#hash net"));
+    let snapshot = snapshot(&circuit);
+    let text = snapshot.to_string();
+    assert!(text.contains("component \"/odd name\" R2\n"), "{text}");
+    assert!(
+        text.contains("  field:Note \"say \\\"hi\\\"\\\\\"\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  field:Empty\n  dnp\n") || text.contains("  dnp\n"),
+        "{text}"
+    );
+    assert!(text.contains("net \"/#hash net\"\n"), "{text}");
+    assert_eq!(NetlistSnapshot::parse(&text).unwrap(), snapshot);
+    // Line ends, blank lines, comments and indentation do not matter.
+    let crlf = text
+        .replace('\n', "\r\n")
+        .replace("\r\n\r\n", "\r\n# comment\r\n\r\n")
+        .replace("\r\n  ", "\r\n\t ");
+    assert_eq!(NetlistSnapshot::parse(&crlf).unwrap(), snapshot);
+}
+
+#[test]
+fn test_parse_errors() {
+    let error = |text: &str| NetlistSnapshot::parse(text).unwrap_err().to_string();
+    let header = format!("{HEADER}\n");
+    assert_eq!(
+        error("component /r R1\n"),
+        format!("line 1: the first line is not `{HEADER}`")
+    );
+    assert_eq!(
+        error(&format!("{header}  value 1k\n")),
+        "line 2: unexpected line `value 1k`"
+    );
+    assert_eq!(
+        error(&format!(
+            "{header}component /r R1\n  value 1k\n  value 2k\n"
+        )),
+        "line 4: the property `value` is given twice"
+    );
+    assert_eq!(
+        error(&format!("{header}net \"/OUT\n")),
+        "line 2: a quoted text is not closed"
+    );
+    assert_eq!(
+        error(&format!("{header}net a\"b\n")),
+        "line 2: `\"` in a bare text"
+    );
+    assert_eq!(
+        error(&format!("{header}net /A\n  /r 1\nnet /B\n  /r 1\n")),
+        "the pin `/r 1` is given twice"
+    );
+    assert_eq!(
+        error(&format!("{header}component /r R1\ncomponent /r R2\n")),
+        "the component `/r` is given twice"
+    );
+}
+
+#[test]
+fn test_same_circuit() {
+    let diff = snapshot(&rc_filter()).diff(&snapshot(&rc_filter()));
+    assert!(diff.is_empty());
+    assert_eq!(diff.to_string(), "no changes\n");
+}
+
+#[test]
+fn test_diff() {
+    let old = snapshot(&rc_filter());
+    let new = snapshot(&rc_filter_with_load());
+    let diff = old.diff(&new);
+    assert_eq!(diff.added.len(), 1);
+    assert_eq!(diff.added[0].path, "/r2");
+    // The references shifted: R1 is the load now.
+    assert_eq!(diff.changed.len(), 1);
+    assert_eq!(
+        (
+            diff.changed[0].old_ref.as_str(),
+            diff.changed[0].new_ref.as_str()
+        ),
+        ("R1", "R2")
+    );
+    assert!(diff.renamed_nets.is_empty());
+    assert_eq!(
+        diff.to_string(),
+        "\
++ component /r2 (R1) value 100k, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
+    1: /OUT
+    2: GND
+~ component /r (R1 -> R2)
+"
+    );
+    let back = new.diff(&old);
+    assert_eq!(back.removed.len(), 1);
+    assert_eq!(back.moved_pins.len(), 2);
+    assert!(back.to_string().starts_with("- component /r2 (R1)"));
+}
+
+#[test]
+fn test_property_and_pin_changes() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    let c = circuit.instantiate_part(Named("c", Capacitor("100n")));
+    circuit.label(r["1"], NetLabel::local("IN"));
+    circuit.connect(r["2"], c["1"]);
+    circuit.label(c["1"], NetLabel::local("OUT"));
+    circuit.label(c["2"], NetLabel::global("GND"));
+    let old = snapshot(&circuit);
+
+    // The capacitor is changed and moved to IN, and OUT is renamed.
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    let c = circuit.instantiate_part(Named("c", Capacitor("1u").dnp().with_field("MPN", "X")));
+    circuit.label(r["1"], NetLabel::local("IN"));
+    circuit.label(c["1"], NetLabel::local("IN"));
+    circuit.label(r["2"], NetLabel::local("FILTERED"));
+    circuit.label(c["2"], NetLabel::global("GND"));
+    let new = snapshot(&circuit);
+
+    let diff = old.diff(&new);
+    assert_eq!(
+        diff.renamed_nets,
+        [("/OUT".to_string(), "/FILTERED".to_string())]
+    );
+    assert_eq!(
+        diff.moved_pins,
+        [PinMove {
+            pin: PinRef::new("/c", "1"),
+            old: Some("/OUT".into()),
+            new: Some("/IN".into()),
+        }]
+    );
+    assert_eq!(
+        diff.to_string(),
+        "\
+~ component /c (C1)
+    value: 100n -> 1u
+    dnp: (none) -> (set)
+    field:MPN: (none) -> X
+~ net /OUT -> /FILTERED
+~ pin /c 1: /OUT -> /IN
+"
+    );
+}
+
+#[test]
+fn test_added_and_removed_nets() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    let c = circuit.instantiate_part(Named("c", Capacitor("1n")));
+    circuit.label(r["1"], NetLabel::local("A"));
+    circuit.label(r["2"], NetLabel::local("B"));
+    circuit.label(c["1"], NetLabel::local("B"));
+    circuit.label(c["2"], NetLabel::local("E"));
+    let old = snapshot(&circuit);
+
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    let r2 = circuit.instantiate_part(Named("r2", Resistor("1k")));
+    circuit.label(r["1"], NetLabel::local("A"));
+    circuit.label(r["2"], NetLabel::local("B"));
+    circuit.label(r2["1"], NetLabel::local("F"));
+    circuit.label(r2["2"], NetLabel::local("A"));
+    let new = snapshot(&circuit);
+
+    let diff = old.diff(&new);
+    assert!(diff.renamed_nets.is_empty());
+    assert_eq!(diff.added_nets, ["/F"]);
+    assert_eq!(diff.removed_nets, ["/E"]);
+    assert_eq!(diff.moved_pins.len(), 4, "{:?}", diff.moved_pins);
+    assert_eq!(
+        diff.to_string(),
+        "\
++ component /r2 (R2) value 1k, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
+    1: /F
+    2: /A
+- component /c (C1) value 1n, footprint Capacitor_SMD:C_0603_1608Metric, symbol Device:C
+    1: /B
+    2: /E
++ net /F
+- net /E
+"
+    );
+}
+
+#[test]
+fn test_label_removed() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    circuit.label(r["1"], NetLabel::local("A"));
+    circuit.label(r["2"], NetLabel::local("B"));
+    let old = snapshot(&circuit);
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+    circuit.label(r["1"], NetLabel::local("A"));
+    let new = snapshot(&circuit);
+
+    // The net of pin 2 has the same pins, and is named after the pin now.
+    let diff = old.diff(&new);
+    let unconnected = new.net_of(&PinRef::new("/r", "2")).unwrap().to_string();
+    assert!(unconnected.starts_with("unconnected-"), "{unconnected}");
+    assert_eq!(diff.renamed_nets, [("/B".to_string(), unconnected)]);
+    assert!(diff.moved_pins.is_empty());
+}
+
+#[test]
+fn test_assert_matches() {
+    let dir =
+        std::env::temp_dir().join(format!("cuprite_wire_snapshot_test_{}", std::process::id()));
+    let path = dir.join("rc.snapshot");
+    let expected = snapshot(&rc_filter());
+    let message = |f: &dyn Fn()| {
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+        payload.downcast_ref::<String>().unwrap().clone()
+    };
+    assert!(message(&|| expected.assert_matches(&path)).contains("is missing"));
+
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&path, expected.to_string().replace('\n', "\r\n")).unwrap();
+    expected.assert_matches(&path);
+
+    let changed = snapshot(&rc_filter_with_load());
+    let text = message(&|| changed.assert_matches(&path));
+    assert!(text.contains(UPDATE_ENV), "{text}");
+    assert!(text.ends_with("~ component /r (R1 -> R2)\n"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
