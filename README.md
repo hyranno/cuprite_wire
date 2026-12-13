@@ -126,7 +126,8 @@ program or shim with this note.
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 The guide's code is `examples/getting_started/`. Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
-`examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
+`examples/comparator_bank.rs` (feature `kicad-libraries`) places the units of a quad comparator in
+subcircuits, `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
 `examples/pwm_dac_feedback.rs` (feature `shared-ngspice`) co-simulates a Rust model of a
 microcontroller regulating a PWM DAC, and `examples/web_backup_supply/` runs a circuit in a web
 page whose values change while it runs.

@@ -127,6 +127,9 @@ with the same nickname.
   let u = circuit.instantiate_part(Lm339);
   circuit.connect(u.unit(3)["out"], pull_up["1"]); // pin 13
   ```
+
+  To place the units in different subcircuits, as on the sheets of a KiCad schematic, use
+  `CircuitBuilder::shared_part` and `place_unit` (`doc/circuits.md` section 3).
 - **Duplicate pins**: KiCad 10 allows several pins with the same number but different names or
   types (e.g. `Diode:BAT54SDW`, whose pad 6 is K of unit 1 and A of unit 2, or `74xx_IEEE:74278`,
   whose pad 6 is the outputs Y4 and ~{P1}). Each of them is a pin of the part, and they are

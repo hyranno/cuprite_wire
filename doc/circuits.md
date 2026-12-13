@@ -108,6 +108,59 @@ circuit.connect(u.unit(1)["vcc"], vcc); // a common pin, by its pin ID
 A unit the part does not have panics (`get_unit` returns an `Option`), and so does a role the unit
 does not have (`get`).
 
+The units of a part can also be placed in different subcircuits, like the units of a KiCad symbol
+placed on the sheet of each channel. `shared_part` instantiates the part in a circuit and returns
+a `circuit::SharedPart`, which is passed to the generators of the subcircuits (a field of the
+generator); `place_unit` places one of its units there and returns the unit's nodes, as
+`unit(n)` does:
+
+```rust
+#[derive(Debug, Clone)]
+struct Channel {
+    comparator: SharedPart,
+    unit: u32,
+}
+
+impl SubcircuitGenerator for Channel {
+    // ...
+    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: ChannelPorts) {
+        let u = c.place_unit(&self.comparator, self.unit);
+        c.connect(u["in_p"], ports.threshold);
+        c.connect(u["out"], ports.fault);
+    }
+}
+
+let comparator = board.shared_part(Named("comparator", Lm339::new()));
+let power = board.place_unit(&comparator, 5); // the supply unit, on the board itself
+for unit in 1..=4 {
+    let channel = board.instantiate_subcircuit(Named(
+        &format!("channel{unit}"),
+        Channel { comparator: comparator.clone(), unit },
+    ));
+    // ...
+}
+```
+
+- The part belongs to the circuit that called `shared_part`: its name, reference, UUID and path
+  are those it would have with `instantiate_part` there, and the netlist has one component. The
+  nodes of a placement are connected to the part when that circuit is built. The pins common to
+  every unit are in every placement, and are one net.
+- A unit can be placed in that circuit and in any subcircuit inside it, at any depth. A
+  `SharedPart` placed in another circuit (one built separately, or the subcircuit alone in
+  `check_subcircuit`, below) is reported as `ForeignSharedPart`. A subcircuit is generated for each of its instances, so a
+  shared part made inside a subcircuit is a different part in each instance.
+- A unit placed twice is reported as `DuplicateUnitPlacement`, and a unit the part does not have
+  panics.
+- A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC and of the
+  KiCad netlist, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
+  SPICE netlist keeps them, since the model has every pin. A shared part none of whose units are
+  placed is still a component, with no UUID in its `tstamps`; KiCad has no such state.
+- A subcircuit that places a unit of a part outside it cannot be checked alone with
+  `check_subcircuit` (`doc/erc.md` section 5), which reports the placement as
+  `ForeignSharedPart`: check the circuit that has the part.
+
+`examples/comparator_bank.rs` places the four comparators of an LM339 in four channels.
+
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
 `CircuitErrorKind::ForeignNode` when the circuit is converted to a netlist. Pass nodes into a
@@ -250,6 +303,8 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `DuplicateUnitPin` | a pin in more than one unit of `Part::unit_pins`, or with more than one role |
 | `UnitRoleCollision` | a role name in `Part::unit_pins` that is the pin ID of a pin common to every unit |
 | `UnitPinMismatch` | a pin whose unit in `Part::unit_pins` is not its unit in the KiCad pin information (`KicadPinInfo::unit`; a pin in no unit must have 0) |
+| `DuplicateUnitPlacement` | a unit of a shared part placed more than once (section 3; the note points at the first placement) |
+| `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3) |
 | `DuplicateRef` | two parts with the same reference designator |
 | `DuplicateNetName` | two nets with the same name |
 

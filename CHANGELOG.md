@@ -107,7 +107,8 @@ break the API).
   the generator), like the units of a KiCad symbol on several sheets. The part keeps the reference,
   UUID and path of the circuit that has it, and the common pins of all the placements are one net.
   A unit placed twice is reported as `DuplicateUnitPlacement`, and a placement outside that
-  circuit as `ForeignSharedPart`.
+  circuit as `ForeignSharedPart`. `doc/circuits.md` section 3; the new example
+  `examples/comparator_bank.rs` places the four comparators of an LM339 in four channels.
 - ERC checks the units of shared parts that are not placed, as KiCad 10 does: the new rules
   `ErcRule::MissingUnit` (`missing_unit`, a warning), `MissingPowerPin` (`missing_power_pin`, an
   error), `MissingInputPin` and `MissingBidiPin` (warnings), reported once per part with the units.
