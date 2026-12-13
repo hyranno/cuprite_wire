@@ -1,0 +1,56 @@
+# cuprite_wire netlist snapshot 1
+
+component /filter/amp U1
+  value LMV321
+  footprint cuprite_basic:SOT-23-5
+  symbol cuprite_basic:OPAMP
+  description "Single op-amp, SOT-23-5 pinout (cuprite_wire basic library)"
+
+component /filter/c C1
+  value 100n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /filter/c_decoupling C2
+  value 100n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /filter/r R1
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /j1 J1
+  value Conn_01x04
+  footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
+  symbol Connector_Generic:Conn_01x04
+  description "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+
+net +5V
+  /filter/amp vcc
+  /filter/c_decoupling 1
+  /j1 1
+
+net /IN
+  /filter/r 1
+  /j1 3
+
+net /OUT
+  /filter/amp in_n
+  /filter/amp out
+  /j1 4
+
+net GND
+  /filter/amp vee
+  /filter/c 2
+  /filter/c_decoupling 2
+  /j1 2
+
+net Net-(U1-+)
+  /filter/amp in_p
+  /filter/c 1
+  /filter/r 2

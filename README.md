@@ -110,6 +110,7 @@ program or shim with this note.
 
 | Document | Contents |
 |---|---|
+| [`doc/getting_started.md`](doc/getting_started.md) | **start here**: from an empty project to a netlist in pcbnew, with tests |
 | [`doc/circuits.md`](doc/circuits.md) | describing circuits: parts, labels, subcircuits, errors |
 | [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew |
 | [`doc/kicad_part_macro.md`](doc/kicad_part_macro.md) | generating parts from KiCad symbols and footprints |
@@ -124,7 +125,7 @@ program or shim with this note.
 | [`doc/schematic.md`](doc/schematic.md) | drawing a circuit as a schematic (netlist2svg) |
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
+The guide's code is `examples/getting_started/`. Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
 `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
 `examples/pwm_dac_feedback.rs` (feature `shared-ngspice`) co-simulates a Rust model of a
 microcontroller regulating a PWM DAC, and `examples/web_backup_supply/` runs a circuit in a web
