@@ -42,6 +42,9 @@ pub struct Probe {
     /// The positive and the negative node of a voltage (`None` for the ground), for the output of
     /// a [`Noise`] analysis; `None` for a current.
     voltage: Option<[Option<String>; 2]>,
+    /// Whether ngspice records the vector only if it is saved before the analysis: a parameter
+    /// of a device (`@r1[p]`).
+    saved: bool,
 }
 
 impl Probe {
@@ -57,12 +60,31 @@ impl Probe {
         Probe {
             expression: expression.into(),
             voltage: None,
+            saved: false,
         }
     }
 
     /// The nodes of a voltage, positive and negative (`None` for the ground).
     pub(crate) fn voltage_nodes(&self) -> Option<&[Option<String>; 2]> {
         self.voltage.as_ref()
+    }
+
+    /// The voltage of `node` (not the ground) against the ground.
+    pub(crate) fn node_voltage(node: &str) -> Self {
+        Probe {
+            expression: node_voltage(node),
+            voltage: Some([Some(node.to_string()), None]),
+            saved: false,
+        }
+    }
+
+    /// The parameter `parameter` of the device `element`, `@<element>[<parameter>]`.
+    pub(crate) fn device_parameter(element: &str, parameter: &str) -> Self {
+        Probe {
+            expression: format!("@{element}[{parameter}]"),
+            voltage: None,
+            saved: true,
+        }
     }
 }
 
@@ -102,6 +124,13 @@ pub enum ProbeError {
         name: String,
         /// The independent sources of the netlist: each element name with the instance path of its
         /// part.
+        candidates: Vec<(String, String)>,
+    },
+    /// The netlist has no element of this name or instance path, for a device parameter.
+    UnknownElement {
+        /// The name or instance path asked for.
+        name: String,
+        /// The elements of the netlist: each element name with the instance path of its part.
         candidates: Vec<(String, String)>,
     },
 }
@@ -154,6 +183,14 @@ impl fmt::Display for ProbeError {
                 )?;
                 write_candidates(f, "independent source", candidates)
             }
+            ProbeError::UnknownElement { name, candidates } => {
+                write!(
+                    f,
+                    "no element named {name:?} (give the element name, e.g. `R1`, or the \
+                     instance path of a part with one element, e.g. `/sub/r1`)"
+                )?;
+                write_candidates(f, "element", candidates)
+            }
         }
     }
 }
@@ -170,6 +207,7 @@ impl SpiceDeck {
         Ok(Probe {
             expression: node_voltage(&node),
             voltage: Some([Some(node), None]),
+            saved: false,
         })
     }
 
@@ -194,6 +232,7 @@ impl SpiceDeck {
         Ok(Probe {
             expression,
             voltage: Some(nodes),
+            saved: false,
         })
     }
 
@@ -222,10 +261,47 @@ impl SpiceDeck {
             Some(element) => Ok(Probe {
                 expression: format!("i({element})"),
                 voltage: None,
+                saved: false,
             }),
             None => Err(ProbeError::UnknownVoltageSource {
                 name: name.to_string(),
                 candidates: self.netlist().elements_with_instances(is_voltage_source),
+            }),
+        }
+    }
+
+    /// The parameter `parameter` of the device `name`, `@<element>[<parameter>]`: e.g. `p`
+    /// (the power) or `i` (the current) of a resistor, `id` (the current) of a diode, `ic` (the
+    /// collector current) of a bipolar transistor; `show <element>` in ngspice lists them. It is
+    /// for [`Op`], [`Tran`] and [`Dc`]. `name` is the element name (`R1`, case-insensitively), or
+    /// the instance path of a part with one element, as in [`SpiceDeck::current`]. Only the
+    /// elements of the netlist can be named, not those inside a `.subckt`.
+    ///
+    /// ngspice records a device parameter only if it is saved before the analysis, so the deck
+    /// writes `save all <vectors>` before an analysis with one (without it, `wrdata` would write
+    /// the last value at every point). The `save` stays in effect for the analyses after it,
+    /// with all the node voltages and source currents.
+    ///
+    /// # Errors
+    /// If the netlist has no element of this name, or the part at the instance path has none or
+    /// several. The error lists the elements.
+    ///
+    /// # Panics
+    /// If `parameter` is empty or has a character other than an ASCII letter, a digit or `_`.
+    #[track_caller]
+    pub fn device_parameter(&self, name: &str, parameter: &str) -> Result<Probe, ProbeError> {
+        assert!(
+            !parameter.is_empty()
+                && parameter
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "a device parameter is a name of ASCII letters, digits and `_`: {parameter:?}"
+        );
+        match self.netlist().element(name, |_| true) {
+            Some(element) => Ok(Probe::device_parameter(element, parameter)),
+            None => Err(ProbeError::UnknownElement {
+                name: name.to_string(),
+                candidates: self.netlist().elements_with_instances(|_| true),
             }),
         }
     }
@@ -352,6 +428,21 @@ mod sealed {
         fn id(&self) -> u64;
         /// The ngspice command.
         fn command(&self) -> String;
+        /// The commands before [`Self::command`]: `save all` with the probes ngspice records only
+        /// if they are saved (device parameters), or none.
+        fn setup_commands(&self) -> Vec<String> {
+            let saved: Vec<&str> = self
+                .probes()
+                .iter()
+                .filter(|probe| probe.saved)
+                .map(|probe| probe.expression.as_str())
+                .collect();
+            if saved.is_empty() {
+                Vec::new()
+            } else {
+                vec![format!("save all {}", saved.join(" "))]
+            }
+        }
         fn probes(&self) -> &[Probe];
         /// Whether the vectors are complex (written as their real and imaginary parts).
         fn complex(&self) -> bool {
@@ -1168,6 +1259,7 @@ mod tests {
         let voltage = |p: Option<&str>, n: Option<&str>| Probe {
             expression: String::new(),
             voltage: Some([p.map(Into::into), n.map(Into::into)]),
+            saved: false,
         };
         let command = |probe: &Probe| Noise::linear(probe, &source, 3, 0.0, 2e3).command();
         assert_eq!(
@@ -1216,6 +1308,7 @@ mod tests {
         let out = Probe {
             expression: r#"v("out")"#.into(),
             voltage: Some([Some("out".into()), None]),
+            saved: false,
         };
         assert!(panics(&|| drop(Noise::decade(
             &probe("i(V1)"),

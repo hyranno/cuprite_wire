@@ -12,6 +12,17 @@ break the API).
 
 ### Added
 
+- `spice::stress`: maximum `Ratings` of parts (power, voltage, current) and the check of a
+  simulation against them. `PartExt::with_ratings`, `SpicePartInfo::with_ratings` and the
+  `ratings` option of `kicad_part!` and `spice_part!` give them; the parts of `basic` have
+  typical ratings (0.1 W and 75 V for `Resistor0603`, ...). `StressCheck::new(netlist)` gives the
+  probes to record in a `Tran` or an `Op`, with a `derating` factor and a `window`, and
+  `report` / `report_op` return a `StressReport` of each rated quantity (average power, peak
+  voltage across the part, peak current) with where the parts were instantiated, and the parts
+  without ratings. `to_spice` reports ratings its elements cannot give as `InvalidRating`.
+  `SpiceDeck::device_parameter` probes a device parameter (`@r1[p]`), saved before the analysis.
+  `doc/verification.md` section 7.
+
 - `schematic`: `Netlist::to_schematic` draws the circuit as a Yosys JSON netlist for
   netlist2svg (or netlistsvg) and its analog skin, which lay it out as an SVG. Two-terminal parts
   get their symbol from their SPICE element (resistor, capacitor, inductor, diode, sources), other
@@ -70,10 +81,10 @@ break the API).
 
 ### Changed
 
-- `PartOverrides` has new fields, `schematic_symbols` and `tolerances`, and is
+- `PartOverrides` has new fields, `schematic_symbols`, `tolerances` and `ratings`, and is
   `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
-- `SpicePartInfo::Elements` has a new field, `tolerances`, and is `#[non_exhaustive]`: make it
-  with `SpicePartInfo::element` / `elements`, and match it with `..`.
+- `SpicePartInfo::Elements` has new fields, `tolerances` and `ratings`, and is
+  `#[non_exhaustive]`: make it with `SpicePartInfo::element` / `elements`, and match it with `..`.
 
 ## [0.5.0] - 2026-12-08
 

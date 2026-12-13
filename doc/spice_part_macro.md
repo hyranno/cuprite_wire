@@ -56,6 +56,7 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 | `ref_prefix` | reference prefix (a letter, then letters, digits and `_`, not ending with a digit) | `U` for a `.subckt`; `D` for a diode, `Q` for other `.model`s |
 | `dialect` | `auto`, `ngspice`, `pspice` or `ltspice` (section 4) | `auto` |
 | `sim_model` | `include` or `inline` (as for `kicad_part!`) | `include` |
+| `ratings` | maximum ratings, as for `kicad_part!` | none |
 
 Port names such as `IN+` or `1` are not identifiers, so constants (`Tps3899Model::RESET_N`) are
 made only for the pins renamed with `pins` (whose IDs must differ in more than case, and must not be `pins`); `PINS` lists

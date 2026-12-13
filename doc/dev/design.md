@@ -355,3 +355,50 @@ the text of a `Value` field.
   sample set was left out until a test needs it.
 - **Statistics are small and plain**: min, max, mean, the standard deviation with n - 1 and
   quantiles linear between the sorted values. Yield and histograms are left to the test.
+
+## 8. Ratings and the stress check (`spice::stress`)
+
+- **Ratings are given like tolerances** (section 6): stored in `SpicePartInfo::Elements`, given
+  by a type (`SpicePartInfo::with_ratings`, the `ratings` option of the macros) and replaced per
+  quantity by an instance (`PartExt::with_ratings`). The stress check is the only user, and it
+  needs the elements of the part to know what to measure, so they travel with the SPICE
+  description. The macro option takes numbers only (no expression), like the other options.
+- **The parts of `basic` have typical ratings** (decided with the user): a check that knows
+  nothing passes everything, and most designs start with such generic parts. The values are those
+  of common parts in the package, from their datasheets: thick-film 0603 resistors (Yageo RC0603,
+  Panasonic ERJ-3G: 0.1 W, 75 V), 0603 MLCCs (6.3 V to 50 V; 25 V in between), 0603 chip
+  inductors of some µH (Murata LQM18, TDK MLZ1608: 0.1 A to 0.5 A; 0.2 A), the 1N4148W in
+  SOD-123 (75 V reverse, 150 mA average, 400 mW), 0603 chip LEDs (5 V reverse, 20 mA), the LMV321
+  (5.5 V supply) and the LM358 (32 V supply). The docs say they are typical, to be replaced by
+  the ratings of the real part.
+- **The quantities are compared in Rust**, from vectors recorded by `wrdata`, not by ngspice's
+  safe operating area check (`.options warn=1` with model parameters such as `bv_max`, `id_max`,
+  `pd_max`): that check exists for some device models only, reports by warnings on the output
+  to be parsed, and has no window, derating or average. The report then has the trace of each
+  part, like the errors of the netlist.
+- **The voltage of a part is the highest node voltage of its elements minus the lowest**, at
+  each point, rather than a voltage between named pins: it is the voltage between the pins of a
+  two-pin part, and bounds every pin-to-pin voltage of a part with more, which needs no
+  knowledge of which pins are supplies. It is computed from the node voltages, so it works for
+  subcircuit models too. A polarity (the reverse voltage of an electrolytic capacitor) is not
+  checked.
+- **Power and current come from device parameters** (`@r1[p]`, `@r1[i]`, `@d1[id]`), which
+  ngspice records only when they are saved before the analysis, and otherwise writes as a
+  constant without a warning (`doc/dev/spice_netlist_format.md` section 6). A probe therefore
+  carries whether it must be saved, and an analysis with such probes writes `save all ...` before
+  its command; `all` keeps the node voltages and currents the other probes read. The power of a
+  diode is its current times its voltage, as `@d1[p]` is `inf` in ngspice 44.2. Power and current
+  are limited to the elements whose parameters are known (`R`, `D`; `R`, `C`, `L`, `D`), and
+  `to_spice` reports other ratings rather than the check skipping them.
+- **Power is compared on average over the window, voltage and current at their peaks**: a
+  resistor's power rating is for a continuous load, while a voltage over the rating breaks a part
+  at once. The peak power is in the report for parts rated for pulses.
+- **The check gives probes and reads a result** instead of running the deck itself: it is used
+  with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
+  analyses and probes of the test in the same run, and the report of a window or an operating
+  point comes from the same code.
+- **Parts without ratings are listed**, not silently passed, and do not fail the check: a test
+  bench's sources and ideal parts have none, and a check that failed on them would be switched
+  off.
+- **The stress report is separate from ERC**: ERC is decided by the netlist alone, while stress
+  depends on a simulation and its stimuli.

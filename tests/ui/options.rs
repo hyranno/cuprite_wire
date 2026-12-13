@@ -81,3 +81,31 @@ cuprite_wire::kicad_part! {
 }
 
 fn main() {}
+
+cuprite_wire::kicad_part! {
+    struct UnknownRating {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        ratings: { power: 0.1, temperature: 125 },
+    }
+}
+
+cuprite_wire::kicad_part! {
+    struct ZeroRating {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        ratings: { voltage: 0.0 },
+    }
+}
+
+cuprite_wire::kicad_part! {
+    struct RatingsNotSimulated {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        spice: excluded,
+        ratings: { power: 0.1 },
+    }
+}

@@ -147,6 +147,7 @@ let out = deck.voltage("/OUT")?;                       // v("/OUT")
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
 let supply = deck.current("V1")?;                      // i(V1), into the source's positive pin
 let load = deck.current("/bench/meter")?;              // by the instance path of the part
+let heat = deck.device_parameter("/r_load", "p")?;     // @R2[p], the power of a resistor
 let op = Op::new().probe(&out).probe(&supply);
 let tran = Tran::new(1e-6, 5e-3).probe(&out);          // step, stop
 let dc = Dc::new(&deck.source("V1")?, 0.0, 5.0, 0.1).probe(&out);
@@ -165,6 +166,11 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
   uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
+  `device_parameter` probes a parameter of a device (`p` and `i` of a resistor, `id` of a diode,
+  `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
+  `save all <vectors>` before an analysis with one, as ngspice records them only when saved
+  ([Verifying a circuit by simulation](verification.md) 7 checks the parts against their ratings
+  with them).
 - **The sign of a current**: `current` is the current flowing into the positive pin of the
   voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
@@ -408,6 +414,7 @@ trace of the part or the label):
 |---|---|
 | `SpiceUnsupported` | `spice()` returns `None` |
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
+| `InvalidRating` | a power rating on a part without `R` or `D` elements, or a current rating on one without `R`, `C`, `L` or `D` elements (`doc/verification.md` section 7) |
 | `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression (`doc/verification.md` section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |

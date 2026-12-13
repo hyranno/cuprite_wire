@@ -381,6 +381,18 @@ Notes (verified with ngspice 44.2):
   each source by the inverse squared gain at the point. Reproduce with `V1 in 0 DC 0 AC 1`,
   `R1 in out 1k`, `C1 out 0 1n` and `noise v(out) V1 dec 2 1 1Meg` (`onoise_total` 1.874e-6, below
   the kT/C of 2.035e-6 since the band stops at 1 MHz).
+- A device parameter (`@r1[p]`, `@d1[id]`, `@r.x1.r2[p]` for an element in the subcircuit
+  instance `x1`; the element name in any case) is a vector of an analysis only if it is saved
+  before it (`save all @r1[p]`; `save` alone keeps only the listed vectors). Without the `save`,
+  `wrdata @r1[p]` after a `tran` writes, without a warning, the value the instance holds at the
+  end at every point, and `print @r1[p]` after `op` the operating point's value. The `save` stays
+  in effect for the analyses after it; an `ac` after it still has its node voltages. An unknown
+  parameter (`@r1[foo]`) is `Error: no such vector`. `show r1` lists the parameters of an
+  instance after an analysis. In ngspice 44.2 the power of a diode (`@d1[p]`) is `inf` at the
+  operating point and in a `tran`, while `@d1[id]` (the current) is right; the power of a
+  resistor (`@r1[p]`) and of a bipolar transistor (`@q1[p]`) are right, and those of a capacitor
+  and an inductor are the signed power of the stored energy. Reproduce with `V1 in 0 1`,
+  `R1 in b 100`, `D1 b 0 dmod`, `.model dmod d`, then `op` and `show d1`.
 - Lines that tell why a run failed, as ngspice 44.2 prints them: `doAnalyses: TRAN:  Timestep too
   small; time = ..., timestep = ...: trouble with node "1"` followed by `tran simulation(s)
   aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);

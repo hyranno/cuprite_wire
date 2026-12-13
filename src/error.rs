@@ -188,6 +188,14 @@ pub enum CircuitErrorKind {
         /// Why the value cannot be varied.
         reason: String,
     },
+    /// A rating of the part is of a quantity its SPICE elements do not give
+    /// ([`PartExt::with_ratings`](crate::parts::PartExt::with_ratings)).
+    InvalidRating {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// Why the quantity cannot be checked.
+        reason: String,
+    },
     /// A pin of the part is not used by its SPICE model and not declared unused.
     SpicePinUnmapped {
         /// Reference designator of the part.
@@ -312,7 +320,8 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::InvalidSpiceElement { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
             }
-            CircuitErrorKind::InvalidTolerance { ref_name, reason } => {
+            CircuitErrorKind::InvalidTolerance { ref_name, reason }
+            | CircuitErrorKind::InvalidRating { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
             }
             CircuitErrorKind::SpicePinUnmapped { ref_name, pin_id } => write!(

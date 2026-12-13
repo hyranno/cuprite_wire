@@ -3,7 +3,8 @@
 This document explains how to check a circuit's behavior in tests: measuring waveforms,
 frequency responses and noise, and asserting on the measurements, how to choose the standard
 values of parts (section 4), how to give parts tolerances and simulate the circuit with its
-values varied (section 5), and how to run corner and Monte Carlo analyses over them (section 6). It builds on test benches and the typed analyses of
+values varied (section 5), how to run corner and Monte Carlo analyses over them (section 6), and
+how to check that no part is stressed beyond its ratings (section 7). It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -417,3 +418,88 @@ panic in the closure is raised again with the sample in its message. To look at 
 take its deck with `sample.deck(&netlist)`: the varied netlist with its `.temp`, which can be
 written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN metric in
 `lowest_by`, `highest_by` or `stats` panics, naming the sample.
+
+## 7. Ratings and stress
+
+A part that works in the simulation may still dissipate more than it can, or see a voltage over
+its rating. Give parts their maximum `Ratings`, and check what a transient analysis or an operating
+point recorded against them, with a derating factor.
+
+```rust
+use cuprite_wire::spice::{
+    analysis::Tran,
+    stress::{Quantity, Ratings, StressCheck},
+};
+
+// A pulse-proof resistor: 0.25 W instead of the typical 0.1 W of `Resistor0603`.
+let r_sense = c.instantiate_part(Named("r_sense", Resistor0603::new("1").with_ratings(Ratings::new().power(0.25))));
+
+let netlist = bench.build(&()).to_netlist()?.to_spice()?;
+let deck = netlist.deck();
+let check = StressCheck::new(deck.netlist())?.derating(0.5).window(1e-3..);
+let tran = Tran::new(1e-6, 10e-3).probes(check.probes());
+let sim = deck.analysis(&tran).run()?;
+let report = check.report(&sim.result(&tran)?)?;
+assert!(report.passed(), "{report}");
+let power = report.get("/r_sense", Quantity::Power).unwrap();
+println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the rating 0.25 W (peak ...)
+```
+
+| Quantity | What is compared | Elements |
+|---|---|---|
+| `Power` (W) | the average over the window of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode | `R`, `D` |
+| `Voltage` (V) | the peak of the highest node voltage of the elements minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
+| `Current` (A) | the peak of the largest magnitude of the current of the elements | `R`, `C`, `L`, `D` |
+
+| Item | Meaning |
+|---|---|
+| `Ratings::new().power(w).voltage(v).current(a)` | the maximum ratings, each optional |
+| `PartExt::with_ratings(r)` | ratings of an instance, each replacing the rating of the same quantity of its type |
+| `SpicePartInfo::with_ratings(r)`, the `ratings` option of `kicad_part!` / `spice_part!` | ratings given by a part type to all its instances |
+| `StressCheck::new(netlist)` | the check of the parts with ratings; `unrated()` lists the others |
+| `derating(f)` | compare with `f` times the ratings (1 by default) |
+| `window(range)` | the part of a `Tran` to check, e.g. `1e-3..` to leave out the start-up |
+| `probes()` | the probes to record in the `Tran` or `Op` |
+| `report(&sweep)`, `report_op(&op)` | the `StressReport` of the result |
+| `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
+| `StressItem` | `instance`, `ref_name`, `quantity`, `value` (compared), `peak`, `peak_at`, `rating`, `limit` (rating × derating), `trace`, `passed()`, `ratio()` |
+
+The parts of `cuprite_wire::basic` have **typical** ratings, which a real part may not have:
+0.1 W and 75 V for `Resistor0603`, 25 V for `Capacitor0603`, 0.2 A for `Inductor0603`,
+0.4 W, 75 V and 0.15 A for `DiodeSod123`, 5 V and 20 mA for `Led0603`, 5.5 V for `OpAmpSot23` and
+32 V for `DualOpAmpSoic8`. Override them with the ratings of the part you use
+(`with_ratings`). The other parts have none until they are given some.
+
+A power rating on a part without `R` or `D` elements, or a current rating on one without `R`, `C`,
+`L` or `D` elements, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
+voltage works for any part, including subcircuit models (`X` elements), from the nodes of its
+elements; a pin the model leaves out (`with_unused_pins`) is not part of it. The power and the
+current are read from the elements of the netlist, not from inside a `.subckt`.
+
+A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
+so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
+
+Power is compared on average, as the power rating of a resistor is for a continuous load; the
+peak is in the report (`peak`, `peak_at`), and a part rated for pulses can be checked against it
+in the test. Voltage and current are compared at their peaks. The report of an operating point
+compares the values at that point.
+
+The power and the current are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
+only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis
+with such a probe. Probe one yourself with `SpiceDeck::device_parameter(name, parameter)`, e.g.
+`deck.device_parameter("/q1", "ic")` for the collector current of a transistor.
+
+The check runs in the closure of `Samples::run` (section 6) like any other analysis, to check the
+stress over the tolerances:
+
+```rust
+let results = Samples::corners(&netlist).run(&netlist, |deck| {
+    let check = StressCheck::new(deck.netlist())?;
+    let tran = Tran::new(1e-6, 10e-3).probes(check.probes());
+    let report = check.report(&deck.analysis(&tran).run()?.result(&tran)?)?;
+    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(report)
+})?;
+for (sample, report) in results.iter() {
+    assert!(report.passed(), "{sample}\n{report}");
+}
+```
