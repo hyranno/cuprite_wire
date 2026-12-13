@@ -126,6 +126,12 @@ break the API).
   `L` element of the part does not have (`CircuitWarningKind::SimulatedValueDiffers`), a DNP part
   that is simulated (`DnpSimulated`), and a `SpiceOptions::ground_net` no net has
   (`UnknownGroundNet`). A `PartExt::with_spice` on the instance silences the first two.
+- `Netlist::to_spice` warns about PSpice's `LIMIT(x, lo, hi)` in an inline model, a `Behavioral` or
+  the arguments of an element, if ngspice does not read them in its PSpice mode: it is then 0 or a
+  random value without an error (`CircuitWarningKind::MisreadLimitFunction`).
+- `SpiceElement::with_declared_params`: the parameters of a subcircuit of an included library, for
+  the check of the parameters below. The part macros declare them, so a test comparing the whole
+  `SpicePartInfo` of such a part needs them too.
 - `Simulation::warnings`: the warnings ngspice printed in a run that succeeded (a node without a DC
   path to ground, a `.ic` on an unknown node, ...), each once. They are also logged with
   `log::warn!`, once per run.
@@ -145,6 +151,11 @@ break the API).
   `#[non_exhaustive]`: make it with `SpicePartInfo::element` / `elements`, and match it with `..`.
 - `SimOptions::other` and `SimOptions::flag` panic for `ngbehavior` and `ramptime`, which ngspice
   accepts in `.options` without the expected effect. The message names what to use instead.
+- `Netlist::to_spice` reports a parameter of an `X` element that its subcircuit does not have, e.g. a
+  misspelled one in `PartExt::with_spice_params`, as the error
+  `CircuitErrorKind::UnknownSpiceParam`. ngspice ignored it and simulated the default.
+- `dialect: ngspice` or `ltspice` of the part macros is a compile error for a model using PSpice's
+  `LIMIT(x, lo, hi)` without defining it, which ngspice misread without an error.
 
 ## [0.5.0] - 2026-12-08
 

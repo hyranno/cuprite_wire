@@ -228,7 +228,9 @@ pub trait PartExt: Sized {
     /// are appended in order. For a subcircuit (an `X` element, e.g. of
     /// [`spice_part!`](crate::spice_part)), they override the defaults of its `params:` for this
     /// instance, also in ngspice's PSpice and LTspice compatibility modes; for other elements they
-    /// are instance parameters (e.g. `m=2` of a MOSFET).
+    /// are instance parameters (e.g. `m=2` of a MOSFET). A parameter the subcircuit does not have is
+    /// an error when the SPICE netlist is made
+    /// ([`UnknownSpiceParam`](crate::error::CircuitErrorKind::UnknownSpiceParam)).
     ///
     /// ```
     /// use cuprite_wire::{

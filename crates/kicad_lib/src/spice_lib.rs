@@ -18,7 +18,8 @@ use crate::Error;
 /// ngspice run in a compatibility mode (`set ngbehavior=...`; see [`Dialect::ngbehavior`]).
 ///
 /// ngspice 44 translates PSpice's `IF(...)`, `&`, `|`, `STP(...)`, `LIMIT(...)` and `.LIB file`
-/// in its PSpice mode, and LTspice's `uplim(...)` / `dnlim(...)` in its LTspice mode.
+/// in its PSpice mode, and LTspice's `uplim(...)` / `dnlim(...)` in its LTspice mode. In the other
+/// modes, all of them are errors except `LIMIT(...)`, which is misread ([`misreads_limit`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Dialect {
     #[default]
@@ -77,6 +78,37 @@ pub struct Definition {
     pub section: Option<String>,
     /// The definition contains an encrypted block, which ngspice cannot read.
     pub encrypted: bool,
+}
+
+impl Definition {
+    /// The parameters of a `.subckt` that `name=value` in an instance sets: those of its header and
+    /// the `.param` statements directly in its body (ngspice 44.2 overrides these too, in every
+    /// mode, but not those of a nested `.subckt`). `None` if they are not known: it is not a
+    /// `.subckt`, or contains an encrypted block.
+    pub fn instance_params(&self) -> Option<Vec<String>> {
+        let DefinitionKind::Subckt { params, .. } = &self.kind else {
+            return None;
+        };
+        if self.encrypted {
+            return None;
+        }
+        let mut names: Vec<String> = params.iter().map(|(name, _)| name.clone()).collect();
+        let mut depth = 0usize;
+        for statement in statements(&self.text) {
+            match keyword(&statement.text).to_ascii_lowercase().as_str() {
+                ".subckt" => depth += 1,
+                ".ends" => depth = depth.saturating_sub(1),
+                ".param" if depth == 1 => names.extend(
+                    tokenize(&statement.text)[1..]
+                        .iter()
+                        .filter_map(|token| token.split_once('='))
+                        .map(|(name, _)| name.to_string()),
+                ),
+                _ => {}
+            }
+        }
+        Some(names)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,11 +458,13 @@ impl SpiceLib {
     /// PSpice functions are translated only inside `.subckt`, where vendor models put them).
     fn collect_hints(&mut self, text: &str, scope: &HintScope) {
         let text = text.to_ascii_lowercase();
-        // Without the PSpice mode, `IF` and `STP` are unknown and `LIMIT` silently evaluates to 0.
-        for (function, what) in [("if", "IF("), ("stp", "STP("), ("limit", "LIMIT(")] {
+        for (function, what) in [("if", "IF("), ("stp", "STP(")] {
             if calls(&text, function) {
                 self.hint(Dialect::Pspice, what, scope);
             }
+        }
+        if calls_limit(&text) {
+            self.hint(Dialect::Pspice, LIMIT, scope);
         }
         for (op, what) in [('&', "&"), ('|', "|")] {
             if single(&text, op) {
@@ -473,6 +507,57 @@ impl SpiceLib {
             .iter()
             .filter(move |i| same_section(i.within.as_deref(), section))
     }
+}
+
+/// The hint for PSpice's `LIMIT(x, lo, hi)`.
+pub(crate) const LIMIT: &str = "LIMIT(";
+
+/// Whether `text` (definitions or the arguments of an element) calls PSpice's `LIMIT(x, lo, hi)`
+/// without defining a `.func limit`. Outside its PSpice mode, ngspice 44.2 evaluates it without an
+/// error to 0 in the expression of a source, and to a random value in a `.param` or `{...}`:
+/// its own `limit(nominal, variation)`, with two arguments, is a random function.
+pub fn misreads_limit(text: &str) -> bool {
+    !defines_limit(text)
+        && statements(text)
+            .iter()
+            .any(|statement| calls_limit(&statement.text.to_ascii_lowercase()))
+}
+
+/// Whether `text` has a `.func limit`, at any level.
+pub fn defines_limit(text: &str) -> bool {
+    statements(text).iter().any(|statement| {
+        let tokens = tokenize(&statement.text);
+        tokens
+            .first()
+            .is_some_and(|t| t.eq_ignore_ascii_case(".func"))
+            && tokens
+                .get(1)
+                .and_then(|t| t.split('(').next())
+                .is_some_and(|name| name.eq_ignore_ascii_case("limit"))
+    })
+}
+
+/// The name of the subcircuit and the names of the parameters in `args`, the arguments of an `X`
+/// element after its nodes (`NAME [PARAMS:] a=1 b={2 * k}`). `None` without a name.
+pub fn instance_args(args: &str) -> Option<(String, Vec<String>)> {
+    let tokens: Vec<String> = tokenize(args)
+        .into_iter()
+        .map(|token| match token.get(..7) {
+            Some(start) if start.eq_ignore_ascii_case("params:") => token[7..].to_string(),
+            _ => token,
+        })
+        .collect();
+    let first_param = tokens
+        .iter()
+        .position(|token| token.is_empty() || token.contains('='))
+        .unwrap_or(tokens.len());
+    let name = tokens[..first_param].last()?.clone();
+    let params = tokens[first_param..]
+        .iter()
+        .filter_map(|token| token.split_once('='))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    Some((name, params))
 }
 
 /// The parameters of XSPICE code models that name a file, by model type (lowercase). ngspice opens
@@ -792,10 +877,46 @@ fn unquote(text: &str) -> &str {
 
 /// Whether lowercase `text` calls `function` (`if(`, `if (`), not as part of a longer name.
 fn calls(text: &str, function: &str) -> bool {
+    call_arguments(text, function).next().is_some()
+}
+
+/// The text after the `(` of each call of `function` in lowercase `text`.
+fn call_arguments<'a>(text: &'a str, function: &'a str) -> impl Iterator<Item = &'a str> {
     let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.match_indices(function).any(|(i, _)| {
-        !text[..i].ends_with(is_name) && text[i + function.len()..].trim_start().starts_with('(')
+    text.match_indices(function).filter_map(move |(i, _)| {
+        if text[..i].ends_with(is_name) {
+            return None;
+        }
+        text[i + function.len()..].trim_start().strip_prefix('(')
     })
+}
+
+/// Whether a lowercase statement calls `limit` with three arguments, as PSpice's. The type of a
+/// `.model` (XSPICE has a code model `limit`) is not a call.
+fn calls_limit(text: &str) -> bool {
+    let text = match text.strip_prefix(".model") {
+        Some(rest) => rest
+            .split_once('(')
+            .map_or("", |(_, parameters)| parameters),
+        None => text,
+    };
+    call_arguments(text, "limit").any(|arguments| argument_count(arguments) == 3)
+}
+
+/// The number of arguments in `text`, which starts after the `(` of a call.
+fn argument_count(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut count = 1;
+    for c in text.chars() {
+        match c {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' if depth == 0 => break,
+            ')' | '}' | ']' => depth -= 1,
+            ',' if depth == 0 => count += 1,
+            _ => {}
+        }
+    }
+    count
 }
 
 /// Whether `text` has `op` not doubled (`&` but not `&&`).
@@ -1011,6 +1132,65 @@ R1 a b 1k
         assert_eq!(lib.includes(Some("tt")).count(), 1);
         assert_eq!(lib.includes(None).count(), 0);
         assert!(lib.hints.is_empty());
+    }
+
+    #[test]
+    fn test_misreads_limit() {
+        for text in [
+            "E1 b 0 VALUE = { LIMIT(V(a), 0, 1) }",
+            "B1 b 0 V = 2 *\n+ limit (V(a, c), min(1, 2), 1)",
+            ".subckt s a b\n.param r={Limit(5, 0, 1)}\n.ends",
+            ".model d D(is={limit(1, 2, 3)})",
+            "V = limit(V(a), 0, 1)",
+        ] {
+            assert!(misreads_limit(text), "{text}");
+        }
+        for text in [
+            // ngspice's random function.
+            ".param r={limit(5k, 10)}",
+            // Its own function, and a code model with commas between its parameters.
+            ".subckt s a b\n.FUNC LIMIT(x, a, b) {min(max(x, a), b)}\nB1 b 0 V=limit(V(a), 0, 1)\n.ends",
+            ".model lim limit(gain=1, out_lower_limit=0, out_upper_limit=1)",
+            "B1 b 0 V=uplimit(V(a), 0, 1) + V(limit)",
+            "* limit(V(a), 0, 1)\nR1 a b 1k ; limit(1, 2, 3)",
+        ] {
+            assert!(!misreads_limit(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn test_instance_args() {
+        let args = |text: &str| {
+            let (name, params) = instance_args(text)?;
+            Some((name, params.join(" ")))
+        };
+        let expected = |name: &str, params: &str| Some((name.to_string(), params.to_string()));
+        assert_eq!(args("SUB"), expected("SUB", ""));
+        assert_eq!(args("0 SUB A=1 b = { 2 + k }"), expected("SUB", "A b"));
+        assert_eq!(args("SUB Params: a=1 b='1 + 2'"), expected("SUB", "a b"));
+        assert_eq!(args("SUB PARAMS:a=1"), expected("SUB", "a"));
+        assert_eq!(args(""), None);
+        assert_eq!(args("a=1"), None);
+    }
+
+    #[test]
+    fn test_instance_params() {
+        let lib = SpiceLib::parse(
+            ".subckt s a b\n+ PARAMS: Q=1\n+ RR = 1k\n.param z={rr / 2} w = 3\n\
+             .subckt t a b x=1\n.param y=1\n.ends\n.PARAM after=1\n.ends\n\
+             .subckt none a b\n.ends\n\
+             .subckt locked a b\n$CDNENCSTART\n00\n$CDNENCFINISH\n.ends\n.model d D\n",
+        )
+        .unwrap();
+        let params = |name: &str| lib.find(name).unwrap().instance_params();
+        assert_eq!(
+            params("s").unwrap().join(" "),
+            "Q RR z w after",
+            "not those of the nested subcircuit"
+        );
+        assert_eq!(params("none"), Some(vec![]));
+        assert_eq!(params("locked"), None);
+        assert_eq!(params("d"), None);
     }
 
     #[test]

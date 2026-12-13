@@ -155,13 +155,14 @@ from what the library (and the files it includes) uses, and record it in the ele
 |---|---|---|
 | `.SUBCKT ... PARAMS: A=1`, `X... PARAMS: A=2`, `VALUE = { ... }`, `V(IN+,IN-)`, `.FUNC`, `TABLE`, `**` | ok | ok |
 | `IF(c, a, b)`, single `&` / `|`, `STP(x)` | error | ok |
-| `LIMIT(x, lo, hi)` | **silently 0** | ok |
+| `LIMIT(x, lo, hi)` | **silently 0**, or random in a `.param` | ok |
 | `.LIB "file"` (PSpice's include) | not read | read |
 | `$` after whitespace | comment | not a comment |
 | `.lib file section` / `.endl` | read | **broken** |
 | `OPTIONAL:` ports, `AKO:` models, encrypted blocks | error | error |
 
-(ngspice 44.2. LTspice's `uplim()` / `dnlim()` need the LTspice mode.)
+(ngspice 44.2. LTspice's `uplim()` / `dnlim()` need the LTspice mode, which misreads `LIMIT` like the
+default mode.)
 
 - `dialect: auto` (default) chooses `pspice` if the library has PSpice constructs (`IF(`, `&`, `|`,
   `STP(`, `LIMIT(`, `.LIB file`), `ltspice` for `uplim(` / `dnlim(`, and `ngspice` otherwise;
@@ -169,6 +170,9 @@ from what the library (and the files it includes) uses, and record it in the ele
   definition (of the sections read) count: ngspice translates a definition only when it is used,
   so a library of many models may mix dialects. The documentation of the generated type says what was found.
   Give the dialect explicitly to override a wrong guess.
+- `dialect: ngspice` or `ltspice` for a model using `LIMIT(x, lo, hi)` is a compile error, unless
+  the model defines the function itself (`.func limit(x, lo, hi) {min(max(x, lo), hi)}`).
+  ngspice's own `limit(nominal, variation)`, with two arguments, is not affected.
 - `.LIB file` in a library read with `sim_model: include` needs `dialect: pspice`; a library using
   `.lib file section` cannot be included in the PSpice mode (use `sim_model: inline`).
 - The netlist collects the dialects of its models (`SpiceNetlist::ngbehavior()`): `ps`, `lt` or
@@ -224,7 +228,8 @@ library. For digital models built by your crate, `spice::xspice::DCosim` is simp
 - Verilog-A, the `.model` of an XSPICE code model as a part by itself (wrap it in a
   `.subckt`, section 5) and TINA-TI's own formats.
 - Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
-  instance with `PartExt::with_spice_params` (`doc/spice_netlist_usage.md` section 3).
+  instance with `PartExt::with_spice_params` (`doc/spice_netlist_usage.md` section 3), which are
+  checked against the parameters of the `.subckt` when the SPICE netlist is made.
 - IBIS models are not SPICE libraries: use `ibis_part!` (`doc/ibis_part_macro.md`).
 - Mappings taken from vendor symbol files (`.olb`) or from header comments
   (`* PINOUT ORDER ...`), which follow no common format.

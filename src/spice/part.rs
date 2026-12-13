@@ -8,6 +8,8 @@ use std::{
     path::PathBuf,
 };
 
+use cuprite_wire_kicad_lib::spice_lib::{SpiceLib, instance_args};
+
 use crate::{
     parts::PartPins,
     spice::{
@@ -126,6 +128,7 @@ impl SpicePartInfo {
         let mut suffixes = HashSet::new();
         for element in elements {
             problems.extend(element.check());
+            problems.extend(element.unknown_params());
             if !suffixes.insert(element.suffix.to_ascii_uppercase()) {
                 problems.push(SpiceProblem::DuplicateSuffix {
                     suffix: element.suffix.clone(),
@@ -175,6 +178,9 @@ pub struct SpiceElement {
     pub args: String,
     /// Model definitions the element needs.
     pub models: Vec<ModelSource>,
+    /// The parameters of the subcircuit of an `X` element that its arguments may set, if known
+    /// (see [`SpiceElement::with_declared_params`]).
+    pub declared_params: Option<Vec<String>>,
 }
 
 impl SpiceElement {
@@ -190,6 +196,7 @@ impl SpiceElement {
             nodes: nodes.into_iter().map(Into::into).collect(),
             args: args.into(),
             models: Vec::new(),
+            declared_params: None,
         }
     }
 
@@ -203,6 +210,59 @@ impl SpiceElement {
     pub fn with_model(mut self, model: ModelSource) -> Self {
         self.models.push(model);
         self
+    }
+
+    /// Declares the parameters of the subcircuit of an `X` element: another parameter in the
+    /// arguments, which ngspice would ignore, is then an error when the SPICE netlist is made
+    /// ([`SpiceProblem::UnknownParam`]). Needed only for a subcircuit of an included library
+    /// ([`ModelSource::include`]), which is not read then; an inline definition is. The part macros
+    /// declare them.
+    pub fn with_declared_params<S: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.declared_params = Some(params.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// The parameters that the arguments of an `X` element set but its subcircuit does not have,
+    /// as far as they are known. `m` (the number of instances in parallel) is one of every
+    /// subcircuit.
+    fn unknown_params(&self) -> Vec<SpiceProblem> {
+        if self.device != 'X' || !self.args.contains('=') {
+            return Vec::new();
+        }
+        let Some((subcircuit, params)) = instance_args(&self.args) else {
+            return Vec::new();
+        };
+        let Some(known) =
+            (self.declared_params.clone()).or_else(|| self.inline_params(&subcircuit))
+        else {
+            return Vec::new();
+        };
+        params
+            .into_iter()
+            .filter(|param| {
+                !param.eq_ignore_ascii_case("m")
+                    && !known.iter().any(|name| name.eq_ignore_ascii_case(param))
+            })
+            .map(|param| SpiceProblem::UnknownParam {
+                subcircuit: subcircuit.clone(),
+                param,
+                known: known.clone(),
+            })
+            .collect()
+    }
+
+    /// The parameters of `subcircuit` in the inline definitions of the element.
+    fn inline_params(&self, subcircuit: &str) -> Option<Vec<String>> {
+        self.models.iter().find_map(|model| {
+            let ModelSource::Inline { text, .. } = model else {
+                return None;
+            };
+            let lib = SpiceLib::parse(text).ok()?;
+            lib.find_in(subcircuit, None)?.instance_params()
+        })
     }
 
     fn check(&self) -> Vec<SpiceProblem> {
@@ -402,6 +462,16 @@ pub enum SpiceProblem {
     DuplicateSuffix {
         /// The duplicated suffix.
         suffix: String,
+    },
+    /// The arguments of an `X` element set a parameter its subcircuit does not have, which ngspice
+    /// ignores without an error (unless the subcircuit has no parameters at all).
+    UnknownParam {
+        /// The name of the subcircuit.
+        subcircuit: String,
+        /// The unknown parameter.
+        param: String,
+        /// The parameters of the subcircuit.
+        known: Vec<String>,
     },
     /// An element or `unused_pins` refers to a pin the part does not have.
     UnknownPin {

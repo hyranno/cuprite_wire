@@ -83,7 +83,8 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   ```
 
   `with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
-  those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance
+  those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance; one the
+  subcircuit does not have is an error of `to_spice`
   (`doc/spice_netlist_usage.md` section 3).
 
   The pins cannot be overridden: they are what the part is (its pin ID constants, the checks

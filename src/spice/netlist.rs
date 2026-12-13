@@ -9,6 +9,8 @@ use std::{
     path::PathBuf,
 };
 
+use cuprite_wire_kicad_lib::spice_lib::misreads_limit;
+
 use crate::{
     error::{
         CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
@@ -190,8 +192,15 @@ struct PendingLine<'a> {
 struct Models<'a> {
     includes: BTreeSet<PathBuf>,
     dialects: BTreeSet<(SpiceDialect, bool)>,
-    /// Lowercase name -> (inline definition, trace of the first component using it).
-    inline: BTreeMap<String, (String, &'a Trace)>,
+    /// Lowercase name -> inline definition.
+    inline: BTreeMap<String, InlineModel<'a>>,
+}
+
+struct InlineModel<'a> {
+    name: String,
+    text: String,
+    /// The trace of the first component using it.
+    trace: &'a Trace,
 }
 
 impl<'a> Models<'a> {
@@ -208,9 +217,13 @@ impl<'a> Models<'a> {
                 let text = text.trim_end().to_string();
                 match self.inline.entry(name.to_ascii_lowercase()) {
                     Entry::Vacant(entry) => {
-                        entry.insert((text, trace));
+                        entry.insert(InlineModel {
+                            name: name.clone(),
+                            text,
+                            trace,
+                        });
                     }
-                    Entry::Occupied(entry) if entry.get().0 != text => {
+                    Entry::Occupied(entry) if entry.get().text != text => {
                         errors.push(
                             CircuitError::new(
                                 CircuitErrorKind::SpiceModelConflict { name: name.clone() },
@@ -218,7 +231,7 @@ impl<'a> Models<'a> {
                             )
                             .with_note(
                                 "first defined by the part instantiated here",
-                                entry.get().1.clone(),
+                                entry.get().trace.clone(),
                             ),
                         );
                     }
@@ -226,6 +239,30 @@ impl<'a> Models<'a> {
                 }
             }
         }
+    }
+
+    /// The warnings about PSpice's `LIMIT` in the inline models and the arguments of `lines`, unless
+    /// ngspice reads the whole deck in its PSpice mode or a model defines the function.
+    fn misread_limits(&self, lines: &[PendingLine]) -> Vec<CircuitWarning> {
+        // With `a`, the mode applies to the deck, not only to the included files.
+        let mode = SpiceDialect::ngbehavior(self.dialects.iter().copied());
+        if matches!(mode, Some("psa" | "ltpsa")) || self.inline.contains_key("limit") {
+            return Vec::new();
+        }
+        let models = (self.inline.values()).map(|m| (&m.name, &m.text, m.trace));
+        let elements = lines
+            .iter()
+            .map(|line| (&line.name, &line.args, line.trace));
+        models
+            .chain(elements)
+            .filter(|(_, text, _)| misreads_limit(text))
+            .map(|(name, _, trace)| {
+                CircuitWarning::new(
+                    CircuitWarningKind::MisreadLimitFunction { name: name.clone() },
+                    trace.clone(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -673,6 +710,8 @@ impl Netlist {
             }
         }
 
+        warnings.extend(models.misread_limits(&lines));
+
         let nodes = self.resolve_nodes(
             lines.iter().flat_map(|line| line.nets.iter().copied()),
             options,
@@ -720,7 +759,11 @@ impl Netlist {
                 title: env!("CARGO_PKG_NAME").to_string(),
                 includes: models.includes,
                 dialects: models.dialects,
-                models: models.inline.into_values().map(|(text, _)| text).collect(),
+                models: models
+                    .inline
+                    .into_values()
+                    .map(|model| model.text)
+                    .collect(),
                 elements,
                 nodes,
                 instances,
@@ -877,6 +920,16 @@ fn problem_kind(problem: SpiceProblem, ref_name: String) -> CircuitErrorKind {
             ref_name,
             reason: format!("more than one element has the suffix {suffix:?}"),
         },
+        SpiceProblem::UnknownParam {
+            subcircuit,
+            param,
+            known,
+        } => CircuitErrorKind::UnknownSpiceParam {
+            ref_name,
+            subcircuit,
+            param,
+            known,
+        },
         SpiceProblem::UnknownPin { pin_id } => CircuitErrorKind::UnknownPinId { ref_name, pin_id },
         SpiceProblem::UnmappedPin { pin_id } => {
             CircuitErrorKind::SpicePinUnmapped { ref_name, pin_id }
@@ -913,9 +966,9 @@ impl SpiceNetlist {
 
     /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
-    /// [`CircuitWarningKind::UnknownGroundNet`]), or pins of units that are not placed float
-    /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]). Those of the netlist are in
-    /// [`Netlist::warnings`].
+    /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`]), or
+    /// pins of units that are not placed float ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
+    /// Those of the netlist are in [`Netlist::warnings`].
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
     }

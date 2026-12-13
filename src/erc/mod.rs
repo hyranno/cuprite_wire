@@ -827,7 +827,8 @@ impl Netlist {
                 // Warnings of the SPICE netlist, about the simulation only.
                 CircuitWarningKind::SimulatedValueDiffers { .. }
                 | CircuitWarningKind::DnpSimulated { .. }
-                | CircuitWarningKind::UnknownGroundNet { .. } => continue,
+                | CircuitWarningKind::UnknownGroundNet { .. }
+                | CircuitWarningKind::MisreadLimitFunction { .. } => continue,
             };
             let diagnostic = Diagnostic {
                 kind: ErcViolationKind::Netlist(warning.kind.clone()),
