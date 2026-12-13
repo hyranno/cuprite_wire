@@ -12,7 +12,12 @@ use crate::{
     error::{CircuitError, CircuitErrorKind, CircuitErrors},
     naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
-    spice::{ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_path},
+    spice::{
+        ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_number,
+        spice_path,
+        value::parse_spice_number,
+        variation::{Parameter, Toleranced, Variation},
+    },
     trace::Trace,
 };
 
@@ -62,8 +67,82 @@ pub struct SpiceNetlist {
     /// The element names of each component with elements, keyed by its instance path
     /// ([`Component::instance_path`]).
     instances: BTreeMap<String, Vec<String>>,
+    /// The values with a tolerance, sorted by the instance path.
+    tolerances: Vec<TolerancedValue>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
+}
+
+/// A value with a tolerance and where it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TolerancedValue {
+    item: Toleranced,
+    places: Vec<ValuePlace>,
+}
+
+/// Where a value with a tolerance is written in the arguments of an element.
+#[derive(Debug, Clone, PartialEq)]
+struct ValuePlace {
+    /// The index of the element in [`SpiceNetlist::elements`].
+    element: usize,
+    /// The index of the token in the arguments split at whitespace.
+    token: usize,
+    /// Written before the number in the token: `name=` for a parameter, empty for the value.
+    prefix: String,
+    /// The nominal value.
+    nominal: f64,
+}
+
+// The nominal value is a finite number read from the arguments.
+impl Eq for ValuePlace {}
+
+/// Finds `parameter` in the arguments `args` of an element of `device`: its token index, the text
+/// before the number and the number.
+fn find_value(
+    device: char,
+    args: &str,
+    parameter: &Parameter,
+) -> Result<(usize, String, f64), String> {
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    let (token, prefix, text) = match parameter {
+        Parameter::Value => {
+            let token = match device {
+                'R' | 'C' | 'L' => 0,
+                'V' | 'I' if tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("dc")) => 1,
+                'V' | 'I' => 0,
+                _ => {
+                    return Err(format!(
+                        "a tolerance on the value needs an R, C, L, V or I element, not {device} \
+                         (give the tolerance of a named parameter)"
+                    ));
+                }
+            };
+            let text = tokens
+                .get(token)
+                .ok_or_else(|| format!("the {device} element has no value"))?;
+            (token, String::new(), *text)
+        }
+        Parameter::Named(name) => tokens
+            .iter()
+            .enumerate()
+            .find_map(|(i, t)| {
+                let (key, value) = t.split_once('=')?;
+                key.eq_ignore_ascii_case(name)
+                    .then(|| (i, format!("{key}="), value))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "the element has no parameter {name:?} to vary (set it with \
+                     `PartExt::with_spice_params`)"
+                )
+            })?,
+    };
+    match parse_spice_number(text) {
+        Some(nominal) if nominal.is_finite() => Ok((token, prefix, nominal)),
+        _ => Err(format!(
+            "the {parameter} {text:?} is not a number, so it cannot be varied"
+        )),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,13 +392,50 @@ impl Netlist {
 
         let mut lines = Vec::new();
         let mut instances = BTreeMap::new();
+        let mut tolerances = Vec::new();
         let mut models = Models::default();
         for (index, component) in self.components.iter().enumerate() {
-            let Some(SpicePartInfo::Elements { elements, .. }) =
-                check_component(component, &mut errors)
+            let Some(SpicePartInfo::Elements {
+                elements,
+                tolerances: part_tolerances,
+                ..
+            }) = check_component(component, &mut errors)
             else {
                 continue;
             };
+            for (parameter, tolerance) in part_tolerances {
+                let places = elements
+                    .iter()
+                    .enumerate()
+                    .map(|(i, element)| {
+                        let (token, prefix, nominal) =
+                            find_value(element.device, element.args.trim(), &parameter)?;
+                        Ok(ValuePlace {
+                            element: lines.len() + i,
+                            token,
+                            prefix,
+                            nominal,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>();
+                match places {
+                    Ok(places) => tolerances.push(TolerancedValue {
+                        item: Toleranced {
+                            instance: component.instance_path(),
+                            parameter,
+                            tolerance,
+                        },
+                        places,
+                    }),
+                    Err(reason) => errors.push(CircuitError::new(
+                        CircuitErrorKind::InvalidTolerance {
+                            ref_name: component.ref_name.clone(),
+                            reason,
+                        },
+                        component.trace.clone(),
+                    )),
+                }
+            }
             instances.insert(
                 component.instance_path(),
                 elements
@@ -387,6 +503,7 @@ impl Netlist {
             .map(|(net, node)| (self.nets[net].name.clone(), node))
             .collect();
         self.add_sim_aliases(&mut nodes, &mut errors);
+        tolerances.sort_by(|a, b| natural_cmp(&a.item.instance, &b.item.instance));
         CircuitErrors::into_result(
             errors,
             &self.warnings,
@@ -398,6 +515,7 @@ impl Netlist {
                 elements,
                 nodes,
                 instances,
+                tolerances,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices,
             },
@@ -645,6 +763,74 @@ impl SpiceNetlist {
     /// (`.options ngbehavior=` in the deck has no effect).
     pub fn ngbehavior(&self) -> Option<&'static str> {
         SpiceDialect::ngbehavior(self.dialects.iter().copied())
+    }
+
+    /// The values with a tolerance ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)),
+    /// sorted by the instance path of the part, then in the order the tolerances were given.
+    pub fn tolerances(&self) -> impl Iterator<Item = &Toleranced> {
+        self.tolerances.iter().map(|value| &value.item)
+    }
+
+    /// The netlist with each value with a tolerance multiplied by its factor in `variation`
+    /// (written as a number, e.g. `10.1k` becomes `10100`); the values without a factor keep
+    /// their text. Every element of the part gets the same factor.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::Resistor0603,
+    ///     circuit::{CircuitBuilder, Named},
+    ///     naming::NetLabel,
+    ///     parts::PartExt,
+    ///     spice::variation::{Parameter, Tolerance, Variation},
+    /// };
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// let r = c.instantiate_part(Named("r1", Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0))));
+    /// c.label(r["1"], NetLabel::global("IN"));
+    /// c.label(r["2"], NetLabel::global("GND"));
+    /// let netlist = c.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    ///
+    /// let high = netlist.vary(&Variation::new().with("/r1", Parameter::Value, 1.01));
+    /// assert!(high.to_string().contains("R1 IN 0 10100\n"));
+    /// ```
+    ///
+    /// # Panics
+    /// If `variation` has a factor for a value without a tolerance (e.g. a wrong instance path),
+    /// listing the values with one.
+    #[track_caller]
+    #[must_use]
+    pub fn vary(&self, variation: &Variation) -> SpiceNetlist {
+        for (instance, parameter, _) in variation.iter() {
+            if !self
+                .tolerances()
+                .any(|t| t.instance == instance && t.parameter.matches(parameter))
+            {
+                let known: Vec<String> = self
+                    .tolerances()
+                    .map(|t| format!("{} {}", t.instance, t.parameter))
+                    .collect();
+                panic!(
+                    "the {parameter} of {instance} has no tolerance; the values with one are: [{}]",
+                    known.join(", ")
+                );
+            }
+        }
+        let mut netlist = self.clone();
+        for value in &self.tolerances {
+            let factor = variation.factor(&value.item.instance, &value.item.parameter);
+            if factor == 1.0 {
+                continue;
+            }
+            for place in &value.places {
+                let element = &mut netlist.elements[place.element];
+                let mut tokens: Vec<String> =
+                    element.args.split_whitespace().map(String::from).collect();
+                tokens[place.token] =
+                    format!("{}{}", place.prefix, spice_number(place.nominal * factor));
+                element.args = tokens.join(" ");
+            }
+        }
+        netlist
     }
 
     /// A deck of this netlist, to add analyses and run it.

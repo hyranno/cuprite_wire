@@ -1,8 +1,9 @@
 # Verifying a Circuit by Simulation
 
 This document explains how to check a circuit's behavior in tests: measuring waveforms,
-frequency responses and noise, and asserting on the measurements, and how to choose the standard
-values of parts (section 4). It builds on test benches and the typed analyses of
+frequency responses and noise, and asserting on the measurements, how to choose the standard
+values of parts (section 4), and how to give parts tolerances and simulate the circuit with its
+values varied (section 5). It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -301,3 +302,60 @@ non-inverting amplifier is `pairs(1e3..=100e3, gain, |rf, rg| 1.0 + rf / rg)`.
 Values within a relative 1e-9 count as equal, so a computed value that is a value of the series
 but for its rounding error (`1.0 / (1.0 / 4.7e3)`) is one. The series of a value and the
 tolerance of a part are separate: a part of E24 may be 1 %.
+
+## 5. Tolerances
+
+A part's value is only nominal: a 1 % resistor is anywhere from 0.99 to 1.01 times it. Give a
+part a `Tolerance`, and simulate the netlist with the values varied, to check that the circuit
+meets its specification over the whole range, not only at the nominal values.
+
+```rust
+use cuprite_wire::spice::variation::{Distribution, Parameter, Tolerance, Variation};
+
+let r1 = c.instantiate_part(Named("r1", Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0))));
+// An electrolytic capacitor, -20 % / +80 %.
+let c1 = c.instantiate_part(Named("c1", cap.with_tolerance(Tolerance::range(-20.0, 80.0))));
+// A parameter of the SPICE elements, normally distributed (the ±10 % is 3 σ).
+let fuse = fuse
+    .with_spice_params([("topen", "150u")])
+    .with_param_tolerance("topen", Tolerance::percent(10.0).with_distribution(Distribution::gaussian(3.0)));
+
+let netlist = bench.build(&()).to_netlist()?.to_spice()?;
+for t in netlist.tolerances() {
+    println!("{} {} {}", t.instance, t.parameter, t.tolerance); // /r1 value ±1 %
+}
+// The corner with r1 high and c1 low.
+let corner = Variation::new()
+    .with("/r1", Parameter::Value, 1.01)
+    .with("/c1", Parameter::Value, 0.8);
+let deck = netlist.vary(&corner).deck();
+```
+
+| Item | Meaning |
+|---|---|
+| `Tolerance::percent(p)` | ±`p` % |
+| `Tolerance::range(low, high)` | from `low` % to `high` % (the range contains 0) |
+| `with_distribution(Distribution::gaussian(s))` | normally distributed, centred on the middle of the range, each half `s` standard deviations wide, cut at the ends; the default is uniform. Only Monte Carlo samples use the distribution: corners are the ends of the range |
+| `low_factor()`, `high_factor()` | the factors of the ends, `1 + low / 100` and `1 + high / 100` |
+| `PartExt::with_tolerance(t)` | a tolerance on the value: the first argument of an `R`, `C` or `L` element, the DC value of a `V` or `I` element |
+| `PartExt::with_param_tolerance(name, t)` | a tolerance on the parameter `name=value` of the elements (case-insensitively), e.g. one set by `with_spice_params` |
+| `SpicePartInfo::with_tolerance(t)`, `with_param_tolerance` | a tolerance given by a part type to all its instances; `PartExt` replaces it per instance |
+| `SpiceNetlist::tolerances()` | the values with a tolerance (`Toleranced`: `instance`, `parameter`, `tolerance`), sorted by the instance path |
+| `SpiceNetlist::vary(&variation)` | the netlist with each value multiplied by its factor in the `Variation` (keyed by instance path and `Parameter`), the others nominal |
+
+The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
+trace of the part if a value is not a number in the elements (an expression such as `{2*k}`, a
+parameter the elements do not have, or the value of an element other than `R`, `C`, `L`, `V` and
+`I`). Every element of a part gets the same factor: a part is one sample. A factor outside the
+tolerance is allowed (to try a margin), but one for a value without a tolerance panics, listing the
+values with one, as it is most likely a wrong instance path. The instance path, not the reference,
+keys a value, so adding a part does not move the factors to another one.
+
+A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
+`10100`), and `vary` with no factors gives the same netlist. Each sample can be run, kept
+(`CUPRITE_WIRE_KEEP_RUNS`, `doc/spice_netlist_usage.md` section 5) and run again with
+`ngspice -b`, without the parameters and functions of a Monte Carlo deck.
+
+The tolerance of a part is separate from its E series (section 4) and from its `Value` field:
+KiCad's `Tolerance` field is not read, as the official libraries have none and its format differs
+between libraries.

@@ -8,19 +8,27 @@ use std::{
     path::PathBuf,
 };
 
-use crate::parts::PartPins;
+use crate::{
+    parts::PartPins,
+    spice::variation::{Parameter, Tolerance, set_tolerance},
+};
 
 /// How a part is simulated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SpicePartInfo {
-    /// The part is written as one or more SPICE elements.
+    /// The part is written as one or more SPICE elements. Make it with
+    /// [`SpicePartInfo::element`] or [`SpicePartInfo::elements`].
+    #[non_exhaustive]
     Elements {
         /// The elements written for the part.
         elements: Vec<SpiceElement>,
         /// Pins intentionally left out of the model (e.g. NC pins). Every other pin must be
         /// used by an element, or be connected inside the part to a pin that is.
         unused_pins: Vec<String>,
+        /// Tolerances of the values of the elements, for corner and Monte Carlo analyses (see
+        /// [`SpicePartInfo::with_tolerance`]).
+        tolerances: Vec<(Parameter, Tolerance)>,
     },
     /// The part is left out of the simulation (connectors, mounting holes, test points, ...).
     /// Its pins still take part in naming the nets.
@@ -39,6 +47,7 @@ impl SpicePartInfo {
         SpicePartInfo::Elements {
             elements: elements.into_iter().collect(),
             unused_pins: Vec::new(),
+            tolerances: Vec::new(),
         }
     }
 
@@ -51,11 +60,41 @@ impl SpicePartInfo {
         self
     }
 
+    /// Gives the value of the elements (the first argument of `R`, `C` and `L`, the DC value of
+    /// `V` and `I`) the tolerance `tolerance`, replacing one given before. Every element must be
+    /// of one of these devices, with a number as the value; this is checked when the SPICE
+    /// netlist is made. Has no effect on [`SpicePartInfo::Excluded`]. Per part instance, it is
+    /// [`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance).
+    #[must_use]
+    pub fn with_tolerance(self, tolerance: Tolerance) -> Self {
+        self.with_tolerance_of(Parameter::Value, tolerance)
+    }
+
+    /// Gives the parameter `name` (`name=value` in the arguments) of the elements the tolerance
+    /// `tolerance`, replacing one given before. Every element must have the parameter, with a
+    /// number as the value; this is checked when the SPICE netlist is made. Has no effect on
+    /// [`SpicePartInfo::Excluded`]. Per part instance, it is
+    /// [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance).
+    #[must_use]
+    pub fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Self {
+        self.with_tolerance_of(Parameter::Named(name.into()), tolerance)
+    }
+
+    /// Gives `parameter` the tolerance `tolerance`, replacing one given before.
+    #[must_use]
+    pub(crate) fn with_tolerance_of(mut self, parameter: Parameter, tolerance: Tolerance) -> Self {
+        if let SpicePartInfo::Elements { tolerances, .. } = &mut self {
+            set_tolerance(tolerances, parameter, tolerance);
+        }
+        self
+    }
+
     /// Checks the information against the pins of the part.
     pub fn check(&self, part_pins: &PartPins) -> Vec<SpiceProblem> {
         let SpicePartInfo::Elements {
             elements,
             unused_pins,
+            ..
         } = self
         else {
             return Vec::new();

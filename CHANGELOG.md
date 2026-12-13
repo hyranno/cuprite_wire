@@ -49,12 +49,23 @@ break the API).
   `divider` for a ratio; `Pair`). `parse_value` reads a value in KiCad's notation (`4k7`,
   `100nF`, `1M` for mega) and `format_value` writes one (`Style::Si` `4.7k`, `Style::Rkm` `4k7`).
   `doc/verification.md` section 4.
+- `spice::variation`: tolerances of parts, for corner and Monte Carlo analyses.
+  `PartExt::with_tolerance` (the value of an `R`, `C`, `L`, or the DC value of a `V`, `I`) and
+  `PartExt::with_param_tolerance` (a named parameter) give a part a `Tolerance` (`percent`,
+  asymmetric `range`, with a `Distribution`, uniform or `gaussian`); a part type gives its own with
+  `SpicePartInfo::with_tolerance` / `with_param_tolerance`. `SpiceNetlist::tolerances` lists them
+  (`Toleranced`), and `SpiceNetlist::vary` makes the netlist with the values multiplied by the
+  factors of a `Variation`. `to_spice` reports a tolerance on a value that is not a number
+  (`CircuitErrorKind::InvalidTolerance`). `doc/verification.md` section 5.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 
 ### Changed
 
-- `PartOverrides` has a new field, `schematic_symbols`.
+- `PartOverrides` has new fields, `schematic_symbols` and `tolerances`, and is
+  `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
+- `SpicePartInfo::Elements` has a new field, `tolerances`, and is `#[non_exhaustive]`: make it
+  with `SpicePartInfo::element` / `elements`, and match it with `..`.
 
 ## [0.5.0] - 2026-12-08
 

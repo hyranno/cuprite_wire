@@ -408,6 +408,7 @@ trace of the part or the label):
 |---|---|
 | `SpiceUnsupported` | `spice()` returns `None` |
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
+| `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression (`doc/verification.md` section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |

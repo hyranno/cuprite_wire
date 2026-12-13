@@ -21,6 +21,7 @@ pub mod sources;
 mod subcircuit;
 mod temp_dir;
 pub mod value;
+pub mod variation;
 pub mod xspice;
 
 pub use deck::SpiceDeck;

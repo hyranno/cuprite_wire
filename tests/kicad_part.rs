@@ -182,6 +182,7 @@ fn test_inline_subcircuit() {
     let Some(SpicePartInfo::Elements {
         elements,
         unused_pins,
+        ..
     }) = amp.spice()
     else {
         panic!("{:?}", amp.spice())
@@ -215,6 +216,7 @@ fn test_stacked_pin_notation() {
     let Some(SpicePartInfo::Elements {
         elements,
         unused_pins,
+        ..
     }) = amp.spice()
     else {
         panic!("{:?}", amp.spice())
