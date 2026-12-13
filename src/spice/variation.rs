@@ -8,9 +8,19 @@
 //! multiplied by the factors of a [`Variation`]: each sample of a corner or Monte Carlo analysis is
 //! a plain netlist, which can be run, and written and run again with `ngspice -b`.
 //!
+//! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
+//! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
+//! find the worst sample and the [`Stats`] of a result.
+//!
 //! See the guide [Verifying a Circuit by Simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 
 use std::fmt;
+
+mod run;
+mod samples;
+
+pub use run::{SampleError, SampleResults, Stats};
+pub use samples::{MAX_CORNERS, Sample, Samples};
 
 /// How far a value may be from its nominal value, in percent, and how it is distributed in that
 /// range.

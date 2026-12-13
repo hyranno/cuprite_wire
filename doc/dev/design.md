@@ -325,3 +325,33 @@ the text of a `Value` field.
 - `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]` from this change on (fields
   were being added: the schematic symbols, then the tolerances), and are made
   with `PartOverrides::new()` and `SpicePartInfo::element(s)`.
+
+## 7. Corners and Monte Carlo (`Samples`)
+
+- **The runner takes a closure from a deck to a result**, rather than a list of analyses and
+  measurements: what a test checks (a gain, a cutoff, a delay, a value from several analyses)
+  is open, and the closure is the code the test would write for one deck. The closure gets the
+  varied deck, so a sample runs the same alone (`Sample::deck`) and in the runner.
+- **The samples run on scoped threads** taking the next index from a counter, and the results
+  are sorted by index: the order does not depend on the threads. The CLI runs a process per deck,
+  so threads are enough for parallel runs; the shared library is one instance per process and
+  serializes its runs.
+- **The first failing sample by index is reported**, and no new sample starts after a failure:
+  a test that fails wants the reason soon, and the lowest index gives the same report however the
+  threads ran (among the samples run). A panic is caught on its thread and raised again in the
+  caller with the sample, since the message of a panic on a scoped thread would not say which
+  sample it was.
+- **A mistake in making the samples panics** (no tolerances, too many corners, no temperatures),
+  as `vary` does for an unknown value (section 6): they are mistakes in the test. The factors are
+  checked against the netlist before any thread starts.
+- **Monte Carlo draws come from a generator of our own** (SplitMix64, Box–Muller, rejection to
+  cut the normal distribution at the ends), not from `rand`: the samples are not guaranteed
+  between versions, so the generator only needs to be good enough and stable within a version,
+  and it adds no dependency. Each value of each draw has its own generator, seeded by FNV-1a over
+  the seed, the draw number, the instance path and the parameter (lower case): adding a part
+  does not change the other draws, and no platform-dependent hash is involved.
+- **Corners are 2ⁿ, capped at 1024** (10 tolerances, a few minutes with the CLI); past that,
+  one at a time and Monte Carlo scale linearly. A "worst case from the signs of the sensitivities"
+  sample set was left out until a test needs it.
+- **Statistics are small and plain**: min, max, mean, the standard deviation with n - 1 and
+  quantiles linear between the sorted values. Yield and histograms are left to the test.

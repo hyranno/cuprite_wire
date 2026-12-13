@@ -57,6 +57,14 @@ break the API).
   (`Toleranced`), and `SpiceNetlist::vary` makes the netlist with the values multiplied by the
   factors of a `Variation`. `to_spice` reports a tolerance on a value that is not a number
   (`CircuitErrorKind::InvalidTolerance`). `doc/verification.md` section 5.
+- `spice::variation::Samples`: corner and Monte Carlo analyses. `Samples::corners` (every
+  combination of the ends of the tolerances, up to `MAX_CORNERS`), `one_at_a_time`,
+  `monte_carlo(count, seed)` (drawn from the distributions; the same seed gives the same samples
+  within a version) and `nominal`, combined with `chain` and `with_temperatures`. `Samples::run`
+  runs a closure on the deck of each `Sample` on several threads, and returns `SampleResults`
+  in the order of the samples (`lowest_by`, `highest_by`, `stats` with `Stats`) or the first
+  failing sample (`SampleError`). `doc/verification.md` section 6; the example `sensor_frontend`
+  checks the gain of its preamplifier over the corners and temperatures.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 
