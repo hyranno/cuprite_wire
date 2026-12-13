@@ -193,6 +193,8 @@ let ports = McuPorts::from_fn(|index| match names[index].as_str() {
 });
 check_subcircuit(&Mcu, &(), &ports, &ErcSettings::default())?.assert_clean();
 ```
-`check_subcircuit` fails only if the subcircuit cannot be converted to a netlist.
+`check_subcircuit` fails only if the subcircuit cannot be converted to a netlist. This is also
+the case for a subcircuit that places a unit of a shared part of the circuit around it
+(`doc/circuits.md` section 3), reported as `ForeignSharedPart`: check that circuit instead.
 `examples/sensor_frontend/` checks each of its subcircuits this way, and the whole board before
 writing its netlist.
