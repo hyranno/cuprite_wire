@@ -270,3 +270,29 @@ times do not drift) blocks the run with `Atomics.wait` until its time is due.
 - **The controls start at their initial value** for the operating point, and the values the page
   set before the run ramp in at time 0: the initial value is in the netlist's source only as what
   the model gives at the first call.
+
+## 5. Component values (`values`)
+
+`cuprite_wire::values` depends on neither SPICE nor KiCad's libraries: it works on `f64` and on
+the text of a `Value` field.
+
+- **The tables are IEC 60063's values**, not the progression 10^(n/N): E24 and below are
+  historical (2.7, 3.0, 3.3 ... 8.2 are off it), and E192 has 9.20 for 9.19. Only E24 and E192 are
+  written out; the others are every 2nd, 4th or 8th value of them, as the standard defines them.
+  `test_tables` checks E48 to E192 against the progression and its one exception.
+- **A value of a series is the `f64` of its decimal notation** (`4.7e3`, made by one division or
+  multiplication of exact integers), so `nearest(..) == 4.7e3` holds in a test. Values within a
+  relative 1e-9 count as equal, for the rounding error of a computed value.
+- **Nearest in ratio**: tolerances, and the series themselves, are relative, so the boundary
+  between two values is their geometric mean.
+- **`pairs` tries every pair** rather than solving for the second value: it takes any function
+  (a divider, a gain), and E192 over two decades is 385² pairs, quick enough for a test. All pairs
+  are returned, sorted by the error, for the caller to filter by another condition (the current,
+  the total) rather than an option for each condition.
+- **The series is not the tolerance of a part.** `ESeries::tolerance` is the usual pairing only;
+  the tolerance of a part (for corners and Monte Carlo) is given on the part, as parts of E24
+  values are also made in 1 %.
+- **Reading reuses `cuprite_wire_kicad_lib::value`**, the conversion KiCad's simulator does, so
+  `parse_value` reads what the SPICE netlist of a part would. Writing uses only the prefixes KiCad
+  reads in both its fields and its simulator (`M` for mega, `u` for micro), not `Meg` or `µ`, and
+  never `R47`, which `cuprite_wire_kicad_lib::value` does not read (`470m` is written instead).

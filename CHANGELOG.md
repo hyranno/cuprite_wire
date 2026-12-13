@@ -43,6 +43,12 @@ break the API).
   (`output_density`, `input_density`, `*_density_at`) and their RMS integrals over a band
   (`integrated_output`, `integrated_input`). A run fails with the reason when the input source
   has no AC value. `doc/verification.md` section 3.
+- `values`: component values. `ESeries` (E3 to E192, IEC 60063) rounds a value to a series
+  (`nearest` in ratio, `round_up`, `round_down`), tests membership (`contains`), lists the values
+  in a range (`values_in`) and chooses pairs of values for a target (`pairs` with a function,
+  `divider` for a ratio; `Pair`). `parse_value` reads a value in KiCad's notation (`4k7`,
+  `100nF`, `1M` for mega) and `format_value` writes one (`Style::Si` `4.7k`, `Style::Rkm` `4k7`).
+  `doc/verification.md` section 4.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 

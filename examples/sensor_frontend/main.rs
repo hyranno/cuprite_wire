@@ -112,6 +112,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cuprite_wire::values::{ESeries, parse_value};
 
     /// The board as a whole: the subcircuits are connected consistently.
     #[test]
@@ -143,6 +144,24 @@ mod tests {
         let text = bom.to_string();
         assert!(text.starts_with("\"Refs\",\"Value\",\"Footprint\",\"Qty\",\"DNP\"\n"));
         assert!(text.contains("\"U1-U3\",\"OPAMP_RRIO\",\"cuprite_basic:SOT-23-5\",\"3\",\"\"\n"));
+    }
+
+    /// Every resistor and capacitor of the board has a value of E12, to be found in stock.
+    #[test]
+    fn board_values() {
+        let netlist = board().build(&()).to_netlist().unwrap();
+        for component in &netlist.components {
+            if component.ref_name.starts_with(['R', 'C']) {
+                let value = component.part.value();
+                let number = parse_value(&value).unwrap();
+                assert!(
+                    ESeries::E12.contains(number),
+                    "{} ({}): {value} is not in E12",
+                    component.ref_name,
+                    component.instance_path()
+                );
+            }
+        }
     }
 
     /// The drawing of a subcircuit names its interface: the op-amp of the preamp is drawn with its
