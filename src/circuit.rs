@@ -30,6 +30,11 @@ use crate::{
     trace::{Loc, Trace},
 };
 
+mod shared;
+
+pub use shared::SharedPart;
+use shared::{SharedPartId, UnitPlacement};
+
 /// Weight of a node in the net graph.
 #[derive(Debug, Clone)]
 pub(crate) struct NodeInfo {
@@ -169,6 +174,10 @@ pub struct CircuitBuilder<B = ()> {
     pub(crate) nets: NetGraph,
     pub(crate) subcircuit_names: NameRegistry,
     pub(crate) part_names: NameRegistry,
+    /// The parts of this circuit that units are placed from ([`CircuitBuilder::shared_part`]).
+    shared_parts: Vec<SharedPartId>,
+    /// The units placed in this circuit ([`CircuitBuilder::place_unit`]).
+    placements: Vec<UnitPlacement>,
     pub(crate) errors: Vec<CircuitError>,
 }
 
@@ -184,6 +193,8 @@ impl<B> Clone for CircuitBuilder<B> {
             nets: self.nets.clone(),
             subcircuit_names: self.subcircuit_names.clone(),
             part_names: self.part_names.clone(),
+            shared_parts: self.shared_parts.clone(),
+            placements: self.placements.clone(),
             errors: self.errors.clone(),
         }
     }
@@ -211,6 +222,8 @@ impl<B> CircuitBuilder<B> {
             nets: NetGraph::new_undirected(),
             subcircuit_names: NameRegistry::default(),
             part_names: NameRegistry::default(),
+            shared_parts: Vec::new(),
+            placements: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -218,7 +231,9 @@ impl<B> CircuitBuilder<B> {
     /// Expands all subcircuits. This always succeeds; problems found while describing the
     /// circuit are reported when it is converted to a netlist.
     pub fn build(&self, options: &B) -> BuiltCircuit {
-        self.clone().expand(options).into()
+        let mut expanded = self.clone().expand(options);
+        expanded.report_foreign_placements();
+        expanded.into()
     }
 
     pub(crate) fn expand(self, options: &B) -> ExpandedCircuit {
@@ -230,11 +245,14 @@ impl<B> CircuitBuilder<B> {
             nets,
             subcircuit_names: _,
             part_names: _,
+            shared_parts,
+            placements,
             errors,
         } = self;
         let mut expanded = ExpandedCircuit {
             parts,
             nets,
+            placements,
             errors,
         };
 
@@ -242,6 +260,9 @@ impl<B> CircuitBuilder<B> {
             let (subcircuit, interface) = instance.generator.generate(options, instance.location);
             expanded.merge(subcircuit, &interface, &instance);
         }
+        // The units of the shared parts of this circuit can only be placed in it or in the
+        // subcircuits inside it, all merged now.
+        expanded.resolve_placements(&shared_parts);
 
         expanded
     }
@@ -438,8 +459,13 @@ impl<B> CircuitBuilder<B> {
     /// UUID stable.
     #[track_caller]
     pub fn instantiate_part(&mut self, part: impl IntoPart) -> PartNodes {
+        self.add_part(part, Location::caller()).0
+    }
+
+    /// Instantiates `part` at `location`. Returns the nodes of its pins and its instance name.
+    fn add_part(&mut self, part: impl IntoPart, location: Loc) -> (PartNodes, String) {
         let (name, part) = part.into_named_part();
-        let trace = Trace::new(Location::caller());
+        let trace = Trace::new(location);
         let prefix = part.ref_prefix();
         check_name(&prefix, check_ref_prefix, &trace, &mut self.errors);
         let name = self
@@ -486,11 +512,11 @@ impl<B> CircuitBuilder<B> {
         self.parts.push(PartInstance {
             part,
             pin_mapping,
-            name,
+            name: name.clone(),
             path: HierPath::default(),
             trace,
         });
-        nodes
+        (nodes, name)
     }
 }
 
@@ -626,27 +652,33 @@ impl PartNodes {
     /// If the part has no such unit; [`get_unit`](Self::get_unit) returns `None` instead.
     #[track_caller]
     pub fn unit(&self, unit: u32) -> &UnitNodes {
-        match self.get_unit(unit) {
-            Some(nodes) => nodes,
-            None if self.units.is_empty() => {
-                panic!("the part has no unit {unit} (it has no units)")
-            }
-            None => panic!(
-                "the part has no unit {unit} (units: 1 to {})",
-                self.units.len()
-            ),
-        }
+        unit_or_panic(&self.units, unit, "the part")
     }
 
     /// The nodes of the unit `unit` (from 1), or `None` if the part has no such unit.
     pub fn get_unit(&self, unit: u32) -> Option<&UnitNodes> {
-        let index = usize::try_from(unit.checked_sub(1)?).ok()?;
-        self.units.get(index)
+        get_unit(&self.units, unit)
     }
 
     /// The nodes of every unit, from unit 1; empty for a part without units.
     pub fn units(&self) -> &[UnitNodes] {
         &self.units
+    }
+}
+
+/// The unit `unit` (from 1) of `units`, or `None` if there is no such unit.
+fn get_unit(units: &[UnitNodes], unit: u32) -> Option<&UnitNodes> {
+    let index = usize::try_from(unit.checked_sub(1)?).ok()?;
+    units.get(index)
+}
+
+/// The unit `unit` (from 1) of `units`; panics with `owner` (e.g. "the part") if there is none.
+#[track_caller]
+fn unit_or_panic(units: &[UnitNodes], unit: u32, owner: impl std::fmt::Display) -> &UnitNodes {
+    match get_unit(units, unit) {
+        Some(nodes) => nodes,
+        None if units.is_empty() => panic!("{owner} has no unit {unit} (it has no units)"),
+        None => panic!("{owner} has no unit {unit} (units: 1 to {})", units.len()),
     }
 }
 
@@ -796,6 +828,8 @@ impl<B> Default for CircuitBuilder<B> {
 pub(crate) struct ExpandedCircuit {
     parts: Vec<PartInstance>,
     nets: NetGraph,
+    /// The units placed in this circuit whose shared parts are outside it.
+    placements: Vec<UnitPlacement>,
     errors: Vec<CircuitError>,
 }
 
@@ -883,6 +917,13 @@ impl ExpandedCircuit {
                 part: part.part,
             });
         }
+
+        self.placements.extend(
+            other
+                .placements
+                .into_iter()
+                .map(|placement| placement.merged(&index_map, location)),
+        );
 
         self.errors.extend(
             other

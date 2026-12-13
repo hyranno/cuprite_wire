@@ -102,6 +102,12 @@ break the API).
   names given by the new option `unit_pins: { "2" => "out", ... }` (keyed by pin number). The
   generated documentation has a column of roles. `basic::DualOpAmpSoic8` names its roles `out`,
   `in_n` and `in_p`.
+- `CircuitBuilder::shared_part` and `CircuitBuilder::place_unit`: a part whose units are placed one
+  by one, in the circuit that has it or in the subcircuits inside it (a `circuit::SharedPart` in
+  the generator), like the units of a KiCad symbol on several sheets. The part keeps the reference,
+  UUID and path of the circuit that has it, and the common pins of all the placements are one net.
+  A unit placed twice is reported as `DuplicateUnitPlacement`, and a placement outside that
+  circuit as `ForeignSharedPart`.
 
 ### Changed
 
