@@ -64,5 +64,7 @@ kicad-cli sch export bom --help        # the defaults of every option
   that is written. `BomGrouping::Fields` is kicad-cli's `--group-by`, with the cells of section 2.
   Unlike KiCad, DNP and populated components are never in the same row, even without a DNP
   column: KiCad's mixed row would mark populated components as DNP.
+- A part field that differs inside a row and is neither a column nor grouped by is reported
+  (`KicadBom::warnings`); kicad-cli writes the row without a message. The CSV is the same.
 - Only the information of the netlist is available (no `ki_*` fields or variants), and a
   value-less field is an empty cell.

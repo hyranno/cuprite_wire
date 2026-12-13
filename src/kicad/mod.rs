@@ -6,7 +6,7 @@ pub mod bom;
 pub mod netlist;
 pub mod part;
 
-pub use bom::{BomColumn, BomField, BomGrouping, BomOptions, BomRow, KicadBom};
+pub use bom::{BomColumn, BomField, BomGrouping, BomOptions, BomRow, BomWarning, KicadBom};
 pub use netlist::KicadNetlist;
 pub use part::{
     KicadPartInfo, KicadPinInfo, LibId, LibIdError, PartFlags, PinInfoProblem, unit_letters,

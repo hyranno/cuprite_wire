@@ -133,8 +133,60 @@ impl BomOptions {
 pub struct KicadBom {
     columns: Vec<BomColumn>,
     rows: Vec<BomRow>,
+    warnings: Vec<BomWarning>,
     field_delimiter: String,
     string_delimiter: String,
+}
+
+/// A warning about a bill of materials ([`KicadBom::warnings`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BomWarning {
+    /// The components of a row have different values of a part field (e.g. `MPN`) that is neither
+    /// a column nor a field they are grouped by, so the BOM does not tell that they are different
+    /// parts. Show the field ([`BomOptions::with_field`]), group by it ([`BomGrouping::Fields`]), or
+    /// write a row per component ([`BomGrouping::None`]).
+    HiddenField {
+        /// The references of the row, in natural order.
+        references: Vec<String>,
+        /// The name of the field.
+        field: String,
+        /// The values, each with the references of the components that have it, sorted by the first
+        /// reference. The value is empty for the components without the field.
+        values: Vec<(String, Vec<String>)>,
+    },
+}
+
+impl fmt::Display for BomWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BomWarning::HiddenField {
+                references,
+                field,
+                values,
+            } => {
+                let options = BomOptions::default();
+                let values: Vec<String> = values
+                    .iter()
+                    .map(|(value, references)| {
+                        let references = shorthand(references, &options);
+                        if value.is_empty() {
+                            format!("none ({references})")
+                        } else {
+                            format!("{value:?} ({references})")
+                        }
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "the BOM row of {} does not show that the field {field:?} differs: {}; add \
+                     it to the columns or to the fields to group by",
+                    shorthand(references, &options),
+                    values.join(", ")
+                )
+            }
+        }
+    }
 }
 
 /// A row of a BOM: components with the same cells.
@@ -153,6 +205,9 @@ impl KicadNetlist {
     /// (`PartFlags::exclude_from_bom`) are left out; components not on the board are not.
     ///
     /// Rows are sorted by their first reference in natural order.
+    ///
+    /// Components in one row that differ in a part field the BOM does not show are reported in
+    /// [`KicadBom::warnings`] and logged with [`log::warn!`].
     pub fn bom(&self, options: &BomOptions) -> KicadBom {
         let components = self
             .components
@@ -181,6 +236,14 @@ impl KicadNetlist {
             group.sort_by(|a, b| natural_cmp(&a.ref_name, &b.ref_name));
         }
         groups.sort_by(|a, b| natural_cmp(&a[0].ref_name, &b[0].ref_name));
+
+        let warnings: Vec<BomWarning> = groups
+            .iter()
+            .flat_map(|group| hidden_fields(group, &key_fields, options))
+            .collect();
+        for warning in &warnings {
+            log::warn!("{warning}");
+        }
 
         let rows = groups
             .into_iter()
@@ -213,10 +276,48 @@ impl KicadNetlist {
         KicadBom {
             columns: options.columns.clone(),
             rows,
+            warnings,
             field_delimiter: options.field_delimiter.clone(),
             string_delimiter: options.string_delimiter.clone(),
         }
     }
+}
+
+/// The part fields that differ in the components of a row and are neither in `key_fields` nor in the
+/// columns. The `Sim.*` fields are left out: they do not tell which part to buy.
+fn hidden_fields(
+    group: &[&KicadComponent],
+    key_fields: &[&BomField],
+    options: &BomOptions,
+) -> Vec<BomWarning> {
+    let names: BTreeSet<&String> = group
+        .iter()
+        .flat_map(|c| c.fields.iter().map(|(name, _)| name))
+        .filter(|name| !name.starts_with("Sim."))
+        .collect();
+    let mut warnings = Vec::new();
+    for name in names {
+        let field = BomField::Field(name.clone());
+        if key_fields.contains(&&field) || options.columns.iter().any(|c| c.field == field) {
+            continue;
+        }
+        let mut values: Vec<(String, Vec<String>)> = Vec::new();
+        for c in group {
+            let value = component_cell(c, &field).unwrap_or_default();
+            match values.iter_mut().find(|(v, _)| *v == value) {
+                Some((_, references)) => references.push(c.ref_name.clone()),
+                None => values.push((value, vec![c.ref_name.clone()])),
+            }
+        }
+        if values.len() > 1 {
+            warnings.push(BomWarning::HiddenField {
+                references: group.iter().map(|c| c.ref_name.clone()).collect(),
+                field: name.clone(),
+                values,
+            });
+        }
+    }
+    warnings
 }
 
 /// The cell of a component, `None` for the cells of the whole row.
@@ -288,6 +389,30 @@ impl KicadBom {
     /// The rows, sorted by their first reference in natural order.
     pub fn rows(&self) -> &[BomRow] {
         &self.rows
+    }
+
+    /// The differences between components that the BOM does not show, in the order of the rows.
+    /// They are also logged with [`log::warn!`] when the BOM is made.
+    ///
+    /// ```
+    /// # use cuprite_wire::{
+    /// #     basic::Resistor0603, circuit::CircuitBuilder, kicad::BomOptions, parts::PartExt,
+    /// # };
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut circuit = CircuitBuilder::new();
+    /// circuit.instantiate_part(Resistor0603::new("10k"));
+    /// circuit.instantiate_part(Resistor0603::new("10k").with_field("MPN", "ERJ-3EKF1002V"));
+    /// let netlist = circuit.build(&()).to_netlist()?.to_kicad()?;
+    /// // One row of two resistors, though one is a specific part.
+    /// assert_eq!(netlist.bom(&BomOptions::default()).warnings().len(), 1);
+    /// // With the column, they are two rows.
+    /// let bom = netlist.bom(&BomOptions::default().with_field("MPN"));
+    /// assert!(bom.warnings().is_empty());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn warnings(&self) -> &[BomWarning] {
+        &self.warnings
     }
 
     /// The row with the component `reference` (`R5`), if it is in the BOM.
@@ -498,6 +623,7 @@ mod tests {
                 dnp: false,
                 cells: vec!["6\t8\r\n0n, \"x\"".into()],
             }],
+            warnings: Vec::new(),
             field_delimiter: ",".into(),
             string_delimiter: "\"".into(),
         };
@@ -576,5 +702,76 @@ mod tests {
 "X4","custom","A","1"
 "#
         );
+    }
+
+    /// A part field that differs inside a row is reported unless the BOM shows or groups by it.
+    #[test]
+    fn test_hidden_field() {
+        let board = board();
+        let refs = |list: &[&str]| list.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        let bom = board.bom(&BomOptions::default());
+        let expected = BomWarning::HiddenField {
+            references: refs(&["X1", "X2", "X3"]),
+            field: "MPN".into(),
+            values: vec![
+                ("A".into(), refs(&["X1", "X2"])),
+                ("B".into(), refs(&["X3"])),
+            ],
+        };
+        assert_eq!(bom.warnings(), std::slice::from_ref(&expected));
+        assert_eq!(
+            expected.to_string(),
+            "the BOM row of X1-X3 does not show that the field \"MPN\" differs: \"A\" (X1,X2), \
+             \"B\" (X3); add it to the columns or to the fields to group by"
+        );
+
+        let mpn = || BomField::Field("MPN".into());
+        let by = |fields: Vec<BomField>| BomOptions {
+            group: BomGrouping::Fields(fields),
+            ..Default::default()
+        };
+        assert_eq!(board.bom(&by(vec![BomField::Value])).warnings(), [expected]);
+        for options in [
+            BomOptions::default().with_field("MPN"),
+            // The cell lists the values.
+            by(vec![BomField::Value]).with_field("MPN"),
+            by(vec![BomField::Value, mpn()]),
+            BomOptions {
+                group: BomGrouping::None,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(board.bom(&options).warnings(), [], "{options:?}");
+        }
+    }
+
+    /// A field only some components have differs; an empty one is as good as none, and the
+    /// simulation fields do not matter.
+    #[test]
+    fn test_hidden_field_of_some() {
+        let warnings = |fields: &[&[(&str, &str)]]| {
+            let mut circuit = CircuitBuilder::new();
+            for fields in fields {
+                let mut part = CustomPart::valid();
+                part.kicad.as_mut().unwrap().fields = fields
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect();
+                circuit.instantiate_part(part);
+            }
+            let netlist = circuit.build(&()).to_netlist().unwrap().to_kicad().unwrap();
+            let bom = netlist.bom(&BomOptions::default());
+            let warnings = bom.warnings().iter().map(ToString::to_string);
+            warnings.collect::<Vec<_>>()
+        };
+        let found = warnings(&[&[], &[("MPN", "A")], &[]]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("differs: none (X1,X3), \"A\" (X2);"),
+            "{found:?}"
+        );
+        assert!(warnings(&[&[], &[("MPN", "")]]).is_empty());
+        assert!(warnings(&[&[("MPN", "A")], &[("MPN", "A")]]).is_empty());
+        assert!(warnings(&[&[("Sim.Library", "a.lib")], &[("Sim.Library", "b.lib")]]).is_empty());
     }
 }

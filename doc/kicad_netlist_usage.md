@@ -169,7 +169,7 @@ bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the 
   marked `DNP` (mark an instance with `part.dnp()`, section 2); `exclude_dnp` leaves them out.
 - Components are grouped into one row when all their cells are equal, except the references and
   the quantity (`BomGrouping::Columns`). Add the fields that tell parts apart
-  (`with_field("MPN")`), or they are grouped by value and footprint only.
+  (`with_field("MPN")`), or they are grouped by value and footprint only (see the warning below).
   `group: BomGrouping::None` writes a row per component. `BomGrouping::Fields(vec![..])` groups by
   the given fields, written or not, as kicad-cli's `--group-by`: a cell whose components differ
   lists their values (`1nF,22uF`).
@@ -182,6 +182,18 @@ bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the 
   `description`, which `kicad_part!` takes from the symbol), the quantity, the DNP flag and any
   part field, with any label.
 - Rows are sorted by their first reference in natural order.
+
+**Differences the BOM does not show.** If the components of a row differ in a part field that is
+neither a column nor grouped by (an `MPN` on some of the 10k resistors, say), the BOM reads as if
+they were the same part. `bom.warnings()` returns these (`BomWarning::HiddenField`, with the
+components having each value), and they are logged at the `warn` level of the `log` crate. A
+component without the field differs from one with it. Show the field with `with_field`, or group by
+it. The `Sim.*` fields are not compared, as they do not tell which part to buy; nor are the value,
+footprint, symbol, datasheet and description if you leave out their columns. In a test:
+
+```rust
+assert!(bom.warnings().is_empty(), "{:?}", bom.warnings());
+```
 
 In tests, check the rows by their structure rather than by the CSV text: `bom.rows()` gives each
 row's `references` (in natural order), `dnp` and `cells` (one per column), `bom.row("R5")` the row

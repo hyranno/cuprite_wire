@@ -143,6 +143,9 @@ break the API).
   `[Composite Current]`, `[ISSO PU]`, `[ISSO PD]`), which are logged with `log::warn!` too, and
   `Polarity Inverting`. In `cuprite_wire_ibis`, `Model::skipped` has the skipped keywords of a
   model and `Model::unsupported_keywords` picks these.
+- `KicadBom::warnings`: the part fields (e.g. `MPN`) that differ between the components of a row and
+  are neither a column nor grouped by (`BomWarning::HiddenField`), which are logged with
+  `log::warn!` too. The CSV is unchanged.
 
 ### Changed
 

@@ -516,3 +516,42 @@ component, one reference, one model. The units are a view of its pins, not parts
   and are not implemented.
 - **Units and SPICE models are independent**: a part simulated with one model per unit uses
   `sim: [...]` with suffixes as before; the units do not choose the model.
+
+## 12. Errors, warnings and what is not checked
+
+The policy is in `CONTRIBUTING.md` ("Report mistakes, do not just document them"). This section
+records how it was applied where a mistake used to change the result without a message, and which
+checks were considered and left out.
+
+- **An error only for what never has the intended effect**: an unknown subcircuit parameter
+  (`UnknownSpiceParam`), `ngbehavior` and `ramptime` in `SimOptions`, `LIMIT` with an explicit wrong
+  `dialect`. What may be intentional is a warning (section 1).
+- **Warnings are values of the result they are about**, and are logged as well:
+  `Netlist::warnings`, `SpiceNetlist::warnings`, `Simulation::warnings`, `KicadBom::warnings`,
+  `IbisBuffer::notes`. A test can assert that there are none, and a program without a logger can
+  still read them. Two are only logged: an `Ac` analysis that is 0 everywhere, and a `.spiceinit`
+  that `SharedNgspice` may read, which is about the process and not about a result.
+- **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
+  between versions, and gmin stepping that succeeds is normal for some circuits.
+- **A BOM warns about part fields only** (`BomWarning::HiddenField`). The fields are where a
+  manufacturer's part number is, and a user who adds one to some instances easily forgets the
+  column. The value and the footprint are columns by default, so leaving them out is a choice;
+  symbols, datasheets and descriptions often differ between interchangeable parts. `Sim.*` fields
+  are about the simulation. There is no way to only silence the warning: showing the field or
+  grouping by it is what makes the BOM complete.
+
+Not checked:
+
+- **The defaults of a `VDMOS` model** (`doc/spice_part_macro.md` section 2): omitted capacitances
+  can be detected in the macros, but a procedural macro has no stable way to give a warning, and
+  an error would reject models that are fine for a DC analysis.
+- **Automatic instance names**, whose UUIDs change when the circuit is edited (`doc/circuits.md`
+  section 4): nearly every circuit has them, so a warning would always be there.
+- **The pads of hand-written parts**: checking them needs the footprint libraries, which the
+  library does not read at run time. `tools/check_netlist_footprints.py` does it.
+- **A missing DC path to ground**, before the simulation: the paths inside a model are not known from
+  the netlist. ngspice's own warning reports it (`Simulation::warnings`).
+- **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
+  broken for its gain**: nothing in the result tells them from a correct one.
+- **An `erc_allow` that excluded nothing**: a subcircuit may need it only when checked alone, or only
+  on the board (`doc/erc.md` section 4).
