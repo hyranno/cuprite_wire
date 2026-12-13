@@ -109,7 +109,16 @@ compared with KiCad's in the tests.
   (`IbisParser::parseDouble` in `eeschema/sim/kibis/ibis_parser.cpp` of KiCad 10, read for reference
   only: an unknown letter is ignored because files write `3.0V`), and the specification lists only
   those suffixes. The parser follows KIBIS and does not warn: a warning would need a channel for
-  every number of the file, and `IbisFile::skipped` is for keywords that are not read.
+  every number of the file, and `IbisFile::skipped` / `Model::skipped` (and the notes made from
+  them) are for keywords that are not read.
+- **Which omissions are noted.** `IbisBuffer::notes()` lists only the skipped keywords that
+  describe behavior of the buffer (`Model::unsupported_keywords`), not measurement conditions or
+  limits (`Vmeas`, the overshoot limits of `[Model Spec]`), which nearly every file has. Only these
+  keywords are logged too: the default thresholds and `Polarity Inverting` do not mean that
+  something is missing from the simulation. `Enable Active-Low` is not noted, because a sequence
+  gives `HiZ` itself and never the level of the enable input. The log is once per process for a
+  model name, since a buffer is made again for each corner, pin and test. The notes are added by
+  `IbisBuffer`, not written into the subcircuit, so its text and name do not depend on them.
 - **Nearly dependent waveforms.** Where the equations of the weights are dependent up to rounding
   (relative determinant below `1e-9`), the weights keep their previous values, as where there is no
   solution: the rounding error, clamped to 0..=1, made a weight jump between 0 and 1.

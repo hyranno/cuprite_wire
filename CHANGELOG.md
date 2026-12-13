@@ -138,6 +138,11 @@ break the API).
 - Warnings (`log::warn!`) for an `Ac` analysis whose probes are all 0 at every frequency, as without
   a source with an AC value (the errors of `AcResult::response`, `transfer` and `loop_gain` name
   this cause too), and for a `.spiceinit` of the user that `SharedNgspice` may read.
+- `IbisBuffer::notes` also lists the keywords of the model that are not supported and change its
+  behavior (`[Add Submodel]`, `[Driver Schedule]`, `[Receiver Thresholds]`, `[External Model]`,
+  `[Composite Current]`, `[ISSO PU]`, `[ISSO PD]`), which are logged with `log::warn!` too, and
+  `Polarity Inverting`. In `cuprite_wire_ibis`, `Model::skipped` has the skipped keywords of a
+  model and `Model::unsupported_keywords` picks these.
 
 ### Changed
 

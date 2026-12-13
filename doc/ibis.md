@@ -107,7 +107,11 @@ The supported model types are:
 - A receiver is the package, `C_comp` and the clamps of the model. ECL models are simulated like
   their counterparts, with `[Pulldown]` relative to the supply, as the specification defines.
 - `Polarity` (`Inverting`) and `Enable` (`Active-Low`) of the model are not applied: the sequence
-  is the level of the pin (the pad), not of the logic inside the device.
+  is the level of the pin (the pad), not of the logic inside the device. `buffer.notes()` lists
+  `Polarity Inverting`, since a sequence meant for the input of the device must be inverted.
+- Keywords of the model that are not supported (section 9) but change its behavior, such as
+  `[Add Submodel]`, are listed in `buffer.notes()` and logged with `log::warn!`, once per process
+  for a model name.
 - Beyond the voltages of a table, its end segments are extended. A table that ends early keeps
   its last slope: a clamp table ending at 0 V with a slope conducts on the other side too, so
   give tables over the whole range the pin can reach, as vendors' files usually do.
@@ -219,7 +223,9 @@ traces to `decode`.
 `cuprite_wire_ibis` reads `.ibs` files and writes their models as ngspice subcircuits; it does not
 depend on `cuprite_wire` and can be used alone. `parse(&text)` reads a file into an `IbisFile`:
 the header, the components (package, pins, `[Diff Pin]`, `[Series Pin Mapping]`), the model selectors
-and the models. Keywords it does not read are skipped and listed in `IbisFile::skipped`.
+and the models. Keywords it does not read are skipped and listed in `IbisFile::skipped`, and those
+of a model in `Model::skipped`; `Model::unsupported_keywords()` picks the ones that describe
+behavior of the buffer.
 `parse_bytes(&bytes)` reads the bytes of a file, replacing those that are not UTF-8 (found in the
 comments of some vendor files); `cuprite_wire::spice::ibis::read_file` uses it.
 `cuprite_wire_ibis::spice::subcircuit` writes a model with the ports `pin ref` (receiver) or
@@ -240,3 +246,16 @@ tables as `pwl` models), and their results are compared with KiCad's in the test
 - Packages: `[Package Model]` (the matrices of `[Define Package Model]`) and EBD files; each pin
   has its own R, L and C.
 - IBIS-AMI.
+
+`IbisBuffer::notes()` lists what applies to a buffer: the submodels (`[Add Submodel]`),
+`[Driver Schedule]`, `[Receiver Thresholds]`, `[External Model]`, `[Composite Current]`,
+`[ISSO PU]` and `[ISSO PD]` of its model, the waveforms that are not used, the default thresholds
+and `Polarity Inverting` (sections 3 and 4). A test that relies on the whole model can check that
+there are none:
+
+```rust
+assert!(rx.notes().is_empty(), "{:?}", rx.notes());
+```
+
+Model types that are not supported are errors. Packages (`[Package Model]`) and IBIS-AMI are not
+noted.

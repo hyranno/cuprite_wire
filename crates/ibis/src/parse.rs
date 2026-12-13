@@ -88,6 +88,7 @@ impl<'a> Parser<'a> {
         let mut i = 0;
         while let Some(b) = blocks.get(i) {
             i += 1;
+            let skipped = self.skipped.len();
             let name = b.name.as_str();
             match (name, context) {
                 ("comment char", _) => {}
@@ -176,6 +177,10 @@ impl<'a> Parser<'a> {
                         i += n + 1;
                     }
                 }
+            }
+            if let Context::Model(m) = context {
+                let skipped = &self.skipped[skipped..];
+                self.models[m].skipped.extend_from_slice(skipped);
             }
         }
         Ok(())
@@ -460,6 +465,7 @@ impl<'a> Parser<'a> {
             falling_waveforms: Vec::new(),
             model_spec: ModelSpec::default(),
             series: SeriesElements::default(),
+            skipped: Vec::new(),
         };
         let mut c_comp_parts = Vec::new();
         for s in subparams(&b.body) {

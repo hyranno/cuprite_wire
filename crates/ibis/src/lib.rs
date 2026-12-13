@@ -30,7 +30,8 @@ pub struct IbisFile {
     /// The `[Model Selector]`s, which pins may name instead of a model, in the order of the
     /// file.
     pub model_selectors: Vec<ModelSelector>,
-    /// The keywords and subparameters that were skipped, in order.
+    /// The keywords and subparameters that were skipped, in order ([`Model::skipped`] has those of
+    /// a model).
     pub skipped: Vec<Skipped>,
 }
 
@@ -358,6 +359,9 @@ pub struct Model {
     pub model_spec: ModelSpec,
     /// The elements of a `Series` model (all `None` for the other types).
     pub series: SeriesElements,
+    /// The keywords and subparameters of the model that were skipped, in order. They are in
+    /// [`IbisFile::skipped`] too.
+    pub skipped: Vec<Skipped>,
 }
 
 /// The passive elements of a `Series` model between its two pins, which are in parallel:
@@ -383,6 +387,32 @@ pub struct SeriesElements {
 }
 
 impl Model {
+    /// The skipped keywords that describe behavior of the buffer, so that a simulation without
+    /// them may differ from the device: `[Add Submodel]`, `[Driver Schedule]`,
+    /// `[Receiver Thresholds]`, `[External Model]`, `[Composite Current]`, `[ISSO PU]` and
+    /// `[ISSO PD]`. Each is given once, as spelled here. The others of [`Model::skipped`], such as
+    /// measurement conditions, are left out.
+    pub fn unsupported_keywords(&self) -> Vec<&'static str> {
+        const KEYWORDS: [&str; 7] = [
+            "[Add Submodel]",
+            "[Driver Schedule]",
+            "[Receiver Thresholds]",
+            "[External Model]",
+            "[Composite Current]",
+            "[ISSO PU]",
+            "[ISSO PD]",
+        ];
+        let written = |s: &Skipped| {
+            let name = s.name.strip_prefix('[')?.strip_suffix(']')?;
+            Some(lex::normalize(name))
+        };
+        let skipped: Vec<String> = self.skipped.iter().filter_map(written).collect();
+        KEYWORDS
+            .into_iter()
+            .filter(|k| skipped.contains(&lex::normalize(&k[1..k.len() - 1])))
+            .collect()
+    }
+
     /// The input thresholds (low, high) at the corner: `Vinl` and `Vinh` of `[Model Spec]`, or
     /// else of the model, or else the defaults of the specification for the model type
     /// ([`ModelType::default_thresholds`]). `None` if one is still missing.

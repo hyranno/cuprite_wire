@@ -13,7 +13,7 @@
 //! Every pair of `[Diff Pin]` is built the same way (with its `[Series Pin Mapping]`
 //! termination), and simulated with the pull on both pins: a driver must swap the sign of the
 //! voltage between its pins. Model types that are not supported (series switch and `*_diff`
-//! models) are listed, not failed.
+//! models) are listed, not failed, and so are the notes of the buffers ([`IbisBuffer::notes`]).
 //!
 //! The files used during development (2026-11-22), all from public repositories on GitHub: the
 //! samples of pybis (russdill/pybis: `sample2`, `diff_pecl_term`, `cbt`, `bird57ex`, `sterm`,
@@ -335,6 +335,7 @@ fn vendor_ibis_diff_pins() {
 fn vendor_ibis_models() {
     let mut unsupported = Vec::new();
     let mut simulated: Vec<IbisBuffer> = Vec::new();
+    let mut notes = std::collections::BTreeSet::new();
     for (name, ibs) in files() {
         for component in &ibs.components {
             for pin in &component.pins {
@@ -367,6 +368,9 @@ fn vendor_ibis_models() {
                             }
                             Err(e) => panic!("{name}: pin {}: {e}", pin.name),
                         };
+                        for note in buffer.notes() {
+                            notes.insert(format!("{name}: model `{choice}`: {note}"));
+                        }
                         if corner == Corner::Typ && !simulated.contains(&buffer) {
                             simulated.push(buffer.clone());
                             check(&name, model, buffer);
@@ -377,6 +381,9 @@ fn vendor_ibis_models() {
         }
     }
     println!("simulated {} buffers", simulated.len());
+    for note in notes {
+        println!("note: {note}");
+    }
     for entry in unsupported {
         println!("not supported: {entry}");
     }
