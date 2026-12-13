@@ -117,6 +117,36 @@ pub enum CircuitErrorKind {
         /// The pin ID with two types.
         pin_id: String,
     },
+    /// A pin of a part is in more than one unit, or has more than one role, in
+    /// [`Part::unit_pins`](crate::parts::Part::unit_pins).
+    DuplicateUnitPin {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The pin ID.
+        pin_id: String,
+    },
+    /// A role name of a unit in [`Part::unit_pins`](crate::parts::Part::unit_pins) is the pin ID
+    /// of a pin common to every unit, so both would have the same key in the unit's nodes.
+    UnitRoleCollision {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The unit, from 1.
+        unit: u32,
+        /// The role name.
+        role: String,
+    },
+    /// The unit of a pin in [`Part::unit_pins`](crate::parts::Part::unit_pins) is not its unit in
+    /// the KiCad pin information ([`crate::kicad::KicadPinInfo::unit`]).
+    UnitPinMismatch {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The pin ID.
+        pin_id: String,
+        /// The unit of the pin in `Part::unit_pins`, from 1; 0 if it is in none (common).
+        unit: u32,
+        /// The unit of the pin in the KiCad pin information; 0 for every unit.
+        kicad_unit: u32,
+    },
     /// Two parts get the same reference designator.
     DuplicateRef {
         /// The duplicated reference designator.
@@ -272,6 +302,39 @@ impl fmt::Display for CircuitErrorKind {
                 write!(
                     f,
                     "{ref_name}: pin ID {pin_id:?} has a type in the KiCad information and an extra type"
+                )
+            }
+            CircuitErrorKind::DuplicateUnitPin { ref_name, pin_id } => {
+                write!(
+                    f,
+                    "{ref_name}: pin ID {pin_id:?} has more than one role in the units of the part"
+                )
+            }
+            CircuitErrorKind::UnitRoleCollision {
+                ref_name,
+                unit,
+                role,
+            } => {
+                write!(
+                    f,
+                    "{ref_name}: role {role:?} of unit {unit} is also the pin ID of a pin common to every unit"
+                )
+            }
+            CircuitErrorKind::UnitPinMismatch {
+                ref_name,
+                pin_id,
+                unit,
+                kicad_unit,
+            } => {
+                let unit_text = |unit: &u32| match unit {
+                    0 => "no unit".to_string(),
+                    unit => format!("unit {unit}"),
+                };
+                write!(
+                    f,
+                    "{ref_name}: pin ID {pin_id:?} is in {} of the part's units but in {} of its KiCad pin information",
+                    unit_text(unit),
+                    unit_text(kicad_unit)
                 )
             }
             CircuitErrorKind::DuplicateRef { ref_name } => {

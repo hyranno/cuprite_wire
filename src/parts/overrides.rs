@@ -157,6 +157,9 @@ impl Part for Overridden {
             None => self.part.schematic_symbols(),
         }
     }
+    fn unit_pins(&self) -> Vec<super::UnitPins> {
+        self.part.unit_pins()
+    }
 }
 
 /// Overriding the information of a part instance, implemented for every part and

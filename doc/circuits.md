@@ -43,6 +43,7 @@ impl Part for Passive {
     // fn internal_connections(&self) -> Vec<Vec<String>>   (empty by default)
     // fn global_labels(&self) -> Vec<(String, String)>     (empty by default)
     // fn extra_pin_types(&self) -> BTreeMap<String, PinType> (doc/erc.md section 2)
+    // fn unit_pins(&self) -> Vec<UnitPins>                  (empty by default; see below)
 }
 ```
 
@@ -64,6 +65,12 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   unsupported format is an error (`KicadUnsupported`, `SpiceUnsupported`). There is no option to
   skip unsupported parts; for SPICE, parts that should not be simulated are excluded explicitly
   (`SpicePartInfo::Excluded`).
+- A part with several units (e.g. a quad comparator) lists the pins of each unit with
+  `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
+  (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then
+  indexed by unit and role (section 3). The pins in no unit are common to every unit. A pin is in
+  one unit only and has one role; with KiCad information, the units of `unit_pins()` must be those
+  of the pins' `KicadPinInfo::unit` (0 for a common pin).
 - An instance can override the value, footprint, fields, flags (DNP, ...) and SPICE description
   (`with_spice`, `with_spice_params`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
   (`doc/kicad_netlist_usage.md` section 2).
@@ -85,6 +92,21 @@ circuit.connect(amp.output, node);
 ID as `&str` or `&String` (`r["1"]`, `u[&format!("in_{ch}")]`). An unknown pin ID panics with the
 part's pin IDs; `get` returns an `Option` instead, and `iter` / `ids` list the pins in the order of
 `Part::pin_ids`.
+
+For a part with units (`Part::unit_pins`), `unit(n)` gives the nodes of unit `n` (from 1) as a
+`circuit::UnitNodes`, indexed by role, with the pins common to every unit under their pin IDs:
+
+```rust
+let u = circuit.instantiate_part(DualComparator);
+for (unit, channel) in (1..).zip(&channels) {
+    circuit.connect(u.unit(unit)["in_p"], channel.sense);
+    circuit.connect(u.unit(unit)["out"], channel.fault);
+}
+circuit.connect(u.unit(1)["vcc"], vcc); // a common pin, by its pin ID
+```
+
+A unit the part does not have panics (`get_unit` returns an `Option`), and so does a role the unit
+does not have (`get`).
 
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
@@ -223,8 +245,11 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `InvalidName` | empty name or label, `#` in an explicit name, or `{` or a control character in an explicit name or label; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
 | `ForeignNode` | a node created by another builder (section 3) |
-| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels` or in the keys of `Part::extra_pin_types` |
+| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels`, in the keys of `Part::extra_pin_types` or in `Part::unit_pins` |
 | `DuplicatePinType` | a pin with a type both in its KiCad pin information and in `Part::extra_pin_types` |
+| `DuplicateUnitPin` | a pin in more than one unit of `Part::unit_pins`, or with more than one role |
+| `UnitRoleCollision` | a role name in `Part::unit_pins` that is the pin ID of a pin common to every unit |
+| `UnitPinMismatch` | a pin whose unit in `Part::unit_pins` is not its unit in the KiCad pin information (`KicadPinInfo::unit`; a pin in no unit must have 0) |
 | `DuplicateRef` | two parts with the same reference designator |
 | `DuplicateNetName` | two nets with the same name |
 

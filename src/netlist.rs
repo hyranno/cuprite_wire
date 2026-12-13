@@ -125,6 +125,7 @@ impl Component {
                 }));
             }
         }
+        self.check_unit_pins(errors);
         for pin_id in extra_ids {
             if self
                 .kicad
@@ -139,6 +140,67 @@ impl Component {
                 errors.push(error(CircuitErrorKind::UnknownPinId {
                     ref_name: ref_name(),
                     pin_id,
+                }));
+            }
+        }
+    }
+}
+
+impl Component {
+    /// Reports the pins of [`Part::unit_pins`] that are unknown, in more than one unit or role, or
+    /// in another unit than in the KiCad pin information, and the role names that are the pin ID
+    /// of a common pin.
+    fn check_unit_pins(&self, errors: &mut Vec<CircuitError>) {
+        let units = self.part.unit_pins();
+        if units.is_empty() {
+            return;
+        }
+        let error = |kind| CircuitError::new(kind, self.trace.clone());
+        let ref_name = || self.ref_name.clone();
+        let mut unit_of: HashMap<&str, u32> = HashMap::new();
+        for (unit, pins) in (1..).zip(&units) {
+            for pin_id in pins.pins.values() {
+                if !self.pins.contains(pin_id) {
+                    errors.push(error(CircuitErrorKind::UnknownPinId {
+                        ref_name: ref_name(),
+                        pin_id: pin_id.clone(),
+                    }));
+                } else if unit_of.contains_key(pin_id.as_str()) {
+                    // The first unit is kept, so that the pin is not also reported as a mismatch.
+                    errors.push(error(CircuitErrorKind::DuplicateUnitPin {
+                        ref_name: ref_name(),
+                        pin_id: pin_id.clone(),
+                    }));
+                } else {
+                    unit_of.insert(pin_id, unit);
+                }
+            }
+        }
+        for (unit, pins) in (1..).zip(&units) {
+            for role in pins.pins.keys() {
+                if self.pins.contains(role) && !unit_of.contains_key(role.as_str()) {
+                    errors.push(error(CircuitErrorKind::UnitRoleCollision {
+                        ref_name: ref_name(),
+                        unit,
+                        role: role.clone(),
+                    }));
+                }
+            }
+        }
+        let Some(kicad) = &self.kicad else {
+            return;
+        };
+        for pin_id in self.pins.ids() {
+            let Some(info) = kicad.pins.get(pin_id) else {
+                continue;
+            };
+            let unit = unit_of.get(pin_id.as_str()).copied().unwrap_or(0);
+            if info.unit != unit {
+                errors.push(error(CircuitErrorKind::UnitPinMismatch {
+                    ref_name: ref_name(),
+                    pin_id: pin_id.clone(),
+                    unit,
+                    kicad_unit: info.unit,
                 }));
             }
         }
@@ -973,6 +1035,70 @@ mod tests {
             .collect();
         assert_eq!(lines[..2], [line1, line2]);
         assert!(lines[2] == line3 || errors[2].notes[0].trace.innermost().unwrap().line() == line3);
+    }
+
+    /// [`Part::unit_pins`] agreeing with the KiCad units is accepted; unknown pins, pins with
+    /// several roles, roles named like a common pin and units other than KiCad's are reported.
+    #[test]
+    fn test_unit_pins_are_checked() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        circuit.instantiate_part(crate::test_parts::dual_comparator());
+        assert!(circuit.build(&()).to_netlist().is_ok());
+
+        let mut circuit = CircuitBuilder::<()>::new();
+        circuit.instantiate_part(CustomPart {
+            unit_pins: vec![
+                vec![("out", "1"), ("in_n", "2"), ("in_p", "9"), ("4", "3")],
+                vec![("out", "7"), ("in_n", "6"), ("in_p", "5"), ("x", "1")],
+            ],
+            ..crate::test_parts::dual_comparator()
+        });
+        // Unit 1 of the part is unit 2 in KiCad.
+        circuit.instantiate_part(CustomPart {
+            unit_pins: vec![vec![("out", "7"), ("in_n", "6"), ("in_p", "5")]],
+            ..crate::test_parts::dual_comparator()
+        });
+        let errors = circuit.build(&()).to_netlist().unwrap_err().errors;
+        let kinds: Vec<_> = errors.iter().map(|e| e.kind.clone()).collect();
+        let mismatch =
+            |ref_name: &str, pin_id: &str, unit, kicad_unit| CircuitErrorKind::UnitPinMismatch {
+                ref_name: ref_name.into(),
+                pin_id: pin_id.into(),
+                unit,
+                kicad_unit,
+            };
+        assert_eq!(
+            kinds,
+            vec![
+                CircuitErrorKind::UnknownPinId {
+                    ref_name: "U1".into(),
+                    pin_id: "9".into()
+                },
+                CircuitErrorKind::DuplicateUnitPin {
+                    ref_name: "U1".into(),
+                    pin_id: "1".into()
+                },
+                CircuitErrorKind::UnitRoleCollision {
+                    ref_name: "U1".into(),
+                    unit: 1,
+                    role: "4".into()
+                },
+                mismatch("U2", "1", 0, 1),
+                mismatch("U2", "2", 0, 1),
+                mismatch("U2", "3", 0, 1),
+                mismatch("U2", "5", 1, 2),
+                mismatch("U2", "6", 1, 2),
+                mismatch("U2", "7", 1, 2),
+            ]
+        );
+        assert_eq!(
+            errors[1].to_string().lines().next().unwrap(),
+            "error: U1: pin ID \"1\" has more than one role in the units of the part"
+        );
+        assert_eq!(
+            errors[3].to_string().lines().next().unwrap(),
+            "error: U2: pin ID \"1\" is in no unit of the part's units but in unit 1 of its KiCad pin information"
+        );
     }
 
     /// The pins of [`Part::global_labels`] get global labels: unknown pin IDs and invalid names

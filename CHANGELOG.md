@@ -90,6 +90,12 @@ break the API).
   checks the gain of its preamplifier over the corners and temperatures.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
+- `Part::unit_pins` (`parts::UnitPins`, empty by default): the pins of each unit of a part with
+  several units, keyed by their role in the unit. `PartNodes::unit(n)` (`get_unit`, `units`)
+  gives the nodes of a unit as a `circuit::UnitNodes`, indexed by role (`u.unit(2)["out"]`), with
+  the pins common to every unit under their pin IDs. `to_netlist` reports unknown pins
+  (`UnknownPinId`), pins with several roles (`DuplicateUnitPin`), roles named like a common pin
+  (`UnitRoleCollision`) and units that differ from the KiCad pin information (`UnitPinMismatch`).
 
 ### Changed
 

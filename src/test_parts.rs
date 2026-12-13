@@ -6,7 +6,7 @@ use crate::{
     circuit::{CircuitBuilder, Named, Node},
     kicad::{KicadPartInfo, KicadPinInfo, LibId},
     naming::NetLabel,
-    parts::{Part, PinType},
+    parts::{Part, PinType, UnitPins},
     spice::{ModelSource, SpiceElement, SpiceNetlist, SpicePartInfo},
     subcircuit::SubcircuitGenerator,
 };
@@ -226,6 +226,44 @@ impl Part for MultiGndIc {
     }
 }
 
+/// A dual comparator as a [`CustomPart`]: units 1 (`out` 1, `in_n` 2, `in_p` 3) and 2 (`out` 7,
+/// `in_n` 6, `in_p` 5), and the supply pins 4 and 8 common to both, in KiCad too.
+pub fn dual_comparator() -> CustomPart {
+    let pins = [
+        ("1", 1),
+        ("2", 1),
+        ("3", 1),
+        ("4", 0),
+        ("5", 2),
+        ("6", 2),
+        ("7", 2),
+        ("8", 0),
+    ];
+    CustomPart {
+        ref_prefix: "U",
+        pin_ids: pins.iter().map(|pin| pin.0).collect(),
+        internal_connections: vec![],
+        global_labels: vec![],
+        unit_pins: vec![
+            vec![("out", "1"), ("in_n", "2"), ("in_p", "3")],
+            vec![("out", "7"), ("in_n", "6"), ("in_p", "5")],
+        ],
+        kicad: Some(KicadPartInfo {
+            footprint: Some(LibId::new("Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm").unwrap()),
+            pins: pins
+                .into_iter()
+                .map(|(id, unit)| {
+                    let info = KicadPinInfo::new(id, None, PinType::Passive).with_unit(unit);
+                    (id.to_string(), info)
+                })
+                .collect(),
+            units: vec!["A".into(), "B".into()],
+            ..Default::default()
+        }),
+        spice: None,
+    }
+}
+
 /// A part whose information is given directly, for testing invalid definitions.
 #[derive(Debug, Clone)]
 pub struct CustomPart {
@@ -234,6 +272,8 @@ pub struct CustomPart {
     pub internal_connections: Vec<Vec<&'static str>>,
     /// `(pin ID, net name)`.
     pub global_labels: Vec<(&'static str, &'static str)>,
+    /// `(role, pin ID)` of each unit.
+    pub unit_pins: Vec<Vec<(&'static str, &'static str)>>,
     pub kicad: Option<KicadPartInfo>,
     pub spice: Option<SpicePartInfo>,
 }
@@ -246,6 +286,7 @@ impl CustomPart {
             pin_ids: vec!["1", "2"],
             internal_connections: vec![],
             global_labels: vec![],
+            unit_pins: vec![],
             kicad: Some(two_pin_kicad_info("Custom:Footprint", "Custom:Symbol")),
             spice: Some(SpicePartInfo::element(SpiceElement::new(
                 'X',
@@ -283,5 +324,11 @@ impl Part for CustomPart {
     }
     fn spice(&self) -> Option<SpicePartInfo> {
         self.spice.clone()
+    }
+    fn unit_pins(&self) -> Vec<UnitPins> {
+        self.unit_pins
+            .iter()
+            .map(|pins| UnitPins::new(pins.iter().copied()))
+            .collect()
     }
 }
