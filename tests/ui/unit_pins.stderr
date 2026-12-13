@@ -1,0 +1,23 @@
+error: pin "7" of unit 2 takes its role from the pin at the same position in unit 1: name that pin instead
+ --> tests/ui/unit_pins.rs:7:36
+  |
+7 |         unit_pins: { "1" => "out", "7" => "out" },
+  |                                    ^^^^^^^^^^^^
+
+error: pin "2" and pin "3" of unit 1 have the same role "in"
+  --> tests/ui/unit_pins.rs:16:49
+   |
+16 |         unit_pins: { "1" => "out", "2" => "in", "3" => "in" },
+   |                                                 ^^^^^^^^^^^
+
+error: the role name "9" is the pin ID of the common pin "9"
+  --> tests/ui/unit_pins.rs:25:22
+   |
+25 |         unit_pins: { "1" => "9" },
+   |                      ^^^^^^^^^^
+
+error: the symbol has a single unit, so its pins have no roles in units
+  --> tests/ui/unit_pins.rs:34:22
+   |
+34 |         unit_pins: { "1" => "a" },
+   |                      ^^^^^^^^^^

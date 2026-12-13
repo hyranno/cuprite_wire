@@ -73,6 +73,16 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// A quad comparator whose units have unnamed outputs: roles by position (`unit_pins`).
+    struct Lm339 {
+        symbol: "Comparator:LM339",
+        footprint: "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm",
+        spice: none,
+        unit_pins: { "2" => "out", "4" => "in_n", "5" => "in_p" },
+    }
+}
+
+kicad_part! {
     struct Npn {
         symbol: "Simulation_SPICE:NPN",
         footprint: "Package_TO_SOT_SMD:SOT-23",
@@ -187,6 +197,21 @@ fn circuit() -> CircuitBuilder {
     gnd(&mut c, rpd["2"]);
     gnd(&mut c, m["3"]);
     c
+}
+
+/// The comparators take the roles of unit 1 by the positions of their pins; the power unit 5 has
+/// its pin IDs.
+#[test]
+fn test_unit_roles() {
+    let mut c = CircuitBuilder::<()>::new();
+    let u = c.instantiate_part(Lm339);
+    let pins = |n: u32| ["out", "in_n", "in_p"].map(|role| u.unit(n)[role]);
+    assert_eq!(pins(1), [u["2"], u["4"], u["5"]]);
+    assert_eq!(pins(2), [u["1"], u["6"], u["7"]]);
+    assert_eq!(pins(3), [u["13"], u["10"], u["11"]]);
+    assert_eq!(pins(4), [u["14"], u["8"], u["9"]]);
+    assert_eq!([u.unit(5)["3"], u.unit(5)["12"]], [u["3"], u["12"]]);
+    assert_eq!(u.units().len(), 5);
 }
 
 #[test]

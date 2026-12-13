@@ -189,6 +189,7 @@ enum KicadKey {
     Symbol,
     Footprint,
     ExtraPads,
+    UnitPins,
     Spice,
     Sim,
     Ibis,
@@ -226,6 +227,7 @@ const KICAD_KEYS: &[(&str, KicadPartKey)] = &[
         KicadPartKey::Common(CommonKey::InternalConnections),
     ),
     ("extra_pads", KicadPartKey::Kicad(KicadKey::ExtraPads)),
+    ("unit_pins", KicadPartKey::Kicad(KicadKey::UnitPins)),
     ("spice", KicadPartKey::Kicad(KicadKey::Spice)),
     ("sim", KicadPartKey::Kicad(KicadKey::Sim)),
     ("ibis", KicadPartKey::Kicad(KicadKey::Ibis)),
@@ -312,6 +314,11 @@ impl Parse for PartInput {
                     KicadPartKey::Kicad(KicadKey::ExtraPads) => {
                         options.extra_pads = string_list(content)?.0;
                         Some((OptionKey::ExtraPads, Vec::new()))
+                    }
+                    KicadPartKey::Kicad(KicadKey::UnitPins) => {
+                        let entries;
+                        (options.unit_pins, entries) = string_map(content)?;
+                        Some((OptionKey::UnitPins, entries))
                     }
                     KicadPartKey::Kicad(KicadKey::Spice) => {
                         options.spice =

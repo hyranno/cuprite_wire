@@ -41,6 +41,19 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// The dual amplifier with role names for the units (`unit_pins`).
+    struct DualAmpRoles {
+        symbol: "test:DUAL_AMP",
+        footprint: "test:SOIC-8-EP",
+        pins: { "9" => "ep" },
+        extra_pads: ["9"],
+        unit_pins: { "1" => "out", "2" => "in_n", "3" => "in_p", "4" => "vee", "8" => "vcc" },
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+kicad_part! {
     /// A regulator: its footprint comes from the symbol, and it is excluded from the simulation.
     struct Regulator {
         symbol: "test:REG",
@@ -259,6 +272,69 @@ fn test_stacked_pin_golden() {
             .unwrap()
             .with_title("stacked_pins")
             .to_string(),
+    );
+}
+
+/// The units of a multi-unit symbol: unit 2 takes the roles of unit 1 by the positions of its
+/// pins, the power unit has its own, and the extra pad is in every unit.
+#[test]
+fn test_units() {
+    let units = |part: &dyn Part| -> Vec<Vec<(String, String)>> {
+        part.unit_pins()
+            .into_iter()
+            .map(|unit| unit.pins.into_iter().collect())
+            .collect()
+    };
+    let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|&(role, id)| (role.to_string(), id.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        units(&DualAmp::new()),
+        [
+            pairs(&[("2", "2"), ("3", "3"), ("out_a", "out_a")]),
+            // Roles are the IDs of unit 1, even where unit 2 has its own (`out_b`).
+            pairs(&[("2", "6"), ("3", "5"), ("out_a", "out_b")]),
+            pairs(&[("4", "4"), ("8", "8")]),
+        ]
+    );
+    assert_eq!(
+        units(&DualAmpRoles),
+        [
+            pairs(&[("in_n", "2"), ("in_p", "3"), ("out", "1")]),
+            pairs(&[("in_n", "6"), ("in_p", "5"), ("out", "7")]),
+            pairs(&[("vcc", "8"), ("vee", "4")]),
+        ]
+    );
+
+    // A follower on each amplifier, through `unit`.
+    let mut circuit = CircuitBuilder::new();
+    let amp = circuit.instantiate_part(Named("amp", DualAmpRoles));
+    for n in 1..=2 {
+        let unit = amp.unit(n);
+        circuit.connect(unit["out"], unit["in_n"]);
+        circuit.label(unit["in_p"], NetLabel::local(format!("IN{n}")));
+        circuit.label(unit["out"], NetLabel::local(format!("OUT{n}")));
+    }
+    circuit.label(amp.unit(3)["vee"], NetLabel::global("GND"));
+    circuit.label(amp.unit(3)["ep"], NetLabel::global("GND"));
+    circuit.label(amp.unit(3)["vcc"], NetLabel::global("+5V"));
+    assert_eq!(amp.unit(2)["out"], amp["7"]);
+    assert_eq!(amp.unit(1)["ep"], amp["ep"]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let mut out = Vec::new();
+    netlist.to_kicad().unwrap().write(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    // Unit 2's output (pin 7) is connected to its inverting input (pin 6).
+    assert!(
+        text.contains(
+            "(name \"/OUT2\")\n      (class \"Default\")\n      \
+             (node (ref \"U1\") (pin \"6\") (pinfunction \"-\") (pintype \"input\"))\n      \
+             (node (ref \"U1\") (pin \"7\") (pintype \"output\")))"
+        ),
+        "{text}"
     );
 }
 

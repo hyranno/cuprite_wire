@@ -19,12 +19,14 @@ use crate::{
 
 mod pins;
 mod spice;
+mod units;
 
 use pins::{
     PinIds, PinKeys, check_internal_connections, global_labels, pin_constants, rename_pins,
     symbol_internal_connections, symbol_part_pins,
 };
 use spice::{sim_block, sim_fields};
+use units::unit_defs;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FootprintOption {
@@ -77,6 +79,8 @@ pub struct PartOptions {
     pub sim: Vec<ModelBinding>,
     /// An IBIS model replacing the symbol's `Sim.*` fields (the `ibis` block).
     pub ibis: Option<IbisSource>,
+    /// Role names of pins in their unit, by pin number (keyed as in `pins`).
+    pub unit_pins: Vec<(String, String)>,
 }
 
 /// The options of `spice_part!`: the model (its `pins` are not used) and the common options,
@@ -97,6 +101,7 @@ pub enum OptionKey {
     Pins,
     InternalConnections,
     ExtraPads,
+    UnitPins,
     Spice,
     /// An option of a model: of `spice_part!`, or of the `element`-th model of the `sim` block.
     Model {
@@ -179,6 +184,18 @@ pub struct PartDef {
     /// The associated constants of the pins given an ID that can be one, as
     /// `(constant name, pin ID)` (`out_a` -> `OUT_A`).
     pub pin_constants: Vec<(String, String)>,
+    /// The units of a part made from a multi-unit symbol, from unit 1; empty otherwise.
+    pub units: Vec<UnitDef>,
+}
+
+/// A unit of a part made from a multi-unit symbol.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitDef {
+    /// The pins of the unit, as `(role name, pin ID)`, in the order of the part's pins.
+    pub pins: Vec<(String, String)>,
+    /// The unit whose roles the unit has: an earlier unit with pins at the same positions, else
+    /// the unit itself.
+    pub roles_from: u32,
 }
 
 /// What a part made from a KiCad symbol has for KiCad.
@@ -227,6 +244,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     let footprint = footprint(options, &symbol, &symbol_id, resolver)?;
     let pins = symbol_part_pins(&symbol, &options.extra_pads, &common.pins)?;
     let global_labels = global_labels(&symbol, &pins);
+    let units = unit_defs(&symbol, &pins, &options.unit_pins)?;
     let ids = PinIds::new(&pins, &symbol);
     let internal_connections =
         symbol_internal_connections(&symbol, &pins, &ids, &common.internal_connections)?;
@@ -263,6 +281,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
         global_labels,
         spice,
         pin_constants,
+        units,
     })
 }
 
@@ -655,6 +674,7 @@ pub fn load_spice_part(
         global_labels: Vec::new(),
         spice,
         pin_constants,
+        units: Vec::new(),
     })
 }
 
@@ -785,6 +805,139 @@ mod tests {
         assert_eq!(ids, ["out_a", "2", "3", "4", "5", "6", "7", "8", "ep"]);
         assert_eq!(part.internal_connections, vec![strings(&["4", "ep"])]);
         assert_eq!(part.spice, SpiceDef::Unsupported);
+    }
+
+    fn dual_amp_options() -> PartOptions {
+        let mut opts = options("test:DUAL_AMP", "test:SOIC-8-EP");
+        opts.extra_pads = strings(&["9"]);
+        opts.common.pins = vec![("1".into(), "out_a".into()), ("9".into(), "ep".into())];
+        opts
+    }
+
+    fn unit(pins: &[(&str, &str)], roles_from: u32) -> UnitDef {
+        UnitDef {
+            pins: pins
+                .iter()
+                .map(|&(role, id)| (role.to_string(), id.to_string()))
+                .collect(),
+            roles_from,
+        }
+    }
+
+    /// Unit 2 has the pins of unit 1 at the same positions (out 1/7, - 2/6, + 3/5), so it takes
+    /// their roles: the pin IDs of unit 1, renamed by `pins`. The power unit 3 has its own pin
+    /// IDs, and the extra pad is in no unit.
+    #[test]
+    fn test_units_by_position() {
+        let part = load_part(&dual_amp_options(), &mut resolver()).unwrap();
+        assert_eq!(
+            part.units,
+            vec![
+                unit(&[("out_a", "out_a"), ("2", "2"), ("3", "3")], 1),
+                unit(&[("3", "5"), ("2", "6"), ("out_a", "7")], 1),
+                unit(&[("4", "4"), ("8", "8")], 3),
+            ]
+        );
+        let mut opts = options("test:R", "test:R_0603");
+        opts.common.value = Some(Value::Param);
+        assert!(load_part(&opts, &mut resolver()).unwrap().units.is_empty());
+    }
+
+    /// `unit_pins` names the roles of unit 1 (and of the power unit, whose pins have no
+    /// counterpart); a pin left out keeps its pin ID as its role.
+    #[test]
+    fn test_unit_pins_option() {
+        let mut opts = dual_amp_options();
+        opts.unit_pins = vec![
+            ("1".into(), "out".into()),
+            ("2".into(), "in_n".into()),
+            ("8".into(), "vcc".into()),
+        ];
+        let part = load_part(&opts, &mut resolver()).unwrap();
+        assert_eq!(
+            part.units,
+            vec![
+                unit(&[("out", "out_a"), ("in_n", "2"), ("3", "3")], 1),
+                unit(&[("3", "5"), ("in_n", "6"), ("out", "7")], 1),
+                unit(&[("4", "4"), ("vcc", "8")], 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_unit_pins_errors() {
+        let error = |unit_pins: &[(&str, &str)]| {
+            let mut opts = dual_amp_options();
+            opts.unit_pins = unit_pins
+                .iter()
+                .map(|&(pin, role)| (pin.to_string(), role.to_string()))
+                .collect();
+            let e = load_part(&opts, &mut resolver()).unwrap_err();
+            assert_eq!(e.key, OptionKey::UnitPins);
+            (e.entry, e.error.message)
+        };
+        assert_eq!(
+            error(&[("1", "out"), ("10", "x")]),
+            (Some(1), "the symbol has no pin \"10\"".into())
+        );
+        // A renamed pin is keyed by its number, as in `pins`.
+        assert_eq!(
+            error(&[("out_a", "out")]),
+            (Some(0), "the symbol has no pin \"out_a\"".into())
+        );
+        assert_eq!(
+            error(&[("7", "out")]),
+            (
+                Some(0),
+                "pin \"7\" of unit 2 takes its role from the pin at the same position in unit 1: \
+                 name that pin instead"
+                    .into()
+            )
+        );
+        assert_eq!(
+            error(&[("9", "pad")]),
+            (
+                Some(0),
+                "pin \"9\" is common to all units, so it has no role: it keeps its pin ID".into()
+            )
+        );
+        assert_eq!(
+            error(&[("2", "")]),
+            (Some(0), "empty role name for pin \"2\"".into())
+        );
+        assert_eq!(
+            error(&[("2", "ep")]),
+            (
+                Some(0),
+                "the role name \"ep\" is the pin ID of the common pin \"9\"".into()
+            )
+        );
+        assert_eq!(
+            error(&[("1", "x"), ("2", "x")]),
+            (
+                Some(1),
+                "pin \"1\" and pin \"2\" of unit 1 have the same role \"x\"".into()
+            )
+        );
+        // A role left to its pin ID counts too.
+        assert_eq!(
+            error(&[("2", "3")]),
+            (
+                Some(0),
+                "pin \"3\" and pin \"2\" of unit 1 have the same role \"3\"".into()
+            )
+        );
+        let mut opts = options("test:R", "test:R_0603");
+        opts.common.value = Some(Value::Param);
+        opts.unit_pins = vec![("1".into(), "a".into())];
+        let e = load_part(&opts, &mut resolver()).unwrap_err();
+        assert_eq!(
+            (e.key, e.error.message.as_str()),
+            (
+                OptionKey::UnitPins,
+                "the symbol has a single unit, so its pins have no roles in units"
+            )
+        );
     }
 
     #[test]

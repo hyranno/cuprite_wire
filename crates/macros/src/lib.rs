@@ -57,6 +57,7 @@ use quote::{format_ident, quote};
 /// | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin number | the pin numbers |
 /// | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs | stacked pins |
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
+/// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
 /// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, pins: { "1" => "PORT" }, unused, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }` | the `Sim.*` fields |
@@ -311,6 +312,7 @@ fn generate(
         }
     });
     let kicad_fn = kicad_fn(part, &krate);
+    let unit_pins_fn = unit_pins_fn(part, &krate);
     let mut spice_fn = spice_fn(part, ratings, &krate);
     let mut eq = Some(quote!(::core::cmp::Eq,));
     if let SpiceDef::Ibis(def) = &part.spice {
@@ -359,6 +361,7 @@ fn generate(
             #global_labels_fn
             #kicad_fn
             #spice_fn
+            #unit_pins_fn
         }
     }
 }
@@ -494,6 +497,21 @@ fn kicad_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
                 description: #description,
                 units: ::std::vec![#(::std::string::String::from(#units)),*],
             })
+        }
+    })
+}
+
+fn unit_pins_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
+    if part.units.is_empty() {
+        return None;
+    }
+    let units = part.units.iter().map(|unit| {
+        let (roles, ids): (Vec<_>, Vec<_>) = unit.pins.iter().cloned().unzip();
+        quote!(#krate::parts::UnitPins::new([#((#roles, #ids)),*]))
+    });
+    Some(quote! {
+        fn unit_pins(&self) -> ::std::vec::Vec<#krate::parts::UnitPins> {
+            ::std::vec![#(#units),*]
         }
     })
 }
@@ -673,12 +691,15 @@ impl PartDoc<'_> {
             self.paragraph(format!("Datasheet: <{datasheet}>"));
         }
         let port_column = !self.models.is_empty() || self.ibis.is_some();
+        let role_column = !part.units.is_empty();
         self.paragraph(format!(
-            "| Pin ID | Pad | Name | Type | Unit |{}",
+            "| Pin ID | Pad | Name | Type | Unit |{}{}",
+            if role_column { " Role |" } else { "" },
             if port_column { " SPICE port |" } else { "" }
         ));
         self.lines.push(format!(
-            "|---|---|---|---|---|{}",
+            "|---|---|---|---|---|{}{}",
+            if role_column { "---|" } else { "" },
             if port_column { "---|" } else { "" }
         ));
         for pin in &part.pins {
@@ -687,13 +708,24 @@ impl PartDoc<'_> {
             } else {
                 pin.unit.to_string()
             };
+            let role = if role_column {
+                let role = part
+                    .units
+                    .iter()
+                    .flat_map(|unit| &unit.pins)
+                    .find(|(_, id)| *id == pin.id)
+                    .map_or(String::new(), |(role, _)| format!("`{}`", escape(role)));
+                format!(" {role} |")
+            } else {
+                String::new()
+            };
             let port = if port_column {
                 format!(" {} |", self.ports_of(&pin.id))
             } else {
                 String::new()
             };
             self.lines.push(format!(
-                "| `{}` | {} | {} | {} | {} |{port}",
+                "| `{}` | {} | {} | {} | {} |{role}{port}",
                 escape(&pin.id),
                 escape(&pin.pad),
                 pin.name
@@ -703,6 +735,7 @@ impl PartDoc<'_> {
                 unit
             ));
         }
+        self.unit_roles();
         if !part.global_labels.is_empty() {
             let labels: Vec<String> = part
                 .global_labels
@@ -714,6 +747,44 @@ impl PartDoc<'_> {
                 labels.join(", ")
             ));
         }
+    }
+
+    /// Which units take the roles of which, for `unit(n)` of the instantiated part.
+    fn unit_roles(&mut self) {
+        let units = &self.part.units;
+        if units.is_empty() {
+            return;
+        }
+        let mut sentences = Vec::new();
+        for (reference, unit) in (1u32..).zip(units) {
+            if unit.roles_from != reference {
+                continue;
+            }
+            let followers: Vec<String> = (1u32..)
+                .zip(units)
+                .filter(|(n, u)| u.roles_from == reference && *n != reference)
+                .map(|(n, _)| n.to_string())
+                .collect();
+            if !followers.is_empty() {
+                let (noun, verb) = if followers.len() == 1 {
+                    ("Unit", "has")
+                } else {
+                    ("Units", "have")
+                };
+                sentences.push(format!(
+                    "{noun} {} {verb} the roles of unit {reference}, by the positions of the pins.",
+                    list(&followers),
+                ));
+            }
+        }
+        let mut text = "The roles index the nodes of a unit (`PartNodes::unit`); the pins without \
+                        a unit are in every unit, under their pin IDs."
+            .to_string();
+        for sentence in sentences {
+            text.push(' ');
+            text.push_str(&sentence);
+        }
+        self.paragraph(text);
     }
 
     /// A part made from a SPICE model: its pins.
@@ -762,6 +833,15 @@ impl PartDoc<'_> {
     }
 }
 
+/// `1`, `1 and 2`, `1, 2 and 3`.
+fn list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// Escapes `|` in a table cell.
 pub(crate) fn escape(text: &str) -> String {
     text.replace('|', "\\|")
@@ -803,9 +883,79 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            units: Vec::new(),
         };
         let lines = doc_lines(&part);
         let row = lines.last().unwrap();
         assert_eq!(row, r" | `a\|b` | 1\|2 | `c\|d` | passive | - |");
+    }
+
+    /// A part with units has a column of roles, and says which units take the roles of which.
+    #[test]
+    fn test_doc_unit_roles() {
+        use cuprite_wire_kicad_lib::part::UnitDef;
+        let pin = |id: &str, unit| PinDef {
+            id: id.into(),
+            pad: id.into(),
+            name: None,
+            electrical_type: ElectricalType::Passive,
+            unit,
+        };
+        let unit = |pins: &[(&str, &str)], roles_from| UnitDef {
+            pins: pins
+                .iter()
+                .map(|&(role, id)| (role.to_string(), id.to_string()))
+                .collect(),
+            roles_from,
+        };
+        let part = PartDef {
+            kicad: Some(KicadDef {
+                symbol: "lib:PART".parse().unwrap(),
+                footprint: None,
+                fields: Vec::new(),
+                exclude_from_bom: false,
+                exclude_from_board: false,
+                description: None,
+                datasheet: None,
+                units: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+            }),
+            ref_prefix: "U".into(),
+            value: Value::Fixed("PART".into()),
+            pins: vec![
+                pin("1", 1),
+                pin("2", 2),
+                pin("3", 3),
+                pin("4", 4),
+                pin("5", 0),
+            ],
+            internal_connections: Vec::new(),
+            global_labels: Vec::new(),
+            spice: SpiceDef::Unsupported,
+            pin_constants: Vec::new(),
+            units: vec![
+                unit(&[("x", "1")], 1),
+                unit(&[("x", "2")], 1),
+                unit(&[("x", "3")], 1),
+                unit(&[("4", "4")], 4),
+            ],
+        };
+        let lines = doc_lines(&part);
+        let lines: Vec<&str> = lines.iter().map(|line| line.trim()).collect();
+        assert_eq!(
+            lines[3..],
+            [
+                "| Pin ID | Pad | Name | Type | Unit | Role |",
+                "|---|---|---|---|---|---|",
+                "| `1` | 1 |  | passive | 1 | `x` |",
+                "| `2` | 2 |  | passive | 2 | `x` |",
+                "| `3` | 3 |  | passive | 3 | `x` |",
+                "| `4` | 4 |  | passive | 4 | `4` |",
+                "| `5` | 5 |  | passive | - |  |",
+                "",
+                "The roles index the nodes of a unit (`PartNodes::unit`); the pins without a unit \
+                 are in every unit, under their pin IDs. Units 2 and 3 have the roles of unit 1, \
+                 by the positions of the pins.",
+            ]
+        );
     }
 }
