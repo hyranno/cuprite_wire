@@ -10,6 +10,7 @@ pub mod devices;
 pub mod digital;
 #[cfg(feature = "ibis")]
 pub mod ibis;
+pub mod measure;
 pub mod netlist;
 pub mod options;
 pub mod part;

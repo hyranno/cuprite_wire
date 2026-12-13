@@ -25,6 +25,13 @@ break the API).
   `doc/schematic.md` is the guide (writing the drawing, the renderers, the symbols); the example
   `sensor_frontend` writes its drawings with `--schematic`. The devcontainer has netlist2svg and
   netlistsvg, and `cargo xtask schematic` draws the goldens and the example with both.
+- `spice::measure`: measurements of a waveform, as ngspice's `meas` in Rust.
+  `SweepResult::signal(&probe)` returns a `Signal` (linear between its points), cut with
+  `window(range)`, with `min` / `max`, `peak_to_peak`, `integral`, `average`, `rms`,
+  `crossings` / `first_crossing` / `last_crossing` of a `Threshold` (`rising`, `falling`, `either`),
+  `rise_time` / `fall_time` between `Levels`, `delay` to another signal, `overshoot`,
+  `settling_time`, `final_value`, `period`, `frequency` and `duty_cycle`. The new guide
+  `doc/verification.md` covers verifying a circuit by simulation.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 

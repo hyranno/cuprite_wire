@@ -56,6 +56,7 @@ on_each_simulator!(
     simulate_open_drain,
     simulate_uart,
     typed_analyses,
+    typed_measurements,
     pwl_cascade,
     typed_operating_point,
     typed_transient_options,
@@ -1073,6 +1074,80 @@ fn test_digital_driver_reference() {
         "{}",
         sim.log()
     );
+}
+
+/// The measurements of [`crate::spice::measure`] on the RC filter (tau = 1 ms) driven by a pulse
+/// from 1 ms to 6 ms, against the solution: the edges between 10 % and 90 % take ln 9 tau, 50 % is
+/// reached ln 2 tau after the input, and the capacitor takes the charge C (1 - exp(-5)).
+fn typed_measurements(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::{Dc, Tran},
+        measure::{Levels, Threshold},
+    };
+    let tau = 1e-3;
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(Waveform::Pulse {
+            initial: 0.0,
+            pulsed: 1.0,
+            delay: 1e-3,
+            rise: 1e-9,
+            fall: 1e-9,
+            width: 5e-3,
+            period: 1.0,
+        }),
+    ));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let current = deck.current("V1").unwrap();
+    let tran = Tran::new(10e-6, 12e-3).probes([input.clone(), out.clone(), current.clone()]);
+    // Sweeping down: the scale decreases.
+    let dc = Dc::new(&deck.source("V1").unwrap(), 1.0, 0.0, -0.5).probe(&out);
+    let sim = simulator.run(&deck.analysis(&tran).analysis(&dc)).unwrap();
+    let result = sim.result(&tran).unwrap();
+    let near = |what: &str, actual: Option<f64>, expected: f64| {
+        let actual = actual.unwrap_or_else(|| panic!("{what}: none"));
+        assert!(
+            (actual - expected).abs() < expected.abs() * 0.01,
+            "{what}: {actual}, expected {expected}"
+        );
+    };
+
+    let signal = result.signal(&out).unwrap();
+    let edges = Levels::absolute(0.1, 0.9);
+    near("rise", signal.rise_time(edges), 9f64.ln() * tau);
+    near("fall", signal.fall_time(edges), 9f64.ln() * tau);
+    let delay = result.signal(&input).unwrap().delay(
+        Threshold::rising(0.5),
+        &signal,
+        Threshold::rising(0.5),
+    );
+    near("delay", delay, 2f64.ln() * tau);
+    let pulse = signal.window(1e-3..6e-3).unwrap();
+    let settled = 1.0 - (-5.0f64).exp();
+    near("final", Some(pulse.final_value()), settled);
+    near("max", Some(signal.max().value), settled);
+    near("max at", Some(signal.max().at), 6e-3);
+    // Within 1 % of 1 V after ln 100 tau.
+    near(
+        "settling",
+        pulse.settling_time(1.0, 0.01),
+        100f64.ln() * tau,
+    );
+    assert_eq!(pulse.overshoot(1.0), Some(0.0));
+    // The current flows out of the source's positive pin, so its charge is negative.
+    let charge = result
+        .signal(&current)
+        .unwrap()
+        .window(1e-3..6e-3)
+        .unwrap()
+        .integral();
+    near("charge", Some(charge), -100e-9 * settled);
+
+    let Err(crate::spice::SimulationError::Analysis(reason)) =
+        sim.result(&dc).unwrap().signal(&out)
+    else {
+        panic!("a decreasing scale is measured");
+    };
+    assert!(reason.contains("decreases from 1 to 0.5"), "{reason}");
 }
 
 /// Typed analyses mixed with string commands in one deck, read without file or column names.
