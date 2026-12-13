@@ -162,6 +162,7 @@ fn ground_pins_part() -> CustomPart {
         pin_ids: pins.iter().map(|pin| pin.0).collect(),
         internal_connections: vec![],
         global_labels: vec![],
+        unit_pins: vec![],
         kicad: Some(KicadPartInfo {
             pins: pins
                 .into_iter()
@@ -210,6 +211,7 @@ fn named_pin_part() -> CustomPart {
         pin_ids: vec!["a"],
         internal_connections: vec![],
         global_labels: vec![],
+        unit_pins: vec![],
         kicad: Some(KicadPartInfo {
             pins: [(
                 "a".to_string(),
@@ -370,6 +372,7 @@ fn test_overlapping_internal_connections() {
         pin_ids: pins.iter().map(|pin| pin.0).collect(),
         internal_connections: vec![vec!["4", "5"], vec!["4", "ep"]],
         global_labels: vec![],
+        unit_pins: vec![],
         kicad: Some(KicadPartInfo {
             pins: pins
                 .into_iter()

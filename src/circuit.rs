@@ -471,16 +471,18 @@ impl<B> CircuitBuilder<B> {
             }
         }
         let mut seen = std::collections::HashSet::new();
-        let nodes = PartNodes::new(
-            part.pin_ids()
-                .into_iter()
-                .filter(|pin| seen.insert(pin.clone()))
-                .map(|pin| {
-                    let node = self.node(pin_mapping[&pin]);
-                    (pin, node)
-                })
-                .collect(),
-        );
+        let pins = part
+            .pin_ids()
+            .into_iter()
+            .filter(|pin| seen.insert(pin.clone()))
+            .map(|pin| {
+                let node = self.node(pin_mapping[&pin]);
+                (pin, node)
+            })
+            .collect();
+        // Unknown and repeated pins of the units are skipped here, and reported when the netlist
+        // is created.
+        let nodes = PartNodes::new(pins, &part.unit_pins());
         self.parts.push(PartInstance {
             part,
             pin_mapping,
@@ -492,61 +494,159 @@ impl<B> CircuitBuilder<B> {
     }
 }
 
+/// Nodes keyed by name, in order: the pins of [`PartNodes`] and [`UnitNodes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeyedNodes {
+    pins: Vec<(String, Node)>,
+    index: HashMap<String, usize>,
+}
+
+impl KeyedNodes {
+    /// The nodes `pins`; of a repeated key, the first is kept.
+    fn new(pins: impl IntoIterator<Item = (String, Node)>) -> Self {
+        let mut keyed = KeyedNodes {
+            pins: Vec::new(),
+            index: HashMap::new(),
+        };
+        for (key, node) in pins {
+            if !keyed.index.contains_key(&key) {
+                keyed.index.insert(key.clone(), keyed.pins.len());
+                keyed.pins.push((key, node));
+            }
+        }
+        keyed
+    }
+
+    fn get(&self, key: &str) -> Option<Node> {
+        self.index.get(key).map(|&i| self.pins[i].1)
+    }
+
+    fn iter(&self) -> KeyedIter<'_> {
+        self.pins.iter().map(|(key, node)| (key.as_str(), *node))
+    }
+
+    fn keys(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
+        self.pins.iter().map(|(key, _)| key.as_str())
+    }
+
+    /// The node of `key`; panics with `owner` (e.g. "the part") and the keys if there is none.
+    fn by_key(&self, key: &str, owner: impl std::fmt::Display) -> &Node {
+        match self.index.get(key) {
+            Some(&i) => &self.pins[i].1,
+            None => panic!(
+                "{owner} has no pin `{key}` (pins: {})",
+                self.keys().collect::<Vec<_>>().join(", ")
+            ),
+        }
+    }
+}
+
+type KeyedIter<'a> =
+    std::iter::Map<std::slice::Iter<'a, (String, Node)>, fn(&'a (String, Node)) -> (&'a str, Node)>;
+
 /// The nodes of the pins of a part instance, keyed by pin ID: what
 /// [`CircuitBuilder::instantiate_part`] returns.
 ///
 /// Index it with the pin ID, as `&str` or `&String` (`u["1"]`, `u[&name]`); an unknown pin ID
 /// panics, naming the ID and the known ones. [`get`](Self::get) returns `None` instead.
 /// [`iter`](Self::iter) and [`ids`](Self::ids) follow the order of [`Part::pin_ids`].
+///
+/// [`unit`](Self::unit) gives the nodes of one unit of a part with several
+/// ([`Part::unit_pins`]), keyed by their role in the unit (`u.unit(2)["out"]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartNodes {
-    pins: Vec<(String, Node)>,
-    index: HashMap<String, usize>,
+    pins: KeyedNodes,
+    units: Vec<UnitNodes>,
 }
 
 impl PartNodes {
-    fn new(pins: Vec<(String, Node)>) -> Self {
-        let index = pins
+    /// The nodes `pins`, keyed by pin ID, and the nodes of the units `unit_pins`. Pins of a unit
+    /// that are not in `pins`, or already in a unit, are left out.
+    fn new(pins: Vec<(String, Node)>, unit_pins: &[crate::parts::UnitPins]) -> Self {
+        let pins = KeyedNodes::new(pins);
+        let mut in_unit = std::collections::HashSet::new();
+        let roles: Vec<Vec<(String, Node)>> = unit_pins
             .iter()
-            .enumerate()
-            .map(|(i, (pin, _))| (pin.clone(), i))
+            .map(|unit| {
+                unit.pins
+                    .iter()
+                    .filter_map(|(role, pin)| {
+                        let node = pins.get(pin)?;
+                        in_unit.insert(pin.as_str()).then(|| (role.clone(), node))
+                    })
+                    .collect()
+            })
             .collect();
-        PartNodes { pins, index }
+        let common: Vec<_> = pins
+            .iter()
+            .filter(|(pin, _)| !in_unit.contains(pin))
+            .map(|(pin, node)| (pin.to_string(), node))
+            .collect();
+        let units = roles
+            .into_iter()
+            .zip(1..)
+            .map(|(roles, unit)| UnitNodes {
+                unit,
+                pins: KeyedNodes::new(roles.into_iter().chain(common.iter().cloned())),
+            })
+            .collect();
+        PartNodes { pins, units }
     }
 
     /// The node of the pin `id`, or `None` if the part has no such pin.
     pub fn get(&self, id: &str) -> Option<Node> {
-        self.index.get(id).map(|&i| self.pins[i].1)
+        self.pins.get(id)
     }
 
     /// The pin IDs and their nodes, in the order of [`Part::pin_ids`].
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, Node)> + '_ {
-        self.pins.iter().map(|(pin, node)| (pin.as_str(), *node))
+        self.pins.iter()
     }
 
     /// The pin IDs, in the order of [`Part::pin_ids`].
     pub fn ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
-        self.pins.iter().map(|(pin, _)| pin.as_str())
+        self.pins.keys()
     }
 
     /// The number of pins.
     pub fn len(&self) -> usize {
-        self.pins.len()
+        self.pins.pins.len()
     }
 
     /// Whether the part has no pins.
     pub fn is_empty(&self) -> bool {
-        self.pins.is_empty()
+        self.pins.pins.is_empty()
     }
 
-    fn by_id(&self, id: &str) -> &Node {
-        match self.index.get(id) {
-            Some(&i) => &self.pins[i].1,
+    /// The nodes of the unit `unit` (from 1), keyed by their role in the unit
+    /// ([`Part::unit_pins`]).
+    ///
+    /// # Panics
+    ///
+    /// If the part has no such unit; [`get_unit`](Self::get_unit) returns `None` instead.
+    #[track_caller]
+    pub fn unit(&self, unit: u32) -> &UnitNodes {
+        match self.get_unit(unit) {
+            Some(nodes) => nodes,
+            None if self.units.is_empty() => {
+                panic!("the part has no unit {unit} (it has no units)")
+            }
             None => panic!(
-                "the part has no pin `{id}` (pins: {})",
-                self.ids().collect::<Vec<_>>().join(", ")
+                "the part has no unit {unit} (units: 1 to {})",
+                self.units.len()
             ),
         }
+    }
+
+    /// The nodes of the unit `unit` (from 1), or `None` if the part has no such unit.
+    pub fn get_unit(&self, unit: u32) -> Option<&UnitNodes> {
+        let index = usize::try_from(unit.checked_sub(1)?).ok()?;
+        self.units.get(index)
+    }
+
+    /// The nodes of every unit, from unit 1; empty for a part without units.
+    pub fn units(&self) -> &[UnitNodes] {
+        &self.units
     }
 }
 
@@ -554,7 +654,7 @@ impl std::ops::Index<&str> for PartNodes {
     type Output = Node;
 
     fn index(&self, id: &str) -> &Node {
-        self.by_id(id)
+        self.pins.by_key(id, "the part")
     }
 }
 
@@ -562,19 +662,88 @@ impl std::ops::Index<&String> for PartNodes {
     type Output = Node;
 
     fn index(&self, id: &String) -> &Node {
-        self.by_id(id)
+        self.pins.by_key(id, "the part")
     }
 }
 
 impl<'a> IntoIterator for &'a PartNodes {
     type Item = (&'a str, Node);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (String, Node)>,
-        fn(&'a (String, Node)) -> (&'a str, Node),
-    >;
+    type IntoIter = KeyedIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.pins.iter().map(|(pin, node)| (pin.as_str(), *node))
+        self.pins.iter()
+    }
+}
+
+/// The nodes of the pins of one unit of a part instance ([`PartNodes::unit`]): the pins of the
+/// unit keyed by their role ([`Part::unit_pins`]), then the pins common to every unit keyed by
+/// their pin IDs.
+///
+/// Index it as [`PartNodes`]: `a["out"]`, `a[&role]`; an unknown key panics, naming the key and
+/// the known ones, and [`get`](Self::get) returns `None` instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitNodes {
+    unit: u32,
+    pins: KeyedNodes,
+}
+
+impl UnitNodes {
+    /// The unit number, from 1.
+    pub fn unit(&self) -> u32 {
+        self.unit
+    }
+
+    /// The node of the pin `key` (a role, or the pin ID of a common pin), or `None` if the unit
+    /// has no such pin.
+    pub fn get(&self, key: &str) -> Option<Node> {
+        self.pins.get(key)
+    }
+
+    /// The keys and their nodes: the roles in order, then the common pins in the order of
+    /// [`Part::pin_ids`].
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, Node)> + '_ {
+        self.pins.iter()
+    }
+
+    /// The keys, in the order of [`iter`](Self::iter).
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
+        self.pins.keys()
+    }
+
+    /// The number of pins.
+    pub fn len(&self) -> usize {
+        self.pins.pins.len()
+    }
+
+    /// Whether the unit has no pins.
+    pub fn is_empty(&self) -> bool {
+        self.pins.pins.is_empty()
+    }
+}
+
+impl std::ops::Index<&str> for UnitNodes {
+    type Output = Node;
+
+    fn index(&self, key: &str) -> &Node {
+        self.pins
+            .by_key(key, format_args!("unit {} of the part", self.unit))
+    }
+}
+
+impl std::ops::Index<&String> for UnitNodes {
+    type Output = Node;
+
+    fn index(&self, key: &String) -> &Node {
+        &self[key.as_str()]
+    }
+}
+
+impl<'a> IntoIterator for &'a UnitNodes {
+    type Item = (&'a str, Node);
+    type IntoIter = KeyedIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.pins.iter()
     }
 }
 
@@ -1107,6 +1276,75 @@ mod tests {
         let mut circuit = CircuitBuilder::<()>::new();
         let u = circuit.instantiate_part(crate::test_parts::CustomPart::valid());
         let _ = u["3"];
+    }
+
+    #[test]
+    fn test_unit_nodes() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::dual_comparator());
+        assert_eq!(u.units().len(), 2);
+        let b = u.unit(2);
+        assert_eq!(b.unit(), 2);
+        assert_eq!(b["out"], u["7"]);
+        assert_eq!(b["in_p"], u["5"]);
+        assert_eq!(b[&"in_n".to_string()], u["6"]);
+        // The common pins, under their pin IDs.
+        assert_eq!(b["4"], u["4"]);
+        assert_eq!(u.unit(1)["8"], u["8"]);
+        assert_eq!(u.unit(1)["out"], u["1"]);
+        assert_eq!(
+            b.keys().collect::<Vec<_>>(),
+            ["in_n", "in_p", "out", "4", "8"]
+        );
+        assert_eq!(b.len(), 5);
+        assert_eq!(b.get("1"), None);
+        assert_eq!(
+            b.iter().collect::<Vec<_>>(),
+            b.into_iter().collect::<Vec<_>>()
+        );
+        assert_eq!(u.get_unit(0), None);
+        assert_eq!(u.get_unit(3), None);
+        assert_eq!(u.get_unit(1), Some(u.unit(1)));
+    }
+
+    /// Unknown and repeated pins of the units are left out of the nodes (and reported by
+    /// `to_netlist`), and a role wins over a common pin with the same ID.
+    #[test]
+    fn test_unit_nodes_of_invalid_units() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::CustomPart {
+            pin_ids: vec!["1", "2", "3"],
+            unit_pins: vec![vec![("a", "1"), ("b", "9"), ("3", "2")], vec![("a", "1")]],
+            kicad: None,
+            ..crate::test_parts::CustomPart::valid()
+        });
+        assert_eq!(u.unit(1).keys().collect::<Vec<_>>(), ["3", "a"]);
+        assert_eq!(u.unit(1)["3"], u["2"]);
+        assert_eq!(u.unit(2).keys().collect::<Vec<_>>(), ["3"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "unit 2 of the part has no pin `x` (pins: in_n, in_p, out, 4, 8)")]
+    fn test_unit_nodes_panic_on_an_unknown_role() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::dual_comparator());
+        let _ = u.unit(2)["x"];
+    }
+
+    #[test]
+    #[should_panic(expected = "the part has no unit 3 (units: 1 to 2)")]
+    fn test_part_nodes_panic_on_an_unknown_unit() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::dual_comparator());
+        let _ = u.unit(3);
+    }
+
+    #[test]
+    #[should_panic(expected = "the part has no unit 1 (it has no units)")]
+    fn test_part_nodes_panic_on_a_unit_of_a_part_without_units() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::CustomPart::valid());
+        let _ = u.unit(1);
     }
 
     #[test]

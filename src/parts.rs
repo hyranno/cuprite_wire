@@ -89,8 +89,55 @@ pub trait Part: Any + Debug + DynClone {
     fn schematic_symbols(&self) -> Option<Vec<SchematicSymbol>> {
         None
     }
+    /// The pins of each unit of the part (e.g. each comparator of a quad comparator), from unit 1,
+    /// keyed by their role in the unit: what [`PartNodes::unit`](crate::circuit::PartNodes::unit)
+    /// is indexed with. Empty (the default) for a part without units.
+    ///
+    /// The pins in no unit are common to every unit (e.g. the supply pins of a part whose units
+    /// share them), and each unit's nodes have them too, under their pin IDs. A pin may be in one
+    /// unit only, and with one role. If the part has KiCad information, the units are those of
+    /// [`KicadPartInfo::units`] and each pin's unit is its [`KicadPinInfo::unit`] (0 for a common
+    /// pin). Converting the circuit to a netlist reports the pins that break these rules
+    /// ([`CircuitErrorKind::UnknownPinId`], [`DuplicateUnitPin`], [`UnitPinMismatch`]) and the
+    /// role names that are the pin ID of a common pin ([`UnitRoleCollision`]).
+    ///
+    /// [`CircuitErrorKind::UnknownPinId`]: crate::error::CircuitErrorKind::UnknownPinId
+    /// [`DuplicateUnitPin`]: crate::error::CircuitErrorKind::DuplicateUnitPin
+    /// [`UnitPinMismatch`]: crate::error::CircuitErrorKind::UnitPinMismatch
+    /// [`UnitRoleCollision`]: crate::error::CircuitErrorKind::UnitRoleCollision
+    /// [`KicadPinInfo::unit`]: crate::kicad::KicadPinInfo::unit
+    fn unit_pins(&self) -> Vec<UnitPins> {
+        Vec::new()
+    }
 }
 dyn_clone::clone_trait_object!(Part);
+
+/// The pins of one unit of a part ([`Part::unit_pins`]), keyed by their role in the unit.
+///
+/// ```
+/// use cuprite_wire::parts::UnitPins;
+///
+/// let unit = UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")]);
+/// assert_eq!(unit.pins["out"], "1");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct UnitPins {
+    /// Pin IDs keyed by their role name in the unit (e.g. `"out" => "1"`).
+    pub pins: BTreeMap<String, String>,
+}
+
+impl UnitPins {
+    /// A unit with the pins `pins`, as `(role name, pin ID)`.
+    pub fn new(pins: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
+        UnitPins {
+            pins: pins
+                .into_iter()
+                .map(|(role, pin)| (role.into(), pin.into()))
+                .collect(),
+        }
+    }
+}
 
 /// The pin structure of a part: its pin IDs and which of them are connected inside the part.
 ///
