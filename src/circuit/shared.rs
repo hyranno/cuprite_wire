@@ -2,7 +2,7 @@
 //! [`CircuitBuilder::place_unit`].
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{BTreeSet, HashMap, hash_map::Entry},
     panic::Location,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -24,6 +24,14 @@ impl SharedPartId {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         SharedPartId(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+}
+
+/// The units of a shared part placed so far, kept with the part instance.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedUnits {
+    id: SharedPartId,
+    /// The placed units, from 1.
+    pub placed: BTreeSet<u32>,
 }
 
 /// A part instance whose units are placed one by one, possibly in different subcircuits, like the
@@ -90,8 +98,9 @@ impl<B> CircuitBuilder<B> {
     /// The part belongs to this circuit: its reference, UUID and path are those of a part
     /// instantiated here with [`instantiate_part`](Self::instantiate_part), which also names it
     /// in the same way. Each placement connects the pins of its unit and the pins common to every
-    /// unit; the common pins of all the placements are one net. A unit that is not placed leaves
-    /// its pins unconnected.
+    /// unit; the common pins of all the placements are one net. As in KiCad, the pins of a unit
+    /// that is not placed are left out of the KiCad netlist and of ERC, which reports the unit
+    /// ([`ErcRule::MissingUnit`](crate::erc::ErcRule::MissingUnit) and the rules after it).
     ///
     /// The units are those of [`Part::unit_pins`](crate::parts::Part::unit_pins). A subcircuit is
     /// generated for each of its instances, so a shared part made inside a subcircuit is a
@@ -167,6 +176,13 @@ impl<B> CircuitBuilder<B> {
         let (nodes, name) = self.add_part(part, Location::caller());
         let id = SharedPartId::new();
         self.shared_parts.push(id);
+        // The part was just added.
+        if let Some(part) = self.parts.last_mut() {
+            part.shared = Some(SharedUnits {
+                id,
+                placed: BTreeSet::new(),
+            });
+        }
         SharedPart {
             id,
             name,
@@ -216,7 +232,7 @@ impl<B> CircuitBuilder<B> {
 
 impl ExpandedCircuit {
     /// Connects the placements of the units of `shared_parts` (the shared parts of this circuit)
-    /// to their parts, and reports the units placed twice. Keeps the other placements.
+    /// to their parts, records the placed units, and reports the units placed twice. Keeps the other placements.
     pub(super) fn resolve_placements(&mut self, shared_parts: &[SharedPartId]) {
         if shared_parts.is_empty() {
             return;
@@ -240,6 +256,12 @@ impl ExpandedCircuit {
                 ),
                 Entry::Vacant(entry) => {
                     entry.insert(placement.trace);
+                    let shared = self
+                        .parts
+                        .iter_mut()
+                        .find_map(|part| part.shared.as_mut().filter(|s| s.id == placement.part))
+                        .expect("a shared part of this circuit is one of its parts");
+                    shared.placed.insert(placement.unit);
                     for (part_node, node) in placement.pins {
                         self.nets.add_edge(part_node, node, placement.location);
                     }
@@ -355,6 +377,28 @@ mod tests {
         assert_eq!(netlist.components.len(), 3);
         let part = &netlist.components[0];
         assert_eq!(part.instance_path(), "/U_CMP");
+    }
+
+    #[test]
+    fn test_unplaced_units() {
+        let mut c = CircuitBuilder::new();
+        let u = c.shared_part(dual_comparator());
+        c.instantiate_subcircuit(Channel {
+            part: u.clone(),
+            unit: 2,
+        });
+        c.instantiate_part(dual_comparator());
+        let netlist = c.build(&()).to_netlist().unwrap();
+        let shared = &netlist.components[0];
+        assert_eq!(shared.unplaced_units(), [1]);
+        let placed: Vec<_> = ["1", "2", "3", "4", "5", "6", "7", "8"]
+            .into_iter()
+            .filter(|pin| shared.is_pin_placed(pin))
+            .collect();
+        assert_eq!(placed, ["4", "5", "6", "7", "8"]);
+        let instantiated = &netlist.components[1];
+        assert_eq!(instantiated.unplaced_units(), [] as [u32; 0]);
+        assert!(instantiated.is_pin_placed("1"));
     }
 
     #[test]

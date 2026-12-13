@@ -108,6 +108,12 @@ break the API).
   UUID and path of the circuit that has it, and the common pins of all the placements are one net.
   A unit placed twice is reported as `DuplicateUnitPlacement`, and a placement outside that
   circuit as `ForeignSharedPart`.
+- ERC checks the units of shared parts that are not placed, as KiCad 10 does: the new rules
+  `ErcRule::MissingUnit` (`missing_unit`, a warning), `MissingPowerPin` (`missing_power_pin`, an
+  error), `MissingInputPin` and `MissingBidiPin` (warnings), reported once per part with the units.
+  Like KiCad, the pins of a unit that is not placed are left out of the other rules and of the
+  KiCad netlist (no nets, no UUID in `tstamps`); `Component::unplaced_units` and
+  `Component::is_pin_placed` tell them.
 
 ### Changed
 

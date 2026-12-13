@@ -5,7 +5,7 @@ pub mod snapshot;
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use petgraph::graph::NodeIndex;
@@ -69,9 +69,30 @@ pub struct Component {
     pub uuid: Uuid,
     /// Where the component was instantiated.
     pub trace: Trace,
+    /// The units of a shared part that are not placed ([`Component::unplaced_units`]).
+    unplaced_units: Vec<u32>,
+    /// The pins of [`Component::unplaced_units`].
+    unplaced_pins: HashSet<String>,
 }
 
 impl Component {
+    /// The units (from 1, as in [`Part::unit_pins`]) that are not placed: those of a part
+    /// instantiated by [`CircuitBuilder::shared_part`] that no
+    /// [`CircuitBuilder::place_unit`] placed. Empty for other parts, whose units are all placed.
+    ///
+    /// [`CircuitBuilder::shared_part`]: crate::circuit::CircuitBuilder::shared_part
+    /// [`CircuitBuilder::place_unit`]: crate::circuit::CircuitBuilder::place_unit
+    pub fn unplaced_units(&self) -> &[u32] {
+        &self.unplaced_units
+    }
+
+    /// Whether the pin `pin_id` is placed: it is not a pin of one of
+    /// [`Component::unplaced_units`]. Like KiCad, which has no such pins in its schematic, the
+    /// KiCad netlist and ERC leave out the pins that are not placed.
+    pub fn is_pin_placed(&self, pin_id: &str) -> bool {
+        !self.unplaced_pins.contains(pin_id)
+    }
+
     /// The hierarchical path of the instance, like a net name: the subcircuit instance names and
     /// the instance name separated by `/` (`/cc/vd`, or `/R#1` at the root), `/` in a name escaped as
     /// `{slash}`.
@@ -372,6 +393,20 @@ impl BuiltCircuit {
             .as_ref()
             .map(|info| info.check_pins(&pins))
             .unwrap_or_default();
+        let (unplaced_units, unplaced_pins) = match &part.shared {
+            None => (Vec::new(), HashSet::new()),
+            Some(shared) => {
+                let units = part.part.unit_pins();
+                let unplaced: Vec<u32> = (1..=units.len() as u32)
+                    .filter(|unit| !shared.placed.contains(unit))
+                    .collect();
+                let pins = unplaced
+                    .iter()
+                    .flat_map(|&unit| units[unit as usize - 1].pins.values().cloned())
+                    .collect();
+                (unplaced, pins)
+            }
+        };
         let component = Component {
             ref_name,
             part: part.part.clone(),
@@ -383,6 +418,8 @@ impl BuiltCircuit {
             name: part.name.clone(),
             uuid: part.uuid(),
             trace: part.trace.clone(),
+            unplaced_units,
+            unplaced_pins,
         };
         (component, extra_ids)
     }

@@ -129,6 +129,16 @@ If "Link footprints using symbol references" is selected in the dialog, matching
   if a matched footprint has another). cuprite_wire writes one UUID per unit, the component's own
   UUID first (unchanged from a single-unit part, so existing boards keep their paths) and UUIDs
   derived from it for units 2, 3, ... (ref. 7, 8).
+- A unit that is not placed in the schematic has no symbol, so its UUID is not in `tstamps`, and its
+  pins (with the pins common to every unit, if no unit is placed) are on no net: Eeschema writes no
+  `unconnected-(...)` net for them. The `units` element still lists every unit of the symbol.
+  Observed with KiCad 10.0 `kicad-cli sch export netlist` on a schematic with units A to D of
+  `Comparator:LM339` (no supply unit E) and unit A of `4xxx_IEEE:4011`. cuprite_wire does the same
+  for the units of a shared part that are not placed (`CircuitBuilder::shared_part`). The same
+  schematic under `kicad-cli sch erc` reports `missing_unit` (warning), `missing_input_pin`
+  (warning) and `missing_power_pin` (error; for every unit of the 4011, whose supply pins are
+  common) once per symbol, and no `pin_not_connected` for the pins of the missing units
+  (`ERC_TESTER::TestMissingUnits` in `eeschema/erc/erc.cpp`, ref. 10; `doc/erc.md` section 3.1).
 - UUIDs are lowercase hex in the hyphenated `8-4-4-4-12` form.
 - The `tstamps` inside `sheetpath` is read as a single path string.
 
@@ -330,6 +340,7 @@ them, and `doc/dev/verifying.md` for how the output is checked against pcbnew an
 | 7 | KiCad source `pcbnew/netlist_reader/kicad_netlist_reader.cpp` and `board_netlist_updater.cpp` (10.0 branch) <https://gitlab.com/kicad/code/kicad/-/tree/10.0/pcbnew/netlist_reader> | How pcbnew uses the `tstamps` of a component (path from the first, matching by any) | GPL-3.0-or-later; read for reference only |
 | 8 | KiCad source `eeschema/netlist_exporters/netlist_exporter_xml.cpp` (10.0 branch) | Order of the multi-unit `tstamps`, the `units` element of the KiCad 10 format | GPL-3.0-or-later; read for reference only |
 | 9 | KiCad source `eeschema/sch_pin.cpp`, `sch_symbol.cpp`, `lib_symbol.cpp` and `sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.cpp` (10.0 branch) | Automatic net names of multi-unit symbols, unit suffixes (`unit_name`, letters) | GPL-3.0-or-later; read for reference only |
+| 10 | KiCad source `eeschema/erc/erc.cpp`, `erc_settings.cpp` and `lib_symbol.cpp` (`GetGraphicalPins`) (10.0 branch) | The rules about units that are not placed, their default severities, the common pins counted with each unit | GPL-3.0-or-later; read for reference only |
 
 ### License notes
 

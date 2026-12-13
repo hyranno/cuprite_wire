@@ -20,7 +20,7 @@ mod subcircuit;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
 
@@ -28,8 +28,9 @@ pub use subcircuit::check_subcircuit;
 
 use crate::{
     error::{CircuitWarningKind, Diagnostic, write_lines},
+    kicad::unit_letters,
     naming::case_insensitive_duplicates,
-    netlist::{Net, Netlist, PinlessNet},
+    netlist::{Net, NetNode, Netlist, PinlessNet},
     parts::PinType,
     trace::Trace,
 };
@@ -164,6 +165,18 @@ pub enum ErcRule {
     /// A power pin named like a ground (`GND`, ...) is not on a ground net while another power pin
     /// of the part is (`ground_pin_not_ground`, KiCad 10).
     GroundPinNotGround,
+    /// A unit of a shared part is not placed (`missing_unit`, see
+    /// [`Component::unplaced_units`](crate::netlist::Component::unplaced_units)).
+    MissingUnit,
+    /// A unit that is not placed, or a pin common to every unit, has a `power_in` pin
+    /// (`missing_power_pin`).
+    MissingPowerPin,
+    /// A unit that is not placed, or a pin common to every unit, has an `input` pin
+    /// (`missing_input_pin`).
+    MissingInputPin,
+    /// A unit that is not placed, or a pin common to every unit, has a `bidirectional` pin
+    /// (`missing_bidi_pin`).
+    MissingBidiPin,
 }
 
 impl ErcRule {
@@ -173,7 +186,8 @@ impl ErcRule {
             ErcRule::PinToPin
             | ErcRule::PinNotConnected
             | ErcRule::PinNotDriven
-            | ErcRule::PowerPinNotDriven => Severity::Error,
+            | ErcRule::PowerPinNotDriven
+            | ErcRule::MissingPowerPin => Severity::Error,
             ErcRule::NoConnectConnected
             | ErcRule::NoConnectDangling
             | ErcRule::VirtualPinDangling
@@ -181,7 +195,10 @@ impl ErcRule {
             | ErcRule::MultipleNetNames
             | ErcRule::LabelOnlyNet
             | ErcRule::LabelSinglePin
-            | ErcRule::GroundPinNotGround => Severity::Warning,
+            | ErcRule::GroundPinNotGround
+            | ErcRule::MissingUnit
+            | ErcRule::MissingInputPin
+            | ErcRule::MissingBidiPin => Severity::Warning,
         }
     }
 }
@@ -328,6 +345,34 @@ pub enum ErcViolationKind {
         /// The name of the pin.
         pin_name: String,
     },
+    /// [`ErcRule::MissingUnit`]. Traced to the part.
+    MissingUnit {
+        /// The reference designator of the part.
+        ref_name: String,
+        /// The names of the units that are not placed (`A`, `B`, ...).
+        units: Vec<String>,
+    },
+    /// [`ErcRule::MissingPowerPin`]. Traced to the part.
+    MissingPowerPin {
+        /// The reference designator of the part.
+        ref_name: String,
+        /// The names of the units that are not placed and have such pins, counting the common pins.
+        units: Vec<String>,
+    },
+    /// [`ErcRule::MissingInputPin`]. Traced to the part.
+    MissingInputPin {
+        /// The reference designator of the part.
+        ref_name: String,
+        /// The names of the units that are not placed and have such pins, counting the common pins.
+        units: Vec<String>,
+    },
+    /// [`ErcRule::MissingBidiPin`]. Traced to the part.
+    MissingBidiPin {
+        /// The reference designator of the part.
+        ref_name: String,
+        /// The names of the units that are not placed and have such pins, counting the common pins.
+        units: Vec<String>,
+    },
     /// A warning of the netlist conversion ([`ErcRule::MultipleNetNames`] or [`ErcRule::LabelOnlyNet`]).
     Netlist(CircuitWarningKind),
 }
@@ -375,6 +420,28 @@ impl fmt::Display for ErcViolationKind {
             ErcViolationKind::GroundPinNotGround { net, pin, pin_name } => write!(
                 f,
                 "ground pin {pin_name:?} {pin} is on net {net:?}, which is not a ground net, while another power pin of the part is on one"
+            ),
+            ErcViolationKind::MissingUnit { ref_name, units } => {
+                write!(
+                    f,
+                    "part {ref_name} has units that are not placed: {}",
+                    units.join(", ")
+                )
+            }
+            ErcViolationKind::MissingPowerPin { ref_name, units } => write!(
+                f,
+                "part {ref_name} has power_in pins in units that are not placed: {}",
+                units.join(", ")
+            ),
+            ErcViolationKind::MissingInputPin { ref_name, units } => write!(
+                f,
+                "part {ref_name} has input pins in units that are not placed: {}",
+                units.join(", ")
+            ),
+            ErcViolationKind::MissingBidiPin { ref_name, units } => write!(
+                f,
+                "part {ref_name} has bidirectional pins in units that are not placed: {}",
+                units.join(", ")
             ),
             ErcViolationKind::Netlist(kind) => kind.fmt(f),
         }
@@ -477,6 +544,7 @@ impl Netlist {
         };
         self.check_nets(&mut report);
         self.check_ground_pins(&mut report);
+        self.check_unplaced_units(&mut report);
         self.check_pinless_nets(&mut report);
         self.check_similar_net_names(&mut report);
         self.report_warnings(&mut report);
@@ -488,6 +556,10 @@ impl Netlist {
     /// Checks the pins and marks on each net.
     fn check_nets(&self, report: &mut Reporter) {
         for net in &self.nets {
+            if !net.nodes.is_empty() && net.nodes.iter().all(|node| !self.is_placed(node)) {
+                // KiCad has no such net: its pins are not in the schematic.
+                continue;
+            }
             let (pins, net_pins, traces) = self.net_pins(net);
             let no_connect = net
                 .marks
@@ -508,7 +580,7 @@ impl Netlist {
         let mut pins = Vec::new();
         let mut net_pins = Vec::new();
         let mut traces = Vec::new();
-        for node in &net.nodes {
+        for node in net.nodes.iter().filter(|node| self.is_placed(node)) {
             let component = &self.components[node.component];
             let pin_type = component
                 .pin_types
@@ -555,6 +627,7 @@ impl Netlist {
             .flat_map(|net| {
                 net.nodes
                     .iter()
+                    .filter(|node| self.is_placed(node))
                     .map(move |node| ((node.component, node.pin_id.as_str()), net))
             })
             .collect();
@@ -600,6 +673,92 @@ impl Netlist {
                     report.settings.severity(ErcRule::GroundPinNotGround),
                     Diagnostic::new(kind, component.trace.clone()),
                 );
+            }
+        }
+    }
+
+    /// Whether the pin of `node` is placed ([`Component::is_pin_placed`](crate::netlist::Component::is_pin_placed)).
+    fn is_placed(&self, node: &NetNode) -> bool {
+        self.components[node.component].is_pin_placed(&node.pin_id)
+    }
+
+    /// Reports the units of shared parts that are not placed, and those with `power_in`, `input`
+    /// or `bidirectional` pins (KiCad 10's `ERC_TESTER::TestMissingUnits`). Like KiCad, the pins
+    /// of a unit include the pins common to every unit.
+    fn check_unplaced_units(&self, report: &mut Reporter) {
+        for component in &self.components {
+            let unplaced = component.unplaced_units();
+            if unplaced.is_empty() {
+                continue;
+            }
+            let units = component.part.unit_pins();
+            let in_units: HashSet<&str> = units
+                .iter()
+                .flat_map(|unit| unit.pins.values().map(String::as_str))
+                .collect();
+            let common: Vec<&str> = component
+                .pins
+                .ids()
+                .iter()
+                .map(String::as_str)
+                .filter(|pin| !in_units.contains(pin))
+                .collect();
+            let name = |unit: u32| {
+                component
+                    .kicad
+                    .as_ref()
+                    .and_then(|info| info.units.get(unit as usize - 1).cloned())
+                    .unwrap_or_else(|| unit_letters(unit))
+            };
+            let with_type = |pin_type: PinType| -> Vec<String> {
+                unplaced
+                    .iter()
+                    .copied()
+                    .filter(|&unit| {
+                        let pins = units[unit as usize - 1].pins.values().map(String::as_str);
+                        pins.chain(common.iter().copied()).any(|pin| {
+                            component
+                                .pin_types
+                                .get(pin)
+                                .copied()
+                                .unwrap_or(PinType::Passive)
+                                == pin_type
+                        })
+                    })
+                    .map(name)
+                    .collect()
+            };
+            let ref_name = || component.ref_name.clone();
+            type MakeKind = fn(String, Vec<String>) -> ErcViolationKind;
+            let violations: [(ErcRule, Vec<String>, MakeKind); 4] = [
+                (
+                    ErcRule::MissingUnit,
+                    unplaced.iter().copied().map(name).collect(),
+                    |ref_name, units| ErcViolationKind::MissingUnit { ref_name, units },
+                ),
+                (
+                    ErcRule::MissingPowerPin,
+                    with_type(PinType::PowerIn),
+                    |ref_name, units| ErcViolationKind::MissingPowerPin { ref_name, units },
+                ),
+                (
+                    ErcRule::MissingInputPin,
+                    with_type(PinType::Input),
+                    |ref_name, units| ErcViolationKind::MissingInputPin { ref_name, units },
+                ),
+                (
+                    ErcRule::MissingBidiPin,
+                    with_type(PinType::Bidirectional),
+                    |ref_name, units| ErcViolationKind::MissingBidiPin { ref_name, units },
+                ),
+            ];
+            for (rule, units, kind) in violations {
+                if !units.is_empty() {
+                    report.push(
+                        report.settings.severity(rule),
+                        Diagnostic::new(kind(ref_name(), units), component.trace.clone()),
+                    );
+                }
             }
         }
     }

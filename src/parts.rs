@@ -12,8 +12,8 @@ use dyn_clone::DynClone;
 use petgraph::{graph::NodeIndex, unionfind::UnionFind};
 
 use crate::{
-    kicad::KicadPartInfo, naming::HierPath, schematic::SchematicSymbol, spice::SpicePartInfo,
-    trace::Trace,
+    circuit::SharedUnits, kicad::KicadPartInfo, naming::HierPath, schematic::SchematicSymbol,
+    spice::SpicePartInfo, trace::Trace,
 };
 
 mod overrides;
@@ -262,6 +262,10 @@ pub(crate) struct PartInstance {
     pub path: HierPath,
     /// Where the part was instantiated, through the chain of subcircuit instantiations.
     pub trace: Trace,
+    /// For a part instantiated by
+    /// [`CircuitBuilder::shared_part`](crate::circuit::CircuitBuilder::shared_part), the units
+    /// placed so far; `None` for a part with every unit placed.
+    pub shared: Option<SharedUnits>,
 }
 impl PartInstance {
     /// Deterministic UUID derived from the path and the instance name.
