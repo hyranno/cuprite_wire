@@ -542,6 +542,16 @@ pub enum CircuitWarningKind {
         /// Names of the net.
         names: Vec<String>,
     },
+    /// Units of a shared part are not placed, and some of their pins are connected to nothing in
+    /// the SPICE netlist, which keeps every pin of the model
+    /// ([`Netlist::to_spice`](crate::netlist::Netlist::to_spice)). ngspice may fail to find the
+    /// operating point of a model with floating inputs.
+    UnplacedUnitPinsFloating {
+        /// The reference of the part.
+        ref_name: String,
+        /// The names of the units (`B`, ...).
+        units: Vec<String>,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -553,6 +563,11 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::LabelOnlyNet { names } => {
                 write!(f, "net {} has no part pins", quoted_list(names))
             }
+            CircuitWarningKind::UnplacedUnitPinsFloating { ref_name, units } => write!(
+                f,
+                "part {ref_name} has units that are not placed, whose pins float in the SPICE netlist: {}",
+                units.join(", ")
+            ),
         }
     }
 }

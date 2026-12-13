@@ -28,7 +28,6 @@ pub use subcircuit::check_subcircuit;
 
 use crate::{
     error::{CircuitWarningKind, Diagnostic, write_lines},
-    kicad::unit_letters,
     naming::case_insensitive_duplicates,
     netlist::{Net, NetNode, Netlist, PinlessNet},
     parts::PinType,
@@ -703,13 +702,7 @@ impl Netlist {
                 .map(String::as_str)
                 .filter(|pin| !in_units.contains(pin))
                 .collect();
-            let name = |unit: u32| {
-                component
-                    .kicad
-                    .as_ref()
-                    .and_then(|info| info.units.get(unit as usize - 1).cloned())
-                    .unwrap_or_else(|| unit_letters(unit))
-            };
+            let name = |unit: u32| component.unit_name(unit);
             let with_type = |pin_type: PinType| -> Vec<String> {
                 unplaced
                     .iter()
@@ -829,6 +822,8 @@ impl Netlist {
                     }
                     ErcRule::LabelOnlyNet
                 }
+                // A warning of the SPICE netlist, about the units that MissingUnit reports.
+                CircuitWarningKind::UnplacedUnitPinsFloating { .. } => continue,
             };
             let diagnostic = Diagnostic {
                 kind: ErcViolationKind::Netlist(warning.kind.clone()),

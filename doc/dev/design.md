@@ -488,7 +488,10 @@ component, one reference, one model. The units are a view of its pins, not parts
   not connected and are not in the KiCad netlist's nets, and ERC reports the part once per rule
   instead (`missing_unit`, `missing_power_pin`, `missing_input_pin`, `missing_bidi_pin`; the pins
   of a unit include the common pins, as `GetGraphicalPins(unit)` does). The SPICE netlist keeps
-  them, since the model has every pin. These violations are per part, so `erc_allow` (per net)
+  them, since the model has every pin, and `to_spice` warns when one is alone on its net
+  (`UnplacedUnitPinsFloating`): floating inputs make ngspice fail ("singular matrix"), and a
+  SPICE test bench is often not checked by ERC. The check is connectivity, not pin types: a part
+  from `spice_part!` has no types, and a floating input of any type stops ngspice. These violations are per part, so `erc_allow` (per net)
   does not apply; `ErcSettings` sets their severity. KiCad's rules about units of one symbol
   that differ (`different_unit_net`, `different_unit_footprint`, ...) cannot occur with one part
   and are not implemented.

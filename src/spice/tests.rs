@@ -2089,3 +2089,46 @@ fn typed_ac_measurements(simulator: &dyn Simulator) {
     };
     assert!(reason.contains("start the analysis above 0"), "{reason}");
 }
+
+/// A dual comparator simulated as one subcircuit with all eight pins.
+fn simulated_dual_comparator() -> CustomPart {
+    CustomPart {
+        spice: Some(SpicePartInfo::element(SpiceElement::new(
+            'X',
+            ["1", "2", "3", "4", "5", "6", "7", "8"],
+            "lm393",
+        ))),
+        ..test_parts::dual_comparator()
+    }
+}
+
+#[test]
+fn test_floating_pins_of_unplaced_units() {
+    let mut circuit = CircuitBuilder::new();
+    let part = circuit.shared_part(simulated_dual_comparator());
+    let a = circuit.place_unit(&part, 1);
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(a["out"], r["1"]);
+    circuit.label(a["4"], NetLabel::global("GND"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    assert!(netlist.warnings.is_empty());
+    let spice = netlist.to_spice().unwrap();
+    let warnings: Vec<_> = spice.warnings().iter().map(|w| w.to_string()).collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].starts_with(
+            "warning: part U1 has units that are not placed, whose pins float in the SPICE netlist: B\n"
+        ),
+        "{warnings:?}"
+    );
+    // The pins are still written: the model has them.
+    assert!(spice.to_string().contains("XU1 "), "{spice}");
+
+    // With every unit placed, nothing floats that ERC does not report.
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(simulated_dual_comparator());
+    circuit.label(u["4"], NetLabel::global("GND"));
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    assert_eq!(spice.warnings(), []);
+}
