@@ -443,6 +443,7 @@ impl ESeries {
 
 /// A pair of values chosen by [`ESeries::pairs`] or [`ESeries::divider`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Pair {
     /// The first value: the upper resistor of a divider, from the input to the output.
     pub top: f64,

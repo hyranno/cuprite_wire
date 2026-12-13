@@ -16,6 +16,8 @@ kicad_part! {
             name: "rrio_opamp",
             pins: { "1" => "out", "2" => "vee", "3" => "inp", "4" => "inn", "5" => "vcc" },
         },
+        // The absolute maximum supply of a typical 5 V op-amp, for `spice::stress`.
+        ratings: { voltage: 6 },
         symbol_dir: "examples/sensor_frontend/libs/symbols",
         footprint_dir: "libs/footprints",
     }

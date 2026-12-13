@@ -79,7 +79,9 @@ impl SubcircuitGenerator for Preamp {
 mod tests {
     use cuprite_wire::spice::{
         IndependentSource, Waveform,
-        analysis::{Ac, Tran},
+        analysis::{Ac, Noise, Tran},
+        measure::Reference,
+        stress::{Quantity, StressCheck},
         variation::Samples,
     };
 
@@ -99,19 +101,34 @@ mod tests {
     #[test]
     fn gain_and_high_pass() {
         let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
-        let sim = bench.simulate([
-            "ac dec 20 0.1 100k",
-            r#"meas ac gain FIND vdb("/OUT") AT=1k"#,
-            r#"meas ac f_low WHEN vdb("/OUT")=17.8 RISE=1"#,
-        ]);
-        assert_near(
-            "gain (dB)",
-            sim.expect_value("gain"),
-            20.0 * 11f64.log10(),
-            0.05,
-        );
-        // 1 / (2 pi 100k 1u) = 1.59 Hz.
-        assert_near("f_low (Hz)", sim.expect_value("f_low"), 1.59, 0.1);
+        let deck = bench.deck();
+        let out = deck.voltage("/OUT").unwrap();
+        let ac = Ac::decade(20, 0.1, 100e3).probe(&out);
+        let result = run(&deck.analysis(&ac)).result(&ac).unwrap();
+        // The input source has an AC magnitude of 1, so the output is the gain.
+        let response = result.response(&out).unwrap();
+        let gain = response.gain_at(1e3).unwrap();
+        assert_near("gain (dB)", gain.db, 20.0 * 11f64.log10(), 0.05);
+        // 1 / (2 pi 100k 1u) = 1.59 Hz, 3 dB below the gain of 11.
+        let band = response.band(Reference::Db(gain.db), 3.0).unwrap();
+        assert_near("f_low (Hz)", band.low.unwrap(), 1.59, 0.1);
+    }
+
+    /// The noise referred to the input is the thermal noise of the gain resistors in parallel
+    /// (100k || 10k = 9.09k): sqrt(4 k T R) = 12.3 nV/sqrt(Hz) at 27 °C. The coupling capacitor
+    /// shorts the noise of the bias resistor above the high-pass corner.
+    #[test]
+    fn input_noise() {
+        let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let deck = bench.deck();
+        let out = deck.voltage("/OUT").unwrap();
+        let noise = Noise::decade(&out, &deck.source("/input").unwrap(), 10, 10.0, 100e3);
+        let result = run(&deck.analysis(&noise)).result(&noise).unwrap();
+        let density = result.input_density_at(1e3).unwrap();
+        assert_near("input noise (nV/sqrt(Hz))", density * 1e9, 12.3, 0.5);
+        // At the output, in the band the filter passes: 11 x 12.3 nV x sqrt(1.1 kHz) = 4.5 uV.
+        let rms = result.integrated_output(10.0..1.1e3).unwrap();
+        assert_near("output noise (uV rms)", rms * 1e6, 4.5, 0.3);
     }
 
     /// The gain at 1 kHz stays within 11 ± 2 % over the tolerances of the gain resistors and
@@ -161,6 +178,29 @@ mod tests {
         let (vmin, vmax) = output_range(&bench);
         assert_near("vmax", vmax, 4.99, 0.02);
         assert_near("vmin", vmin, 0.01, 0.02);
+    }
+
+    /// Even when the input drives the output into the rails, no part goes beyond 90 % of its
+    /// ratings: the typical ones of the basic resistors and capacitors, and 6 V for the op-amp.
+    #[test]
+    fn stress_when_clipping() {
+        let bench =
+            bench(IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 0.4, 1e3)));
+        let deck = bench.deck();
+        let check = StressCheck::new(deck.netlist())
+            .unwrap()
+            .derating(0.9)
+            .window(1e-3..);
+        let tran = Tran::new(1e-6, 3e-3).probes(check.probes());
+        let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
+        let report = check.report(&result).unwrap();
+        assert!(report.passed(), "{report}");
+        // The op-amp sees the whole supply.
+        let amp = report.get("/preamp/amp", Quantity::Voltage).unwrap();
+        assert_near("op-amp supply (V)", amp.value, 5.0, 1e-6);
+        // Only the sources of the bench have no ratings.
+        let unrated: Vec<_> = report.unrated().iter().map(|part| &part.instance).collect();
+        assert_eq!(unrated, ["/input", "/supply", "/vref"]);
     }
 
     /// The range of `OUT` from 1 ms to 3 ms, after the start-up.

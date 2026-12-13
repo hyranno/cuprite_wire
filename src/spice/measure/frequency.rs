@@ -41,6 +41,7 @@ pub enum Reference {
 /// The frequencies around a reference where the gain stays above a level: see
 /// [`FrequencyResponse::band`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Band {
     /// The frequency the band is around: the lowest or the highest frequency, or the peak.
     pub center: f64,
@@ -69,6 +70,7 @@ impl Band {
 
 /// The phase margin of a loop gain: see [`FrequencyResponse::phase_margin`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct PhaseMargin {
     /// The frequency where the gain crosses 0 dB.
     pub frequency: f64,
@@ -78,6 +80,7 @@ pub struct PhaseMargin {
 
 /// The gain margin of a loop gain: see [`FrequencyResponse::gain_margin`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct GainMargin {
     /// The frequency where the phase crosses -180°.
     pub frequency: f64,

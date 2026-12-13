@@ -18,7 +18,7 @@
 //! # Ok(()) }
 //! ```
 //!
-//! See the guide [Verifying a Circuit by Simulation](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
+//! See the guide [Verifying a Circuit in Tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 //!
 //! [`Tran`]: crate::spice::analysis::Tran
 //! [`Op`]: crate::spice::analysis::Op
