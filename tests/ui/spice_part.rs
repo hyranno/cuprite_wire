@@ -35,6 +35,15 @@ cuprite_wire::spice_part! {
     }
 }
 
+// `LIMIT` would be 0 without an error.
+cuprite_wire::spice_part! {
+    struct MisreadLimit {
+        library: "${TEST_MODELS}/vsup_unsupported.lib",
+        name: "VSUP_LIMIT",
+        dialect: ltspice,
+    }
+}
+
 cuprite_wire::spice_part! {
     struct NoName {
         library: "${TEST_MODELS}/vsup01.lib",

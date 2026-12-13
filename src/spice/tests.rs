@@ -2355,3 +2355,131 @@ fn test_unknown_ground_net() {
         }
     );
 }
+
+/// The errors of the SPICE netlist of `part` (with the pins `1` and `2`) from `IN` to `GND`.
+fn errors_of(part: impl crate::circuit::IntoPart) -> Vec<String> {
+    let mut circuit = CircuitBuilder::new();
+    let nodes = circuit.instantiate_part(part);
+    circuit.label(nodes["1"], NetLabel::local("IN"));
+    circuit.label(nodes["2"], NetLabel::global("GND"));
+    match circuit.build(&()).to_netlist().unwrap().to_spice() {
+        Ok(_) => Vec::new(),
+        // Without the part in error, nothing is on the ground.
+        Err(errors) => (errors.errors.iter().map(|e| &e.kind))
+            .filter(|kind| **kind != CircuitErrorKind::GroundMissing)
+            .map(|kind| kind.to_string())
+            .collect(),
+    }
+}
+
+#[test]
+fn test_unknown_spice_params() {
+    use crate::spice::devices::Behavioral;
+
+    let fuse =
+        || Behavioral::new(["1", "2"], ["R1 1 2 {rr}", ".param rr=1k"]).with_param("topen", "1");
+    // Case-insensitive, defined in the body, and the number of parallel instances.
+    for known in ["TOPEN", "rr", "m"] {
+        assert_eq!(
+            errors_of(fuse().with_spice_params([(known, "2")])),
+            [] as [String; 0],
+            "{known}"
+        );
+    }
+    let errors = errors_of(fuse().with_spice_params([("topn", "2"), ("rr", "2k")]));
+    assert!(
+        matches!(errors.as_slice(), [e] if e.ends_with(
+            "has no parameter \"topn\" (its parameters are topen, rr)"
+        )),
+        "{errors:?}"
+    );
+
+    let element = |args: &str| SpiceElement::new('X', ["1", "2"], args);
+    let errors = |element: SpiceElement| {
+        errors_of(CustomPart {
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        })
+    };
+    let inline = ModelSource::inline(
+        "s",
+        ".subckt S a b\n+ PARAMS: A=1\n+ B = 2\nR1 a b {A*B}\n.ends",
+    );
+    assert_eq!(
+        errors(element("s PARAMS: a={1 + 1} b=3 c=4").with_model(inline.clone())),
+        ["X1: the subcircuit s has no parameter \"c\" (its parameters are A, B)"]
+    );
+    let none = ModelSource::inline("none", ".subckt none a b\nR1 a b 1k\n.ends");
+    assert_eq!(
+        errors(element("none x=1 m=2").with_model(none)),
+        ["X1: the subcircuit none has no parameter \"x\" (it has none)"]
+    );
+    // An included library is checked only with its parameters declared.
+    let library = element("s c=4").with_model(ModelSource::include("/models/s.lib"));
+    assert_eq!(errors(library.clone()), [] as [String; 0]);
+    assert_eq!(
+        errors(library.with_declared_params(["A"])),
+        ["X1: the subcircuit s has no parameter \"c\" (its parameters are A)"]
+    );
+    // Nor is a definition that is not in the models of the element or cannot be read.
+    for text in [".subckt other a b\n.ends", ".subckt s a b"] {
+        let model = ModelSource::inline("s", text);
+        assert_eq!(
+            errors(element("s c=4").with_model(model)),
+            [] as [String; 0]
+        );
+    }
+    // Other elements have instance parameters of their own.
+    assert_eq!(
+        errors_of(Resistor("1k").with_spice_params([("tc1", "0.1")])),
+        [] as [String; 0]
+    );
+}
+
+#[test]
+fn test_misread_limit() {
+    use crate::spice::devices::Behavioral;
+
+    let names = |kinds: Vec<CircuitWarningKind>| -> Vec<String> {
+        kinds
+            .into_iter()
+            .map(|kind| match kind {
+                CircuitWarningKind::MisreadLimitFunction { name } => name,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let clamp = |line: &str| Behavioral::new(["1", "2"], [line]);
+    let misread = names(warnings_of(clamp("B1 1 2 I = LIMIT(V(1, 2), 0, 1)")));
+    assert!(
+        matches!(misread.as_slice(), [name] if name.starts_with("cuprite_behavioral_")),
+        "{misread:?}"
+    );
+    for line in [
+        "B1 1 2 I = min(max(V(1, 2), 0), 1)",
+        // ngspice's random function.
+        "R1 1 2 {limit(1k, 10)}",
+    ] {
+        assert_eq!(warnings_of(clamp(line)), [], "{line}");
+    }
+
+    let part = |element: SpiceElement| CustomPart {
+        spice: Some(SpicePartInfo::element(element)),
+        ..CustomPart::valid()
+    };
+    let source = SpiceElement::new('B', ["1", "2"], "I=limit(V(a), 0, 1)");
+    assert_eq!(names(warnings_of(part(source))), ["BX1"]);
+
+    let definition = ".subckt clamp a b\nB1 a b I = LIMIT(V(a, b), 0, 1)\n.ends";
+    let model = ModelSource::inline("clamp", definition);
+    let element = |model| SpiceElement::new('X', ["1", "2"], "clamp").with_model(model);
+    assert_eq!(names(warnings_of(part(element(model.clone())))), ["clamp"]);
+    assert_eq!(
+        names(warnings_of(part(element(model.clone().ltspice())))),
+        ["clamp"]
+    );
+    // The PSpice mode has the function, as does a deck defining it.
+    assert_eq!(warnings_of(part(element(model.clone().pspice()))), []);
+    let function = ModelSource::inline("limit", ".func limit(x, a, b) {min(max(x, a), b)}");
+    assert_eq!(warnings_of(part(element(model).with_model(function))), []);
+}

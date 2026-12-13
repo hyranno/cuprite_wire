@@ -586,7 +586,15 @@ fn element_tokens(element: &ElementDef, krate: &TokenStream) -> TokenStream {
     });
     let suffix = &element.suffix;
     let suffix = (!suffix.is_empty()).then(|| quote!(.with_suffix(#suffix)));
-    quote!(#krate::spice::SpiceElement::new(#device, [#(#nodes),*], #args) #suffix #(#models)*)
+    // `to_spice` does not read included libraries; an inline definition has its parameters.
+    let included = (element.models.iter()).any(|model| matches!(model, ModelDef::Include(_)));
+    let params = (element.info.as_ref())
+        .and_then(|info| info.instance_params.as_ref())
+        .filter(|_| included)
+        .map(|params| quote!(.with_declared_params::<&str>([#(#params),*])));
+    quote! {
+        #krate::spice::SpiceElement::new(#device, [#(#nodes),*], #args) #suffix #(#models)* #params
+    }
 }
 
 /// Documentation appended to the user's: where the part comes from, its pins and its model.

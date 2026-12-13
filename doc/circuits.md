@@ -325,6 +325,6 @@ them next to the errors (`errors` and `warnings` fields), and its `Display` prin
 the warnings, since a warning may explain an error (a net with several names next to a duplicate
 net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
-`DnpSimulated`, `UnknownGroundNet`; `doc/spice_netlist_usage.md` section 4) are in
-`SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report.
+`DnpSimulated`, `UnknownGroundNet`, `MisreadLimitFunction`; `doc/spice_netlist_usage.md` section 4)
+are in `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report.
 Checks based on the electrical types of pins (ERC) are a separate step, `Netlist::erc`; see `doc/erc.md`.

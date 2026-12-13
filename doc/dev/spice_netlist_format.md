@@ -245,6 +245,21 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   `ngbehavior=ps` and `lt`, which `PartExt::with_spice_params` relies on. To reproduce: a
   `.subckt sub a b params: r=1k` with `R1 a b {r}`, instantiated as `X1 in 0 sub r=2k` next to
   `X2 in2 0 sub`, both driven by 1 V: `op` gives 0.5 mA and 1 mA.
+- Which parameters an `X` line sets (ngspice 44.2, the same with `ngbehavior` unset, `ps`, `psa` and
+  `lt`; change the deck above to reproduce):
+  - A `.param` directly in the body is overridden like one of the `.subckt` line, also if that line
+    has none, but not a `.param` of a nested `.subckt`.
+  - `m=2` puts two instances in parallel, declared or not. `temp=` and `dtemp=` do nothing.
+  - Any other name is ignored **without a message**, or is the fatal error `Mismatch: 0 formal but
+    1 actual params` if the subcircuit has no parameters. `to_spice` reports both
+    (`UnknownSpiceParam`).
+- `LIMIT(x, lo, hi)` is a function of the PSpice mode only. `B1 o 0 V=limit(V(a),0,1)` with 3 V at `a`
+  gives 1 V with `psa`, but 0 V without a message in the default mode and with `lt`, or with `ps`
+  (which translates included files only) if the line is in the deck. In a `.param` or `{...}`, the
+  default mode reads `limit(nominal, variation)`, which is randomly `nominal + variation` or
+  `nominal - variation`, and ignores a third argument; the same line in a deck run with `psa` is a
+  fatal error. A `.func limit(x,a,b) {min(max(x,a),b)}`, at the top or in the `.subckt`, works in
+  every mode. `uplim`, `IF` and `STP` are errors where they are not known.
 - An `F` or `H` source names the `V` element whose current controls it, so it cannot be written
   with the element names of the part alone. `spice::devices::ControlledSource` writes them as the
   subcircuits `cuprite_cccs` / `cuprite_ccvs` (ports `p n cp cn`, `params: gain=1`), holding a

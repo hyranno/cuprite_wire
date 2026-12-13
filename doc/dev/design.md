@@ -34,6 +34,15 @@ there is one place to look for them.
   silence them.
 - A `SpiceOptions::ground_net` no net has is a warning (`UnknownGroundNet`), not an error: the same
   `SpiceOptions` may serve several test benches, of which some lack the net.
+- A SPICE parameter the subcircuit does not have (`UnknownSpiceParam`) is an error, as it already is
+  in the `params` option of the macros: it never has an effect. `to_spice` reads the inline
+  definitions, but no included library, so that it does not depend on files; the macros, which
+  read the library anyway, write its parameters into the element
+  (`SpiceElement::with_declared_params`). Where the parameters are not known, nothing is reported.
+- `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
+  checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
+  warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by
+  an included file that `to_spice` does not read.
 
 ## 2. Typed analyses and probes
 

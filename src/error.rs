@@ -230,6 +230,19 @@ pub enum CircuitErrorKind {
         /// What is wrong with the element.
         reason: String,
     },
+    /// An `X` element of the part sets a parameter its subcircuit does not have, e.g. a misspelled
+    /// one in [`PartExt::with_spice_params`](crate::parts::PartExt::with_spice_params). ngspice
+    /// would simulate the default values without an error.
+    UnknownSpiceParam {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The name of the subcircuit.
+        subcircuit: String,
+        /// The unknown parameter.
+        param: String,
+        /// The parameters of the subcircuit.
+        known: Vec<String>,
+    },
     /// A tolerance of the part is on a value its SPICE elements do not have as a number
     /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)).
     InvalidTolerance {
@@ -415,6 +428,22 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::InvalidSpiceElement { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
             }
+            CircuitErrorKind::UnknownSpiceParam {
+                ref_name,
+                subcircuit,
+                param,
+                known,
+            } => {
+                write!(
+                    f,
+                    "{ref_name}: the subcircuit {subcircuit} has no parameter {param:?}"
+                )?;
+                if known.is_empty() {
+                    write!(f, " (it has none)")
+                } else {
+                    write!(f, " (its parameters are {})", known.join(", "))
+                }
+            }
             CircuitErrorKind::InvalidTolerance { ref_name, reason }
             | CircuitErrorKind::InvalidRating { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
@@ -587,6 +616,15 @@ pub enum CircuitWarningKind {
         /// have the name as another label.
         similar: Vec<String>,
     },
+    /// An inline model or the arguments of an element use PSpice's `LIMIT(x, lo, hi)`, but ngspice
+    /// reads the deck in a mode that does not have it. It is then 0 in the expression of a source,
+    /// and a random value in a parameter, without an error. Mark the model with
+    /// [`ModelSource::pspice`](crate::spice::ModelSource::pspice), or write
+    /// `min(max(x, lo), hi)`, which every mode reads.
+    MisreadLimitFunction {
+        /// The name of the model, or of the element.
+        name: String,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -625,6 +663,10 @@ impl fmt::Display for CircuitWarningKind {
                 }
                 Ok(())
             }
+            CircuitWarningKind::MisreadLimitFunction { name } => write!(
+                f,
+                "{name} uses `LIMIT(x, lo, hi)`, which is 0 or a random value outside ngspice's PSpice mode (mark a PSpice model with `ModelSource::pspice`, or write `min(max(x, lo), hi)`)"
+            ),
         }
     }
 }

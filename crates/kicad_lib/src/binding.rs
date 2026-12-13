@@ -28,8 +28,8 @@ use crate::{
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, ModelMode},
     spice_lib::{
-        Definition, DefinitionKind, Dialect, DialectHint, FileRef, file_refs, same_section,
-        spice_path,
+        Definition, DefinitionKind, Dialect, DialectHint, FileRef, LIMIT, defines_limit, file_refs,
+        same_section, spice_path,
     },
 };
 
@@ -123,6 +123,9 @@ pub struct ModelInfo {
     pub ports: Vec<String>,
     /// The parameters of the `.subckt` with their defaults.
     pub params: Vec<(String, String)>,
+    /// The parameters an instance of the `.subckt` can set ([`Definition::instance_params`]):
+    /// those of `params` and those defined in its body.
+    pub instance_params: Option<Vec<String>>,
     pub dialect: Dialect,
     /// Why the dialect was chosen.
     pub dialect_reason: String,
@@ -341,6 +344,7 @@ fn bind_one(
             sim_device: model.sim_device,
             ports: model.ports,
             params: model.defaults,
+            instance_params: found.instance_params(),
             dialect,
             dialect_reason,
         }),
@@ -778,6 +782,24 @@ fn choose_dialect(
             .collect::<Vec<_>>()
     };
     let (pspice, ltspice) = (of(Dialect::Pspice), of(Dialect::Ltspice));
+    // The only construct that ngspice misreads without an error.
+    if let DialectOption::Given(dialect @ (Dialect::Ngspice | Dialect::Ltspice)) = option
+        && let Some((file, hint)) = hints.iter().find(|(_, hint)| hint.what == LIMIT)
+        && !used.iter().any(|(d, _)| defines_limit(&d.text))
+    {
+        return Err(fail(
+            BindingField::Dialect,
+            format!(
+                "the library uses `LIMIT(x, lo, hi)` (line {} of {}), which ngspice reads only in its \
+                 PSpice mode: with `dialect: {}` it would be 0 or a random value, without an error; \
+                 use `dialect: pspice`, or define `.func limit(x, lo, hi) {{min(max(x, lo), hi)}}` in \
+                 the subcircuit",
+                hint.line,
+                file.file_name().unwrap_or_default().to_string_lossy(),
+                dialect.as_str()
+            ),
+        ));
+    }
     Ok(match option {
         DialectOption::Given(dialect) => (dialect, "given".to_string()),
         DialectOption::Auto => match (pspice.is_empty(), ltspice.is_empty()) {
@@ -1173,6 +1195,33 @@ suggested from the names (not applied; check them against the datasheet):
             run(&[given], pins, ModelMode::Include).unwrap().elements[0].dialect,
             crate::spice_lib::Dialect::Ltspice
         );
+
+        // `LIMIT` is misread in the other modes, unless the model defines it.
+        for dialect in [
+            crate::spice_lib::Dialect::Ngspice,
+            crate::spice_lib::Dialect::Ltspice,
+        ] {
+            let mut limit = binding("vsup_limit");
+            limit.dialect = DialectOption::Given(dialect);
+            let e = run(&[limit], pins, ModelMode::Include).unwrap_err();
+            assert_eq!(e.field, Dialect);
+            assert!(
+                e.error.message.starts_with(
+                    "the library uses `LIMIT(x, lo, hi)` (line 21 of vsup_unsupported.lib)"
+                ),
+                "{}",
+                e.error.message
+            );
+            let mut own = binding("vsup_own_limit");
+            own.dialect = DialectOption::Given(dialect);
+            let elements = run(&[own], pins, ModelMode::Include).unwrap().elements;
+            assert_eq!(elements[0].dialect, dialect);
+            let info = elements[0].info.as_ref().unwrap();
+            assert_eq!(info.params, pairs(&[("LO", "0")]));
+            assert_eq!(info.instance_params, Some(strings(&["LO", "HI"])));
+        }
+        let limit = run(&[binding("vsup_limit")], pins, ModelMode::Include).unwrap();
+        assert_eq!(limit.elements[0].dialect, crate::spice_lib::Dialect::Pspice);
 
         // `.LIB file` is read only in the PSpice mode.
         let mut ngspice = vsup(VSUP_PINS);

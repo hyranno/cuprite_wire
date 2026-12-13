@@ -128,7 +128,8 @@ Analyses and stimuli belong to the test, not to the circuit:
   instance parameters on the SPICE elements of the part, replacing a parameter of the same name.
   For a subcircuit (a `spice_part!`, a `kicad_part!` with `sim`, a `Behavioral`), they override
   the defaults of its `params:` for that instance, e.g. the time a fault starts, without a control
-  pin or a global net.
+  pin or a global net. A parameter the subcircuit does not have is an error of `to_spice`
+  (`UnknownSpiceParam`, section 4), since ngspice would simulate the default without one.
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (below), `directive(...)` for
   dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands. The
   `.control` block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
@@ -394,8 +395,13 @@ with the nets of similar names, e.g. `/AGND` for `AGND`.
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
 they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, `doc/kicad_netlist_usage.md` section 2) and about floating pins of units that are not
-placed (`UnplacedUnitPinsFloating`, `doc/circuits.md` section 3).
+`DnpSimulated`, `doc/kicad_netlist_usage.md` section 2), about floating pins of units that are not
+placed (`UnplacedUnitPinsFloating`, `doc/circuits.md` section 3), and about PSpice's
+`LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or the arguments of an element
+(`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it to 0 (a random value in a
+parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice model with `.pspice()`.
+Included libraries are not read by `to_spice`; the part macros check them (`doc/spice_part_macro.md`
+section 4).
 
 `SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3) do this for you.
@@ -429,6 +435,7 @@ trace of the part or the label):
 | `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression (`doc/verification.md` section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
+| `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros, or with `SpiceElement::with_declared_params` |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |

@@ -22,20 +22,26 @@ error: the library includes "vsup01_aux.lib" with `.LIB`, which ngspice reads on
 34 |         dialect: ngspice,
    |                  ^^^^^^^
 
-error: `name: "NAME"` is required
-  --> tests/ui/spice_part.rs:39:12
+error: the library uses `LIMIT(x, lo, hi)` (line 21 of vsup_unsupported.lib), which ngspice reads only in its PSpice mode: with `dialect: ltspice` it would be 0 or a random value, without an error; use `dialect: pspice`, or define `.func limit(x, lo, hi) {min(max(x, lo), hi)}` in the subcircuit
+  --> tests/ui/spice_part.rs:43:18
    |
-39 |     struct NoName {
+43 |         dialect: ltspice,
+   |                  ^^^^^^^
+
+error: `name: "NAME"` is required
+  --> tests/ui/spice_part.rs:48:12
+   |
+48 |     struct NoName {
    |            ^^^^^^
 
 error: unknown key `unused`; expected one of: library, name, value, ref_prefix, pins, internal_connections, params, dialect, sim_model, ratings
-  --> tests/ui/spice_part.rs:48:9
+  --> tests/ui/spice_part.rs:57:9
    |
-48 |         unused: ["CTR"],
+57 |         unused: ["CTR"],
    |         ^^^^^^
 
 error: unknown key `suffix`; expected one of: library, name, value, ref_prefix, pins, internal_connections, params, dialect, sim_model, ratings
-  --> tests/ui/spice_part.rs:56:9
+  --> tests/ui/spice_part.rs:65:9
    |
-56 |         suffix: 5,
+65 |         suffix: 5,
    |         ^^^^^^

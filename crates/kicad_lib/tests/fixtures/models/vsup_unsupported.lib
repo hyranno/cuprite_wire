@@ -16,3 +16,13 @@ B1 OUT2 0 V = uplim(V(IN), 1, 0.1)
 .SUBCKT VSUP_PLAIN IN OUT
 R1 IN OUT 1k
 .ENDS VSUP_PLAIN
+* PSpice's LIMIT, which the other modes of ngspice read without an error.
+.SUBCKT VSUP_LIMIT IN OUT
+E1 OUT 0 VALUE = { LIMIT(V(IN), 0, 1) }
+.ENDS VSUP_LIMIT
+* The same with its own function.
+.SUBCKT VSUP_OWN_LIMIT IN OUT PARAMS: LO=0
+.PARAM HI=1
+.FUNC LIMIT(X, A, B) {MIN(MAX(X, A), B)}
+E1 OUT 0 VALUE = { LIMIT(V(IN), LO, HI) }
+.ENDS VSUP_OWN_LIMIT

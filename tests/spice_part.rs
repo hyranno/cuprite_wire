@@ -11,9 +11,10 @@ mod common;
 use common::{check_golden, deck_of, strings};
 use cuprite_wire::{
     circuit::{CircuitBuilder, Named},
+    error::CircuitErrorKind,
     kicad_part,
     naming::NetLabel,
-    parts::Part,
+    parts::{Part, PartExt},
     spice::{
         IndependentSource, ModelSource, SpiceElement, SpicePartInfo, analysis::Op, stress::Ratings,
     },
@@ -126,6 +127,7 @@ fn test_spice_part() {
         Some(SpicePartInfo::element(
             SpiceElement::new('X', Supervisor::PINS.iter().copied(), "VSUP01 VTH=0.6")
                 .with_model(ModelSource::include(format!("{MODELS}/vsup01.lib")).pspice())
+                .with_declared_params(["VTH", "VDDMIN"])
         ))
     );
 
@@ -156,6 +158,7 @@ fn test_sim_block() {
         Some(SpicePartInfo::element(
             SpiceElement::new('X', ["1", "2", "3", "reset_n", "5", "4"], "VSUP01")
                 .with_model(ModelSource::include(format!("{MODELS}/vsup01.lib")).pspice())
+                .with_declared_params(["VTH", "VDDMIN"])
         ))
     );
     let fields = part.kicad().unwrap().fields;
@@ -207,14 +210,50 @@ fn test_several_models() {
         Some(SpicePartInfo::elements([
             SpiceElement::new('X', ["3", "2", "8", "4", "1"], "amp")
                 .with_suffix("A")
-                .with_model(ModelSource::include(&lib)),
+                .with_model(ModelSource::include(&lib))
+                .with_declared_params(["GAIN"]),
             SpiceElement::new('X', ["5", "6", "8", "4", "7"], "amp")
                 .with_suffix("B")
-                .with_model(ModelSource::include(&lib)),
+                .with_model(ModelSource::include(&lib))
+                .with_declared_params(["GAIN"]),
         ]))
     );
     // KiCad's Sim.* fields describe one model, so none are written for several.
     assert!(amp.kicad().unwrap().fields.is_empty());
+}
+
+/// Parameters of an instance that the `.subckt` does not have are reported, whether the library is
+/// included (`Vsup`) or its definitions are copied (`VsupNgspice`).
+#[test]
+fn test_unknown_instance_params() {
+    let errors = |part: Box<dyn Part>, param: &str| -> Vec<CircuitErrorKind> {
+        let mut circuit = CircuitBuilder::new();
+        let nodes = circuit.instantiate_part(part.with_spice_params([(param, "0.7")]));
+        circuit.label(nodes["3"], NetLabel::global("GND"));
+        match circuit.build(&()).to_netlist().unwrap().to_spice() {
+            Ok(_) => vec![],
+            // Without the part in error, nothing is on the ground.
+            Err(errors) => (errors.errors.into_iter().map(|e| e.kind))
+                .filter(|kind| *kind != CircuitErrorKind::GroundMissing)
+                .collect(),
+        }
+    };
+    let parts: [fn() -> Box<dyn Part>; 2] =
+        [|| Box::new(Vsup::new()), || Box::new(VsupNgspice::new())];
+    for part in parts {
+        for known in ["VTH", "vddmin", "m"] {
+            assert_eq!(errors(part(), known), [], "{known}");
+        }
+        assert_eq!(
+            errors(part(), "VTHR"),
+            [CircuitErrorKind::UnknownSpiceParam {
+                ref_name: "U1".into(),
+                subcircuit: "VSUP01".into(),
+                param: "VTHR".into(),
+                known: strings(&["VTH", "VDDMIN"]),
+            }]
+        );
+    }
 }
 
 kicad_part! {
