@@ -3,8 +3,8 @@
 `Netlist::erc` checks a circuit by the electrical types of its pins, following the rules of KiCad 10's
 ERC that depend only on the netlist. The checks follow KiCad 10.0's source (`eeschema/erc/erc.cpp`,
 `eeschema/connection_graph.cpp`). Rules about schematic drawings (wires, buses, sheets, label
-placement, annotation) do not apply, and since one part holds all units of a symbol, neither do
-the multi-unit rules. ERC does not depend on the installed KiCad, so the KiCad 10 rules apply to
+placement, annotation) do not apply. Of the rules about the units of a symbol, only those about
+units that are not placed apply (section 3.1). ERC does not depend on the installed KiCad, so the KiCad 10 rules apply to
 circuits exported for KiCad 9 as well (see [Differences from KiCad 9](#differences-from-kicad-9)).
 
 ## 1. Running ERC
@@ -53,6 +53,10 @@ Each net is checked for:
 | `LabelOnlyNet` | warning | a labeled net without part pins (from `to_netlist`; an error in KiCad) |
 | `LabelSinglePin` | warning | a labeled net with only one pin |
 | `GroundPinNotGround` | warning | a power pin named like a ground on a net that is not a ground, see below |
+| `MissingUnit` | warning | a unit of a shared part that is not placed, see [3.1](#31-units-that-are-not-placed) |
+| `MissingPowerPin` | error | a unit that is not placed with a `power_in` pin |
+| `MissingInputPin` | warning | a unit that is not placed with an `input` pin |
+| `MissingBidiPin` | warning | a unit that is not placed with a `bidirectional` pin |
 
 Notes:
 
@@ -91,6 +95,31 @@ settings.pin_map.set(PinType::Output, PinType::Output, Severity::Ignore);
 
 The severity of `PinToPin` (`Error` by default) is the highest a pin conflict can be: `Warning`
 reports the errors of the pin map as warnings, and `Ignore` turns pin conflicts off.
+
+### 3.1 Units that are not placed
+
+A part instantiated with `CircuitBuilder::shared_part` has only the units placed with
+`place_unit`, like a KiCad symbol whose units are placed one by one. KiCad 10 has no pins for a
+unit that is not placed, so neither does ERC: they are not reported as not connected or not
+driven. They are also left out of the KiCad netlist (a pin of a unit that is not placed is on no
+net, and `tstamps` has a UUID for each placed unit), but not of the SPICE netlist, whose model has
+every pin. `Component::unplaced_units` lists the units, and `Component::is_pin_placed` tells the
+pins.
+
+Instead, each such part is reported once per rule, with the names of its units (`A`, `B`, ...):
+
+- `MissingUnit` lists the units that are not placed.
+- `MissingPowerPin`, `MissingInputPin` and `MissingBidiPin` list those of them with a `power_in`,
+  `input` or `bidirectional` pin. As in KiCad, the pins of a unit include the pins common to every
+  unit: the units of a quad gate whose supply pins are common (`4xxx_IEEE:4011`) are all
+  reported as `MissingPowerPin` (an error), and those of a comparator with a separate supply unit
+  (`Comparator:LM339`) only as `MissingInputPin`, unless the supply unit is the one not placed.
+
+To leave a gate unused, place its unit and connect its pins as the datasheet says (its inputs to a
+supply, `no_connect` on its output), or change the severities with `ErcSettings`. The rules about
+the units of one symbol that cannot occur here, since one part holds all its units
+(`different_unit_net`, `different_unit_footprint`, `unit_value_mismatch`, `extra_units`), are not
+checked.
 
 ### Differences from KiCad 9
 

@@ -88,9 +88,15 @@ impl Netlist {
                     .unwrap_or_default()
             })
             .collect();
+        // The nets of pins that are not placed are left out, as KiCad has no such pins.
         let nets = self
             .nets
             .iter()
+            .filter(|net| {
+                net.nodes
+                    .iter()
+                    .any(|node| self.components[node.component].is_pin_placed(&node.pin_id))
+            })
             .enumerate()
             .map(|(i, net)| self.kicad_net(i + 1, net, &infos, &duplicate_pins))
             .collect();
@@ -106,7 +112,7 @@ impl Netlist {
         )
     }
 
-    /// The net `net` with the code `code`, with the pins of the components that have KiCad
+    /// The net `net` with the code `code`, with the placed pins of the components that have KiCad
     /// information `infos`, but not the pins `duplicate_pins`.
     fn kicad_net(
         &self,
@@ -119,6 +125,7 @@ impl Netlist {
             .nodes
             .iter()
             .filter(|node| !duplicate_pins[node.component].contains(node.pin_id.as_str()))
+            .filter(|node| self.components[node.component].is_pin_placed(&node.pin_id))
             .filter_map(|node| {
                 let pin = infos[node.component].as_ref()?.pins.get(&node.pin_id)?;
                 Some(KicadNode {
@@ -169,6 +176,7 @@ fn kicad_component(component: &Component, info: &KicadPartInfo) -> Option<KicadC
         sheet_names: component.path.to_string(),
         sheet_tstamps: component.path.tstamps(),
         uuids: (1..=info.unit_count())
+            .filter(|unit| !component.unplaced_units().contains(unit))
             .map(|unit| unit_uuid(component.uuid, unit))
             .collect(),
     })
@@ -707,6 +715,41 @@ mod tests {
     ) {
         lines.push(std::panic::Location::caller().line());
         circuit.instantiate_part(part);
+    }
+
+    #[test]
+    fn test_unplaced_units_are_left_out() {
+        // As in KiCad 10: the pins of an unplaced unit are on no net, and `tstamps` has the
+        // placed units only.
+        let mut c = CircuitBuilder::new();
+        let u = c.shared_part(test_parts::dual_comparator());
+        let b = c.place_unit(&u, 2);
+        let r = c.instantiate_part(Resistor("1k"));
+        c.connect(b["out"], r["1"]);
+        let netlist = c.build(&()).to_netlist().unwrap();
+        let [r1, u1] = [0, 1].map(|i| &netlist.components[i]);
+        assert_eq!((r1.ref_name.as_str(), u1.ref_name.as_str()), ("R1", "U1"));
+        let kicad = netlist.to_kicad().unwrap();
+        assert_eq!(kicad.components[1].uuids, [unit_uuid(u1.uuid, 2)]);
+        let nets: Vec<(usize, &str, Vec<&str>)> = kicad
+            .nets
+            .iter()
+            .map(|net| {
+                let pads = net.nodes.iter().map(|node| node.pad.as_str()).collect();
+                (net.code, net.name.as_str(), pads)
+            })
+            .collect();
+        assert_eq!(
+            nets,
+            [
+                (1, "Net-(R1-Pad1)", vec!["1", "7"]),
+                (2, "unconnected-(R1-Pad2)", vec!["2"]),
+                (3, "unconnected-(U1-Pad4)", vec!["4"]),
+                (4, "unconnected-(U1-Pad5)", vec!["5"]),
+                (5, "unconnected-(U1-Pad6)", vec!["6"]),
+                (6, "unconnected-(U1-Pad8)", vec!["8"]),
+            ]
+        );
     }
 
     #[test]

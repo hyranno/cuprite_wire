@@ -694,3 +694,99 @@ fn test_extra_pin_types() {
         ]
     );
 }
+
+/// [`crate::test_parts::dual_comparator`] with typed pins: the outputs `output`, the inputs
+/// `input`, and the common supply pins (4 and 8) `supply`.
+fn typed_dual_comparator(output: PinType, input: PinType, supply: PinType) -> CustomPart {
+    let mut part = crate::test_parts::dual_comparator();
+    let info = part.kicad.as_mut().unwrap();
+    for (id, pin) in &mut info.pins {
+        pin.pin_type = match id.as_str() {
+            "1" | "7" => output,
+            "4" | "8" => supply,
+            _ => input,
+        };
+    }
+    part
+}
+
+/// A shared dual comparator with only unit 1 placed, its pins driven or read from outside.
+fn one_unit_placed(part: CustomPart) -> CircuitBuilder {
+    let mut circuit = CircuitBuilder::new();
+    let shared = circuit.shared_part(part);
+    let u = circuit.place_unit(&shared, 1);
+    circuit.virtual_pin(u["in_p"], PinType::Output, "in_p");
+    circuit.virtual_pin(u["in_n"], PinType::Output, "in_n");
+    circuit.virtual_pin(u["out"], PinType::Input, "out");
+    circuit.power_flag(u["4"]);
+    circuit.power_flag(u["8"]);
+    circuit
+}
+
+#[test]
+fn test_missing_units() {
+    // KiCad 10 reports the unit B of a 4011 placed without it as missing_unit, missing_input_pin
+    // and missing_power_pin (its supply pins are common to every unit), and not the pins of B.
+    let part = typed_dual_comparator(PinType::Output, PinType::Input, PinType::PowerIn);
+    assert_eq!(
+        summary(&erc(&one_unit_placed(part))),
+        vec![
+            warning("part U1 has units that are not placed: B"),
+            error("part U1 has power_in pins in units that are not placed: B"),
+            warning("part U1 has input pins in units that are not placed: B"),
+        ]
+    );
+
+    let part = typed_dual_comparator(PinType::Bidirectional, PinType::Passive, PinType::Passive);
+    assert_eq!(
+        summary(&erc(&one_unit_placed(part))),
+        vec![
+            warning("part U1 has units that are not placed: B"),
+            warning("part U1 has bidirectional pins in units that are not placed: B"),
+        ]
+    );
+
+    let part = typed_dual_comparator(PinType::Output, PinType::Input, PinType::PowerIn);
+    let settings = ErcSettings::default()
+        .with_severity(ErcRule::MissingUnit, Severity::Ignore)
+        .with_severity(ErcRule::MissingPowerPin, Severity::Warning)
+        .with_severity(ErcRule::MissingInputPin, Severity::Ignore);
+    assert_eq!(
+        summary(&erc_with(&one_unit_placed(part), &(), &settings)),
+        vec![warning(
+            "part U1 has power_in pins in units that are not placed: B"
+        )]
+    );
+}
+
+#[test]
+fn test_placed_units_are_checked() {
+    // With both units placed, the pins of unit 2 are checked as usual.
+    let mut c = CircuitBuilder::new();
+    let part = c.shared_part(typed_dual_comparator(
+        PinType::Output,
+        PinType::Input,
+        PinType::PowerIn,
+    ));
+    let a = c.place_unit(&part, 1);
+    let b = c.place_unit(&part, 2);
+    c.power_flag(a["4"]);
+    c.power_flag(b["8"]);
+    c.virtual_pin(a["in_p"], PinType::Output, "in_p");
+    c.virtual_pin(a["in_n"], PinType::Output, "in_n");
+    c.virtual_pin(a["out"], PinType::Input, "out");
+    assert_eq!(
+        summary(&erc(&c)),
+        vec![
+            error(
+                "net \"unconnected-(U1-Pad5)\": input pin U1.5 (input) is not driven by any output pin"
+            ),
+            error("net \"unconnected-(U1-Pad5)\": U1.5 (input) is not connected to anything"),
+            error(
+                "net \"unconnected-(U1-Pad6)\": input pin U1.6 (input) is not driven by any output pin"
+            ),
+            error("net \"unconnected-(U1-Pad6)\": U1.6 (input) is not connected to anything"),
+            error("net \"unconnected-(U1-Pad7)\": U1.7 (output) is not connected to anything"),
+        ]
+    );
+}

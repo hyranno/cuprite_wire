@@ -33,6 +33,7 @@ use crate::{
 mod shared;
 
 pub use shared::SharedPart;
+pub(crate) use shared::SharedUnits;
 use shared::{SharedPartId, UnitPlacement};
 
 /// Weight of a node in the net graph.
@@ -515,6 +516,7 @@ impl<B> CircuitBuilder<B> {
             name: name.clone(),
             path: HierPath::default(),
             trace,
+            shared: None,
         });
         (nodes, name)
     }
@@ -915,6 +917,7 @@ impl ExpandedCircuit {
                 path: part.path.prepended(name),
                 trace: part.trace.prepended(location),
                 part: part.part,
+                shared: part.shared,
             });
         }
 

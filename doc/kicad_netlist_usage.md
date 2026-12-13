@@ -49,6 +49,9 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   default, for a pin of every unit). The automatic net names then use the reference of the unit
   (`Net-(U1A-OUT)`) as KiCad does; a pin in a unit the part does not have is an error
   (`UnknownPinUnit`).
+  For a part whose units are placed one by one (`CircuitBuilder::shared_part`), the units that are
+  not placed are left out as in KiCad: their pins are on no net and their UUIDs are not in
+  `tstamps` (ERC reports them, `doc/erc.md` section 3.1).
 - `LibId` (`Library:Name`) is checked when it is parsed or created with `LibId::new`.
 - An instance can override the value, footprint, fields, flags and SPICE description of its part
   with the methods of `PartExt` (implemented for every part and `Box<dyn Part>`), without writing
