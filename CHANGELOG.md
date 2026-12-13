@@ -12,6 +12,14 @@ break the API).
 
 ### Added
 
+- `netlist::snapshot`: `Netlist::snapshot()` writes a normalized text of the netlist to commit
+  (components by instance path with their value, footprint, symbol, flags and fields; nets with
+  one pin per line), so that `git diff` shows the circuit change. `NetlistSnapshot::diff` gives
+  the `NetlistDiff` of two snapshots (components added, removed or changed, nets renamed, added or
+  removed, pins moved), and `NetlistSnapshot::assert_matches(path)` fails a test with it when the
+  netlist differs from a committed snapshot, or rewrites the file with
+  `CUPRITE_WIRE_UPDATE_SNAPSHOTS=1`. The example `sensor_frontend` commits its snapshot.
+  `doc/verification.md` section 8.
 - `spice::stress`: maximum `Ratings` of parts (power, voltage, current) and the check of a
   simulation against them. `PartExt::with_ratings`, `SpicePartInfo::with_ratings` and the
   `ratings` option of `kicad_part!` and `spice_part!` give them; the parts of `basic` have

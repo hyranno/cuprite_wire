@@ -135,6 +135,10 @@ Besides the errors of `to_netlist` (`doc/circuits.md` section 6), `to_kicad` rep
 
 The output is checked against pcbnew and Eeschema by the tools described in `doc/dev/verifying.md`.
 
+To review changes of the netlist in pull requests, commit a `Netlist::snapshot()` instead of (or
+besides) the `.net`, which changes with every shifted reference: see
+[Verifying a circuit by simulation](verification.md) section 8.
+
 ## 6. Bill of materials
 
 `KicadNetlist::bom` makes a bill of materials, written as CSV in the format of

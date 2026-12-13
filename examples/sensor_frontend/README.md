@@ -8,6 +8,8 @@ written the way a board is meant to be written with cuprite_wire:
 - each subcircuit has **tests**: ERC on the subcircuit alone, and SPICE simulations in a test bench
   with simulation-only sources;
 - `main` checks the **whole board** with ERC and writes its **KiCad netlist** for pcbnew.
+- a **snapshot** of the board's netlist is committed, so a change of the circuit shows in the diff of
+  a pull request.
 
 ```text
 J1 IN ──> [preamp: AC coupling, gain 11] ──> [filter: 2nd-order low-pass, 1.1 kHz] ──> J1 OUT
@@ -23,6 +25,7 @@ cargo run --example sensor_frontend -- --bom > bom.csv      # ERC, then the bill
 cargo run --example sensor_frontend -- --schematic > board.json            # a drawing of the board
 cargo run --example sensor_frontend -- --schematic /preamp/ > preamp.json  # of one subcircuit
 cargo test --example sensor_frontend                          # the tests (needs ngspice)
+CUPRITE_WIRE_UPDATE_SNAPSHOTS=1 cargo test --example sensor_frontend board_snapshot  # update board.snapshot
 ```
 
 `cargo test` runs these tests too (`test = true` in `Cargo.toml`). If ERC finds an error, `main`
@@ -53,6 +56,7 @@ the nets of its interface are flags named after the fields of the interface (`in
 | `preamp.rs` | `Preamp`: AC-coupled non-inverting amplifier biased at VREF |
 | `filter.rs` | `LowPass`: unity-gain Sallen-Key low-pass filter around VREF |
 | `stage.rs` | `StagePorts`: the interface shared by the preamp and the filter |
+| `board.snapshot` | the netlist snapshot of the board, which the test `board_snapshot` compares with (`doc/verification.md` section 8) |
 | `bench.rs` | the test bench shared by the tests (supply, sources, ngspice) |
 | `libs/symbols/sensor_frontend.kicad_sym` | symbols `OPAMP_RRIO` and `CONN_01x04` |
 | `libs/footprints/sensor_frontend.pretty/` | the footprint of the pin header |

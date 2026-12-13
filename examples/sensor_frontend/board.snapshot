@@ -1,0 +1,178 @@
+# cuprite_wire netlist snapshot 1
+
+component /bias/buffer U1
+  value OPAMP_RRIO
+  footprint cuprite_basic:SOT-23-5
+  symbol sensor_frontend:OPAMP_RRIO
+  description "Rail-to-rail input/output single op-amp, SOT-23-5 (sensor_frontend example library)"
+
+component /bias/c_decoupling C2
+  value 100n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /bias/c_filter C1
+  value 1u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /bias/r_lower R2
+  value 100k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /bias/r_upper R1
+  value 100k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /filter/amp U3
+  value OPAMP_RRIO
+  footprint cuprite_basic:SOT-23-5
+  symbol sensor_frontend:OPAMP_RRIO
+  description "Rail-to-rail input/output single op-amp, SOT-23-5 (sensor_frontend example library)"
+
+component /filter/c_decoupling C7
+  value 100n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /filter/c_feedback C5
+  value 22n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /filter/c_ground C6
+  value 10n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /filter/r1 R6
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /filter/r2 R7
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /j1 J1
+  value CONN_01x04
+  footprint sensor_frontend:PinHeader_1x04_P2.54mm_Vertical
+  symbol sensor_frontend:CONN_01x04
+  description "1x04 pin header, 2.54 mm pitch (sensor_frontend example library)"
+
+component /preamp/amp U2
+  value OPAMP_RRIO
+  footprint cuprite_basic:SOT-23-5
+  symbol sensor_frontend:OPAMP_RRIO
+  description "Rail-to-rail input/output single op-amp, SOT-23-5 (sensor_frontend example library)"
+
+component /preamp/c_decoupling C4
+  value 100n
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /preamp/c_in C3
+  value 1u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /preamp/r_bias R3
+  value 100k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /preamp/r_feedback R4
+  value 100k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /preamp/r_ground R5
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+net +5V
+  /bias/buffer vcc
+  /bias/c_decoupling 1
+  /bias/r_upper 1
+  /filter/amp vcc
+  /filter/c_decoupling 1
+  /j1 1
+  /preamp/amp vcc
+  /preamp/c_decoupling 1
+
+net /AMP
+  /filter/r1 1
+  /preamp/amp out
+  /preamp/r_feedback 1
+
+net /IN
+  /j1 3
+  /preamp/c_in 1
+
+net /OUT
+  /filter/amp in_n
+  /filter/amp out
+  /filter/c_feedback 2
+  /j1 4
+
+net /VREF
+  /bias/buffer in_n
+  /bias/buffer out
+  /filter/c_ground 2
+  /preamp/r_bias 2
+  /preamp/r_ground 2
+
+net GND
+  /bias/buffer vee
+  /bias/c_decoupling 2
+  /bias/c_filter 2
+  /bias/r_lower 2
+  /filter/amp vee
+  /filter/c_decoupling 2
+  /j1 2
+  /preamp/amp vee
+  /preamp/c_decoupling 2
+
+net Net-(C5-Pad1)
+  /filter/c_feedback 1
+  /filter/r1 2
+  /filter/r2 1
+
+net Net-(U1-+)
+  /bias/buffer in_p
+  /bias/c_filter 1
+  /bias/r_lower 1
+  /bias/r_upper 2
+
+net Net-(U2-+)
+  /preamp/amp in_p
+  /preamp/c_in 2
+  /preamp/r_bias 1
+
+net Net-(U2--)
+  /preamp/amp in_n
+  /preamp/r_feedback 2
+  /preamp/r_ground 1
+
+net Net-(U3-+)
+  /filter/amp in_p
+  /filter/c_ground 1
+  /filter/r2 2

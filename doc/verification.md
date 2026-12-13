@@ -3,8 +3,9 @@
 This document explains how to check a circuit's behavior in tests: measuring waveforms,
 frequency responses and noise, and asserting on the measurements, how to choose the standard
 values of parts (section 4), how to give parts tolerances and simulate the circuit with its
-values varied (section 5), how to run corner and Monte Carlo analyses over them (section 6), and
-how to check that no part is stressed beyond its ratings (section 7). It builds on test benches and the typed analyses of
+values varied (section 5), how to run corner and Monte Carlo analyses over them (section 6),
+how to check that no part is stressed beyond its ratings (section 7), and how to review the
+changes of a netlist with snapshots (section 8). It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -503,3 +504,102 @@ for (sample, report) in results.iter() {
     assert!(report.passed(), "{sample}\n{report}");
 }
 ```
+
+## 8. Netlist snapshots
+
+The tests above check what a circuit does; a snapshot shows what it is. `Netlist::snapshot()`
+writes the netlist as a normalized text: one block for each component, by instance path, with its
+reference, value, footprint, symbol, flags and fields, and one block for each net with the pins
+on it, one per line. Nothing in it depends on UUIDs or on the order the circuit was described in,
+and a pin is named by the instance path of its component, not by its reference, which shifts when
+a part is added. Committed next to the code, the snapshot turns the `git diff` of a pull request
+into a review of the circuit change: a changed value is one line, a moved pin a line out of one
+net and into another, a renamed net one line.
+
+```text
+# cuprite_wire netlist snapshot 1
+
+component /preamp/r_feedback R4
+  value 100k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+net /AMP
+  /filter/r1 1
+  /preamp/amp out
+  /preamp/r_feedback 1
+```
+
+`assert_matches` compares the netlist with a committed snapshot in a test, and fails with the
+difference until the snapshot is updated:
+
+```rust
+#[test]
+fn board_snapshot() {
+    let netlist = board().build(&()).to_netlist().unwrap();
+    netlist.snapshot().assert_matches(concat!(env!("CARGO_MANIFEST_DIR"), "/board.snapshot"));
+}
+```
+
+```sh
+CUPRITE_WIRE_UPDATE_SNAPSHOTS=1 cargo test board_snapshot   # write or update the file
+```
+
+The message lists the changes, here of an RC filter whose capacitor was changed, marked DNP and
+moved from `OUT` to `IN`, with `OUT` renamed to `FILTERED`, and of one with a load resistor
+added before the filter (which shifted the reference of the filter's resistor):
+
+```text
+the netlist differs from the snapshot .../board.snapshot; run with CUPRITE_WIRE_UPDATE_SNAPSHOTS=1 to update it if the change is intended
+~ component /c (C1)
+    value: 100n -> 1u
+    dnp: (none) -> (set)
+    field:MPN: (none) -> X
+~ net /OUT -> /FILTERED
+~ pin /c 1: /OUT -> /IN
+```
+
+```text
++ component /r2 (R1) value 100k, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
+    1: /OUT
+    2: GND
+~ component /r (R1 -> R2)
+```
+
+| Item | Meaning |
+|---|---|
+| `Netlist::snapshot()` | the `NetlistSnapshot` of the netlist; `Display` writes the text |
+| `NetlistSnapshot::parse(text)` (`FromStr`) | reads the text (`SnapshotParseError` with the line); blank lines and `#` comments are ignored, `\r\n` is accepted |
+| `components`, `nets`, `component(path)`, `net(name)`, `net_of(&pin)` | the content: `SnapshotComponent { path, ref_name, properties }`, `SnapshotNet { name, pins }`, `PinRef { component, pin }` |
+| `assert_matches(path)` | panics with the difference if the file differs (compared by content, not by text), is missing or cannot be read; with `CUPRITE_WIRE_UPDATE_SNAPSHOTS` set (not `0`) writes the file instead |
+| `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `moved_pins` (`PinMove` with the old and new net); `is_empty()`; `Display` writes the summary above |
+
+Components are matched by instance path. Nets are matched first by their pins (a net with the same
+pins under another name is renamed: an unnamed net `Net-(R1-Pad2)` whose reference shifted, or a
+net whose label was changed), then by name, and the rest by the pins they share, each with the
+net it shares the most pins with when that net does too. A pin whose net is not the match of its
+old net is moved; the pins of added and removed components are listed with them.
+
+The snapshot has what the KiCad netlist describes: the value of every part, and the footprint,
+symbol, datasheet, description, flags (`dnp`, `exclude_from_bom`, `exclude_from_board`) and fields
+of the parts with KiCad information. The `Sim.*` fields are left out, as `Sim.Library` is an
+absolute path that differs between machines; the simulation models, tolerances and ratings are
+not in it either.
+
+The test makes a pull request that changes the circuit without its snapshot fail. To show the
+difference in the pull request itself, a workflow can run the test and post the message, e.g. in
+GitHub Actions (an example; this repository does not run it):
+
+```yaml
+- name: Check the netlist snapshot
+  run: cargo test --example sensor_frontend board_snapshot 2>&1 | tee snapshot.log
+- name: Comment the difference
+  if: failure()
+  run: gh pr comment ${{ github.event.pull_request.number }} --body-file snapshot.log
+  env:
+    GH_TOKEN: ${{ github.token }}
+```
+
+The example `sensor_frontend` commits its snapshot as `examples/sensor_frontend/board.snapshot`
+(the test `board_snapshot`).

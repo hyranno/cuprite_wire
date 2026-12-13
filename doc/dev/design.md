@@ -402,3 +402,30 @@ the text of a `Value` field.
   off.
 - **The stress report is separate from ERC**: ERC is decided by the netlist alone, while stress
   depends on a simulation and its stimuli.
+
+## 9. Netlist snapshots (`netlist::snapshot`)
+
+- **A text of our own, not the KiCad `.net`**: the `.net` has UUIDs, codes and references that
+  change with unrelated edits (adding a part shifts the references and the codes of the nets
+  after it), and one S-expression per net puts all its pins on one line. The snapshot keys
+  components by instance path, which only the instance itself changes, writes one pin per
+  line, and sorts everything in natural order, so `git diff` shows the change of the circuit
+  and nothing else. Reading it back needs no `.net` parser (out of scope, backlog ch. 3).
+- **Pins are listed under nets, properties under components**: a renamed net is one line of the
+  diff instead of a line for each of its pins, and a moved pin is a line out of one block and
+  into another. The reference is on the component line only.
+- **The comparison is semantic**: `assert_matches` parses the file and compares the content, so
+  a checkout with `\r\n` line ends (Git on Windows) or a hand-formatted file still matches, and
+  the failure message is the `NetlistDiff`, not a text diff.
+- **Nets are matched by pins, then by name, then by shared pins**: an unnamed net's name follows
+  a reference (`Net-(R1-Pad2)`), so the name is not an identity; the same pins under another name
+  is a rename whatever caused it. A net whose pins changed keeps its match by name, and the
+  mutual best overlap of the rest catches an unnamed net that gained a pin and so changed its
+  name. The moved pins are computed against the matches, so a rename does not list its pins.
+- **Only what the KiCad netlist describes**: the snapshot is for reviewing the board. The `Sim.*`
+  fields are left out because `kicad_part!` writes an absolute `Sim.Library` path, which would
+  differ on every machine; simulation models, tolerances and ratings are checked by the
+  simulation tests instead.
+- **The update is opt-in by an environment variable**, like `UPDATE_GOLDEN` of the repository's
+  own goldens, and a missing file fails rather than being written: CI would otherwise pass a test
+  whose snapshot was never committed. No dependency (insta) is added for it.
