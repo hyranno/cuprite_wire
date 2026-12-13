@@ -26,6 +26,7 @@
 //!
 //! | Guide | Contents |
 //! |---|---|
+//! | [Getting started](https://github.com/hyranno/cuprite_wire/blob/main/doc/getting_started.md) | from an empty project to a netlist in pcbnew: parts, a subcircuit, its ERC and SPICE tests, the board and its snapshot |
 //! | [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md) | parts, labels, subcircuits, errors ([`circuit`], [`parts`], [`subcircuit`]) |
 //! | [Exporting a KiCad netlist](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_netlist_usage.md) | the netlist for pcbnew and the bill of materials ([`kicad`]) |
 //! | [Generating parts from KiCad libraries](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_part_macro.md) | [`kicad_part!`] and [`basic`] |

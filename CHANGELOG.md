@@ -12,6 +12,9 @@ break the API).
 
 ### Added
 
+- `doc/getting_started.md`: a guide from an empty Cargo project to a netlist imported into pcbnew
+  (parts, a subcircuit and its ERC and SPICE tests, the board, its snapshot), with the example
+  `getting_started` (feature `kicad-libraries`, for the connector from the KiCad libraries).
 - `netlist::snapshot`: `Netlist::snapshot()` writes a normalized text of the netlist to commit
   (components by instance path with their value, footprint, symbol, flags and fields; nets with
   one pin per line), so that `git diff` shows the circuit change. `NetlistSnapshot::diff` gives
