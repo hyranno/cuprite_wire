@@ -25,11 +25,22 @@
 //! period) is `None`; a signal or a window that cannot be measured at all is an error when it is
 //! made.
 //!
+//! A [`FrequencyResponse`] measures an AC analysis the same way: the gain in decibels and the
+//! phase are linear between the frequencies on a logarithmic scale, as a Bode plot draws them.
+//! Get one from [`AcResult::response`], [`AcResult::transfer`] or [`AcResult::loop_gain`].
+//!
 //! [`SweepResult`]: crate::spice::analysis::SweepResult
+//! [`AcResult::response`]: crate::spice::analysis::AcResult::response
+//! [`AcResult::transfer`]: crate::spice::analysis::AcResult::transfer
+//! [`AcResult::loop_gain`]: crate::spice::analysis::AcResult::loop_gain
 
 use std::ops::{Bound, RangeBounds};
 
 use crate::spice::{SimulationError, simulation};
+
+mod frequency;
+
+pub use frequency::{Band, FrequencyResponse, Gain, GainMargin, PhaseMargin, Reference};
 
 /// The direction in which a signal crosses a level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

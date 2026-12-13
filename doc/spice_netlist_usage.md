@@ -192,7 +192,9 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
   `interpolate`; `signal` to measure crossings, rise times, averages and more, see
   [Verifying a circuit by simulation](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
-  `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`). The
+  `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
+  `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
+  [Verifying a circuit by simulation](verification.md) 2). The
   result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
   analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.

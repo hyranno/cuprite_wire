@@ -32,6 +32,12 @@ break the API).
   `rise_time` / `fall_time` between `Levels`, `delay` to another signal, `overshoot`,
   `settling_time`, `final_value`, `period`, `frequency` and `duty_cycle`. The new guide
   `doc/verification.md` covers verifying a circuit by simulation.
+- `spice::measure::FrequencyResponse`: measurements of an AC analysis, from
+  `AcResult::response(&probe)`, `transfer(&output, &input)` or `loop_gain(&returned, &driven)`
+  (Middlebrook's injection). The gain in dB and the continuous phase are interpolated over the
+  logarithmic frequency: `gain_at` (`Gain`), `peak`, `db_crossings`, `band` around a `Reference`
+  (`Band` with `width` and `q`), `phase_margin` (`PhaseMargin`) and `gain_margin` (`GainMargin`).
+  `doc/verification.md` section 2.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 

@@ -66,6 +66,7 @@ on_each_simulator!(
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
+    typed_ac_measurements,
     simulate_devices,
     simulate_instance_params,
 );
@@ -1939,4 +1940,67 @@ fn simulate_instance_params(simulator: &dyn Simulator) {
             );
         }
     }
+}
+
+/// The frequency response of the RC filter (1 ms): the cutoff against the analytic value and
+/// `meas ... WHEN vdb()` of ngspice, the gain and phase between the frequencies.
+fn typed_ac_measurements(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::Ac,
+        measure::{Reference, Threshold},
+    };
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(2.0),
+    ));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let ac = Ac::decade(50, 1.0, 100e3).probes([input.clone(), out.clone()]);
+    let linear = Ac::linear(11, 0.0, 1e3).probe(&out);
+    let deck = deck
+        .analysis(&ac)
+        .control([r#"meas ac f3db WHEN vdb("/OUT")=3.0103"#])
+        .analysis(&linear);
+    let sim = simulator.run(&deck).unwrap();
+    let a = sim.result(&ac).unwrap();
+    let fc = 1.0 / (std::f64::consts::TAU * 1e-3);
+
+    // The source has an AC magnitude of 2: the response of OUT is 6 dB above the transfer.
+    let h = a.transfer(&out, &input).unwrap();
+    let band = h.band(Reference::Lowest, 10.0 * 2f64.log10()).unwrap();
+    let cutoff = band.high.unwrap();
+    assert!((cutoff - fc).abs() < 1e-3 * fc, "{cutoff} for {fc}");
+    let response = a.response(&out).unwrap();
+    let f3db = sim.expect_value("f3db");
+    let crossing = response.db_crossings(Threshold::falling(3.0103));
+    assert_eq!(crossing.len(), 1);
+    // ngspice interpolates linearly on the frequency, not its logarithm.
+    assert!(
+        (crossing[0] - f3db).abs() < 1e-3 * fc,
+        "{crossing:?}: {f3db}"
+    );
+    // The band is measured from the gain at 1 Hz, 0.0002 dB below that at 0 Hz.
+    assert!(
+        (crossing[0] - cutoff).abs() < 1e-4 * fc,
+        "{crossing:?}: {cutoff}"
+    );
+
+    // Between the frequencies of the analysis.
+    for f in [3.0, 250.0, 7.7e3] {
+        let wrc = f / fc;
+        let gain = h.gain_at(f).unwrap();
+        let expected = -10.0 * (1.0 + wrc * wrc).log10();
+        assert!((gain.db - expected).abs() < 1e-3, "{f}: {gain:?}");
+        let phase = -wrc.atan().to_degrees();
+        assert!((gain.phase_degrees() - phase).abs() < 0.05, "{f}: {gain:?}");
+        let out = response.gain_at(f).unwrap();
+        assert!((out.db - gain.db - 20.0 * 2f64.log10()).abs() < 1e-6);
+    }
+    assert_eq!(h.gain_at(200e3), None);
+
+    // A linear analysis from 0 has no logarithmic scale.
+    let Err(crate::spice::SimulationError::Analysis(reason)) =
+        sim.result(&linear).unwrap().response(&out)
+    else {
+        panic!("a frequency of 0 is measured");
+    };
+    assert!(reason.contains("start the analysis above 0"), "{reason}");
 }
