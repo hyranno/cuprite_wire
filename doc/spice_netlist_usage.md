@@ -182,7 +182,10 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   ngspice ignores a `.ic` directive on an unknown node and starts from 0 V.
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
-  `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`. Add the probes with `probe` or
+  `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
+  `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records
+  its noise densities without probes ([Verifying a circuit by simulation](verification.md) 3).
+  Add the probes with `probe` or
   `probes`, then add the analysis to the deck. Invalid values panic when the analysis is made
   (a step or stop time that is not finite and positive, a start time not before the stop, a DC
   step going away from the stop, zero AC points or a frequency range that is empty or not
@@ -194,7 +197,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   [Verifying a circuit by simulation](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
   `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
   `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
-  [Verifying a circuit by simulation](verification.md) 2). The
+  [Verifying a circuit by simulation](verification.md) 2) or `NoiseResult` for `Noise`. The
   result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
   analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.
