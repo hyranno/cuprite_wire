@@ -71,6 +71,7 @@ on_each_simulator!(
     typed_noise,
     noise_input_without_ac,
     simulate_devices,
+    simulate_coupled_inductors,
     simulate_instance_params,
     warnings_of_floating_nodes,
     warnings_of_unknown_initial_condition,
@@ -1872,6 +1873,78 @@ fn test_shared_library_save_none() {
     ]);
     let all = simulator.run(&all).unwrap();
     assert!(all.expect_value("points") > 100.0, "{}", all.log());
+}
+
+/// The stray coupling of two inductors added as a `K` line, as `doc/spice_netlist_usage.md`
+/// section 3 shows, and the same coupling inside a [`Behavioral`](crate::spice::devices::Behavioral).
+fn simulate_coupled_inductors(simulator: &dyn Simulator) {
+    use crate::{
+        basic::Inductor0603,
+        spice::{analysis::Ac, devices::Behavioral},
+    };
+    let mut c = CircuitBuilder::new();
+    let source = c.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+    let r_source = c.instantiate_part(Resistor("50"));
+    c.connect(source[IndependentSource::P], r_source["1"]);
+    let l_noisy = c.instantiate_part(Named("l_noisy", Inductor0603::new("10u")));
+    let l_quiet = c.instantiate_part(Named("l_quiet", Inductor0603::new("10u")));
+    let pair = c.instantiate_part(Behavioral::new(
+        ["a", "b", "ref"],
+        ["L1 a ref 10u", "L2 b ref 10u", "K1 L1 L2 0.05"],
+    ));
+    c.connect(r_source["2"], l_noisy["1"]);
+    c.connect(r_source["2"], pair["a"]);
+    c.label(l_noisy["1"], NetLabel::local("NOISY"));
+    for (node, name) in [(l_quiet["1"], "QUIET"), (pair["b"], "PAIR")] {
+        let load = c.instantiate_part(Resistor("1meg"));
+        c.connect(node, load["1"]);
+        c.label(node, NetLabel::local(name));
+        c.label(load["2"], NetLabel::global("GND"));
+    }
+    for node in [
+        source[IndependentSource::N],
+        l_noisy["2"],
+        l_quiet["2"],
+        pair["ref"],
+    ] {
+        c.label(node, NetLabel::global("GND"));
+    }
+
+    let netlist = c.build(&()).to_netlist().unwrap();
+    let reference = |path: &str| {
+        let mut components = netlist.components.iter();
+        let component = components.find(|c| c.instance_path() == path);
+        component.unwrap().ref_name.clone()
+    };
+    let coupling = format!(
+        "K1 {} {} 0.05",
+        reference("/l_noisy"),
+        reference("/l_quiet")
+    );
+    let deck = netlist.to_spice().unwrap().deck();
+    let nets = ["/NOISY", "/QUIET", "/PAIR"].map(|net| deck.voltage(net).unwrap());
+    let ac = Ac::decade(1, 1e6, 1e6).probes(nets.clone());
+    let magnitudes = |deck| {
+        let result = simulator.run(&deck).unwrap().result(&ac).unwrap();
+        nets.each_ref()
+            .map(|net| result.get(net).unwrap()[0].norm())
+    };
+
+    // Without the line, the inductors are not coupled.
+    let [_, quiet, _] = magnitudes(deck.clone().analysis(&ac));
+    assert!(quiet < 1e-9, "{quiet}");
+    let [noisy, quiet, pair] = magnitudes(deck.clone().directive(coupling).analysis(&ac));
+    assert!((quiet / noisy - 0.05).abs() < 1e-4, "{quiet} / {noisy}");
+    assert!((pair / noisy - 0.05).abs() < 1e-4, "{pair} / {noisy}");
+
+    // An inductor that does not exist is an error, not an ignored line.
+    let error = simulator
+        .run(&deck.directive("K1 L1 L99 0.05").analysis(&ac))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("non-existent inductor"),
+        "{error}"
+    );
 }
 
 /// The devices of [`crate::spice::devices`] around a 2 V source on `IN`, each with a load of

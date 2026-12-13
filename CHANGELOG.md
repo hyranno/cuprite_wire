@@ -12,6 +12,9 @@ break the API).
 
 ### Added
 
+- `doc/spice_netlist_usage.md` section 3 lists what a simulation leaves out because it depends on
+  the layout (trace parasitics, coupling between inductors, crosstalk, radiation) and how to add it
+  to a test bench.
 - `doc/getting_started.md`: a guide from an empty Cargo project to a netlist imported into pcbnew
   (parts, a subcircuit and its ERC and SPICE tests, the board, its snapshot), with the example
   `getting_started` (feature `kicad-libraries`, for the connector from the KiCad libraries).

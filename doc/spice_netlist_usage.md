@@ -368,6 +368,51 @@ Which to use:
 | Use for | logic-level tests of a circuit's inputs | signal integrity: ringing, overshoot, clamping, edges into a real load | closed-loop tests with firmware |
 | Needs | ngspice | ngspice with XSPICE; feature `ibis` | the ngspice shared library; feature `shared-ngspice` |
 
+### What is not simulated: the layout
+
+The simulation covers the circuit as a netlist of lumped elements, not the board. A part has no
+position and a net has no length: a net is one ideal node, and two parts affect each other only
+through the nets they share. What depends on the layout is missing without any error or warning,
+since the circuit has no information to detect it from. Add it to the test bench where it matters,
+with values from a measurement, a formula or a field solver:
+
+| Not simulated | How to add it |
+|---|---|
+| Delay and reflections of a trace | `TransmissionLine`, lossless (`doc/ibis.md` section 6) |
+| Losses of a trace (skin effect, dielectric) | not provided; a series resistor for the DC resistance |
+| Resistance, inductance and capacitance of traces, vias and planes (the loop of a switching converter, the path to a decoupling capacitor, ground bounce, the input node of an amplifier) | `R`, `L` and `C` parts in the bench, between the nets they separate |
+| Magnetic coupling between inductors that are not shielded | a `K` line with the coupling coefficient (below) |
+| Crosstalk between traces, coupled differential pairs | not provided; approximately, capacitors and `K` lines |
+| Radiation, antennas, EMI | not possible with ngspice; use a field solver or measure |
+
+The parasitics **of a part** (the ESR of a capacitor, the self-resonance of an inductor) are
+simulated only if its model has them: the R, C and L of `cuprite_wire::basic` are ideal.
+
+Whether a trace can be a node depends on its delay against the **edges** of the signal, not on the
+clock frequency: as a rule of thumb, it needs a line when the delay there and back is not much
+shorter than the rise time, or for a sine wave when it is longer than about a tenth of the
+wavelength. The stray inductance of a fast-switched loop and the capacitance at a high-impedance
+node can matter well below that.
+
+Two inductors of the circuit are coupled by a `K` line in a directive, which names them by their
+references:
+
+```rust
+let netlist = bench.build(&()).to_netlist()?;
+let reference = |path: &str| {
+    let mut components = netlist.components.iter();
+    components.find(|c| c.instance_path() == path).unwrap().ref_name.clone()
+};
+let coupling = format!("K1 {} {} 0.05", reference("/l_noisy"), reference("/l_quiet"));
+let deck = netlist.to_spice()?.deck().directive(coupling);
+```
+
+Looking the references up keeps the line on the same inductors when parts are added; ngspice
+reports a name that does not exist. The first node of an `L` element (pin 1 of `Inductor0603`) is
+its dotted end; a negative coefficient couples the inductors the other way round. Windings of one
+part (a transformer) are coupled inside its model instead: a `.subckt`, or the lines of a
+`Behavioral`.
+
 ## 4. Node names and ground
 
 SPICE node names are the net names of the netlist (`doc/circuits.md` section 5),
