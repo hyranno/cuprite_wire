@@ -154,15 +154,14 @@ fn test_operating_point() {
     assert!(voltage.passed());
     assert!(!report.passed());
     assert_eq!(report.violations().count(), 2);
-    // The locations are written with the separator of the platform.
-    let text = report.to_string().replace('\\', "/");
-    assert!(
-        text.starts_with(
-            "stress: 2 of 4 quantities over their limits\n\
-             error: R1 (/r1): power 0.25 W is 250 % of the rating 0.1 W\n  at src/spice/stress/tests.rs:"
-        ),
-        "{text}"
+    // `file!()` has the path separator of the platform, as the locations do.
+    let text = report.to_string();
+    let expected = format!(
+        "stress: 2 of 4 quantities over their limits\n\
+         error: R1 (/r1): power 0.25 W is 250 % of the rating 0.1 W\n  at {}:",
+        file!()
     );
+    assert!(text.starts_with(&expected), "{text}");
     assert!(
         text.ends_with("\nnot checked (no ratings): V1 (/vin)"),
         "{text}"
