@@ -1,4 +1,4 @@
-error: unknown key `colour`; expected one of: symbol, footprint, value, ref_prefix, pins, internal_connections, extra_pads, spice, sim, ibis, sim_model, fields, symbol_dir, footprint_dir, sim_library_dir
+error: unknown key `colour`; expected one of: symbol, footprint, value, ref_prefix, pins, internal_connections, extra_pads, spice, sim, ibis, sim_model, fields, ratings, symbol_dir, footprint_dir, sim_library_dir
  --> tests/ui/options.rs:4:9
   |
 4 |         colour: "red",
@@ -57,3 +57,21 @@ error: pin ID "pins" would make the constant PINS, which the part already has
    |
 79 |         pins: { "1" => "pins" },
    |                 ^^^^^^^^^^^^^
+
+error: unknown key `temperature`; expected one of: power, voltage, current
+  --> tests/ui/options.rs:90:32
+   |
+90 |         ratings: { power: 0.1, temperature: 125 },
+   |                                ^^^^^^^^^^^
+
+error: a rating must be finite and positive
+  --> tests/ui/options.rs:99:29
+   |
+99 |         ratings: { voltage: 0.0 },
+   |                             ^^^
+
+error: `ratings` needs a part simulated by SPICE elements (not `spice: none`, `spice: excluded` or `ibis`)
+   --> tests/ui/options.rs:109:18
+    |
+109 |         ratings: { power: 0.1 },
+    |                  ^^^^^^^^^^^^^^

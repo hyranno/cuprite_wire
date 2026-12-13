@@ -18,6 +18,7 @@ pub mod part;
 pub mod shared;
 pub mod simulation;
 pub mod sources;
+pub mod stress;
 mod subcircuit;
 mod temp_dir;
 pub mod value;

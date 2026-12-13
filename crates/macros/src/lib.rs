@@ -62,6 +62,7 @@ use quote::{format_ident, quote};
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }` | the `Sim.*` fields |
 /// | `sim_model` | `include` or `inline` (copy model definitions into the code) | `include` |
 /// | `fields` | `{ "MPN" => "..." }`: fields of the footprint | none |
+/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings for the stress check (`cuprite_wire::spice::stress`) | none |
 /// | `symbol_dir`, `footprint_dir` | library directories, relative to the crate | `$KICAD10_SYMBOL_DIR`, `$KICAD9_SYMBOL_DIR` (and `FOOTPRINT`), else `/usr/share/kicad/...` |
 /// | `sim_library_dir` | base of relative `Sim.Library` / `sim.library` / `ibis.library` paths, relative to the crate | the crate |
 ///
@@ -84,6 +85,7 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         &input.spans,
         OptionKey::Symbol,
         result,
+        input.ratings.as_ref(),
         &resolver,
     )
     .into()
@@ -115,6 +117,7 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | `ref_prefix` | reference prefix | `U` for a `.subckt`; `D` or `Q` for a `.model` |
 /// | `dialect` | `auto`, `ngspice`, `pspice` or `ltspice` | `auto` (detected from the library) |
 /// | `sim_model` | `include` or `inline` | `include` |
+/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings for the stress check | none |
 ///
 /// See the guide [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) for details.
 #[proc_macro]
@@ -129,7 +132,15 @@ pub fn spice_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         element: 0,
         field: cuprite_wire_kicad_lib::binding::BindingField::Name,
     };
-    expand(&input.header, &input.spans, name, result, &resolver).into()
+    expand(
+        &input.header,
+        &input.spans,
+        name,
+        result,
+        input.ratings.as_ref(),
+        &resolver,
+    )
+    .into()
 }
 
 /// Generates a type whose functions return the IBIS buffers of the pins of a component.
@@ -187,17 +198,28 @@ fn expand(
     spans: &input::Spans,
     fallback: OptionKey,
     result: Result<PartDef, PartError>,
+    ratings: Option<&input::RatingsInput>,
     resolver: &Resolver,
 ) -> TokenStream {
-    output(
-        header,
-        result.map(|part| generate(header, &part)).map_err(|error| {
+    let result = result
+        .map_err(|error| {
             spans
                 .of(error.key, error.entry, fallback, header.name.span())
                 .error(error.error.message)
-        }),
-        resolver,
-    )
+        })
+        .and_then(|part| {
+            if let Some(ratings) = ratings
+                && !matches!(part.spice, SpiceDef::Elements(_))
+            {
+                return Err(syn::Error::new(
+                    ratings.span,
+                    "`ratings` needs a part simulated by SPICE elements (not `spice: none`, \
+                     `spice: excluded` or `ibis`)",
+                ));
+            }
+            Ok(generate(header, &part, ratings))
+        });
+    output(header, result, resolver)
 }
 
 /// The generated code or the error, with the tracking of what was read: even when it failed, so
@@ -242,7 +264,11 @@ fn tracking(resolver: &Resolver) -> TokenStream {
     }
 }
 
-fn generate(header: &input::Header, part: &PartDef) -> TokenStream {
+fn generate(
+    header: &input::Header,
+    part: &PartDef,
+    ratings: Option<&input::RatingsInput>,
+) -> TokenStream {
     let krate = quote!(::cuprite_wire);
     let attrs = &header.attrs;
     let vis = &header.vis;
@@ -285,7 +311,7 @@ fn generate(header: &input::Header, part: &PartDef) -> TokenStream {
         }
     });
     let kicad_fn = kicad_fn(part, &krate);
-    let mut spice_fn = spice_fn(part, &krate);
+    let mut spice_fn = spice_fn(part, ratings, &krate);
     let mut eq = Some(quote!(::core::cmp::Eq,));
     if let SpiceDef::Ibis(def) = &part.spice {
         // The part holds the driver or receiver it is simulated with.
@@ -472,7 +498,11 @@ fn kicad_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
     })
 }
 
-fn spice_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
+fn spice_fn(
+    part: &PartDef,
+    ratings: Option<&input::RatingsInput>,
+    krate: &TokenStream,
+) -> Option<TokenStream> {
     let body = match &part.spice {
         SpiceDef::Unsupported | SpiceDef::Ibis(_) => return None,
         SpiceDef::Excluded => quote!(#krate::spice::SpicePartInfo::Excluded),
@@ -485,9 +515,17 @@ fn spice_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
                 .map(|element| element_tokens(element, krate));
             let unused =
                 (!unused_pins.is_empty()).then(|| quote!(.with_unused_pins([#(#unused_pins),*])));
+            let ratings = ratings.map(|ratings| {
+                let calls = ratings.entries.iter().map(|(method, value)| {
+                    let method = format_ident!("{method}");
+                    quote!(.#method(#value))
+                });
+                quote!(.with_ratings(#krate::spice::stress::Ratings::new() #(#calls)*))
+            });
             quote! {
                 #krate::spice::SpicePartInfo::elements([#(#elements),*])
                 #unused
+                #ratings
             }
         }
     };

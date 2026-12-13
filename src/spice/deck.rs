@@ -142,6 +142,7 @@ impl SpiceDeck {
             analysis.command()
         );
         let file = format!("analysis{}.txt", self.analyses.0.len() + 1);
+        self.control.extend(analysis.setup_commands());
         self.control.push(analysis.command());
         let output = analysis.output_commands(&file);
         let file = (!output.is_empty()).then(|| {

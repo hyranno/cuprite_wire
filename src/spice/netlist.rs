@@ -15,6 +15,7 @@ use crate::{
     spice::{
         ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_number,
         spice_path,
+        stress::{Ratings, check_ratings},
         value::parse_spice_number,
         variation::{Parameter, Toleranced, Variation},
     },
@@ -69,8 +70,21 @@ pub struct SpiceNetlist {
     instances: BTreeMap<String, Vec<String>>,
     /// The values with a tolerance, sorted by the instance path.
     tolerances: Vec<TolerancedValue>,
+    /// The components with elements, sorted by the instance path.
+    parts: Vec<SimulatedPart>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
+}
+
+/// A component with elements, for the stress check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SimulatedPart {
+    pub(crate) instance: String,
+    pub(crate) ref_name: String,
+    pub(crate) ratings: Ratings,
+    /// The indices of its elements in [`SpiceNetlist::elements`].
+    pub(crate) elements: std::ops::Range<usize>,
+    pub(crate) trace: Trace,
 }
 
 /// A value with a tolerance and where it is written.
@@ -393,16 +407,34 @@ impl Netlist {
         let mut lines = Vec::new();
         let mut instances = BTreeMap::new();
         let mut tolerances = Vec::new();
+        let mut parts = Vec::new();
         let mut models = Models::default();
         for (index, component) in self.components.iter().enumerate() {
             let Some(SpicePartInfo::Elements {
                 elements,
                 tolerances: part_tolerances,
+                ratings,
                 ..
             }) = check_component(component, &mut errors)
             else {
                 continue;
             };
+            if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
+                errors.push(CircuitError::new(
+                    CircuitErrorKind::InvalidRating {
+                        ref_name: component.ref_name.clone(),
+                        reason,
+                    },
+                    component.trace.clone(),
+                ));
+            }
+            parts.push(SimulatedPart {
+                instance: component.instance_path(),
+                ref_name: component.ref_name.clone(),
+                ratings,
+                elements: lines.len()..lines.len() + elements.len(),
+                trace: component.trace.clone(),
+            });
             for (parameter, tolerance) in part_tolerances {
                 let places = elements
                     .iter()
@@ -504,6 +536,7 @@ impl Netlist {
             .collect();
         self.add_sim_aliases(&mut nodes, &mut errors);
         tolerances.sort_by(|a, b| natural_cmp(&a.item.instance, &b.item.instance));
+        parts.sort_by(|a, b| natural_cmp(&a.instance, &b.instance));
         CircuitErrors::into_result(
             errors,
             &self.warnings,
@@ -516,6 +549,7 @@ impl Netlist {
                 nodes,
                 instances,
                 tolerances,
+                parts,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices,
             },
@@ -735,6 +769,25 @@ impl SpiceNetlist {
                 .map(|element| element.name.as_str())
                 .filter(|element| accept(element))
         }
+    }
+
+    /// The components with elements, sorted by the instance path.
+    pub(crate) fn simulated_parts(&self) -> &[SimulatedPart] {
+        &self.parts
+    }
+
+    /// The name and the nodes of the element at `index` (see [`SimulatedPart::elements`]).
+    pub(crate) fn element_at(&self, index: usize) -> (&str, &[String]) {
+        let element = &self.elements[index];
+        (&element.name, &element.nodes)
+    }
+
+    /// A net (or simulation alias) of `node`.
+    pub(crate) fn net_of_node(&self, node: &str) -> Option<&str> {
+        self.nodes
+            .iter()
+            .find(|(_, n)| *n == node)
+            .map(|(net, _)| net.as_str())
     }
 
     /// The elements `accept` accepts, each with the instance path of its component, sorted by

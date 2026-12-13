@@ -117,6 +117,7 @@ pub struct PartInput {
     pub symbol_dir: Option<LitStr>,
     pub footprint_dir: Option<LitStr>,
     pub sim_library_dir: Option<LitStr>,
+    pub ratings: Option<RatingsInput>,
     pub spans: Spans,
 }
 
@@ -124,7 +125,52 @@ pub struct PartInput {
 pub struct SpicePartInput {
     pub header: Header,
     pub options: SpicePartOptions,
+    pub ratings: Option<RatingsInput>,
     pub spans: Spans,
+}
+
+/// `ratings: { power: 0.1, voltage: 75 }`: the maximum ratings of the part, by the name of the
+/// `Ratings` method, with the span of the block.
+pub struct RatingsInput {
+    pub entries: Vec<(&'static str, f64)>,
+    pub span: Span,
+}
+
+/// The keys of `ratings`, the names of the `Ratings` methods.
+const RATING_KEYS: &[(&str, &str)] = &[
+    ("power", "power"),
+    ("voltage", "voltage"),
+    ("current", "current"),
+];
+
+/// `{ power: 0.1, ... }` with numbers that are finite and positive.
+fn ratings_block(input: ParseStream, span: Span) -> syn::Result<RatingsInput> {
+    let content;
+    braced!(content in input);
+    let mut entries = Vec::new();
+    parse_keys(
+        &content,
+        RATING_KEYS,
+        &[],
+        span,
+        |key, content, value| {
+            let number = if content.peek(syn::LitFloat) {
+                content.parse::<syn::LitFloat>()?.base10_parse::<f64>()?
+            } else {
+                content.parse::<syn::LitInt>()?.base10_parse::<f64>()?
+            };
+            if !(number.is_finite() && number > 0.0) {
+                return Err(syn::Error::new(
+                    value,
+                    "a rating must be finite and positive",
+                ));
+            }
+            entries.push((key, number));
+            Ok(None)
+        },
+        &mut Spans::default(),
+    )?;
+    Ok(RatingsInput { entries, span })
 }
 
 /// The options shared by both macros.
@@ -147,6 +193,7 @@ enum KicadKey {
     Sim,
     Ibis,
     Fields,
+    Ratings,
     SymbolDir,
     FootprintDir,
     SimLibraryDir,
@@ -164,6 +211,7 @@ enum KicadPartKey {
 enum SpicePartKey {
     Common(CommonKey),
     Model(BindingField),
+    Ratings,
 }
 
 /// The keys of each macro (and of the `sim` block), in the order the error message lists them.
@@ -183,6 +231,7 @@ const KICAD_KEYS: &[(&str, KicadPartKey)] = &[
     ("ibis", KicadPartKey::Kicad(KicadKey::Ibis)),
     ("sim_model", KicadPartKey::Common(CommonKey::SimModel)),
     ("fields", KicadPartKey::Kicad(KicadKey::Fields)),
+    ("ratings", KicadPartKey::Kicad(KicadKey::Ratings)),
     ("symbol_dir", KicadPartKey::Kicad(KicadKey::SymbolDir)),
     ("footprint_dir", KicadPartKey::Kicad(KicadKey::FootprintDir)),
     (
@@ -203,6 +252,7 @@ const SPICE_KEYS: &[(&str, SpicePartKey)] = &[
     ("params", SpicePartKey::Model(BindingField::Params)),
     ("dialect", SpicePartKey::Model(BindingField::Dialect)),
     ("sim_model", SpicePartKey::Common(CommonKey::SimModel)),
+    ("ratings", SpicePartKey::Ratings),
 ];
 const SIM_KEYS: &[(&str, BindingField)] = &[
     ("library", BindingField::Library),
@@ -225,6 +275,7 @@ impl Parse for PartInput {
             ..Default::default()
         };
         let (mut symbol_dir, mut footprint_dir, mut sim_library_dir) = (None, None, None);
+        let mut ratings = None;
         let mut spans = Spans::default();
         let mut sim_spans = Spans::default();
         let content;
@@ -252,6 +303,10 @@ impl Parse for PartInput {
                     }
                     KicadPartKey::Kicad(KicadKey::Fields) => {
                         options.fields = fields(content)?;
+                        None
+                    }
+                    KicadPartKey::Kicad(KicadKey::Ratings) => {
+                        ratings = Some(ratings_block(content, span)?);
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::ExtraPads) => {
@@ -301,6 +356,7 @@ impl Parse for PartInput {
             symbol_dir,
             footprint_dir,
             sim_library_dir,
+            ratings,
             spans,
         })
     }
@@ -317,6 +373,7 @@ impl Parse for SpicePartInput {
             ..Default::default()
         };
         let mut spans = Spans::default();
+        let mut ratings = None;
         let content;
         braced!(content in input);
         parse_keys(
@@ -327,9 +384,13 @@ impl Parse for SpicePartInput {
                 ("name", "`name: \"NAME\"` is required"),
             ],
             header.name.span(),
-            |key, content, _| {
+            |key, content, span| {
                 let recorded = match key {
                     SpicePartKey::Common(key) => common_key(key, content, &mut options.common)?,
+                    SpicePartKey::Ratings => {
+                        ratings = Some(ratings_block(content, span)?);
+                        None
+                    }
                     SpicePartKey::Model(field) => {
                         let entries = model_key(field, content, &mut options.model)?;
                         Some((OptionKey::Model { element: 0, field }, entries))
@@ -343,6 +404,7 @@ impl Parse for SpicePartInput {
         Ok(SpicePartInput {
             header,
             options,
+            ratings,
             spans,
         })
     }

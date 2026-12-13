@@ -10,6 +10,7 @@ use crate::{
     spice::{
         SpicePartInfo,
         part::{check_param, set_named, set_param},
+        stress::Ratings,
         variation::{Parameter, Tolerance, set_tolerance},
     },
 };
@@ -50,6 +51,9 @@ pub struct PartOverrides {
     /// replaces the tolerance of the same [`Parameter`] of the description, or is added. See
     /// [`PartExt::with_tolerance`].
     pub tolerances: Vec<(Parameter, Tolerance)>,
+    /// Ratings of the part, after [`PartOverrides::spice`]: each replaces the rating of the same
+    /// quantity of the description. See [`PartExt::with_ratings`].
+    pub ratings: Ratings,
     /// The symbols of the schematic ([`Part::schematic_symbols`]).
     pub schematic_symbols: Option<Vec<SchematicSymbol>>,
 }
@@ -134,6 +138,9 @@ impl Part for Overridden {
         }
         for (parameter, tolerance) in &self.overrides.tolerances {
             info = info.map(|info| info.with_tolerance_of(parameter.clone(), *tolerance));
+        }
+        if !self.overrides.ratings.is_empty() {
+            info = info.map(|info| info.with_ratings(self.overrides.ratings));
         }
         info
     }
@@ -300,6 +307,26 @@ pub trait PartExt: Sized {
             Parameter::Named(name.into()),
             tolerance,
         );
+        part
+    }
+    /// The part with the maximum ratings of `ratings`, each replacing the rating of the same
+    /// quantity of its type (e.g. the typical ratings of the [`basic`](crate::basic) parts), for
+    /// the [stress check](crate::spice::stress). A power rating needs a part simulated by `R` or
+    /// `D` elements, and a current rating by `R`, `C`, `L` or `D` elements, which is checked when
+    /// the SPICE netlist is made. It does not change what is simulated.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::Resistor0603, circuit::CircuitBuilder, parts::PartExt, spice::stress::Ratings,
+    /// };
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// // A pulse-proof resistor: 0.25 W instead of the typical 0.1 W of an 0603 resistor.
+    /// c.instantiate_part(Resistor0603::new("10").with_ratings(Ratings::new().power(0.25)));
+    /// ```
+    fn with_ratings(self, ratings: Ratings) -> Overridden {
+        let mut part = self.into_overridden();
+        part.overrides.ratings = part.overrides.ratings.merged(ratings);
         part
     }
     /// The part drawn in a [schematic](crate::schematic) with `symbols`, one cell for each, and

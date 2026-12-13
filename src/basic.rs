@@ -9,9 +9,12 @@ use crate::kicad_part;
 
 kicad_part! {
     /// A resistor in an 0603 (1608 metric) chip: `Resistor0603::new("10k")`.
+    ///
+    /// Typical ratings of a thick-film chip: 0.1 W, 75 V.
     pub struct Resistor0603 {
         symbol: "cuprite_basic:R",
         value: param,
+        ratings: { power: 0.1, voltage: 75 },
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
     }
@@ -19,9 +22,12 @@ kicad_part! {
 
 kicad_part! {
     /// A capacitor in an 0603 (1608 metric) chip: `Capacitor0603::new("100n")`.
+    ///
+    /// Typical rating of a ceramic chip: 25 V (from 6.3 V for large values to 50 V for small ones).
     pub struct Capacitor0603 {
         symbol: "cuprite_basic:C",
         value: param,
+        ratings: { voltage: 25 },
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
     }
@@ -29,9 +35,12 @@ kicad_part! {
 
 kicad_part! {
     /// An inductor in an 0603 (1608 metric) chip: `Inductor0603::new("10u")`.
+    ///
+    /// Typical rating of a chip inductor of some µH: 0.2 A.
     pub struct Inductor0603 {
         symbol: "cuprite_basic:L",
         value: param,
+        ratings: { current: 0.2 },
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
     }
@@ -40,9 +49,13 @@ kicad_part! {
 kicad_part! {
     /// A small-signal diode in SOD-123 with a generic model; the value is the part number.
     /// Pins: `K` (cathode) and `A` (anode).
+    ///
+    /// Typical ratings of a small-signal switching diode (1N4148W): 0.4 W, 75 V (reverse),
+    /// 0.15 A (continuous forward).
     pub struct DiodeSod123 {
         symbol: "cuprite_basic:D",
         value: param,
+        ratings: { power: 0.4, voltage: 75, current: 0.15 },
         pins: { "1" => "k", "2" => "a" },
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
@@ -51,9 +64,12 @@ kicad_part! {
 
 kicad_part! {
     /// An LED in an 0603 chip with a generic red LED model; the value is the part number.
+    ///
+    /// Typical ratings of a chip LED: 5 V (reverse), 20 mA (continuous forward).
     pub struct Led0603 {
         symbol: "cuprite_basic:LED",
         value: param,
+        ratings: { voltage: 5, current: 0.02 },
         pins: { "1" => "k", "2" => "a" },
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
@@ -63,9 +79,12 @@ kicad_part! {
 kicad_part! {
     /// A single op-amp in SOT-23-5 with a single-pole model (gain 100k, gain-bandwidth 1 MHz,
     /// no supply rails); the value is the part number.
+    ///
+    /// Typical rating of a low-voltage op-amp (LMV321): 5.5 V across its pins.
     pub struct OpAmpSot23 {
         symbol: "cuprite_basic:OPAMP",
         value: param,
+        ratings: { voltage: 5.5 },
         pins: { "1" => "out", "2" => "vee", "3" => "in_p", "4" => "in_n", "5" => "vcc" },
         sim_model: inline,
         symbol_dir: "libs/symbols",
@@ -75,9 +94,12 @@ kicad_part! {
 
 kicad_part! {
     /// A dual op-amp in SOIC-8 with two of the [`OpAmpSot23`] models; the value is the part number.
+    ///
+    /// Typical rating of a general-purpose dual op-amp (LM358): 32 V across its pins.
     pub struct DualOpAmpSoic8 {
         symbol: "cuprite_basic:OPAMP_DUAL",
         value: param,
+        ratings: { voltage: 32 },
         pins: {
             "1" => "out_a", "2" => "in_n_a", "3" => "in_p_a", "4" => "vee",
             "5" => "in_p_b", "6" => "in_n_b", "7" => "out_b", "8" => "vcc",

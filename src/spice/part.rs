@@ -10,7 +10,10 @@ use std::{
 
 use crate::{
     parts::PartPins,
-    spice::variation::{Parameter, Tolerance, set_tolerance},
+    spice::{
+        stress::Ratings,
+        variation::{Parameter, Tolerance, set_tolerance},
+    },
 };
 
 /// How a part is simulated.
@@ -29,6 +32,9 @@ pub enum SpicePartInfo {
         /// Tolerances of the values of the elements, for corner and Monte Carlo analyses (see
         /// [`SpicePartInfo::with_tolerance`]).
         tolerances: Vec<(Parameter, Tolerance)>,
+        /// The maximum ratings of the part, for the stress check (see
+        /// [`SpicePartInfo::with_ratings`]).
+        ratings: Ratings,
     },
     /// The part is left out of the simulation (connectors, mounting holes, test points, ...).
     /// Its pins still take part in naming the nets.
@@ -48,6 +54,7 @@ impl SpicePartInfo {
             elements: elements.into_iter().collect(),
             unused_pins: Vec::new(),
             tolerances: Vec::new(),
+            ratings: Ratings::new(),
         }
     }
 
@@ -78,6 +85,19 @@ impl SpicePartInfo {
     #[must_use]
     pub fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Self {
         self.with_tolerance_of(Parameter::Named(name.into()), tolerance)
+    }
+
+    /// Gives the part the ratings of `ratings`, each replacing the rating of the same quantity
+    /// given before, for the [stress check](crate::spice::stress). A power rating needs `R` or
+    /// `D` elements and a current rating `R`, `C`, `L` or `D` elements, which is checked when
+    /// the SPICE netlist is made. Has no effect on [`SpicePartInfo::Excluded`]. Per part
+    /// instance, it is [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings).
+    #[must_use]
+    pub fn with_ratings(mut self, ratings: Ratings) -> Self {
+        if let SpicePartInfo::Elements { ratings: own, .. } = &mut self {
+            *own = own.merged(ratings);
+        }
+        self
     }
 
     /// Gives `parameter` the tolerance `tolerance`, replacing one given before.
