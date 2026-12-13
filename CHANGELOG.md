@@ -93,6 +93,10 @@ break the API).
 
 ### Changed
 
+- `CircuitBuilder::instantiate_part` returns `circuit::PartNodes` instead of
+  `HashMap<String, Node>`. Indexing with a pin ID (`u["1"]`) is unchanged, and `u[&name]` now
+  takes a `&String` too; an unknown pin ID panics with the known ones. `get`, `iter`, `ids` and
+  `len` replace the `HashMap` methods, and iterate in the order of `Part::pin_ids`.
 - `PartOverrides` has new fields, `schematic_symbols`, `tolerances` and `ratings`, and is
   `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
 - `SpicePartInfo::Elements` has new fields, `tolerances` and `ratings`, and is
