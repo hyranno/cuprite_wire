@@ -429,7 +429,7 @@ impl<B> CircuitBuilder<B> {
         interface
     }
 
-    /// Instantiates a part and returns the nodes of its pins, keyed by pin ID.
+    /// Instantiates a part and returns the nodes of its pins, keyed by pin ID ([`PartNodes`]).
     ///
     /// `part` is an `impl Part` or a `Box<dyn Part>`. Its instance name, the key of the
     /// deterministic UUID of the part, is automatic (`<reference prefix>#<n>`), or explicit with
@@ -437,7 +437,7 @@ impl<B> CircuitBuilder<B> {
     /// is added or removed before this one in the same (sub)circuit; name the part to keep the
     /// UUID stable.
     #[track_caller]
-    pub fn instantiate_part(&mut self, part: impl IntoPart) -> HashMap<String, Node> {
+    pub fn instantiate_part(&mut self, part: impl IntoPart) -> PartNodes {
         let (name, part) = part.into_named_part();
         let trace = Trace::new(Location::caller());
         let prefix = part.ref_prefix();
@@ -470,10 +470,17 @@ impl<B> CircuitBuilder<B> {
                 });
             }
         }
-        let nodes = pin_mapping
-            .iter()
-            .map(|(pin, &index)| (pin.clone(), self.node(index)))
-            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let nodes = PartNodes::new(
+            part.pin_ids()
+                .into_iter()
+                .filter(|pin| seen.insert(pin.clone()))
+                .map(|pin| {
+                    let node = self.node(pin_mapping[&pin]);
+                    (pin, node)
+                })
+                .collect(),
+        );
         self.parts.push(PartInstance {
             part,
             pin_mapping,
@@ -482,6 +489,92 @@ impl<B> CircuitBuilder<B> {
             trace,
         });
         nodes
+    }
+}
+
+/// The nodes of the pins of a part instance, keyed by pin ID: what
+/// [`CircuitBuilder::instantiate_part`] returns.
+///
+/// Index it with the pin ID, as `&str` or `&String` (`u["1"]`, `u[&name]`); an unknown pin ID
+/// panics, naming the ID and the known ones. [`get`](Self::get) returns `None` instead.
+/// [`iter`](Self::iter) and [`ids`](Self::ids) follow the order of [`Part::pin_ids`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartNodes {
+    pins: Vec<(String, Node)>,
+    index: HashMap<String, usize>,
+}
+
+impl PartNodes {
+    fn new(pins: Vec<(String, Node)>) -> Self {
+        let index = pins
+            .iter()
+            .enumerate()
+            .map(|(i, (pin, _))| (pin.clone(), i))
+            .collect();
+        PartNodes { pins, index }
+    }
+
+    /// The node of the pin `id`, or `None` if the part has no such pin.
+    pub fn get(&self, id: &str) -> Option<Node> {
+        self.index.get(id).map(|&i| self.pins[i].1)
+    }
+
+    /// The pin IDs and their nodes, in the order of [`Part::pin_ids`].
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, Node)> + '_ {
+        self.pins.iter().map(|(pin, node)| (pin.as_str(), *node))
+    }
+
+    /// The pin IDs, in the order of [`Part::pin_ids`].
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
+        self.pins.iter().map(|(pin, _)| pin.as_str())
+    }
+
+    /// The number of pins.
+    pub fn len(&self) -> usize {
+        self.pins.len()
+    }
+
+    /// Whether the part has no pins.
+    pub fn is_empty(&self) -> bool {
+        self.pins.is_empty()
+    }
+
+    fn by_id(&self, id: &str) -> &Node {
+        match self.index.get(id) {
+            Some(&i) => &self.pins[i].1,
+            None => panic!(
+                "the part has no pin `{id}` (pins: {})",
+                self.ids().collect::<Vec<_>>().join(", ")
+            ),
+        }
+    }
+}
+
+impl std::ops::Index<&str> for PartNodes {
+    type Output = Node;
+
+    fn index(&self, id: &str) -> &Node {
+        self.by_id(id)
+    }
+}
+
+impl std::ops::Index<&String> for PartNodes {
+    type Output = Node;
+
+    fn index(&self, id: &String) -> &Node {
+        self.by_id(id)
+    }
+}
+
+impl<'a> IntoIterator for &'a PartNodes {
+    type Item = (&'a str, Node);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (String, Node)>,
+        fn(&'a (String, Node)) -> (&'a str, Node),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.pins.iter().map(|(pin, node)| (pin.as_str(), *node))
     }
 }
 
@@ -986,6 +1079,34 @@ mod tests {
         })
         .collect();
         assert_eq!(pins_by_node(&circuit), expected);
+    }
+
+    #[test]
+    fn test_part_nodes_follow_the_pin_order() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::CustomPart {
+            pin_ids: vec!["10", "2", "1", "2"],
+            internal_connections: vec![vec!["2", "2"]],
+            ..crate::test_parts::CustomPart::valid()
+        });
+
+        assert_eq!(u.ids().collect::<Vec<_>>(), ["10", "2", "1"]);
+        assert_eq!(u.len(), 3);
+        let name = "10".to_string();
+        assert_eq!(u[&name], u["10"]);
+        assert_eq!(u.get("1"), Some(u["1"]));
+        assert_eq!(u.get("3"), None);
+        assert_ne!(u["1"], u["2"]);
+        let pairs: Vec<_> = (&u).into_iter().collect();
+        assert_eq!(pairs, u.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "the part has no pin `3` (pins: 1, 2)")]
+    fn test_part_nodes_panic_on_an_unknown_pin() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let u = circuit.instantiate_part(crate::test_parts::CustomPart::valid());
+        let _ = u["3"];
     }
 
     #[test]

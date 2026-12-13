@@ -81,6 +81,11 @@ let amp = circuit.instantiate_subcircuit(Named("amp_left", Follower));
 circuit.connect(amp.output, node);
 ```
 
+`instantiate_part` returns the nodes of the part's pins as a `circuit::PartNodes`, indexed by pin
+ID as `&str` or `&String` (`r["1"]`, `u[&format!("in_{ch}")]`). An unknown pin ID panics with the
+part's pin IDs; `get` returns an `Option` instead, and `iter` / `ids` list the pins in the order of
+`Part::pin_ids`.
+
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
 `CircuitErrorKind::ForeignNode` when the circuit is converted to a netlist. Pass nodes into a
