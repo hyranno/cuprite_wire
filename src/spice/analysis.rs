@@ -19,7 +19,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::spice::{GROUND, SimulationError, SpiceDeck, Waveform, spice_number};
+use crate::spice::{GROUND, SimulationError, SpiceDeck, Waveform, measure::Signal, spice_number};
 
 /// A vector to record in an analysis: a node voltage, the voltage between two nodes, or the
 /// current through a voltage source. Get one from [`SpiceDeck::voltage`],
@@ -801,6 +801,17 @@ impl SweepResult {
             self.get(probe)?,
             x,
         ))
+    }
+
+    /// The values of `probe` as a [`Signal`] to measure: its crossings of a level, its extremes,
+    /// average, rise time, ... (see [`crate::spice::measure`]).
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if `probe` is not a probe of the analysis, or the result
+    /// cannot be measured ([`Signal::new`]): fewer than 2 points, a value that is not finite, or
+    /// a scale that decreases (a [`Dc`] sweep with a negative step).
+    pub fn signal(&self, probe: &Probe) -> Result<Signal, SimulationError> {
+        Signal::new(self.scale.clone(), self.get(probe)?.to_vec())
     }
 
     /// The values of `probe` as a piecewise linear waveform over the scale, within `tolerance` of

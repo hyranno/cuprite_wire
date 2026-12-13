@@ -190,7 +190,8 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   of its probes to `analysis<n>.txt`; avoid those names in your own commands.
 - **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`),
   `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
-  `interpolate`) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
+  `interpolate`; `signal` to measure crossings, rise times, averages and more, see
+  [Verifying a circuit by simulation](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
   `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`). The
   result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
   analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does

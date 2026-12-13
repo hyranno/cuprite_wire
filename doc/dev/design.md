@@ -60,6 +60,15 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   frequency), and no choice fits all uses. A value at a frequency is asked for with the scale
   (`Ac::linear`, or a frequency on the `Ac::decade` grid), and a crossing with `meas`.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
+- Waveforms are measured in Rust (`spice::measure`, `SweepResult::signal`) from the values read,
+  not by writing `meas` into the deck: the results stay on the one path of `wrdata`, any probe
+  can be measured (`meas ... WHEN` takes no expression such as a voltage between nodes), a result
+  is measured again with other windows without another run, and both backends and co-simulation
+  give the same measurement. A measurement takes no range of its own; `Signal::window` cuts the
+  signal first, so every measurement has one way to say where to look. The signal is linear
+  between its points and the measurements are exact on those lines, so they do not depend on the
+  steps ngspice took. A decreasing scale (a `Dc` sweep with a negative step) is refused rather
+  than reversed, since a reversed sweep would swap rising and falling edges.
 - The result types are `OpResult` (`get -> f64`), `SweepResult` for `tran` and `dc` (`scale`,
   `get -> &[f64]`, `interpolate`) and `AcResult` (`frequency`, `get -> &[Complex]`). Asking for a
   probe the analysis does not record is a `SimulationError::Analysis`, so tests can use `?`.

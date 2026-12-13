@@ -115,9 +115,9 @@ mod tests {
         let out = deck.voltage("/OUT").unwrap();
         let tran = Tran::new(1e-6, 5e-3).probe(&out);
         let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
-        let vout = result.get(&out).unwrap();
-        let vpeak = vout.iter().copied().fold(f64::MIN, f64::max);
-        assert_near("vfinal", *vout.last().unwrap(), 2.6, 1e-3);
-        assert_near("overshoot", vpeak - 2.6, 0.0057, 0.001);
+        // From the step at 1 ms.
+        let step = result.signal(&out).unwrap().window(1e-3..).unwrap();
+        assert_near("vfinal", step.final_value(), 2.6, 1e-3);
+        assert_near("overshoot", step.overshoot(2.6).unwrap(), 0.057, 0.01);
     }
 }
