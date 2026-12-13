@@ -6,12 +6,7 @@ use std::{
     process::Command,
 };
 
-use crate::spice::{
-    SpiceDeck,
-    analysis::{Analysis, column_count},
-    deck::AnalysisFiles,
-    temp_dir::TempDir,
-};
+use crate::spice::{SpiceDeck, analysis::Analysis, deck::AnalysisFiles, temp_dir::TempDir};
 
 /// The ngspice program, run in batch mode (`ngspice -b deck.cir`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,8 +175,9 @@ fn is_error_line(line: &str) -> bool {
 /// reports with them (`doAnalyses: TRAN:  Timestep too small; ...: trouble with node "1"`,
 /// `singular matrix:  check node c`), each once, in order.
 fn log_summary(log: &str) -> Vec<&str> {
-    const REASONS: [&str; 5] = [
+    const REASONS: [&str; 6] = [
         "doAnalyses:",
+        "has no AC value",
         "trouble with node",
         "singular matrix",
         "Timestep too small",
@@ -249,7 +245,7 @@ impl Simulation {
             SimulationError::Analysis(format!("{}: {reason}", analysis.command()))
         })?;
         let table = self.table(file)?;
-        let expected = column_count(analysis);
+        let expected = analysis.column_count();
         let reason = if table.columns.len() != expected {
             format!(
                 "{} columns for {expected} (the scale and the probes)",

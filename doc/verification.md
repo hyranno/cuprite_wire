@@ -1,7 +1,7 @@
 # Verifying a Circuit by Simulation
 
-This document explains how to check a circuit's behavior in tests: measuring waveforms and
-frequency responses, and asserting on the measurements. It builds on test benches and the typed analyses of
+This document explains how to check a circuit's behavior in tests: measuring waveforms,
+frequency responses and noise, and asserting on the measurements. It builds on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 A complete example is `examples/sensor_frontend/` (`cargo test --example sensor_frontend`).
 
@@ -202,3 +202,53 @@ the test in `src/basic.rs` measures 52.4° for the single-pole `OpAmpSot23` with
 of 1 MHz in its feedback: 51.8° from the two poles, and the rest from its 50 Ω output
 resistance driving the 1 kΩ of the RC. The source belongs to the test bench,
 not to the circuit: add it in the bench, or pass a flag to the subcircuit generator.
+
+## 3. Noise
+
+A noise analysis (`Noise`) gives the noise density of an output voltage from the noise of every
+element: the thermal noise of resistors, and the shot and flicker noise of the semiconductor
+models. ngspice also refers it to an input source: the output density divided by the gain from
+that source, the noise a noiseless circuit would need at its input to give the same output.
+
+```rust
+use cuprite_wire::spice::analysis::Noise;
+
+let deck = bench.deck().temperature(85.0);
+let out = deck.voltage("/OUT")?;
+let noise = Noise::decade(&out, &deck.source("/vin")?, 20, 1.0, 1e6);
+let result = deck.analysis(&noise).run()?.result(&noise)?;
+
+let audio = result.integrated_output(20.0..20e3)?;       // V rms in the band
+assert!(audio < 10e-6);
+let floor = result.input_density_at(1e3).unwrap();       // V/√Hz at the input
+assert!(floor < 20e-9);
+```
+
+- **The output** is a voltage: `deck.voltage(net)` or `deck.voltage_between(p, n)`. ngspice
+  cannot take a current; a current probe panics when the analysis is made.
+- **The input source** is an independent source of the bench (`deck.source(name)`), with an AC
+  value (`with_ac(1.0)`), whatever its magnitude: without one, ngspice stops the analysis and the
+  run fails with `Noise input source ... has no AC value`. Referred to a current source, the input
+  is in A/√Hz.
+- **The temperature** of the thermal noise is the deck's: `deck.temperature(celsius)` (27 °C by
+  default).
+- The analysis records no probes: `NoiseResult` has the `frequency()`, `output_density()` and
+  `input_density()` that ngspice writes.
+
+| Measurement | Returns |
+|---|---|
+| `output_density()`, `input_density()` | the densities at the frequencies of the analysis, in V/√Hz (A/√Hz at a current source's input) |
+| `output_density_at(f)`, `input_density_at(f)` | the density at a frequency; `None` outside the analysis |
+| `integrated_output(band)`, `integrated_input(band)` | the RMS noise within a band of frequencies, e.g. `20.0..20e3` or `..` for the whole analysis |
+
+Between two frequencies the power density (the density squared) is a power of the frequency, a
+straight line on a log-log plot: white noise, flicker noise (∝ 1/f) and the roll-off of a filter
+are exact between the points, so a few points per decade integrate them well. A band that
+reaches out of the analysis, or is empty, is `SimulationError::Analysis`.
+
+ngspice prints its own integral, `onoise_total` and `inoise_total`, by integrating the noise of
+each element that way and adding them up, while `integrated_output` integrates their sum, so the
+two differ a little where the noise of elements with different slopes meets (fewer the more points
+per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
+one analysis, and keeps the results read one way, from `wrdata` files (1.4). The whole-band kT/C
+noise of an RC low-pass needs the analysis to run from well below to well above its corner.

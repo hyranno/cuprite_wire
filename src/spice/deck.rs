@@ -10,7 +10,7 @@ use crate::spice::{spice_path, value::parse_spice_number};
 
 use crate::spice::{
     Ngspice, Simulation, SimulationError, SpiceNetlist,
-    analysis::{Analysis, AnalysisCommand, wrdata_command},
+    analysis::{Analysis, AnalysisCommand},
     options::{Optran, SimOptions},
     spice_number,
 };
@@ -131,7 +131,7 @@ impl SpiceDeck {
     }
 
     /// Adds `analysis` to the `.control` block, after the commands added before it, with a `wrdata`
-    /// command recording its probes. Read the result with [`Simulation::result`].
+    /// command recording its probes (or its output, for [`Noise`](crate::spice::analysis::Noise)). Read the result with [`Simulation::result`].
     ///
     /// # Panics
     /// If the deck already has the analysis.
@@ -143,9 +143,9 @@ impl SpiceDeck {
         );
         let file = format!("analysis{}.txt", self.analyses.0.len() + 1);
         self.control.push(analysis.command());
-        let wrdata = wrdata_command(analysis, &file);
-        let file = wrdata.map(|wrdata| {
-            self.control.push(wrdata);
+        let output = analysis.output_commands(&file);
+        let file = (!output.is_empty()).then(|| {
+            self.control.extend(output);
             file
         });
         self.analyses.push(analysis, file);

@@ -67,6 +67,8 @@ on_each_simulator!(
     typed_ac_probes,
     typed_ac_phase,
     typed_ac_measurements,
+    typed_noise,
+    noise_input_without_ac,
     simulate_devices,
     simulate_instance_params,
 );
@@ -1149,6 +1151,87 @@ fn typed_measurements(simulator: &dyn Simulator) {
         panic!("a decreasing scale is measured");
     };
     assert!(reason.contains("decreases from 1 to 0.5"), "{reason}");
+}
+
+/// The thermal noise of the RC filter: √(4kTR) at the input at any temperature, and kT/C at the
+/// output over the whole band, as ngspice integrates it.
+fn typed_noise(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    const BOLTZMANN: f64 = 1.380649e-23;
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(1.0),
+    ))
+    .temperature(125.0);
+    let out = deck.voltage("/OUT").unwrap();
+    let source = deck.source("V1").unwrap();
+    let noise = Noise::decade(&out, &source, 20, 0.01, 100e6);
+    // Across the resistor: the noise of the output, the other way around.
+    let across = Noise::linear(
+        &deck.voltage_between("/IN", "/OUT").unwrap(),
+        &source,
+        3,
+        1.0,
+        3.0,
+    );
+    let deck = deck
+        .analysis(&noise)
+        .control(["setplot next", "print onoise_total"])
+        .analysis(&across);
+    let sim = simulator.run(&deck).unwrap();
+    let result = sim.result(&noise).unwrap();
+    let kt = BOLTZMANN * (125.0 + 273.15);
+    let near = |what: &str, actual: f64, expected: f64, tolerance: f64| {
+        assert!(
+            ((actual - expected) / expected).abs() < tolerance,
+            "{what}: {actual}, expected {expected}"
+        );
+    };
+    let resistor = (4.0 * kt * 10e3).sqrt();
+    for (f, density) in result.frequency().iter().zip(result.input_density()) {
+        near(&format!("input at {f} Hz"), *density, resistor, 1e-4);
+    }
+    // Low-pass at 1 / (2π RC) = 159 Hz.
+    let corner = 1.0 / (std::f64::consts::TAU * 1e-3);
+    let at = |f: f64| resistor / (1.0 + (f / corner).powi(2)).sqrt();
+    near(
+        "output at 1 kHz",
+        result.output_density_at(1e3).unwrap(),
+        at(1e3),
+        1e-3,
+    );
+    let total = result.integrated_output(..).unwrap();
+    near("kT/C", total, (kt / 100e-9).sqrt(), 1e-3);
+    near(
+        "onoise_total",
+        total,
+        sim.expect_value("onoise_total"),
+        1e-6,
+    );
+    // Below the corner, the noise is nearly white.
+    near(
+        "band",
+        result.integrated_output(1.0..10.0).unwrap(),
+        resistor * 3.0,
+        1e-3,
+    );
+
+    let across = sim.result(&across).unwrap();
+    near("across", across.output_density()[0], at(1.0), 1e-4);
+}
+
+/// The input source of a noise analysis needs an AC value.
+fn noise_input_without_ac(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(0.0)));
+    let noise = Noise::decade(
+        &deck.voltage("/OUT").unwrap(),
+        &deck.source("V1").unwrap(),
+        1,
+        1.0,
+        10.0,
+    );
+    let error = simulation_error_message(simulator.run(&deck.analysis(&noise)).unwrap_err());
+    assert!(error.contains("has no AC value"), "{error}");
 }
 
 /// Typed analyses mixed with string commands in one deck, read without file or column names.

@@ -275,7 +275,8 @@ Dot analyses (one per line, executed by `run` or in batch mode):
 | `.dc V1 0 5 0.1` | DC sweep of a source |
 | `.ac dec 10 1 1Meg` | small-signal AC sweep (needs an `AC` magnitude on a source) |
 | `.tran tstep tstop [tstart [tmax]] [uic]` | transient |
-| `.noise`, `.tf`, `.pz`, `.sens`, `.disto` | other analyses |
+| `.noise v(out) V1 dec 10 1 1Meg` | small-signal noise (needs an `AC` magnitude on the input source) |
+| `.tf`, `.pz`, `.sens`, `.disto` | other analyses |
 | `.options ...` | simulator options (`reltol`, `abstol`, `gmin`, `method=gear` ...) |
 | `.ic v(node)=val`, `.nodeset` | initial conditions / hints |
 | `.meas tran NAME ...` | measurements printed after the analysis |
@@ -362,6 +363,24 @@ Notes (verified with ngspice 44.2):
   transient fallback) `op` prints `Error: The operating point could not be simulated
   successfully` and `tran` starts from 3.24 V at the output; with `optran 0 0 0 100n 10u 5u` the
   output is 0.58 V.
+- `noise v(<out>[,<ref>]) <source> <dec|oct|lin> <points> <start> <stop>` (front-end command or
+  `.noise`) reads its output like a dot directive: the nodes go **unquoted**, `v(/out,/in)`,
+  `v(Net-_U1-+_)` and `v(0,/in)` work, while `v("/out")` finds no node and writes a density of 0,
+  and `v("/out","/in")` crashes ngspice (`Internal Error: incomplete CKTunsetup()`). A current
+  output (`i(V1)`) is a syntax error. The input source needs an AC value; without one ngspice
+  prints `Warning: Noise input source v1 has no AC value`, `doAnalyses: ac input not found` and
+  `noise simulation(s) aborted`. The AC magnitude does not change `inoise_spectrum`.
+- `noise` makes two plots: the density curves (`noise1`: `frequency`, `onoise_spectrum`,
+  `inoise_spectrum`, in V/√Hz) and the integrated noise (`noise2`: `onoise_total`, `inoise_total`,
+  one value each), which is the current plot after the analysis. The plot names count up with
+  each analysis (`noise3`, `noise4`, ...); `setplot previous` goes back to the curves whatever
+  their name. One `wrdata` cannot mix vectors of different lengths (`No data written`).
+  `onoise_total` is the sum, over the noise sources of every element, of each source integrated
+  as a power of the frequency between the points (`Nintegrate` in
+  `src/spicelib/analysis/ninteg.c`, called by each device's `*noise.c`); the input total weights
+  each source by the inverse squared gain at the point. Reproduce with `V1 in 0 DC 0 AC 1`,
+  `R1 in out 1k`, `C1 out 0 1n` and `noise v(out) V1 dec 2 1 1Meg` (`onoise_total` 1.874e-6, below
+  the kT/C of 2.035e-6 since the band stops at 1 MHz).
 - Lines that tell why a run failed, as ngspice 44.2 prints them: `doAnalyses: TRAN:  Timestep too
   small; time = ..., timestep = ...: trouble with node "1"` followed by `tran simulation(s)
   aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);

@@ -38,6 +38,11 @@ break the API).
   logarithmic frequency: `gain_at` (`Gain`), `peak`, `db_crossings`, `band` around a `Reference`
   (`Band` with `width` and `q`), `phase_margin` (`PhaseMargin`) and `gain_margin` (`GainMargin`).
   `doc/verification.md` section 2.
+- `spice::analysis::Noise`: the typed noise analysis (`decade`, `octave` and `linear` of an output
+  voltage and an input source). Its `NoiseResult` has the output and input noise densities
+  (`output_density`, `input_density`, `*_density_at`) and their RMS integrals over a band
+  (`integrated_output`, `integrated_input`). A run fails with the reason when the input source
+  has no AC value. `doc/verification.md` section 3.
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 

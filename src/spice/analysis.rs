@@ -1,5 +1,5 @@
-//! Typed analyses and probes: write `op`, `tran`, `dc` and `ac` with the vectors to record, and
-//! read their results without writing file or column names.
+//! Typed analyses and probes: write `op`, `tran`, `dc`, `ac` and `noise` with the vectors to
+//! record, and read their results without writing file or column names.
 //!
 //! ```no_run
 //! # use cuprite_wire::spice::{SpiceNetlist, analysis::{Ac, Tran}};
@@ -19,6 +19,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod noise;
+
+pub use noise::{Noise, NoiseResult};
+
 use crate::spice::{
     GROUND, SimulationError, SpiceDeck, Waveform,
     measure::{FrequencyResponse, Signal},
@@ -35,6 +39,9 @@ use crate::spice::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Probe {
     expression: String,
+    /// The positive and the negative node of a voltage (`None` for the ground), for the output of
+    /// a [`Noise`] analysis; `None` for a current.
+    voltage: Option<[Option<String>; 2]>,
 }
 
 impl Probe {
@@ -49,7 +56,13 @@ impl Probe {
     pub(crate) fn of_expression(expression: &str) -> Self {
         Probe {
             expression: expression.into(),
+            voltage: None,
         }
+    }
+
+    /// The nodes of a voltage, positive and negative (`None` for the ground).
+    pub(crate) fn voltage_nodes(&self) -> Option<&[Option<String>; 2]> {
+        self.voltage.as_ref()
     }
 }
 
@@ -153,8 +166,10 @@ impl SpiceDeck {
     /// # Errors
     /// If no element uses the net, it is the ground, or its node cannot be probed.
     pub fn voltage(&self, net: &str) -> Result<Probe, ProbeError> {
+        let node = self.probed_node(net)?;
         Ok(Probe {
-            expression: self.node_voltage(net)?,
+            expression: node_voltage(&node),
+            voltage: Some([Some(node), None]),
         })
     }
 
@@ -163,14 +178,23 @@ impl SpiceDeck {
     /// # Errors
     /// If no element uses one of the nets, both are the ground, or a node cannot be probed.
     pub fn voltage_between(&self, p: &str, n: &str) -> Result<Probe, ProbeError> {
-        let expression = match (self.node_voltage(p), self.node_voltage(n)) {
-            (Ok(p), Ok(n)) => format!("{p}-{n}"),
-            (Ok(p), Err(ProbeError::Ground(_))) => p,
-            // A leading `-` would subtract it from the previous argument of `wrdata`.
-            (Err(ProbeError::Ground(_)), Ok(n)) => format!("(-{n})"),
-            (Err(e), _) | (_, Err(e)) => return Err(e),
+        let node = |net| match self.probed_node(net) {
+            Ok(node) => Ok(Some(node)),
+            Err(ProbeError::Ground(_)) => Ok(None),
+            Err(e) => Err(e),
         };
-        Ok(Probe { expression })
+        let nodes = [node(p)?, node(n)?];
+        let expression = match &nodes {
+            [Some(p), Some(n)] => format!("{}-{}", node_voltage(p), node_voltage(n)),
+            [Some(p), None] => node_voltage(p),
+            // A leading `-` would subtract it from the previous argument of `wrdata`.
+            [None, Some(n)] => format!("(-{})", node_voltage(n)),
+            [None, None] => return Err(ProbeError::Ground(p.to_string())),
+        };
+        Ok(Probe {
+            expression,
+            voltage: Some(nodes),
+        })
     }
 
     /// The current through the voltage source `name` (an [`IndependentSource`] or an [`Ammeter`]),
@@ -197,6 +221,7 @@ impl SpiceDeck {
         match self.netlist().element(name, is_voltage_source) {
             Some(element) => Ok(Probe {
                 expression: format!("i({element})"),
+                voltage: None,
             }),
             None => Err(ProbeError::UnknownVoltageSource {
                 name: name.to_string(),
@@ -236,7 +261,11 @@ impl SpiceDeck {
     /// # Panics
     /// If `volts` is not finite.
     pub fn initial_condition(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
-        let line = format!(".ic {}={}", self.node_voltage(net)?, spice_number(volts));
+        let line = format!(
+            ".ic {}={}",
+            node_voltage(&self.probed_node(net)?),
+            spice_number(volts)
+        );
         Ok(self.directive(line))
     }
 
@@ -252,13 +281,14 @@ impl SpiceDeck {
     pub fn nodeset(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".nodeset {}={}",
-            self.node_voltage(net)?,
+            node_voltage(&self.probed_node(net)?),
             spice_number(volts)
         );
         Ok(self.directive(line))
     }
 
-    fn node_voltage(&self, net: &str) -> Result<String, ProbeError> {
+    /// The node of `net`, which a probe can refer to.
+    fn probed_node(&self, net: &str) -> Result<String, ProbeError> {
         let node = self
             .netlist()
             .node(net)
@@ -271,9 +301,14 @@ impl SpiceDeck {
                 node: node.to_string(),
             })
         } else {
-            Ok(format!("v(\"{node}\")"))
+            Ok(node.to_string())
         }
     }
+}
+
+/// The voltage of `node` in a front-end expression, `v("<node>")`.
+fn node_voltage(node: &str) -> String {
+    format!("v(\"{node}\")")
 }
 
 fn is_voltage_source(element: &str) -> bool {
@@ -307,6 +342,8 @@ fn next_id() -> u64 {
 }
 
 mod sealed {
+    use std::fmt::Write;
+
     use crate::spice::analysis::Probe;
 
     pub trait Sealed {
@@ -319,6 +356,27 @@ mod sealed {
         /// Whether the vectors are complex (written as their real and imaginary parts).
         fn complex(&self) -> bool {
             false
+        }
+        /// The commands after [`Self::command`] that write the output into `file`: a `wrdata`
+        /// command recording the probes, or none without probes.
+        fn output_commands(&self, file: &str) -> Vec<String> {
+            let probes = self.probes();
+            if probes.is_empty() {
+                return Vec::new();
+            }
+            let mut command = format!("wrdata {file}");
+            for probe in probes {
+                if self.complex() {
+                    let _ = write!(command, " real({probe}) imag({probe})");
+                } else {
+                    let _ = write!(command, " {probe}");
+                }
+            }
+            vec![command]
+        }
+        /// The number of columns of the output: the scale and the probes.
+        fn column_count(&self) -> usize {
+            1 + self.probes().len() * if self.complex() { 2 } else { 1 }
         }
         /// The result from the columns written by `wrdata`: the scale and one column per probe
         /// (two for complex vectors).
@@ -604,19 +662,18 @@ impl Analysis for Dc {
     type Output = SweepResult;
 }
 
-/// A small-signal AC analysis, `ac <dec|oct|lin> <points> <start> <stop>`.
+/// The frequencies of an AC or a noise analysis, `<dec|oct|lin> <points> <start> <stop>`.
 #[derive(Debug, Clone)]
-pub struct Ac {
+struct FrequencySweep {
     variation: &'static str,
     points: u32,
     start: f64,
     stop: f64,
-    probes: Probes,
 }
 
-impl Ac {
+impl FrequencySweep {
     #[track_caller]
-    fn new(variation: &'static str, points: u32, start: f64, stop: f64) -> Self {
+    fn new(analysis: &str, variation: &'static str, points: u32, start: f64, stop: f64) -> Self {
         // ngspice rejects a start of 0 for `dec` and `oct`, and takes default values for a stop
         // before the start.
         let lowest_start = if variation == "lin" {
@@ -626,15 +683,44 @@ impl Ac {
         };
         assert!(
             points > 0 && start >= lowest_start && stop.is_finite() && start <= stop,
-            "an AC analysis ({variation}) needs points and frequencies from {} up to a finite \
+            "{analysis} ({variation}) needs points and frequencies from {} up to a finite \
              stop: {points} points from {start} to {stop}",
             if variation == "lin" { "0" } else { "above 0" }
         );
-        Ac {
+        FrequencySweep {
             variation,
             points,
             start,
             stop,
+        }
+    }
+}
+
+impl fmt::Display for FrequencySweep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {} {}",
+            self.variation,
+            self.points,
+            spice_number(self.start),
+            spice_number(self.stop)
+        )
+    }
+}
+
+/// A small-signal AC analysis, `ac <dec|oct|lin> <points> <start> <stop>`.
+#[derive(Debug, Clone)]
+pub struct Ac {
+    sweep: FrequencySweep,
+    probes: Probes,
+}
+
+impl Ac {
+    #[track_caller]
+    fn new(variation: &'static str, points: u32, start: f64, stop: f64) -> Self {
+        Ac {
+            sweep: FrequencySweep::new("an AC analysis", variation, points, start, stop),
             probes: Probes::new(),
         }
     }
@@ -674,13 +760,7 @@ impl sealed::Sealed for Ac {
         self.probes.id
     }
     fn command(&self) -> String {
-        format!(
-            "ac {} {} {} {}",
-            self.variation,
-            self.points,
-            spice_number(self.start),
-            spice_number(self.stop)
-        )
+        format!("ac {}", self.sweep)
     }
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
@@ -712,29 +792,7 @@ impl Analysis for Ac {
     type Output = AcResult;
 }
 
-/// The `wrdata` command recording the probes of `analysis` into `file`, if it has probes.
-pub(crate) fn wrdata_command(analysis: &dyn sealed::Sealed, file: &str) -> Option<String> {
-    let probes = analysis.probes();
-    if probes.is_empty() {
-        return None;
-    }
-    let mut command = format!("wrdata {file}");
-    for probe in probes {
-        if analysis.complex() {
-            let _ = write!(command, " real({probe}) imag({probe})");
-        } else {
-            let _ = write!(command, " {probe}");
-        }
-    }
-    Some(command)
-}
-
 pub(crate) use sealed::Sealed as AnalysisCommand;
-
-/// The number of columns `wrdata` writes for `analysis`: the scale and its probes.
-pub(crate) fn column_count(analysis: &dyn sealed::Sealed) -> usize {
-    1 + analysis.probes().len() * if analysis.complex() { 2 } else { 1 }
-}
 
 fn missing_probe(probe: &Probe) -> SimulationError {
     SimulationError::Analysis(format!("the analysis: {probe} is not one of its probes"))
@@ -1100,6 +1158,32 @@ mod tests {
         ));
     }
 
+    /// The output nodes of `noise` go unquoted, with `0` for the ground.
+    #[test]
+    fn test_noise_command() {
+        use sealed::Sealed;
+        let source = Source {
+            element: "V1".into(),
+        };
+        let voltage = |p: Option<&str>, n: Option<&str>| Probe {
+            expression: String::new(),
+            voltage: Some([p.map(Into::into), n.map(Into::into)]),
+        };
+        let command = |probe: &Probe| Noise::linear(probe, &source, 3, 0.0, 2e3).command();
+        assert_eq!(
+            command(&voltage(Some("/out"), None)),
+            "noise v(/out) V1 lin 3 0 2000"
+        );
+        assert_eq!(
+            command(&voltage(Some("/out"), Some("/in"))),
+            "noise v(/out,/in) V1 lin 3 0 2000"
+        );
+        assert_eq!(
+            command(&voltage(None, Some("/in"))),
+            "noise v(0,/in) V1 lin 3 0 2000"
+        );
+    }
+
     #[test]
     fn test_phase_degrees() {
         assert_eq!(Complex { re: 0.0, im: -1.0 }.phase_degrees(), -90.0);
@@ -1129,6 +1213,19 @@ mod tests {
         assert!(panics(&|| drop(Ac::octave(10, f64::NAN, 1e3))));
         assert!(panics(&|| drop(Ac::linear(10, 10.0, 1.0))));
         assert!(panics(&|| drop(Ac::linear(10, 0.0, f64::INFINITY))));
+        let out = Probe {
+            expression: r#"v("out")"#.into(),
+            voltage: Some([Some("out".into()), None]),
+        };
+        assert!(panics(&|| drop(Noise::decade(
+            &probe("i(V1)"),
+            &source,
+            1,
+            1.0,
+            10.0
+        ))));
+        assert!(panics(&|| drop(Noise::decade(&out, &source, 1, 0.0, 10.0))));
+        assert!(panics(&|| drop(Noise::linear(&out, &source, 0, 0.0, 10.0))));
         // The edge cases ngspice accepts.
         drop(Ac::linear(5, 0.0, 10.0));
         drop(Ac::decade(5, 10.0, 10.0));
