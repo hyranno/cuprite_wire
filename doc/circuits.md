@@ -327,4 +327,7 @@ net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
 `DnpSimulated`, `UnknownGroundNet`, `MisreadLimitFunction`; `doc/spice_netlist_usage.md` section 4)
 are in `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report.
+Later steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,
+`doc/spice_netlist_usage.md` section 5), `KicadBom::warnings()` (`doc/kicad_netlist_usage.md` section
+6) and `IbisBuffer::notes()` (`doc/ibis.md`).
 Checks based on the electrical types of pins (ERC) are a separate step, `Netlist::erc`; see `doc/erc.md`.
