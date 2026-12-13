@@ -180,6 +180,14 @@ pub enum CircuitErrorKind {
         /// What is wrong with the element.
         reason: String,
     },
+    /// A tolerance of the part is on a value its SPICE elements do not have as a number
+    /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)).
+    InvalidTolerance {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// Why the value cannot be varied.
+        reason: String,
+    },
     /// A pin of the part is not used by its SPICE model and not declared unused.
     SpicePinUnmapped {
         /// Reference designator of the part.
@@ -302,6 +310,9 @@ impl fmt::Display for CircuitErrorKind {
                 write!(f, "{ref_name}: the part cannot be exported to SPICE")
             }
             CircuitErrorKind::InvalidSpiceElement { ref_name, reason } => {
+                write!(f, "{ref_name}: {reason}")
+            }
+            CircuitErrorKind::InvalidTolerance { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
             }
             CircuitErrorKind::SpicePinUnmapped { ref_name, pin_id } => write!(

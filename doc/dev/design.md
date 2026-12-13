@@ -11,8 +11,8 @@ Options of the macros are only for these.
 
 What is *added to or replaced in* the information of a part without changing the circuit
 belongs to `PartExt` (`src/parts/overrides.rs`), for every kind of part (hand-written, `kicad_part!`,
-`spice_part!`): the value, the footprint, fields, the DNP / BOM / board flags, and the SPICE
-description (`with_spice`). New overrides of this kind go there, not into macro options, so that
+`spice_part!`): the value, the footprint, fields, the DNP / BOM / board flags, the SPICE
+description (`with_spice`) and the tolerances (`with_tolerance`, section 6). New overrides of this kind go there, not into macro options, so that
 there is one place to look for them.
 
 - The pins are not overridable: a different pin set is a different part, and the pin ID
@@ -296,3 +296,32 @@ the text of a `Value` field.
   `parse_value` reads what the SPICE netlist of a part would. Writing uses only the prefixes KiCad
   reads in both its fields and its simulator (`M` for mega, `u` for micro), not `Meg` or `µ`, and
   never `R47`, which `cuprite_wire_kicad_lib::value` does not read (`470m` is written instead).
+
+## 6. Tolerances and varied netlists (`spice::variation`)
+
+- **A tolerance is given on the part** (`PartExt::with_tolerance`, section 1), and a part type can
+  give its own on its `SpicePartInfo`, which the overrides replace per parameter. It is stored in
+  `SpicePartInfo::Elements`, not in a new method of `Part`: it is information for simulation
+  only, and `Overridden::spice` applies it the way it applies `with_spice_params`, so a
+  description replaced by `with_spice` gets the tolerances of the instance too.
+- **A tolerance is one random variable per part instance**: every element of the part gets the
+  same factor. A `Variation` is keyed by the instance path and the `Parameter`, not by the
+  reference designator, which shifts when a part is added.
+- **The values are found and read when the SPICE netlist is made** (`to_spice`), so a value that
+  is not a number is reported with the trace of the part, like the other errors of the
+  description, rather than when a sample is made. The places of the values (element, token,
+  nominal value) are kept in `SpiceNetlist`, and `vary` only rewrites those tokens.
+- **Each sample is a plain netlist with numbers**, rather than ngspice's own Monte Carlo
+  (`agauss` / `unif` in `.param`, a control loop with `reset` / `alter`): every run then reads
+  its results through the one `wrdata` path (section 2), the samples are made and chosen in Rust
+  (corners, seeds), and the deck of a failing sample runs again as is with `ngspice -b`.
+  A factor of 1 leaves the text of the value as it was, so `vary` with no factors gives an equal
+  netlist.
+- **A factor for a value without a tolerance panics** instead of returning an error: it is a
+  mistake in the test (most often the instance path), and the message lists the values that
+  have one. A factor outside the tolerance is allowed, to try a margin.
+- **KiCad's `Tolerance` field is not read**: the official libraries' resistors and capacitors
+  have none, and in other libraries its format varies (`1%`, `±1 %`, `-20%/+80%`).
+- `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]` from this change on (fields
+  were being added: the schematic symbols, then the tolerances), and are made
+  with `PartOverrides::new()` and `SpicePartInfo::element(s)`.

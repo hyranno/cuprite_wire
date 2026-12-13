@@ -31,7 +31,6 @@ pub fn spice_value(device: char, value: &str) -> Result<String, String> {
 /// optional scale factor (`T`, `G`, `Meg`, `k`, `mil`, `m`, `u`, `n`, `p`, `f`, `a`, any case)
 /// and letters that are ignored (`1ms`, `10uF`). `None` for anything else (a variable, an
 /// expression).
-#[cfg(feature = "shared-ngspice")]
 pub(crate) fn parse_spice_number(text: &str) -> Option<f64> {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
@@ -87,7 +86,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "shared-ngspice")]
     fn test_parse_spice_number() {
         for (text, value) in [
             ("1", 1.0),

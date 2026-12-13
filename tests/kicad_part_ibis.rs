@@ -106,6 +106,7 @@ fn elements(info: SpicePartInfo) -> (Vec<cuprite_wire::spice::SpiceElement>, Vec
         SpicePartInfo::Elements {
             elements,
             unused_pins,
+            ..
         } => (elements, unused_pins),
         other => panic!("{other:?}"),
     }

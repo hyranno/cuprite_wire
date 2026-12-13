@@ -10,6 +10,7 @@ use crate::{
     spice::{
         SpicePartInfo,
         part::{check_param, set_named, set_param},
+        variation::{Parameter, Tolerance, set_tolerance},
     },
 };
 
@@ -19,7 +20,10 @@ use crate::{
 /// The pins are not overridden. The value, footprint, fields and flags are the information written
 /// to the netlist and the bill of materials: [`PartOverrides::value`] does not change what is
 /// simulated, which [`PartOverrides::spice`] replaces.
+///
+/// Make one with [`PartOverrides::new`] and set its fields; new fields may be added.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct PartOverrides {
     /// The value ([`Part::value`]).
     pub value: Option<String>,
@@ -42,11 +46,20 @@ pub struct PartOverrides {
     /// [`PartOverrides::spice`]: each replaces a parameter of that name in the arguments, or is
     /// appended.
     pub spice_params: Vec<(String, String)>,
+    /// Tolerances of the values of the SPICE description, after [`PartOverrides::spice`]: each
+    /// replaces the tolerance of the same [`Parameter`] of the description, or is added. See
+    /// [`PartExt::with_tolerance`].
+    pub tolerances: Vec<(Parameter, Tolerance)>,
     /// The symbols of the schematic ([`Part::schematic_symbols`]).
     pub schematic_symbols: Option<Vec<SchematicSymbol>>,
 }
 
 impl PartOverrides {
+    /// No overrides.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// `info` with the overrides applied.
     pub fn apply(&self, mut info: KicadPartInfo) -> KicadPartInfo {
         if let Some(footprint) = &self.footprint {
@@ -118,6 +131,9 @@ impl Part for Overridden {
                     element.args = set_param(&element.args, name, value);
                 }
             }
+        }
+        for (parameter, tolerance) in &self.overrides.tolerances {
+            info = info.map(|info| info.with_tolerance_of(parameter.clone(), *tolerance));
         }
         info
     }
@@ -234,6 +250,58 @@ pub trait PartExt: Sized {
         }
         part
     }
+    /// The part with the tolerance `tolerance` on its value (the first argument of an `R`, `C` or
+    /// `L` element, the DC value of a `V` or `I` element), for corner and Monte Carlo analyses
+    /// ([`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary)). Every element of the SPICE
+    /// description must be of one of these devices, with a number as the value, which is checked
+    /// when the SPICE netlist is made. It does not change the value of the part or what is
+    /// simulated by default.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::{Capacitor0603, Resistor0603},
+    ///     circuit::CircuitBuilder,
+    ///     parts::PartExt,
+    ///     spice::variation::Tolerance,
+    /// };
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0)));
+    /// c.instantiate_part(Capacitor0603::new("10u").with_tolerance(Tolerance::range(-20.0, 80.0)));
+    /// ```
+    fn with_tolerance(self, tolerance: Tolerance) -> Overridden {
+        let mut part = self.into_overridden();
+        set_tolerance(&mut part.overrides.tolerances, Parameter::Value, tolerance);
+        part
+    }
+    /// The part with the tolerance `tolerance` on the parameter `name` (`name=value` in the
+    /// arguments of its SPICE elements, case-insensitively), e.g. a parameter set with
+    /// [`PartExt::with_spice_params`] or a parameter of a subcircuit. Every element must have
+    /// the parameter, with a number as the value, which is checked when the SPICE netlist is made.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     circuit::CircuitBuilder, parts::PartExt, spice::devices::Behavioral,
+    ///     spice::variation::Tolerance,
+    /// };
+    ///
+    /// let fuse = Behavioral::new(["a", "b"], ["B1 a b I = time > {topen} ? 0 : V(a, b) / 0.01"])
+    ///     .with_param("topen", "1");
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(
+    ///     fuse.with_spice_params([("topen", "150u")])
+    ///         .with_param_tolerance("topen", Tolerance::percent(10.0)),
+    /// );
+    /// ```
+    fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Overridden {
+        let mut part = self.into_overridden();
+        set_tolerance(
+            &mut part.overrides.tolerances,
+            Parameter::Named(name.into()),
+            tolerance,
+        );
+        part
+    }
     /// The part drawn in a [schematic](crate::schematic) with `symbols`, one cell for each, and
     /// a box with the pins on none of them; no symbols draw it as a box. See
     /// [`Part::schematic_symbols`].
@@ -289,7 +357,7 @@ impl PartExt for Box<dyn Part> {
         } else {
             Overridden {
                 part: self,
-                overrides: PartOverrides::default(),
+                overrides: PartOverrides::new(),
             }
         }
     }
@@ -391,6 +459,37 @@ mod tests {
             unreachable!()
         };
         assert!(elements[0].args.ends_with(" tc1=0.004"), "{elements:?}");
+    }
+
+    #[test]
+    fn test_tolerances() {
+        use crate::spice::variation::{Parameter, Tolerance};
+        let tolerances = |part: Overridden| match part.spice() {
+            Some(SpicePartInfo::Elements { tolerances, .. }) => tolerances,
+            other => panic!("{other:?}"),
+        };
+        // The description's own tolerances, replaced per parameter by the overrides.
+        let own = SpicePartInfo::element(SpiceElement::new('R', ["1", "2"], "1k tc1=0.004"))
+            .with_tolerance(Tolerance::percent(5.0))
+            .with_param_tolerance("TC1", Tolerance::percent(10.0));
+        let part = Resistor("1k")
+            .with_spice(own)
+            .with_tolerance(Tolerance::percent(1.0))
+            .with_param_tolerance("tc2", Tolerance::percent(20.0))
+            .with_tolerance(Tolerance::percent(0.1));
+        assert_eq!(
+            tolerances(part),
+            [
+                (Parameter::Value, Tolerance::percent(0.1)),
+                (Parameter::Named("TC1".into()), Tolerance::percent(10.0)),
+                (Parameter::Named("tc2".into()), Tolerance::percent(20.0)),
+            ]
+        );
+        // Excluded parts have none.
+        let excluded = Resistor("1k")
+            .with_spice(SpicePartInfo::Excluded)
+            .with_tolerance(Tolerance::percent(1.0));
+        assert_eq!(excluded.spice(), Some(SpicePartInfo::Excluded));
     }
 
     #[test]
