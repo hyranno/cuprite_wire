@@ -76,6 +76,22 @@ others get the same environment.
    compile-error messages) and review the diff. The commands, and the opt-in tests with real
    vendor SPICE models that CI does not run, are in `doc/dev/verifying.md` section 1.
 
+## Report mistakes, do not just document them
+
+When a use of the API can go wrong, make the code report it; a caveat in the documentation is the
+last resort. In order of preference:
+
+1. Make it impossible to write, or a compile error (types, macro errors).
+2. If it is certainly wrong but only known at run time, return an error (or panic, for a
+   programming error in a builder; document it under `# Panics`).
+3. If it can be intentional, give a warning that the caller can read as a value (e.g.
+   `SpiceNetlist::warnings`), not only in the log. An explicit way to write the intention should
+   silence it.
+4. If it cannot be detected reliably, document it.
+
+Avoid false positives: a correct circuit must not fail. Test that the mistake is reported, and
+that a correct use is not.
+
 ## Refactoring aids
 
 The devcontainer also has these tools. CI does not run them, and their findings are hints to
