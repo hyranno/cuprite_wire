@@ -398,6 +398,16 @@ Notes (verified with ngspice 44.2):
   aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);
   `doAnalyses: Too many iterations without convergence` with `op simulation(s) aborted`; and
   `DC solution failed -` before the table of the last node voltages.
+- Warnings of runs that succeed (exit status 0, with values), which `Simulation::warnings` collects:
+  a node without a DC path to ground (`V1 in 0 1`, `C1 in mid 1n`, `C2 mid 0 1n` and `op`; or a
+  current source into a capacitor) prints `Warning: singular matrix:  check node mid` several
+  times and `Warning: Dynamic gmin stepping failed`, `Warning: True gmin stepping failed`,
+  `Warning: source stepping failed`, and then finds an operating point by a transient analysis. A
+  second `op` in the same deck may print nothing and give another voltage (0.5 V, then 0 V).
+  `.ic v(nosuch)=1` prints `Warning : IC on non-existent node - nosuch, ignored` (with a space
+  before the colon) and the line of the deck on the next line (`   Please check line .ic ...`).
+- Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
+  unknown name in `.options`.
 
 KiCad copies `.control` blocks from schematic text items verbatim; cuprite_wire tests can instead
 append a generated control block to the netlist body.

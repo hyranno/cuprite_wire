@@ -1,7 +1,8 @@
 //! Running a deck with ngspice and reading its results.
 
 use std::{
-    fmt, fs, io,
+    fmt::{self, Write as _},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -139,9 +140,14 @@ pub(crate) fn finish_run(
         dir.keep_in_place();
         log::info!("kept the run directory {}", dir.display());
     }
+    let warnings = log_warnings(&log);
+    if !warnings.is_empty() {
+        log::warn!("{}", warnings_message(&warnings));
+    }
     Ok(Simulation {
         dir,
         log,
+        warnings,
         analyses: analyses.clone(),
     })
 }
@@ -194,11 +200,55 @@ fn log_summary(log: &str) -> Vec<&str> {
     summary
 }
 
+/// The warnings of ngspice in `log`, each once, in order: the lines starting with the word
+/// `warning` (`Warning: ...`, and `Warning : IC on non-existent node - x, ignored`, with the line
+/// of the deck ngspice names after it).
+fn log_warnings(log: &str) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    let mut lines = log.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let is_warning = line
+            .split_once(':')
+            .is_some_and(|(word, _)| word.trim_end().eq_ignore_ascii_case("warning"));
+        if !is_warning {
+            continue;
+        }
+        let mut warning = line.to_string();
+        if let Some(detail) = lines.next_if(|next| next.starts_with("Please check line")) {
+            warning.push_str(". ");
+            warning.push_str(detail);
+        }
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    warnings
+}
+
+/// The message logged for the `warnings` of a run: the first ones and the number of the others.
+fn warnings_message(warnings: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut message = String::from("ngspice gave warnings; the results may be wrong:");
+    for warning in warnings.iter().take(SHOWN) {
+        message.push_str("\n  ");
+        message.push_str(warning);
+    }
+    if warnings.len() > SHOWN {
+        let _ = write!(
+            message,
+            "\n  ... and {} more (Simulation::warnings)",
+            warnings.len() - SHOWN
+        );
+    }
+    message
+}
+
 /// The results of a successful run. The run directory is removed when this is dropped.
 #[derive(Debug)]
 pub struct Simulation {
     dir: TempDir,
     log: String,
+    warnings: Vec<String>,
     /// The typed analyses of the deck.
     analyses: AnalysisFiles,
 }
@@ -207,6 +257,18 @@ impl Simulation {
     /// The output of ngspice.
     pub fn log(&self) -> &str {
         &self.log
+    }
+
+    /// The warnings ngspice printed, each once, in order. They are also logged with
+    /// [`log::warn!`], once per run.
+    ///
+    /// ngspice goes on after a warning, and the results may be plausible but wrong: after
+    /// `Warning: singular matrix:  check node x`, the node has no DC path to ground and its
+    /// operating point is arbitrary. A test of a circuit that should run without any can
+    /// `assert!(sim.warnings().is_empty(), "{:?}", sim.warnings())`. The texts are those of
+    /// ngspice and differ between its versions, so do not compare them with whole lines.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The directory the deck ran in.
@@ -461,6 +523,7 @@ mod tests {
         Simulation {
             dir: TempDir::new("sim").unwrap(),
             log: log.to_string(),
+            warnings: log_warnings(log),
             analyses: AnalysisFiles::default(),
         }
     }
@@ -558,6 +621,47 @@ mod tests {
             error.to_string().contains("\nlog:\nWarning: singular"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn test_log_warnings() {
+        // As ngspice 44.2 prints them, with blank lines in between.
+        let log = "Warning: singular matrix:  check node mid\n\n\
+            Note: Starting dynamic gmin stepping\n\
+            Warning: singular matrix:  check node mid\n\n\
+            Warning: Dynamic gmin stepping failed\n\
+            Warning : IC on non-existent node - outt, ignored\n   \
+            Please check line .ic v(outt)=1\n\
+            warning: lowercase\n\
+            Note: a Warning: inside a line\n\
+            warnings: none\n\
+            warning_level = 1.0\n";
+        assert_eq!(
+            simulation(log).warnings(),
+            [
+                "Warning: singular matrix:  check node mid",
+                "Warning: Dynamic gmin stepping failed",
+                "Warning : IC on non-existent node - outt, ignored. Please check line .ic v(outt)=1",
+                "warning: lowercase",
+            ]
+        );
+        assert!(simulation("Note: ...\n").warnings().is_empty());
+    }
+
+    #[test]
+    fn test_warnings_message() {
+        let warnings: Vec<String> = (1..=7).map(|i| format!("Warning: {i}")).collect();
+        let header = "ngspice gave warnings; the results may be wrong:";
+        assert_eq!(
+            warnings_message(&warnings[..1]),
+            format!("{header}\n  Warning: 1")
+        );
+        let message = warnings_message(&warnings);
+        assert!(
+            message.contains("Warning: 5\n  ... and 2 more"),
+            "{message}"
+        );
+        assert!(!message.contains("Warning: 6"), "{message}");
     }
 
     #[cfg(unix)]

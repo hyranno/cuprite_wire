@@ -71,6 +71,9 @@ on_each_simulator!(
     noise_input_without_ac,
     simulate_devices,
     simulate_instance_params,
+    warnings_of_floating_nodes,
+    warnings_of_unknown_initial_condition,
+    ac_without_source,
 );
 
 fn check_golden(name: &str, text: &impl ToString) {
@@ -938,6 +941,75 @@ fn simulate_uart(simulator: &dyn Simulator) {
         assert_eq!(read.level_at(t), sent.level_at(t), "bit {bit}");
     }
     assert_eq!(read.events().len(), sent.events().len());
+}
+
+/// A run without an error of ngspice, but with the warnings of nodes without a DC path to ground.
+fn warnings_of_floating_nodes(simulator: &dyn Simulator) {
+    use crate::{spice::analysis::Op, test_parts::Capacitor};
+    // Two capacitors in series, and a current source into a capacitor.
+    let mut series = CircuitBuilder::new();
+    let v = series.instantiate_part(IndependentSource::voltage(1.0));
+    let c1 = series.instantiate_part(Capacitor("1n"));
+    let c2 = series.instantiate_part(Capacitor("1n"));
+    series.connect(v[IndependentSource::P], c1["1"]);
+    series.connect(c1["2"], c2["1"]);
+    series.label(c2["1"], NetLabel::local("MID"));
+    series.label(c2["2"], NetLabel::global("GND"));
+    series.label(v[IndependentSource::N], NetLabel::global("GND"));
+
+    let mut charged = CircuitBuilder::new();
+    let i = charged.instantiate_part(IndependentSource::current(1e-3));
+    let c = charged.instantiate_part(Capacitor("1u"));
+    charged.connect(i[IndependentSource::N], c["1"]);
+    charged.label(c["1"], NetLabel::local("MID"));
+    charged.label(c["2"], NetLabel::global("GND"));
+    charged.label(i[IndependentSource::P], NetLabel::global("GND"));
+
+    for circuit in [series, charged] {
+        let deck = deck_of(&circuit);
+        let op = Op::new().probe(&deck.voltage("/MID").unwrap());
+        let sim = simulator.run(&deck.analysis(&op)).unwrap();
+        let about_node = |w: &&String| w.to_ascii_lowercase().contains("/mid");
+        let warnings = sim.warnings();
+        assert_eq!(
+            warnings.iter().filter(about_node).count(),
+            1,
+            "{warnings:?}"
+        );
+    }
+
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let op = Op::new().probe(&deck.voltage("/OUT").unwrap());
+    let sim = simulator.run(&deck.analysis(&op)).unwrap();
+    assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+}
+
+/// ngspice ignores a `.ic` directive on an unknown node, with a warning.
+fn warnings_of_unknown_initial_condition(simulator: &dyn Simulator) {
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)))
+        .directive(".ic v(nosuch)=1")
+        .control(["tran 10u 1m"]);
+    let sim = simulator.run(&deck).unwrap();
+    let [warning] = sim.warnings() else {
+        panic!("{:?}", sim.warnings());
+    };
+    assert!(warning.contains("nosuch"), "{warning}");
+    assert!(warning.contains(".ic v(nosuch)=1"), "{warning}");
+}
+
+/// Without a source with an AC value ngspice gives 0 everywhere; the measurements say why.
+fn ac_without_source(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Ac;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let ac = Ac::decade(5, 10.0, 1e3).probes([input.clone(), out.clone()]);
+    let sim = simulator.run(&deck.analysis(&ac)).unwrap();
+    let result = sim.result(&ac).unwrap();
+    assert!(result.get(&out).unwrap().iter().all(|v| v.norm() == 0.0));
+    for response in [result.response(&out), result.transfer(&out, &input)] {
+        let error = response.unwrap_err().to_string();
+        assert!(error.contains("with_ac"), "{error}");
+    }
 }
 
 /// The shared library gives the same table and printed values as the CLI, and its run directory
