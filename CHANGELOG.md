@@ -119,6 +119,9 @@ break the API).
   it, given a `SharedPart` made by another builder: the part stands in the subcircuit, with the
   units placed elsewhere and the unconnected common pins left out (`doc/erc.md` section 5).
   `examples/comparator_bank.rs` checks a channel alone.
+- `Netlist::to_spice` warns about a part with units that are not placed whose pins are alone on
+  their nets, which float in the SPICE netlist (`CircuitWarningKind::UnplacedUnitPinsFloating`,
+  logged and in the new `SpiceNetlist::warnings`).
 
 ### Changed
 

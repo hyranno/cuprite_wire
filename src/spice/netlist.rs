@@ -3,18 +3,20 @@
 //! See [SPICE Netlist Format](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/spice_netlist_format.md) for the format.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
     fmt, io,
     path::PathBuf,
 };
 
 use crate::{
-    error::{CircuitError, CircuitErrorKind, CircuitErrors},
+    error::{
+        CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
+    },
     naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
     spice::{
-        ModelSource, SpiceDeck, SpiceDialect, SpicePartInfo, SpiceProblem, spice_number,
-        spice_path,
+        ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
+        spice_number, spice_path,
         stress::{Ratings, check_ratings},
         value::parse_spice_number,
         variation::{Parameter, Toleranced, Variation},
@@ -72,6 +74,8 @@ pub struct SpiceNetlist {
     tolerances: Vec<TolerancedValue>,
     /// The components with elements, sorted by the instance path.
     parts: Vec<SimulatedPart>,
+    /// The warnings of the conversion ([`SpiceNetlist::warnings`]).
+    warnings: Vec<CircuitWarning>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
@@ -370,6 +374,44 @@ fn element_name(device: char, ref_name: &str, suffix: &str) -> String {
     }
 }
 
+/// The warning about the units of `component` that are not placed and have a pin used by
+/// `elements` alone on its net, if any: the pin floats in the SPICE netlist.
+fn floating_unplaced_units(
+    component: &Component,
+    elements: &[SpiceElement],
+    alone: impl Fn(&str) -> bool,
+) -> Option<CircuitWarning> {
+    let unplaced = component.unplaced_units();
+    if unplaced.is_empty() {
+        return None;
+    }
+    let used: HashSet<&str> = elements
+        .iter()
+        .flat_map(|element| element.nodes.iter().map(String::as_str))
+        .collect();
+    let unit_pins = component.part.unit_pins();
+    let units: Vec<String> = unplaced
+        .iter()
+        .copied()
+        .filter(|&unit| {
+            unit_pins[unit as usize - 1]
+                .pins
+                .values()
+                .any(|pin| used.contains(pin.as_str()) && alone(pin))
+        })
+        .map(|unit| component.unit_name(unit))
+        .collect();
+    (!units.is_empty()).then(|| {
+        CircuitWarning::new(
+            CircuitWarningKind::UnplacedUnitPinsFloating {
+                ref_name: component.ref_name.clone(),
+                units,
+            },
+            component.trace.clone(),
+        )
+    })
+}
+
 impl Netlist {
     /// Resolves the SPICE information of every component and checks it, with the default
     /// [`SpiceOptions`].
@@ -393,6 +435,7 @@ impl Netlist {
     )]
     pub fn to_spice_with(&self, options: &SpiceOptions) -> Result<SpiceNetlist, CircuitErrors> {
         let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         let net_of_pin: HashMap<(usize, &str), usize> = self
             .nets
             .iter()
@@ -419,6 +462,11 @@ impl Netlist {
             else {
                 continue;
             };
+            if let Some(warning) = floating_unplaced_units(component, &elements, |pin| {
+                self.nets[net_of_pin[&(index, pin)]].nodes.len() == 1
+            }) {
+                warnings.push(warning);
+            }
             if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
                 errors.push(CircuitError::new(
                     CircuitErrorKind::InvalidRating {
@@ -537,9 +585,13 @@ impl Netlist {
         self.add_sim_aliases(&mut nodes, &mut errors);
         tolerances.sort_by(|a, b| natural_cmp(&a.item.instance, &b.item.instance));
         parts.sort_by(|a, b| natural_cmp(&a.instance, &b.instance));
+        for warning in &warnings {
+            warn(warning);
+        }
+        let all_warnings: Vec<_> = self.warnings.iter().chain(&warnings).cloned().collect();
         CircuitErrors::into_result(
             errors,
-            &self.warnings,
+            &all_warnings,
             SpiceNetlist {
                 title: env!("CARGO_PKG_NAME").to_string(),
                 includes: models.includes,
@@ -550,6 +602,7 @@ impl Netlist {
                 instances,
                 tolerances,
                 parts,
+                warnings,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices,
             },
@@ -732,6 +785,13 @@ impl SpiceNetlist {
     #[cfg(feature = "shared-ngspice")]
     pub(crate) fn cosim_devices(&self) -> &[crate::spice::cosim::CosimInstance] {
         &self.cosim_devices
+    }
+
+    /// The warnings of the conversion to SPICE, also logged: the pins of units that are not placed
+    /// and float ([`CircuitWarningKind::UnplacedUnitPinsFloating`]). Those of the netlist are in
+    /// [`Netlist::warnings`].
+    pub fn warnings(&self) -> &[CircuitWarning] {
+        &self.warnings
     }
 
     /// Sets the title line (default: the crate name). Line breaks are replaced by spaces.

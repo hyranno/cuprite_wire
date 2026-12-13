@@ -154,9 +154,12 @@ for unit in 1..=4 {
 - A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC and of the
   KiCad netlist, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
   SPICE netlist keeps them, since the model has every pin, and their inputs float: ngspice cannot
-  find the operating point of a model whose inputs have no DC path ("singular matrix"). A test
+  find the operating point of a model whose inputs have no DC path ("singular matrix").
+  `to_spice` warns about such a part (`UnplacedUnitPinsFloating`, logged and in
+  `SpiceNetlist::warnings`) when a pin of a unit that is not placed is alone on its net. A test
   bench that simulates one channel with a part of its own places the other units too and ties
-  their inputs, or sets `rshunt` (`doc/spice_netlist_usage.md` section 3). A shared part none of
+  their inputs, which also silences the warning, or sets `rshunt`
+  (`doc/spice_netlist_usage.md` section 3). A shared part none of
   whose units are placed is still a component, with no UUID in its `tstamps`; KiCad has no such
   state.
 - A subcircuit that places a unit of a part outside it is checked alone with `check_subcircuit`

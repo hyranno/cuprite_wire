@@ -17,7 +17,7 @@ use crate::{
     error::{
         CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
     },
-    kicad::{KicadPartInfo, PinInfoProblem},
+    kicad::{KicadPartInfo, PinInfoProblem, unit_letters},
     naming::{HierPath, NetLabel, NodeLabel, escape_name, natural_cmp},
     parts::{Part, PartPins, PinType},
     subcircuit::InterfacePort,
@@ -92,6 +92,14 @@ impl Component {
     /// KiCad netlist and ERC leave out the pins that are not placed.
     pub fn is_pin_placed(&self, pin_id: &str) -> bool {
         !self.unplaced_pins.contains(pin_id)
+    }
+
+    /// The name of the unit `unit` (from 1): its name in KiCad, or the letters `A`, `B`, ...
+    pub(crate) fn unit_name(&self, unit: u32) -> String {
+        self.kicad
+            .as_ref()
+            .and_then(|info| info.units.get(unit as usize - 1).cloned())
+            .unwrap_or_else(|| unit_letters(unit))
     }
 
     /// The hierarchical path of the instance, like a net name: the subcircuit instance names and
