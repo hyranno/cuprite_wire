@@ -45,6 +45,7 @@ once.
 | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin (or extra pad) number | the pin numbers |
 | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs connected inside the part | stacked pins only |
 | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins of the part | none |
+| `unit_pins` | `{ "1" => "out", ... }`: role names of pins in their unit, by pin number, as in `pins` (section 3) | the pin IDs |
 | `spice` | `auto`, `none` (`spice()` returns `None`) or `excluded` (excluded from the simulation) | `auto` |
 | `sim` | a library model mapped to the pins by hand, replacing the symbol's `Sim.*` fields (section 4) | the `Sim.*` fields |
 | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields: `{ library, component, pin, model, diff, driver }` (feature `ibis`, section 4) | the `Sim.*` fields |
@@ -77,12 +78,13 @@ with the same nickname.
   so the given IDs must differ in more than case (`out` and `OUT` are an error) and must not make the
   name of another constant of the type (`pins`; `library`, `component` and `ibis_pin` for an IBIS part).
 - The documentation of the type gets the symbol, the footprint, the symbol's description and
-  datasheet, and a table of the pins (ID, pad, name, electrical type, unit), shown by rust-analyzer.
+  datasheet, and a table of the pins (ID, pad, name, electrical type, unit, and the role in the
+  unit for a multi-unit symbol), shown by rust-analyzer.
 - `impl Part`: the reference prefix, the pins, the value, the internal connections, `kicad()`
   (footprint, pin numbers / names / types / units, the `units` of the symbol (section 3),
   `lib_source`, `fields`, the `in_bom` / `on_board`
   flags, and the `Datasheet` / `Description` fields of the symbol, written to the netlist and
-  shown in the BOM), and `spice()` (section 4).
+  shown in the BOM), `spice()` (section 4), and for a multi-unit symbol `unit_pins()` (section 3).
 - **Net ties** (`Device:NetTie_2`, ...) are ordinary parts with two passive pins, in ERC as in
   KiCad's: the two nets keep their names and are not merged. What makes a net tie is the
   footprint: KiCad's `NetTie:NetTie-2_*` footprints have `(net_tie_pad_groups "1, 2")`, with which
@@ -102,6 +104,29 @@ with the same nickname.
   Pins of unit 0 are shared by all units. A pin number defined in several units with the same
   name and type is one pin (e.g. a supply pin repeated in each unit). Only body style 1 is read
   (De Morgan styles repeat the pins).
+- **Roles in units** (`Part::unit_pins`, used by `PartNodes::unit`): the pins of a unit are
+  indexed by their role, so that `u.unit(2)["out"]` is the output of the second comparator. A unit
+  whose pins are all at positions of pins of an earlier unit (the gates of `74xx:74LS00`, whose
+  pins have no names; the amplifiers of `Amplifier_Operational:ADA4084-4xCP`, whose unit 1 also has
+  no-connect pins) takes the roles of those pins; any other unit (the power unit, or the first unit
+  of another kind) has roles of its own. A role is the name given by `unit_pins`, keyed by pin
+  number as `pins` is, else the pin ID (`pins` included, so `u.unit(2)["out_a"]` would be unit 2's
+  output: name the roles to avoid that). Name only pins of units with their own roles; a role must
+  be unique in its unit and differ from the pin IDs of the pins in no unit, which every unit has
+  under their pin IDs.
+
+  ```rust
+  kicad_part! {
+      pub struct Lm339 {
+          symbol: "Comparator:LM339",
+          footprint: "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm",
+          spice: none,
+          unit_pins: { "2" => "out", "4" => "in_n", "5" => "in_p" },
+      }
+  }
+  let u = circuit.instantiate_part(Lm339);
+  circuit.connect(u.unit(3)["out"], pull_up["1"]); // pin 13
+  ```
 - **Duplicate pins**: KiCad 10 allows several pins with the same number but different names or
   types (e.g. `Diode:BAT54SDW`, whose pad 6 is K of unit 1 and A of unit 2, or `74xx_IEEE:74278`,
   whose pad 6 is the outputs Y4 and ~{P1}). Each of them is a pin of the part, and they are

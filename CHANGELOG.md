@@ -96,6 +96,12 @@ break the API).
   the pins common to every unit under their pin IDs. `to_netlist` reports unknown pins
   (`UnknownPinId`), pins with several roles (`DuplicateUnitPin`), roles named like a common pin
   (`UnitRoleCollision`) and units that differ from the KiCad pin information (`UnitPinMismatch`).
+- `kicad_part!` implements `Part::unit_pins` for a multi-unit symbol: a unit whose pins are all at
+  positions of an earlier unit takes the roles of that unit's pins (the gates of `74xx:74LS00`,
+  whose pins have no names), and the other units have roles of their own: the pin IDs, or the
+  names given by the new option `unit_pins: { "2" => "out", ... }` (keyed by pin number). The
+  generated documentation has a column of roles. `basic::DualOpAmpSoic8` names its roles `out`,
+  `in_n` and `in_p`.
 
 ### Changed
 

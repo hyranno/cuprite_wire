@@ -104,6 +104,8 @@ kicad_part! {
             "1" => "out_a", "2" => "in_n_a", "3" => "in_p_a", "4" => "vee",
             "5" => "in_p_b", "6" => "in_n_b", "7" => "out_b", "8" => "vcc",
         },
+        // `amp.unit(2)["out"]` is `amp["out_b"]`.
+        unit_pins: { "1" => "out", "2" => "in_n", "3" => "in_p" },
         sim_model: inline,
         symbol_dir: "libs/symbols",
         footprint_dir: "libs/footprints",
@@ -163,9 +165,12 @@ mod tests {
         circuit.connect(amp["in_n_b"], ground["1"]);
         circuit.label(ground["2"], NetLabel::global("GND"));
         circuit.label(amp["out_b"], NetLabel::local("OUT"));
-        // Channel A follows ground.
-        circuit.connect(amp["out_a"], amp["in_n_a"]);
-        circuit.label(amp["in_p_a"], NetLabel::global("GND"));
+        // Channel A follows ground: its pins by their roles in unit 1.
+        let a = amp.unit(1);
+        circuit.connect(a["out"], a["in_n"]);
+        circuit.label(a["in_p"], NetLabel::global("GND"));
+        assert_eq!(amp.unit(2)["out"], amp["out_b"]);
+        assert_eq!(amp.unit(3)["vcc"], amp["vcc"]);
         let input = circuit.instantiate_part(IndependentSource::voltage(0.1));
         circuit.connect(input[IndependentSource::P], amp["in_p_b"]);
         circuit.label(input[IndependentSource::N], NetLabel::global("GND"));
