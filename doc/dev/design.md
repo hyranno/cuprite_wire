@@ -261,7 +261,7 @@ times do not drift) blocks the run with `Atomics.wait` until its time is due.
   `js/library.js` (`--js-library`) calling an object the worker gives the module; a plain
   JavaScript file is easier to keep than `EM_JS` strings, which would need C or a hand-made
   `em_js` section in Rust.
-- **Late points move the pace on** rather than catch up (the user's decision): a burst of work
+- **Late points move the pace on** rather than catch up: a burst of work
   (a value changed on an LC) would otherwise be followed by a run faster than real time. The
   moves are added up and shown to the page. A change of the speed, and a pause (speed 0), set a
   new base for the pace, so a pause is not lag.
@@ -348,8 +348,8 @@ the text of a `Value` field.
   have one. A factor outside the tolerance is allowed, to try a margin.
 - **KiCad's `Tolerance` field is not read**: the official libraries' resistors and capacitors
   have none, and in other libraries its format varies (`1%`, `±1 %`, `-20%/+80%`).
-- `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]` from this change on (fields
-  were being added: the schematic symbols, then the tolerances), and are made
+- `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]`, since features add fields
+  to them (the schematic symbols, the tolerances, the ratings), and are made
   with `PartOverrides::new()` and `SpicePartInfo::element(s)`.
 
 ## 7. Corners and Monte Carlo (`Samples`)
@@ -389,7 +389,7 @@ the text of a `Value` field.
   quantity by an instance (`PartExt::with_ratings`). The stress check is the only user, and it
   needs the elements of the part to know what to measure, so they travel with the SPICE
   description. The macro option takes numbers only (no expression), like the other options.
-- **The parts of `basic` have typical ratings** (decided with the user): a check that knows
+- **The parts of `basic` have typical ratings**: a check that knows
   nothing passes everything, and most designs start with such generic parts. The values are those
   of common parts in the package, from their datasheets: thick-film 0603 resistors (Yageo RC0603,
   Panasonic ERJ-3G: 0.1 W, 75 V), 0603 MLCCs (6.3 V to 50 V; 25 V in between), 0603 chip
@@ -438,7 +438,7 @@ the text of a `Value` field.
   after it), and one S-expression per net puts all its pins on one line. The snapshot keys
   components by instance path, which only the instance itself changes, writes one pin per
   line, and sorts everything in natural order, so `git diff` shows the change of the circuit
-  and nothing else. Reading it back needs no `.net` parser (out of scope, backlog ch. 3).
+  and nothing else. Reading it back needs no `.net` parser.
 - **Pins are listed under nets, properties under components**: a renamed net is one line of the
   diff instead of a line for each of its pins, and a moved pin is a line out of one block and
   into another. The reference is on the component line only.
@@ -476,10 +476,10 @@ builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).
 A multi-unit symbol (a quad comparator, a quad gate) is one part with all its units: one
 component, one reference, one model. The units are a view of its pins, not parts of their own.
 
-- **`PartNodes`, not `HashMap<String, Node>`**: `instantiate_part` returned a map, which has no
+- **`PartNodes`, not `HashMap<String, Node>`**: `instantiate_part` could return a map, but it has no
   place for the units. `PartNodes` keeps the pins in the order of `Part::pin_ids`, indexes them by
   `&str` and `&String` (a `String` key no longer needs `.as_str()`), names the part's pin IDs when
-  an unknown one panics, and gives `unit(n)`. It was a breaking change, made once for 0.6.0.
+  an unknown one panics, and gives `unit(n)`.
 - **Roles by position, not by pin name**: in the KiCad 10 libraries the pins of a gate often have
   no name (the outputs of `Comparator:LM339`, every pin of `74xx:74LS00`), so names cannot tell
   which pin of unit 2 is the output. The units of one kind are drawn alike, so a pin at the same

@@ -108,7 +108,7 @@ Nodes are written in the **model's pin order**, not in symbol pin number order.
 KiCad maps symbol pins to model pins with the `Sim.Pins` field
 (e.g. `1=C 2=B 3=E`, `1=K 2=A` for a diode whose symbol pin 1 is the cathode, `2=1 1=2` to swap).
 For subcircuits the order is that of the `.subckt` line in the library.
-cuprite_wire part definitions must carry the same mapping (part pin -> SPICE node position).
+In cuprite_wire, the `nodes` of a `SpiceElement` are the pin IDs of the part in the model's order.
 
 ### 3.3 Values and sources
 
@@ -210,12 +210,15 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   `#` `:` `@` `.` `!` `&` `|` `\` `?` and a `$` inside a name also work.
   Hierarchical names with `/` and `-` (`/amp/in`, `Net-_U1-+_`) work as element nodes.
 - Because ngspice is case-insensitive, two different net names that differ only in case
-  are **silently merged** into one node. cuprite_wire should reject such pairs (or make names unique).
+  are **silently merged** into one node. `to_spice` reports such a pair as an error
+  (`SpiceNodeCollision`).
 - Ground: node `0`. ngspice also treats `GND` (any case) as ground; KiCad emits `GND` or `0`
   depending on the power symbol's value. Every circuit needs a ground reference.
 - Floating nodes / no DC path to ground: ngspice 44 falls back to gmin/source stepping and
   "transient op", and may report a plausible-looking operating point instead of failing.
-  This should be caught by our own checks (ERC) before simulation rather than relied on in ngspice.
+  ERC finds unconnected pins but not a missing DC path, since the paths inside a model are not known
+  from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
+  (section 6, `doc/dev/design.md` section 12).
 
 ## 5. Models and subcircuits
 
@@ -277,8 +280,7 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
 
 `kicad-cli ... --format spicemodel` writes the same items wrapped in a subcircuit
 (`.subckt <sheet name>` ... `.ends`) with directives (except the simulation commands) placed inside.
-A cuprite_wire subcircuit could be exported the same way, with its ports listed on the `.subckt` line,
-so that it can be reused from other decks.
+cuprite_wire has no such output.
 
 ## 6. Analyses and the control block
 
@@ -328,10 +330,11 @@ Notes (verified with ngspice 44.2):
 - `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
   the first being the scale (time/frequency); paths are relative to the working directory.
 - Errors are printed as `Error ...` lines (`Error: unknown subckt: ...`, `Error: measure  half
-  when(WHEN) : out of interval`); warnings do not stop the run. A test harness should treat any
-  line starting with the word `Error` as a failure, but not a value whose name starts with it
-  (`meas tran error_max ...` prints `error_max = 1.0e+00`), nor `PPerror: ...`, which is followed by
-  an `Error` line.
+  when(WHEN) : out of interval`); warnings do not stop the run. `SpiceDeck::run` fails if
+  ngspice exits with an error, or prints a line starting with the word `Error` (in any case) or
+  ending with `simulation(s) aborted`. A value whose name starts with the word is no error
+  (`meas tran error_max ...` prints `error_max = 1.0e+00`), nor is `PPerror: ...`, which is followed
+  by an `Error` line.
 - Without a `.control` block, `ngspice -b` runs the analyses of the dot directives and prints the
   `.meas` results. With one, only the commands of the block run
   (`Note: Simulation executed from .control section`).
@@ -426,8 +429,8 @@ Notes (verified with ngspice 44.2):
 - Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
   unknown name in `.options`.
 
-KiCad copies `.control` blocks from schematic text items verbatim; cuprite_wire tests can instead
-append a generated control block to the netlist body.
+KiCad copies `.control` blocks from schematic text items verbatim; in cuprite_wire, `SpiceDeck`
+writes the block after the netlist, from its typed analyses and `SpiceDeck::control` commands.
 
 ### 6.1 The shared library (libngspice)
 

@@ -157,21 +157,22 @@ break the API).
 
 ### Changed
 
-- `CircuitBuilder::instantiate_part` returns `circuit::PartNodes` instead of
+- **Breaking:** `CircuitBuilder::instantiate_part` returns `circuit::PartNodes` instead of
   `HashMap<String, Node>`. Indexing with a pin ID (`u["1"]`) is unchanged, and `u[&name]` now
   takes a `&String` too; an unknown pin ID panics with the known ones. `get`, `iter`, `ids` and
   `len` replace the `HashMap` methods, and iterate in the order of `Part::pin_ids`.
-- `PartOverrides` has new fields, `schematic_symbols`, `tolerances` and `ratings`, and is
-  `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
-- `SpicePartInfo::Elements` has new fields, `tolerances` and `ratings`, and is
+- **Breaking:** `PartOverrides` has new fields, `schematic_symbols`, `tolerances` and `ratings`,
+  and is `#[non_exhaustive]`: make one with `PartOverrides::new()` and set its fields.
+- **Breaking:** `SpicePartInfo::Elements` has new fields, `tolerances` and `ratings`, and is
   `#[non_exhaustive]`: make it with `SpicePartInfo::element` / `elements`, and match it with `..`.
-- `SimOptions::other` and `SimOptions::flag` panic for `ngbehavior` and `ramptime`, which ngspice
-  accepts in `.options` without the expected effect. The message names what to use instead.
-- `Netlist::to_spice` reports a parameter of an `X` element that its subcircuit does not have, e.g. a
-  misspelled one in `PartExt::with_spice_params`, as the error
+- **Breaking:** `SimOptions::other` and `SimOptions::flag` panic for `ngbehavior` and `ramptime`,
+  which ngspice accepts in `.options` without the expected effect. The message names what to
+  use instead.
+- **Breaking:** `Netlist::to_spice` reports a parameter of an `X` element that its subcircuit does
+  not have, e.g. a misspelled one in `PartExt::with_spice_params`, as the error
   `CircuitErrorKind::UnknownSpiceParam`. ngspice ignored it and simulated the default.
-- `dialect: ngspice` or `ltspice` of the part macros is a compile error for a model using PSpice's
-  `LIMIT(x, lo, hi)` without defining it, which ngspice misread without an error.
+- **Breaking:** `dialect: ngspice` or `ltspice` of the part macros is a compile error for a model
+  using PSpice's `LIMIT(x, lo, hi)` without defining it, which ngspice misread without an error.
 
 ## [0.5.0] - 2026-12-08
 

@@ -250,14 +250,6 @@ writes the path of the library into the code and the deck. `sim_model: inline` c
 definitions into your code. Give the path with an environment variable
 (`library: "${VENDOR_MODELS}/TPS3899DL01.lib"`) to keep it out of the source.
 
-cuprite_wire's own tests follow this: the model in `crates/kicad_lib/tests/fixtures/models/vsup01.lib`
-is written for the project in the style of TI's models (CRLF, a Windows-1252 comment, `.LIB`,
-`PARAMS:`, `IF(...)` with `&`). Tests with real models are opt-in (`doc/dev/verifying.md` section 1;
-`tests/vendor_models.rs` lists the files it expects: TI's TPS3899DL transient model and LMx58/LM2904
-model, checked with ngspice 44.2 on 2026-11-18). The TPS3899 model is marked "All rights reserved",
-so it is only read from the directory given by `CUPRITE_VENDOR_MODELS_DIR` (e.g. the git-ignored
-`.scratch.local/vendor_models/`).
-
 ## 8. Verifying
 
 How the model handling is tested is described in `doc/dev/verifying.md`.

@@ -155,9 +155,10 @@ PATH=/tmp/nsvg/node_modules/.bin:$PATH cargo xtask schematic
 netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal` (from
 `removeDummyEdges` in `built/drawModule.js`, which moves the junction of a net with three or more
 ends to the bend point nearest to it, for every edge of the net, though the edges may come from
-other sides). It depends on the layout, not on a particular cell: `basic_parts_schematic.json` with the
-op-amps drawn as boxes (PR #146) fails, with the op-amp symbols it draws. netlistsvg 1.0.2 draws
-both. `cargo xtask schematic` reports this error of netlist2svg as a warning, not a failure, so
+other sides). It depends on the layout, not on a particular cell: `basic_parts_schematic.json` is
+drawn, but the same circuit fails with its op-amps as boxes (`with_schematic_symbols([])`) and its
+LED as a plain diode. netlistsvg 1.0.2 draws both.
+`cargo xtask schematic` reports this error of netlist2svg as a warning, not a failure, so
 that CI does not fail on the renderer's bug; netlistsvg must still draw the netlist. When it
 appears, look for a newer netlist2svg before working around it.
 

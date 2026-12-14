@@ -25,7 +25,9 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   `crates/kicad_lib/tests/kicad_libraries.rs` (`cargo test -p cuprite_wire_kicad_lib -- --ignored`,
   run by `cargo xtask test` unless `--no-kicad`) read every symbol and footprint of the installed
   libraries.
-- **SPICE models**: `tests/spice_part.rs` generates parts from the test model, checks that the
+- **SPICE models**: `tests/spice_part.rs` generates parts from the test model
+  `crates/kicad_lib/tests/fixtures/models/vsup01.lib`, written for the project in the style of TI's
+  models (CRLF, a Windows-1252 comment, `.LIB`, `PARAMS:`, `IF(...)` with `&`). It checks that the
   nodes follow the `.subckt` order rather than the pin numbers, and simulates the supervisor in the
   PSpice mode: swapping two pins in the mapping changes the result, and without the PSpice mode
   ngspice rejects the model.
@@ -47,8 +49,11 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   the vendor models below; the files and the checks are listed in the test).
 - **Vendor models** (opt-in, not run by CI):
   `CUPRITE_VENDOR_MODELS_DIR=... cargo test --features vendor-models --test vendor_models`
-  (`doc/spice_part_macro.md` section 7). CI does not even compile `tests/vendor_models.rs` and
-  `tests/vendor_ibis.rs` (their macros read the files), so a change of an API they use breaks
+  reads real models from the directory. Do not commit them: their licenses restrict redistribution
+  (`doc/spice_part_macro.md` section 7; TI's TPS3899 model is marked "All rights reserved").
+  `tests/vendor_models.rs` lists the files it expects, TI's TPS3899DL transient model and
+  LMx58/LM2904 model, checked with ngspice 44.2. CI does not even compile `tests/vendor_models.rs`
+  and `tests/vendor_ibis.rs` (their macros read the files), so a change of an API they use breaks
   them unnoticed: run both after such a change (`--features vendor-models,ibis`).
 - **Compile errors of the macros**: `tests/kicad_part_errors.rs` (trybuild, `tests/ui/*.stderr`)
   and, with the feature `ibis`, `tests/ibis_part_errors.rs` (`tests/ui/ibis/*.stderr`); regenerate

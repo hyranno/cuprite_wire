@@ -118,7 +118,7 @@ review, not rules.
 | [`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md) | the SPICE netlist format and ngspice's behavior |
 | [`doc/dev/netlistsvg.md`](doc/dev/netlistsvg.md) | how netlistsvg / netlist2svg read the schematic output (`cuprite_wire::schematic`), how to check a drawing, and why the output is shaped as it is |
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
-| [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses), co-simulation in WebAssembly (static ngspice, `.save none`, controls, the web panel), and which mistakes are errors, warnings or not checked |
+| [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API: what belongs to part types and what to instance overrides, typed analyses, firmware co-simulation (peers, the two runners, buses), co-simulation in WebAssembly (static ngspice, `.save none`, controls, the web panel), component values, tolerances, corners and Monte Carlo, ratings and the stress check, netlist snapshots, result types with public fields, parts with several units, and which mistakes are errors, warnings or not checked |
 | [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), CI and GitHub Pages, and the speed of its solvers |
 | [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
 
