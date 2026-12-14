@@ -180,7 +180,7 @@ default mode.)
   Without `a`, ngspice translates only the included files, so the rest of the deck keeps ngspice's
   own syntax; with it, the whole deck. Other decks run in the default mode.
 - `SpiceDeck::run` sets the mode for the run: see "Compatibility mode" in
-  `doc/spice_netlist_usage.md` section 5.
+  [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5.
 - KiCad 9 sets the mode in the simulator settings ("Compatibility mode", e.g. "PSpice" or
   "PSpice and LTSpice"). Its modes are `psa`, `lta`, `ltpsa` and `hsa` (strings of KiCad 9's
   eeschema), always for the whole netlist. Choose the matching mode there to simulate the schematic
@@ -215,7 +215,9 @@ rebuilds. Then:
 
 The file itself is not copied: ngspice reads it when the deck runs, as it reads an included
 library. For digital models built by your crate, `spice::xspice::DCosim` is simpler than a
-`d_cosim` in a library (`doc/cosimulation.md` section 6).
+`d_cosim` in a library
+([`cosimulation.md`](cosimulation.md#6-digital-models-in-shared-libraries-xspice-d_cosim)
+section 6).
 
 ## 6. What is not supported
 
@@ -228,19 +230,22 @@ library. For digital models built by your crate, `spice::xspice::DCosim` is simp
 - Verilog-A, the `.model` of an XSPICE code model as a part by itself (wrap it in a
   `.subckt`, section 5) and TINA-TI's own formats.
 - Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
-  instance with `PartExt::with_spice_params` (`doc/spice_netlist_usage.md` section 3), which are
-  checked against the parameters of the `.subckt` when the SPICE netlist is made.
-- IBIS models are not SPICE libraries: use `ibis_part!` (`doc/ibis_part_macro.md`).
+  instance with `PartExt::with_spice_params`
+  ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
+  section 3), which are checked against the parameters of the `.subckt` when the SPICE netlist is
+  made.
+- IBIS models are not SPICE libraries: use `ibis_part!`
+  ([`ibis_part_macro.md`](ibis_part_macro.md)).
 - Mappings taken from vendor symbol files (`.olb`) or from header comments
   (`* PINOUT ORDER ...`), which follow no common format.
 
 **Convergence options.** Vendor models may need options for ngspice to converge. Parts do not
 set options; add them in the test bench, e.g. `netlist.deck().options(SimOptions::new().rshunt(1e12))`
-(`doc/spice_netlist_usage.md` section 3.2).
-With TI's LMx58/LM2904 model, the operating point fails without it (gmin and source stepping), and
-the transient operating point ngspice falls back to leaves the output above the supply, without
-any error: check results against what the circuit can do. Transient models (e.g. TI's TPS3899
-model) are meant for `.tran`, as in the vendor's test bench.
+([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
+section 3.2). With TI's LMx58/LM2904 model, the operating point fails without it (gmin and source
+stepping), and the transient operating point ngspice falls back to leaves the output above the
+supply, without any error: check results against what the circuit can do. Transient models (e.g.
+TI's TPS3899 model) are meant for `.tran`, as in the vendor's test bench.
 
 ## 7. Licenses of vendor models
 
@@ -252,4 +257,4 @@ definitions into your code. Give the path with an environment variable
 
 ## 8. Verifying
 
-How the model handling is tested is described in `doc/dev/verifying.md`.
+How the model handling is tested is described in [`doc/dev/verifying.md`](dev/verifying.md).

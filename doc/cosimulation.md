@@ -4,8 +4,8 @@ This document explains how to simulate a circuit together with a model of a devi
 drives it: a Rust model, such as the control logic of a microcontroller's firmware (sections 1-5),
 or a digital model compiled into a shared library, such as an HDL design (section 6).
 Rust models need the `shared-ngspice` feature and the ngspice shared library (`libngspice0`); see
-`doc/spice_netlist_usage.md` for test benches and running ngspice. A complete example is
-`examples/pwm_dac_feedback.rs`
+[`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running ngspice. A complete
+example is `examples/pwm_dac_feedback.rs`
 (`cargo run --example pwm_dac_feedback --features shared-ngspice`).
 
 ## 1. Overview
@@ -194,8 +194,8 @@ impl DeviceModel for Panel {
 - A control has no output resistance and no high impedance, and is not an input: `set`, `read`,
   `rose` and `fell` panic for it. `voltage(pin)` gives its voltage.
 - A long run whose values are changed while it runs (a simulation driven by a user) needs bounded
-  memory: `.save none` (`doc/spice_netlist_usage.md` section 5) keeps the last point only, and the
-  models still read every accepted point.
+  memory: `.save none` ([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
+  section 5) keeps the last point only, and the models still read every accepted point.
 
 ## 3. Peripherals
 
@@ -427,8 +427,9 @@ has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A contr
 `EXTERNAL` sources come from the models through the callbacks of the shared library, so the deck
 cannot be rerun with the CLI as it is (the sources stay at 0 V).
 
-The run has the limits of the shared library (`doc/spice_netlist_usage.md` section 5): one run at a
-time in the process, and a crash of ngspice ends the test process.
+The run has the limits of the shared library
+([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5): one run at a time
+in the process, and a crash of ngspice ends the test process.
 
 **Speed.** Every edge of an output adds time points. Simulating milliseconds of a fast PWM is
 quick (the example runs 3 ms with a 100 kHz PWM in a fraction of a second), but long stretches of

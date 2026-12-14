@@ -24,11 +24,11 @@ is shaped as it is.
   same, and netlist2svg leaves room for the labels, which netlistsvg cuts at the edge.
 
 The output is kept readable by both, so that it does not depend on either. The documentation
-(`doc/schematic.md`) recommends netlist2svg, and netlistsvg for the layouts netlist2svg 1.2.1
-fails on (section 4): netlistsvg has drawn every netlist tried so far. The devcontainer installs
-both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and CI installs the same
-versions from there. The input is JSON that cuprite_wire writes and a skin from the package, so
-the advisories of the parsers do not apply to untrusted input.
+([`doc/schematic.md`](../schematic.md)) recommends netlist2svg, and netlistsvg for the layouts
+netlist2svg 1.2.1 fails on (section 4): netlistsvg has drawn every netlist tried so far. The
+devcontainer installs both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and
+CI installs the same versions from there. The input is JSON that cuprite_wire writes and a skin from
+the package, so the advisories of the parsers do not apply to untrusted input.
 
 ## 2. How netlistsvg reads the netlist
 
@@ -74,8 +74,8 @@ the advisories of the parsers do not apply to untrusted input.
 ## 3. The shape of the output
 
 The rules the drawing follows (which symbol a part gets, how a box names its pins, which nets are
-supplies, how the flags of a subcircuit are named) are in `doc/schematic.md` sections 3 to 5. This
-section has how they are written as cells, and the reasons.
+supplies, how the flags of a subcircuit are named) are in [`doc/schematic.md`](../schematic.md)
+sections 3 to 5. This section has how they are written as cells, and the reasons.
 
 - **Cells.** A component is one cell for each symbol, and a box for the pins on none of them, named
   by the reference, with a letter if there are several.
@@ -93,8 +93,9 @@ section has how they are written as cells, and the reasons.
 - The pins of a box have the pin ID, which is what the code uses, and the name, which is what the
   symbol shows.
 - The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
-  part has them and an instance can replace them like its other information (`doc/dev/design.md`
-  section 1); the parts of the basic library get theirs by the inference.
+  part has them and an instance can replace them like its other information
+  ([`design.md`](design.md#1-part-types-and-instance-overrides) section 1); the parts of the basic
+  library get theirs by the inference.
 - **Supplies.** Each pin on a supply net gets its own bit and its own `vcc` / `vee` / `gnd` cell
   (named `#PWR<n>`, as `#` cannot be in a reference), as KiCad schematics repeat power symbols
   instead of drawing the wires: with wires, the supply nets connect everything and the layout gets

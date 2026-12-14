@@ -100,10 +100,10 @@ with the same nickname.
 - Every unit of the symbol is part of the one generated part (the netlist has one component).
   The part lists the units (`KicadPartInfo::units`: the letters `A`, `B`, ..., or the unit's
   `unit_name`) and the unit of each pin, which give the automatic net names KiCad's references
-  of the units (`Net-(U1B-OUT)`) and a UUID per unit (`doc/kicad_netlist_usage.md`).
-  Pins of unit 0 are shared by all units. A pin number defined in several units with the same
-  name and type is one pin (e.g. a supply pin repeated in each unit). Only body style 1 is read
-  (De Morgan styles repeat the pins).
+  of the units (`Net-(U1B-OUT)`) and a UUID per unit
+  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md)). Pins of unit 0 are shared by all units. A
+  pin number defined in several units with the same name and type is one pin (e.g. a supply pin
+  repeated in each unit). Only body style 1 is read (De Morgan styles repeat the pins).
 - **Roles in units** (`Part::unit_pins`, used by `PartNodes::unit`): the pins of a unit are
   indexed by their role, so that `u.unit(2)["out"]` is the output of the second comparator. A unit
   whose pins are all at positions of pins of an earlier unit (the gates of `74xx:74LS00`, whose
@@ -129,7 +129,8 @@ with the same nickname.
   ```
 
   To place the units in different subcircuits, as on the sheets of a KiCad schematic, use
-  `CircuitBuilder::shared_part` and `place_unit` (`doc/circuits.md` section 3).
+  `CircuitBuilder::shared_part` and `place_unit`
+  ([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3).
 - **Duplicate pins**: KiCad 10 allows several pins with the same number but different names or
   types (e.g. `Diode:BAT54SDW`, whose pad 6 is K of unit 1 and A of unit 2, or `74xx_IEEE:74278`,
   whose pad 6 is the outputs Y4 and ~{P1}). Each of them is a pin of the part, and they are
@@ -140,8 +141,8 @@ with the same nickname.
   the same node. The netlist has one node for the pad, with the first pin's name and type, as
   KiCad writes it, and the model (`Sim.Pins` gives pin numbers) connects the first.
   KiCad itself does not connect such pins, and reports them on different nets in ERC; ERC here
-  sees them as pins connected inside the part (doc/erc.md section 3), so it does not report two
-  outputs among them as conflicting, as KiCad does when they are wired together.
+  sees them as pins connected inside the part ([`erc.md`](erc.md#3-rules) section 3), so it does not
+  report two outputs among them as conflicting, as KiCad does when they are wired together.
 - **Stacked pins** (several pins at the same position of a unit) are connected inside the part,
   as KiCad connects them in a schematic.
 - A pin number in **KiCad 10's stacked pin notation** (`[2,13]`, `[1-4]`, `[A1-A3,B2]`) stands for
@@ -199,8 +200,9 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   As in KiCad, the parameters before the last one given are written as `0` (which ngspice reads as
   its default for times such as `tr` and `per`), and the ones after it are left out; `ac=1` writes
   every parameter of the waveform. A `PULSE` without `per` and `np` is a single pulse
-  (`per` 0 and `np` 1), as KiCad means it (`doc/dev/spice_netlist_format.md` section 3.3). The noise
-  and random sources (`WHITENOISE`, `RANDUNIFORM`, ...) are not supported.
+  (`per` 0 and `np` 1), as KiCad means it
+  ([`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md#33-values-and-sources)
+  section 3.3). The noise and random sources (`WHITENOISE`, `RANDUNIFORM`, ...) are not supported.
 - Values (the `Value`, and `Sim.Params` `r=` / `c=` / `l=` and the numbers of sources) are numbers in KiCad's notation,
   converted to SPICE's as KiCad does: SI prefixes with `M` for mega (`1M` -> `1Meg`; SPICE reads `M`
   as milli), the RKM code (`4k7` -> `4.7k`, `2R2` -> `2.2`), and an optional unit (`100nF`, `1kΩ`).
@@ -226,15 +228,20 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
 - Anything else (other `Sim.Device` / `Sim.Type`, `Sim.Params` with expressions, XSPICE
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or
   `spice: excluded` explicitly. To simulate such a part anyway, give its SPICE description by
-  hand to an instance with `PartExt::with_spice` (`doc/kicad_netlist_usage.md` section 2). A `.subckt` built from XSPICE code models is a `SUBCKT` like any
-  other; files its code models read are handled as in `doc/spice_part_macro.md` section 5.
+  hand to an instance with `PartExt::with_spice`
+  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2). A
+  `.subckt` built from XSPICE code models is a `SUBCKT` like any other; files its code models read
+  are handled as in [`spice_part_macro.md`](spice_part_macro.md#5-xspice-code-models) section 5.
 - Built-in models are named after the generated type and the hash of the model
   (`__Diode_af63f94c86021dd3`, so that types of the same name in different modules never share a
   name with different parameters), while KiCad names them after the reference (`__D1`); the
   definitions are the same.
-- The library model is checked as described in `doc/spice_part_macro.md` section 3 (except that
-  pins missing from `Sim.Pins` are unused, as in KiCad), and its dialect is detected: models written
-  for PSpice or LTspice run in ngspice's compatibility mode (`doc/spice_part_macro.md` section 4).
+- The library model is checked as described in
+  [`spice_part_macro.md`](spice_part_macro.md#3-checks-and-errors) section 3 (except that pins
+  missing from `Sim.Pins` are unused, as in KiCad), and its dialect is detected: models written for
+  PSpice or LTspice run in ngspice's compatibility mode
+  ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
+  section 4).
 
 **The `sim` block.** When the symbol has no (or wrong) `Sim.*` fields, e.g. a vendor's symbol,
 give the model and the mapping in the macro. The keys are those of `Sim.*`, with the pins mapped
@@ -273,16 +280,16 @@ kicad_part! {
 ```
 
 For a `VDMOS`, give the capacitances and the body diode in the model: see
-`doc/spice_part_macro.md` section 2.
+[`spice_part_macro.md`](spice_part_macro.md#2-mapping-pins-to-ports) section 2.
 
 Unlike `Sim.Pins`, every pin must be mapped, listed in `unused`, or connected inside the part to a
 mapped pin. A list of models with suffixes (`sim: [{ ..., suffix: "A" }, ...]`) uses a
-single-amplifier model for each unit. See `doc/spice_part_macro.md` for the keys, the checks and
-the dialects, and for `spice_part!`, which makes a part from a model alone.
+single-amplifier model for each unit. See [`spice_part_macro.md`](spice_part_macro.md) for the keys,
+the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
 
 **IBIS models** (feature `ibis`). A symbol with `Sim.Device IBIS` is a pin (or a differential
 pair) of an IBIS file, as KiCad 10 simulates it, and the generated type holds the part of
-`cuprite_wire::spice::ibis` that simulates it (`doc/ibis.md`):
+`cuprite_wire::spice::ibis` that simulates it ([`ibis.md`](ibis.md)):
 
 | `Sim.Type` | `Sim.Ibis.Diff` | Simulated by | Constructor |
 |---|---|---|---|
@@ -294,7 +301,8 @@ pair) of an IBIS file, as KiCad 10 simulates it, and the generated type holds th
 - `Sim.Library` is the file (paths as above), `Sim.Name` the `[Component]` (it may be empty when
   the file has one), `Sim.Ibis.Pin` the pin (either pin of a pair), and `Sim.Ibis.Model` the model
   chosen from its `[Model Selector]` (the first one without it). They are checked at compile time
-  as by `ibis_part!` (`doc/ibis_part_macro.md` section 3); a driver's model must drive.
+  as by `ibis_part!` ([`ibis_part_macro.md`](ibis_part_macro.md#3-checks-and-errors) section 3); a
+  driver's model must drive.
 - The model pins are `GND` and `IN/OUT`, or `GND`, `+` and `-` for a pair (`+` is the
   non-inverting pin of `[Diff Pin]`), mapped by `Sim.Pins` by name or by number (`1=1 2=2`, as in
   KiCad's library symbols).
@@ -391,4 +399,5 @@ check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-s
 
 ## 8. Verifying
 
-How generated parts are checked against KiCad is described in `doc/dev/verifying.md`.
+How generated parts are checked against KiCad is described in
+[`doc/dev/verifying.md`](dev/verifying.md).

@@ -49,11 +49,11 @@ netlistsvg board.json --skin $SKINS/netlistsvg/lib/analog.svg -o board.svg
 - **netlist2svg** (`@johnnycubides/netlist2svg`) is a maintained fork of netlistsvg with current
   dependencies, and it leaves room for the labels. Use it first.
 - netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal`, a bug of the
-  renderer (`doc/dev/netlistsvg.md` section 4). Draw such a circuit with
-  **netlistsvg** 1.0.2, which reads the same JSON; its labels may be cut at the edge of the
-  drawing. It was last released in 2020, and `npm audit` reports advisories of its dependencies
-  (json5, yargs-parser), which concern parsing untrusted input; here the input is the JSON
-  cuprite_wire wrote and the skin of the package.
+  renderer ([`doc/dev/netlistsvg.md`](dev/netlistsvg.md#4-checking-a-drawing) section 4). Draw such
+  a circuit with **netlistsvg** 1.0.2, which reads the same JSON; its labels may be cut at the edge
+  of the drawing. It was last released in 2020, and `npm audit` reports advisories of its
+  dependencies (json5, yargs-parser), which concern parsing untrusted input; here the input is the
+  JSON cuprite_wire wrote and the skin of the package.
 
 Any SVG viewer or browser shows the result; `resvg` and other SVG renderers convert it to PNG (the
 skin asks for the font Courier New: give a monospace font if it is missing).
@@ -64,11 +64,12 @@ Each component is drawn with the symbols of the analog skin (`SchematicSymbol`),
 and a box with the pins on none of them. A component with several symbols (the units of a dual
 op-amp) is named `U1A`, `U1B`, ... like the units of a KiCad symbol, the box last.
 
-The units of a shared part that are not placed (`doc/circuits.md` section 3) are not drawn, as in
-KiCad, and the others keep their letters: `U1B` if only the second op-amp is placed. A symbol is
-left out if one of its pins is not placed, except for the supply pins of an op-amp, which is then
-drawn without them. The placed pins on no drawn symbol are in the box (a supply unit placed alone
-is a box).
+The units of a shared part that are not placed
+([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3) are not drawn, as in KiCad,
+and the others keep their letters: `U1B` if only the second op-amp is placed. A symbol is left out
+if one of its pins is not placed, except for the supply pins of an op-amp, which is then drawn
+without them. The placed pins on no drawn symbol are in the box (a supply unit placed alone is a
+box).
 
 Without symbols given by the part, they are inferred, in this order:
 

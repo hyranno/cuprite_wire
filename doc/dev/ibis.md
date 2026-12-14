@@ -3,8 +3,8 @@
 This document is for maintainers of the IBIS support (`crates/ibis`, `cuprite_wire::spice::ibis`,
 `ibis_part!` and the IBIS symbols of `kicad_part!`). It records how KiCad converts IBIS models,
 how to reproduce the conversion, and why cuprite_wire has its own implementation shaped like
-KiCad's. For using the IBIS support, see `doc/ibis.md`; for the tests that compare the two, see
-`doc/dev/verifying.md` section 1.
+KiCad's. For using the IBIS support, see [`doc/ibis.md`](../ibis.md); for the tests that compare the
+two, see [`verifying.md`](verifying.md#1-tests) section 1.
 
 > Sources:
 >
@@ -87,8 +87,10 @@ compared with KiCad's in the tests.
   subcircuit, driven from outside (`IbisDriver` puts the PWL sources in its own subcircuit). One
   model serves any sequence and is not regenerated for each.
 - **The port `ref`.** The reference port is not named `gnd`, which ngspice reads as the global
-  ground even as a port (`doc/dev/spice_netlist_format.md` section 6.2). KIBIS's `GND` is the global
-  ground too, which is harmless there because the instance connects it to the ground anyway.
+  ground even as a port
+  ([`spice_netlist_format.md`](spice_netlist_format.md#62-node-gnd-and-xspice-bridges) section 6.2).
+  KIBIS's `GND` is the global ground too, which is harmless there because the instance connects it
+  to the ground anyway.
 - **The weights reproduce the rounding of `pwl`.** `edges::from_waveforms` (`solve`) solves the
   weights from the `[Rising Waveform]` / `[Falling Waveform]` with the I-V tables as `pwl` evaluates them, quadratic
   within `input_domain` (`PWL_DOMAIN`, 0.05 of the shorter adjacent segment) around each row. With
@@ -123,8 +125,8 @@ compared with KiCad's in the tests.
   (relative determinant below `1e-9`), the weights keep their previous values, as where there is no
   solution: the rounding error, clamped to 0..=1, made a weight jump between 0 and 1.
 - **XSPICE file references are absolute.** A file parameter of a code model in a copied `.subckt`
-  (`sim_model: inline`) is made absolute, because ngspice opens it relative to its working directory (`doc/dev/spice_netlist_format.md`
-  section 5).
+  (`sim_model: inline`) is made absolute, because ngspice opens it relative to its working directory
+  ([`spice_netlist_format.md`](spice_netlist_format.md#5-models-and-subcircuits) section 5).
 
 ## References
 
