@@ -611,7 +611,7 @@ The snapshot has what the KiCad netlist describes: the value of every part, and 
 symbol, datasheet, description, flags (`dnp`, `exclude_from_bom`, `exclude_from_board`) and fields
 of the parts with KiCad information. The `Sim.*` fields are left out, as `Sim.Library` is an
 absolute path that differs between machines; the simulation models, tolerances and ratings are
-not in it either.
+not in it either. The pins of a unit that is not placed (`doc/circuits.md` section 3) are on no net.
 
 The test makes a pull request that changes the circuit without its snapshot fail. To show the
 difference in the pull request itself, a workflow can run the test and post the message, e.g. in

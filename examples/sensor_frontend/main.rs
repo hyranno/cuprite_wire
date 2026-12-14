@@ -92,7 +92,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             options = options.subcircuit(path);
         }
         netlist
-            .to_schematic_with(&options)
+            .to_schematic_with(&options)?
             .write(&mut io::stdout().lock())?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -185,6 +185,7 @@ mod tests {
         let netlist = board().build(&()).to_netlist().unwrap();
         let json = netlist
             .to_schematic_with(&SchematicOptions::new().subcircuit("/preamp/"))
+            .unwrap()
             .to_string();
         assert!(json.contains(r#""type": "op""#));
         for port in ["input", "output", "vref"] {

@@ -46,7 +46,9 @@ break the API).
   own symbols with `Part::schematic_symbols` (`SchematicSymbol`), and an instance with
   `PartExt::with_schematic_symbols`.
   `Netlist::to_schematic_with` with `SchematicOptions::subcircuit` draws a subcircuit instance
-  alone, the nets connected to its interface named by flags after the interface values.
+  alone, the nets connected to its interface named by flags after the interface values, or returns
+  an `UnknownSubcircuitError` with the known paths. `to_netlist` reports the pins of the symbols
+  that the part does not have (`UnknownPinId`).
   `doc/schematic.md` is the guide (writing the drawing, the renderers, the symbols); the example
   `sensor_frontend` writes its drawings with `--schematic`. The devcontainer has netlist2svg and
   netlistsvg, and `cargo xtask schematic` draws the goldens and the example with both.
@@ -96,7 +98,8 @@ break the API).
 - `Net::interface_ports` (`subcircuit::InterfacePort`): the interface values of the subcircuit
   instances a net is connected to.
 - `Part::unit_pins` (`parts::UnitPins`, empty by default): the pins of each unit of a part with
-  several units, keyed by their role in the unit. `PartNodes::unit(n)` (`get_unit`, `units`)
+  several units, keyed by their role in the unit (`UnitPins::new` panics if a role is given
+  twice). `PartNodes::unit(n)` (`get_unit`, `units`)
   gives the nodes of a unit as a `circuit::UnitNodes`, indexed by role (`u.unit(2)["out"]`), with
   the pins common to every unit under their pin IDs. `to_netlist` reports unknown pins
   (`UnknownPinId`), pins with several roles (`DuplicateUnitPin`), roles named like a common pin
@@ -117,8 +120,8 @@ break the API).
 - ERC checks the units of shared parts that are not placed, as KiCad 10 does: the new rules
   `ErcRule::MissingUnit` (`missing_unit`, a warning), `MissingPowerPin` (`missing_power_pin`, an
   error), `MissingInputPin` and `MissingBidiPin` (warnings), reported once per part with the units.
-  Like KiCad, the pins of a unit that is not placed are left out of the other rules and of the
-  KiCad netlist (no nets, no UUID in `tstamps`); `Component::unplaced_units` and
+  Like KiCad, the pins of a unit that is not placed are left out of the other rules, the
+  KiCad netlist (no nets, no UUID in `tstamps`), the schematic and the snapshot; `Component::unplaced_units` and
   `Component::is_pin_placed` tell them.
 - `check_subcircuit` checks a subcircuit that places units of a shared part of the circuit around
   it, given a `SharedPart` made by another builder: the part stands in the subcircuit, with the

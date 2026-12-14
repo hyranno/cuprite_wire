@@ -69,7 +69,7 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
   (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then
   indexed by unit and role (section 3). The pins in no unit are common to every unit. A pin is in
-  one unit only and has one role; with KiCad information, the units of `unit_pins()` must be those
+  one unit only and has one role, and `UnitPins::new` panics if a role is given twice; with KiCad information, the units of `unit_pins()` must be those
   of the pins' `KicadPinInfo::unit` (0 for a common pin).
 - An instance can override the value, footprint, fields, flags (DNP, ...) and SPICE description
   (`with_spice`, `with_spice_params`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
@@ -151,8 +151,8 @@ for unit in 1..=4 {
   inside a subcircuit is a different part in each instance.
 - A unit placed twice is reported as `DuplicateUnitPlacement`, and a unit the part does not have
   panics.
-- A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC and of the
-  KiCad netlist, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
+- A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC, the
+  KiCad netlist, the schematic and the snapshot, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
   SPICE netlist keeps them, since the model has every pin, and their inputs float: ngspice cannot
   find the operating point of a model whose inputs have no DC path ("singular matrix").
   `to_spice` warns about such a part (`UnplacedUnitPinsFloating`, logged and in

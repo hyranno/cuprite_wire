@@ -423,7 +423,8 @@ fn flags(schematic: &Schematic) -> Vec<(&str, Direction)> {
 #[test]
 fn test_subcircuit() {
     let netlist = two_followers();
-    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/a/"));
+    let draw = |path: &str| netlist.to_schematic_with(&SchematicOptions::new().subcircuit(path));
+    let schematic = draw("/a/").unwrap();
     test_parts::check_golden("follower_schematic.json", &schematic.to_string());
     let mut names: Vec<_> = schematic
         .cells
@@ -449,19 +450,143 @@ fn test_subcircuit() {
     assert_eq!(supplies(&schematic), [("vcc", "+5V"), ("gnd", "GND")]);
     // The path may be written without the slashes.
     for path in ["a", "/a", "a/"] {
-        let other = netlist.to_schematic_with(&SchematicOptions::new().subcircuit(path));
-        assert_eq!(other, schematic, "{path}");
+        assert_eq!(draw(path).unwrap(), schematic, "{path}");
     }
     // The whole circuit is drawn flat, the labels named by their net names.
-    let whole = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/"));
+    let whole = draw("/").unwrap();
     assert_eq!(whole, netlist.to_schematic());
     assert_eq!(
         flags(&whole),
         [("/a/MID", Direction::Output), ("/b/MID", Direction::Output)]
     );
-    // An unknown path gives an empty drawing.
-    let empty = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/c/"));
-    assert!(empty.cells.is_empty() && empty.ports.is_empty());
+    // An unknown path is an error, which lists the known ones.
+    let error = draw("c").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the circuit has no subcircuit `/c/` (subcircuits: /a/, /b/)"
+    );
+    let flat = test_parts::rc_filter().build(&()).to_netlist().unwrap();
+    let error = flat
+        .to_schematic_with(&SchematicOptions::new().subcircuit("/a/"))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the circuit has no subcircuit `/a/` (it has no subcircuits)"
+    );
+}
+
+/// The names and types of the cells, without the supplies.
+fn cells(schematic: &Schematic) -> Vec<(&str, &str)> {
+    schematic
+        .cells
+        .iter()
+        .filter(|cell| !cell.name.starts_with("#PWR"))
+        .map(|cell| (cell.name.as_str(), cell.cell_type.as_str()))
+        .collect()
+}
+
+/// Units that are not placed are not drawn, and the others keep their letters.
+#[test]
+fn test_unplaced_units() {
+    // The drawing of a dual op-amp (unit 3 has the supplies) with `units` placed, labels on the
+    // supplies if unit 3 is.
+    let draw = |units: &[u32]| {
+        let mut circuit = CircuitBuilder::new();
+        let u = circuit.shared_part(DualOpAmpSoic8::new("LM358"));
+        for &unit in units {
+            let nodes = circuit.place_unit(&u, unit);
+            if unit == 3 {
+                for (key, node) in &nodes {
+                    circuit.label(node, NetLabel::global(format!("V{key}")));
+                }
+            } else {
+                circuit.label(nodes["out"], NetLabel::local(format!("OUT{unit}")));
+                circuit.connect(nodes["out"], nodes["in_n"]);
+            }
+        }
+        schematic(&circuit)
+    };
+    let all = draw(&[1, 2, 3]);
+    assert_eq!(cells(&all), [("U1A", "op"), ("U1B", "op")]);
+    assert_eq!(cell(&all, "U1A").ports.len(), 5);
+    assert_eq!(supplies(&all).len(), 4);
+
+    let a = draw(&[1, 3]);
+    assert_eq!(cells(&a), [("U1A", "op")]);
+    assert_eq!(flags(&a), [("/OUT1", Direction::Output)]);
+    assert_eq!(supplies(&a).len(), 2);
+    assert_eq!(cells(&draw(&[2, 3])), [("U1B", "op")]);
+
+    // Without the supply unit, the op-amp is drawn without its supplies.
+    let b = draw(&[2]);
+    assert_eq!(cells(&b), [("U1B", "op")]);
+    assert_eq!(
+        ports(cell(&b, "U1B")),
+        [
+            ("+", Direction::Input),
+            ("-", Direction::Input),
+            ("OUT", Direction::Output),
+        ]
+    );
+    assert_eq!(supplies(&b), []);
+
+    // The supply unit alone is a box, with the letter after the op-amps.
+    let power = draw(&[3]);
+    assert_eq!(cells(&power), [("U1C", "U1C")]);
+    assert_eq!(cell(&power, "U1C").ports.len(), 2);
+    assert_eq!(cells(&draw(&[])), []);
+}
+
+/// A part drawn as one box has only its placed pins.
+#[test]
+fn test_unplaced_units_of_a_box() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.shared_part(test_parts::dual_comparator());
+    circuit.place_unit(&u, 2);
+    let schematic = schematic(&circuit);
+    assert_eq!(cells(&schematic), [("U1", "U1")]);
+    let pins: Vec<_> = ports(cell(&schematic, "U1"))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(pins, ["4", "5", "6", "7", "8"]);
+}
+
+/// A subcircuit is known by the parts inside it, at any depth, or by its interface.
+#[test]
+fn test_subcircuit_paths() {
+    /// No parts of its own: a wire, and a resistor one level down.
+    #[derive(Debug, Clone)]
+    struct Wire {
+        nested: bool,
+    }
+
+    impl SubcircuitGenerator for Wire {
+        type Options = ();
+        type Interface = [Node; 2];
+
+        fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 2]) {
+            circuit.connect(ports[0], ports[1]);
+            if self.nested {
+                let inner = circuit.instantiate_subcircuit(Named("inner", Follower));
+                circuit.connect(inner.input, ports[0]);
+            }
+        }
+    }
+
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("1k"));
+    let wire = circuit.instantiate_subcircuit(Named("wire", Wire { nested: false }));
+    circuit.connect(wire[0], r["1"]);
+    circuit.instantiate_subcircuit(Named("outer", Wire { nested: true }));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let draw = |path: &str| netlist.to_schematic_with(&SchematicOptions::new().subcircuit(path));
+    assert_eq!(cells(&draw("wire").unwrap()), []);
+    assert_eq!(cells(&draw("outer").unwrap()).len(), 2);
+    assert_eq!(
+        draw("inner").unwrap_err().known,
+        ["/outer/", "/outer/inner/", "/wire/"]
+    );
 }
 
 /// A net driven from inside is an output of the drawing; flags get unique names, those of the
@@ -493,7 +618,9 @@ fn test_subcircuit_output_flag() {
     circuit.connect(input, r["1"]);
     circuit.connect(output, r["2"]);
     let netlist = circuit.build(&()).to_netlist().unwrap();
-    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("buf"));
+    let schematic = netlist
+        .to_schematic_with(&SchematicOptions::new().subcircuit("buf"))
+        .unwrap();
     let mut actual = flags(&schematic);
     actual.sort_by_key(|&(name, _)| name);
     assert_eq!(
@@ -557,6 +684,8 @@ fn test_interface_ports() {
             ("/outer/inner/".to_string(), "input"),
         ]
     );
-    let schematic = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/outer/inner/"));
+    let schematic = netlist
+        .to_schematic_with(&SchematicOptions::new().subcircuit("/outer/inner/"))
+        .unwrap();
     assert!(flags(&schematic).contains(&("input", Direction::Input)));
 }

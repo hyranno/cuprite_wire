@@ -77,6 +77,11 @@ the advisories of the parsers do not apply to untrusted input.
   `PartExt::with_schematic_symbols`), one cell for each, and a box with the pins on none of them.
   A component with one cell names it by its reference, one with several appends `A`, `B`, ... in
   order (the box last), like the units of a KiCad symbol.
+- The units of a shared part that are not placed have no pins in the KiCad netlist, so they are not
+  drawn: a symbol is left out if one of its pins is not placed, but still counted for the letters,
+  so that `U1B` stays the second op-amp. The supplies of an op-amp are the exception: they are often
+  in a unit of their own, and only their terminals are left out. The placed pins that are then on
+  no symbol form a box (the supply unit alone).
 - Without symbols from the part, they are inferred, in this order:
   1. From the KiCad pins, op-amps: one for each unit with an `input` pin `+`, an `input` pin `-`
      and an `output` pin, besides the `power_in` pins `V+` and `V-`, which are drawn on each of
@@ -107,7 +112,9 @@ the advisories of the parsers do not apply to untrusted input.
 - The other labeled nets (local, or global without a supply name) are module ports named after
   the net.
 - A subcircuit instance drawn alone (`SchematicOptions::subcircuit`) has the components whose path
-  starts with its path. A net with a pin outside, or connected to the instance's interface, is a
+  starts with its path. An unknown path is an error rather than an empty drawing, which looks like
+  a problem of the renderer. The known paths come from the components and from
+  `Net::interface_ports`, so an instance with neither parts nor a connected interface is unknown. A net with a pin outside, or connected to the instance's interface, is a
   module port named after the interface value (`Net::interface_ports`, recorded when the
   subcircuit is merged into the circuit around it, since the netlist has no other trace of the
   interface), or after the net if it crosses through a global label only. Without the names,

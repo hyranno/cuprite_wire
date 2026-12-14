@@ -57,8 +57,9 @@ pub enum SchematicSymbol {
         /// The negative terminal.
         negative: String,
     },
-    /// A current source (`i`), the positive terminal on top: the current flows out of it
-    /// through the circuit.
+    /// A current source (`i`), the positive terminal on top. The terminals are those of SPICE: a
+    /// positive current flows from the positive terminal through the source to the negative one,
+    /// so it comes out of the negative terminal into the circuit. The symbol has no arrow.
     CurrentSource {
         /// The positive terminal.
         positive: String,
@@ -154,7 +155,8 @@ impl SchematicSymbol {
         }
     }
 
-    /// A current source.
+    /// A current source; its current flows from `positive` through the source to `negative`, as in
+    /// SPICE.
     pub fn current_source(positive: impl Into<String>, negative: impl Into<String>) -> Self {
         SchematicSymbol::CurrentSource {
             positive: positive.into(),
@@ -224,6 +226,16 @@ impl SchematicSymbol {
     /// The pin IDs on the symbol.
     pub fn pins(&self) -> Vec<&str> {
         self.ports().into_iter().map(|(_, pin, _)| pin).collect()
+    }
+
+    /// The pin IDs the symbol is not drawn without: all but the supplies of an op-amp, which may be
+    /// in a unit of their own.
+    pub(super) fn required_pins(&self) -> Vec<&str> {
+        let mut ports = self.ports();
+        if let SchematicSymbol::OpAmp { .. } = self {
+            ports.retain(|(port, _, _)| !["VCC", "VEE"].contains(port));
+        }
+        ports.into_iter().map(|(_, pin, _)| pin).collect()
     }
 
     /// The skin type of the symbol.

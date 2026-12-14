@@ -122,7 +122,8 @@ pub enum CircuitErrorKind {
         /// The duplicated pin ID.
         pin_id: String,
     },
-    /// A part refers to a pin ID that it does not have (e.g. in its internal connections).
+    /// A part refers to a pin ID that it does not have (e.g. in its internal connections or its
+    /// schematic symbols).
     UnknownPinId {
         /// Reference designator of the part.
         ref_name: String,

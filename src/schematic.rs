@@ -31,6 +31,9 @@
 //! power flag on the net) get a supply or ground symbol at each pin instead of wires. The other
 //! nets with a label are named by a flag.
 //!
+//! As in KiCad, the units of a shared part that are not placed
+//! ([`Component::unplaced_units`]) are not drawn, and the others keep their letters.
+//!
 //! A large circuit is easier to read one subcircuit at a time: [`Netlist::to_schematic_with`]
 //! with [`SchematicOptions::subcircuit`] draws a subcircuit instance alone, with flags named
 //! after its interface values. See
@@ -46,7 +49,7 @@ use std::{
 use crate::{
     erc::ErcMark,
     kicad::unit_letters,
-    naming::NetLabel,
+    naming::{NetLabel, natural_cmp},
     netlist::{Component, Net, Netlist},
     parts::PinType,
 };
@@ -72,7 +75,8 @@ pub struct Schematic {
 pub struct SchematicOptions {
     /// The path of the subcircuit instance to draw alone, as in [`Component::path`] (`/amp/` for
     /// the instance `amp` at the root, `/amp/stage#1/` for `stage#1` in it; the last `/` may be
-    /// left out). `None` (or `/`) draws the whole circuit.
+    /// left out). `None` (or `/`) draws the whole circuit. A path the circuit does not have is an
+    /// [`UnknownSubcircuitError`].
     pub subcircuit: Option<String>,
 }
 
@@ -101,6 +105,29 @@ impl SchematicOptions {
         }
     }
 }
+
+/// [`SchematicOptions::subcircuit`] is not a subcircuit instance of the circuit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnknownSubcircuitError {
+    /// The path that was not found, as `/…/`.
+    pub path: String,
+    /// The paths of the subcircuit instances of the circuit, sorted.
+    pub known: Vec<String>,
+}
+
+impl fmt::Display for UnknownSubcircuitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the circuit has no subcircuit `{}` ", self.path)?;
+        if self.known.is_empty() {
+            f.write_str("(it has no subcircuits)")
+        } else {
+            write!(f, "(subcircuits: {})", self.known.join(", "))
+        }
+    }
+}
+
+impl std::error::Error for UnknownSubcircuitError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cell {
@@ -186,10 +213,12 @@ fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
     })?;
     let is_power = |pin_type: PinType| matches!(pin_type, PinType::PowerIn | PinType::PowerOut);
     let power_pin = net.nodes.iter().any(|node| {
-        components[node.component]
-            .pin_types
-            .get(&node.pin_id)
-            .is_some_and(|&pin_type| is_power(pin_type))
+        let component = &components[node.component];
+        component.is_pin_placed(&node.pin_id)
+            && component
+                .pin_types
+                .get(&node.pin_id)
+                .is_some_and(|&pin_type| is_power(pin_type))
     });
     let power_flag = net.marks.iter().any(
         |mark| matches!(&mark.mark, ErcMark::VirtualPin { pin_type, .. } if is_power(*pin_type)),
@@ -255,7 +284,7 @@ fn unique_name(name: String, names: &mut HashSet<String>) -> String {
 impl Netlist {
     /// Draws the netlist as a [`Schematic`] (see [the module](crate::schematic)).
     pub fn to_schematic(&self) -> Schematic {
-        self.to_schematic_with(&SchematicOptions::default())
+        self.draw("/")
     }
 
     /// Draws the netlist as a [`Schematic`] with `options`: the whole circuit, or a subcircuit
@@ -265,14 +294,54 @@ impl Netlist {
     /// nets connected to its interface are named by flags with the names of the interface values
     /// (the names of the fields of the interface struct); a flag is an output of the drawing if an
     /// output pin inside drives the net, an input (driving the wires from it) otherwise. The layout
-    /// places the flags anywhere around the drawing. A path without components gives an empty
-    /// drawing.
-    pub fn to_schematic_with(&self, options: &SchematicOptions) -> Schematic {
+    /// places the flags anywhere around the drawing.
+    ///
+    /// # Errors
+    /// The circuit has no subcircuit instance at the path
+    /// ([`SchematicOptions::subcircuit`]). An instance without parts whose interface is connected to
+    /// no part either is not in the netlist, so it is an error too.
+    pub fn to_schematic_with(
+        &self,
+        options: &SchematicOptions,
+    ) -> Result<Schematic, UnknownSubcircuitError> {
         let scope = options.scope();
+        if scope != "/" {
+            let known = self.subcircuit_paths();
+            if !known.contains(&scope) {
+                let mut known: Vec<String> = known.into_iter().collect();
+                known.sort_by(|a, b| natural_cmp(a, b));
+                return Err(UnknownSubcircuitError { path: scope, known });
+            }
+        }
+        Ok(self.draw(&scope))
+    }
+
+    /// The paths of the subcircuit instances that have components or whose interface is on a net,
+    /// and of the instances around them.
+    fn subcircuit_paths(&self) -> BTreeSet<String> {
+        let of_components = self.components.iter().map(|component| &component.path);
+        let of_ports = self
+            .nets
+            .iter()
+            .flat_map(|net| &net.interface_ports)
+            .map(|port| &port.instance);
+        of_components
+            .chain(of_ports)
+            .flat_map(|path| {
+                // The separators are not escaped, so each ends the path of an instance.
+                let path = path.to_string();
+                let ends: Vec<usize> = path.match_indices('/').skip(1).map(|(i, _)| i).collect();
+                ends.into_iter().map(move |end| path[..=end].to_string())
+            })
+            .collect()
+    }
+
+    /// Draws the subcircuit instance at the path `scope` (`/` for the whole circuit).
+    fn draw(&self, scope: &str) -> Schematic {
         let inside: Vec<bool> = self
             .components
             .iter()
-            .map(|component| component.path.to_string().starts_with(&scope))
+            .map(|component| component.path.to_string().starts_with(scope))
             .collect();
         let mut next_bit = 2;
         let mut new_bit = || {
@@ -284,8 +353,11 @@ impl Netlist {
         let mut ports = Vec::new();
         let mut supply_cells = Vec::new();
         for net in &self.nets {
-            let (nodes, outside): (Vec<_>, Vec<_>) =
-                net.nodes.iter().partition(|node| inside[node.component]);
+            let (nodes, outside): (Vec<_>, Vec<_>) = net
+                .nodes
+                .iter()
+                .filter(|node| self.components[node.component].is_pin_placed(&node.pin_id))
+                .partition(|node| inside[node.component]);
             if nodes.is_empty() {
                 continue;
             }
@@ -319,7 +391,7 @@ impl Netlist {
                             .interface_ports
                             .iter()
                             .any(|port| port.instance.to_string() == scope));
-                if let Some(name) = flag_name(net, &scope, crosses) {
+                if let Some(name) = flag_name(net, scope, crosses) {
                     // A flag of a net crossing the boundary of the drawing is an input unless
                     // the net is driven from inside; a flag of a label only names the net.
                     let driven = nodes.iter().any(|node| {
@@ -353,24 +425,37 @@ impl Netlist {
             if !inside[index] {
                 continue;
             }
-            // Every pin is on a net; a pin missing from them is left out.
+            let pin_ids = component.pins.ids();
+            let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
+            if !pin_ids.is_empty() && !pin_ids.iter().any(|pin_id| is_placed(pin_id)) {
+                continue;
+            }
+            // Every placed pin is on a net; the others have no bit, and are left out.
             let bit = |pin_id: &str| pin_bits.get(&(index, pin_id)).copied();
             let symbols = symbols_of(component);
-            let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
-            let box_pins: Vec<&String> = component
-                .pins
-                .ids()
+            // The symbols of units that are not placed are left out, but still counted in the
+            // names of the others, which then keep the letters of their units.
+            let drawn: Vec<(usize, &SchematicSymbol)> = symbols
                 .iter()
-                .filter(|pin_id| !on_symbols.contains(pin_id.as_str()))
+                .enumerate()
+                .filter(|(_, symbol)| symbol.required_pins().into_iter().all(is_placed))
+                .collect();
+            let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
+            let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
+            let box_pins: Vec<&String> = pin_ids
+                .iter()
+                .filter(|pin_id| is_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
                 .collect();
             let has_box = symbols.is_empty() || !box_pins.is_empty();
-            let count = symbols.len() + usize::from(has_box);
+            // Whether the part has a box with every unit placed.
+            let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
+            let count = symbols.len() + usize::from(has_box || has_full_box);
             let name = |unit: usize| match count {
                 1 => component.ref_name.clone(),
                 _ => format!("{}{}", component.ref_name, unit_letters(unit as u32 + 1)),
             };
             let value = component.part.value();
-            for (unit, symbol) in symbols.iter().enumerate() {
+            for (unit, symbol) in drawn {
                 cells.push(Cell {
                     name: name(unit),
                     cell_type: symbol.cell_type().to_string(),
