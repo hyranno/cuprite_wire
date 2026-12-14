@@ -15,7 +15,7 @@ on_each_simulator!(
 );
 
 /// The stray coupling of two inductors added as a `K` line, as `doc/spice_netlist_usage.md`
-/// section 3 shows, and the same coupling inside a [`Behavioral`](crate::spice::devices::Behavioral).
+/// section 3.6 shows, and the same coupling inside a [`Behavioral`](crate::spice::devices::Behavioral).
 fn simulate_coupled_inductors(simulator: &dyn Simulator) {
     use crate::{
         basic::Inductor0603,

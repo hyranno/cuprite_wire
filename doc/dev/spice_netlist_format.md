@@ -218,7 +218,7 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   "transient op", and may report a plausible-looking operating point instead of failing.
   ERC finds unconnected pins but not a missing DC path, since the paths inside a model are not known
   from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
-  (section 6, `doc/dev/design.md` section 12).
+  (section 6.8, `doc/dev/design.md` section 12).
 
 ## 5. Models and subcircuits
 
@@ -319,115 +319,9 @@ quit
 .endc
 ```
 
-Notes (verified with ngspice 44.2):
-
-- In front-end commands, quote node names containing `/` or `-`: `v("/out")`, `vdb("Net-_U1-+_")`.
-- `meas` and `wrdata` work on the **current plot** (the last analysis run).
-  Running `op` and then `meas ac ...` fails (`measure limited to tran, dc, sp, or ac analysis`);
-  measure right after each analysis, or switch with `setplot`.
-- Branch currents are available only for voltage sources (`i(V1)`, vector `v1#branch`).
-  To measure a current elsewhere, insert a 0 V source in series.
-- `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
-  the first being the scale (time/frequency); paths are relative to the working directory.
-- Errors are printed as `Error ...` lines (`Error: unknown subckt: ...`, `Error: measure  half
-  when(WHEN) : out of interval`); warnings do not stop the run. `SpiceDeck::run` fails if
-  ngspice exits with an error, or prints a line starting with the word `Error` (in any case) or
-  ending with `simulation(s) aborted`. A value whose name starts with the word is no error
-  (`meas tran error_max ...` prints `error_max = 1.0e+00`), nor is `PPerror: ...`, which is followed
-  by an `Error` line.
-- Without a `.control` block, `ngspice -b` runs the analyses of the dot directives and prints the
-  `.meas` results. With one, only the commands of the block run
-  (`Note: Simulation executed from .control section`).
-- With `wr_singlescale`, `wrdata` after `op` writes the first vector of the plot (a node voltage) as
-  the scale column, before the requested vectors.
-- The header of `wrdata` keeps the case of the expression but drops the quotes (`v("/OUT")` is
-  written as `v(/OUT)`), and a complex vector (AC) is written as two columns under the same name.
-  `real(v("/OUT")) imag(v("/OUT"))` writes the parts as two named real columns.
-- `wrdata` reads its vectors as one expression list: `v(a) -v(b)` is the single vector
-  `v(a)-v(b)`. Parenthesize a negated vector: `(-v(b))`.
-- `$` in a node name starts a variable in front-end commands even inside quotes
-  (`v("/a$b")` fails with `Error: b: no such variable.`), so such a node cannot be probed.
-  The ground `0` has no vector (`v(0)`: `Error: no such vector 0`).
-- `meas ... WHEN` takes a vector or `vdb(<node>)`, not an expression like `db(v("/out"))`
-  (`Error: no such vector as db(v("/out"))`).
-- `write` without a file writes `rawspice.raw` in the working directory.
-- `vp(<node>)` and `vdb(<node>)` take a node, not a vector: `vp(v("/out"))` fails with
-  `Error: bad v() syntax`. `vp()` and `ph()` are wrapped to -π..π (radians unless `set units=degrees`);
-  `cph()` is continuous (three RC stages reach -4.7 rad). `group_delay(<vector>)` is `-dφ/dω` in
-  seconds; it matches a second-order central difference within 1 % inside the scale (50 points
-  per decade), but takes a cruder difference at the ends (it was negative at the last point of
-  three RC stages).
-- `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no initial conditions, the first point of an RC low-pass driven by
-  1 V DC through 10 kΩ is 1e-4 V at the capacitor, not exactly 0.
-- A lossless transmission line (`T1 p1 n1 p2 n2 z0=50 td=1n`) does not limit the time step by
-  its delay: a `tran` gave the same number of points with `td` of 1 ps and of 10 ns.
-- `.temp 125` wins over `.options temp=50` in either order; of two `.temp` lines, the last wins.
-  Reproduce with a diode in series with a resistor and `print v(b)` after `op`.
-- A parameter wins over the value of an `R`, `C` or `L` element: `R1 a 0 10k r=22k` is 22 kΩ, and
-  `resistance=`, `c=` and `l=` do the same (`print @r1[resistance]` after `op`).
-- `.options ramptime=` does not ramp independent sources: in `vsrcload.c` and `isrcload.c` the
-  ramp factor (`cm_analog_ramp_factor`) applies only `#ifdef XSPICE_EXP`, which the release builds
-  do not define; it is used by a few XSPICE code models. A `V1 a 0 DC 5` with
-  `.options ramptime=1m` stays at 5 V from the first point of `tran`, with or without `uic`.
-- `optran <noopiter> <gminsteps> <srcsteps> <step> <stop> <ramp>` (front-end command,
-  `src/spicelib/analysis/optran.c`) sets how `CKTop` finds an operating point: `0 0 0` skips the
-  Newton iteration and the stepping and goes to a transient analysis of `<step>`/`<stop>`, during
-  which `CKTsrcFact` rises as `0.5 * (1 - cos(pi * t / ramp))`. ngspice's initialization
-  (`frontend/init.c`) sets `optran 1 1 1 100n 10u 0`, so by default the transient operating point
-  is the last fallback after source stepping. The operating point is the end of the transient
-  analysis: an RC filter (τ = 1 ms) driven by 1 V gave 0.095 V with a stop time of 100 µs. Given in
-  a control block, the command applies to the loaded circuit; its step, stop and ramp are static
-  variables of the library, which the shared library keeps until it is unloaded.
-- TI's TLV6001 macro model (`examples/optran/TLV6001-test.cir` in the ngspice source, with
-  `set ngbehavior=ps`) fails the gmin and source stepping: with `optran 1 1 1 0 10u 0` (no
-  transient fallback) `op` prints `Error: The operating point could not be simulated
-  successfully` and `tran` starts from 3.24 V at the output; with `optran 0 0 0 100n 10u 5u` the
-  output is 0.58 V.
-- `noise v(<out>[,<ref>]) <source> <dec|oct|lin> <points> <start> <stop>` (front-end command or
-  `.noise`) reads its output like a dot directive: the nodes go **unquoted**, `v(/out,/in)`,
-  `v(Net-_U1-+_)` and `v(0,/in)` work, while `v("/out")` finds no node and writes a density of 0,
-  and `v("/out","/in")` crashes ngspice (`Internal Error: incomplete CKTunsetup()`). A current
-  output (`i(V1)`) is a syntax error. The input source needs an AC value; without one ngspice
-  prints `Warning: Noise input source v1 has no AC value`, `doAnalyses: ac input not found` and
-  `noise simulation(s) aborted`. The AC magnitude does not change `inoise_spectrum`.
-- `noise` makes two plots: the density curves (`noise1`: `frequency`, `onoise_spectrum`,
-  `inoise_spectrum`, in V/√Hz) and the integrated noise (`noise2`: `onoise_total`, `inoise_total`,
-  one value each), which is the current plot after the analysis. The plot names count up with
-  each analysis (`noise3`, `noise4`, ...); `setplot previous` goes back to the curves whatever
-  their name. One `wrdata` cannot mix vectors of different lengths (`No data written`).
-  `onoise_total` is the sum, over the noise sources of every element, of each source integrated
-  as a power of the frequency between the points (`Nintegrate` in
-  `src/spicelib/analysis/ninteg.c`, called by each device's `*noise.c`); the input total weights
-  each source by the inverse squared gain at the point. Reproduce with `V1 in 0 DC 0 AC 1`,
-  `R1 in out 1k`, `C1 out 0 1n` and `noise v(out) V1 dec 2 1 1Meg` (`onoise_total` 1.874e-6, below
-  the kT/C of 2.035e-6 since the band stops at 1 MHz).
-- A device parameter (`@r1[p]`, `@d1[id]`, `@r.x1.r2[p]` for an element in the subcircuit
-  instance `x1`; the element name in any case) is a vector of an analysis only if it is saved
-  before it (`save all @r1[p]`; `save` alone keeps only the listed vectors). Without the `save`,
-  `wrdata @r1[p]` after a `tran` writes, without a warning, the value the instance holds at the
-  end at every point, and `print @r1[p]` after `op` the operating point's value. The `save` stays
-  in effect for the analyses after it; an `ac` after it still has its node voltages. An unknown
-  parameter (`@r1[foo]`) is `Error: no such vector`. `show r1` lists the parameters of an
-  instance after an analysis. In ngspice 44.2 the power of a diode (`@d1[p]`) is `inf` at the
-  operating point and in a `tran`, while `@d1[id]` (the current) is right; the power of a
-  resistor (`@r1[p]`) and of a bipolar transistor (`@q1[p]`) are right, and those of a capacitor
-  and an inductor are the signed power of the stored energy. Reproduce with `V1 in 0 1`,
-  `R1 in b 100`, `D1 b 0 dmod`, `.model dmod d`, then `op` and `show d1`.
-- Lines that tell why a run failed, as ngspice 44.2 prints them: `doAnalyses: TRAN:  Timestep too
-  small; time = ..., timestep = ...: trouble with node "1"` followed by `tran simulation(s)
-  aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);
-  `doAnalyses: Too many iterations without convergence` with `op simulation(s) aborted`; and
-  `DC solution failed -` before the table of the last node voltages.
-- Warnings of runs that succeed (exit status 0, with values), which `Simulation::warnings` collects:
-  a node without a DC path to ground (`V1 in 0 1`, `C1 in mid 1n`, `C2 mid 0 1n` and `op`; or a
-  current source into a capacitor) prints `Warning: singular matrix:  check node mid` several
-  times and `Warning: Dynamic gmin stepping failed`, `Warning: True gmin stepping failed`,
-  `Warning: source stepping failed`, and then finds an operating point by a transient analysis. A
-  second `op` in the same deck may print nothing and give another voltage (0.5 V, then 0 V).
-  `.ic v(nosuch)=1` prints `Warning : IC on non-existent node - nosuch, ignored` (with a space
-  before the colon) and the line of the deck on the next line (`   Please check line .ic ...`).
-- Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
-  unknown name in `.options`.
+Without a `.control` block, `ngspice -b` runs the analyses of the dot directives and prints the
+`.meas` results. With one, only the commands of the block run
+(`Note: Simulation executed from .control section`; ngspice 44.2).
 
 KiCad copies `.control` blocks from schematic text items verbatim; in cuprite_wire, `SpiceDeck`
 writes the block after the netlist, from its typed analyses and `SpiceDeck::control` commands.
@@ -520,6 +414,135 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
   (`traninit.c`). The co-simulation leaves out the breakpoints at, after or less than `1e-9 *
   tstop` before the stop time, reading `tstop` from the `tran` commands of the deck (the
   shared library gives no access to it), and `Periodic` computes its runs as `start + n * period`.
+
+### 6.4 Vectors, `wrdata` and `meas`
+
+Verified with ngspice 44.2:
+
+- In front-end commands, quote node names containing `/` or `-`: `v("/out")`, `vdb("Net-_U1-+_")`.
+- `meas` and `wrdata` work on the **current plot** (the last analysis run).
+  Running `op` and then `meas ac ...` fails (`measure limited to tran, dc, sp, or ac analysis`);
+  measure right after each analysis, or switch with `setplot`.
+- Branch currents are available only for voltage sources (`i(V1)`, vector `v1#branch`).
+  To measure a current elsewhere, insert a 0 V source in series.
+- `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
+  the first being the scale (time/frequency); paths are relative to the working directory.
+- With `wr_singlescale`, `wrdata` after `op` writes the first vector of the plot (a node voltage) as
+  the scale column, before the requested vectors.
+- The header of `wrdata` keeps the case of the expression but drops the quotes (`v("/OUT")` is
+  written as `v(/OUT)`), and a complex vector (AC) is written as two columns under the same name.
+  `real(v("/OUT")) imag(v("/OUT"))` writes the parts as two named real columns.
+- `wrdata` reads its vectors as one expression list: `v(a) -v(b)` is the single vector
+  `v(a)-v(b)`. Parenthesize a negated vector: `(-v(b))`.
+- `$` in a node name starts a variable in front-end commands even inside quotes
+  (`v("/a$b")` fails with `Error: b: no such variable.`), so such a node cannot be probed.
+  The ground `0` has no vector (`v(0)`: `Error: no such vector 0`).
+- `meas ... WHEN` takes a vector or `vdb(<node>)`, not an expression like `db(v("/out"))`
+  (`Error: no such vector as db(v("/out"))`).
+- `write` without a file writes `rawspice.raw` in the working directory.
+- `vp(<node>)` and `vdb(<node>)` take a node, not a vector: `vp(v("/out"))` fails with
+  `Error: bad v() syntax`. `vp()` and `ph()` are wrapped to -π..π (radians unless `set units=degrees`);
+  `cph()` is continuous (three RC stages reach -4.7 rad). `group_delay(<vector>)` is `-dφ/dω` in
+  seconds; it matches a second-order central difference within 1 % inside the scale (50 points
+  per decade), but takes a cruder difference at the ends (it was negative at the last point of
+  three RC stages).
+- `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no initial conditions, the first point of an RC low-pass driven by
+  1 V DC through 10 kΩ is 1e-4 V at the capacitor, not exactly 0.
+
+### 6.5 Temperature and the operating point
+
+Verified with ngspice 44.2:
+
+- `.temp 125` wins over `.options temp=50` in either order; of two `.temp` lines, the last wins.
+  Reproduce with a diode in series with a resistor and `print v(b)` after `op`.
+- `.options ramptime=` does not ramp independent sources: in `vsrcload.c` and `isrcload.c` the
+  ramp factor (`cm_analog_ramp_factor`) applies only `#ifdef XSPICE_EXP`, which the release builds
+  do not define; it is used by a few XSPICE code models. A `V1 a 0 DC 5` with
+  `.options ramptime=1m` stays at 5 V from the first point of `tran`, with or without `uic`.
+- `optran <noopiter> <gminsteps> <srcsteps> <step> <stop> <ramp>` (front-end command,
+  `src/spicelib/analysis/optran.c`) sets how `CKTop` finds an operating point: `0 0 0` skips the
+  Newton iteration and the stepping and goes to a transient analysis of `<step>`/`<stop>`, during
+  which `CKTsrcFact` rises as `0.5 * (1 - cos(pi * t / ramp))`. ngspice's initialization
+  (`frontend/init.c`) sets `optran 1 1 1 100n 10u 0`, so by default the transient operating point
+  is the last fallback after source stepping. The operating point is the end of the transient
+  analysis: an RC filter (τ = 1 ms) driven by 1 V gave 0.095 V with a stop time of 100 µs. Given in
+  a control block, the command applies to the loaded circuit; its step, stop and ramp are static
+  variables of the library, which the shared library keeps until it is unloaded.
+- TI's TLV6001 macro model (`examples/optran/TLV6001-test.cir` in the ngspice source, with
+  `set ngbehavior=ps`) fails the gmin and source stepping: with `optran 1 1 1 0 10u 0` (no
+  transient fallback) `op` prints `Error: The operating point could not be simulated
+  successfully` and `tran` starts from 3.24 V at the output; with `optran 0 0 0 100n 10u 5u` the
+  output is 0.58 V.
+
+### 6.6 Noise
+
+Verified with ngspice 44.2:
+
+- `noise v(<out>[,<ref>]) <source> <dec|oct|lin> <points> <start> <stop>` (front-end command or
+  `.noise`) reads its output like a dot directive: the nodes go **unquoted**, `v(/out,/in)`,
+  `v(Net-_U1-+_)` and `v(0,/in)` work, while `v("/out")` finds no node and writes a density of 0,
+  and `v("/out","/in")` crashes ngspice (`Internal Error: incomplete CKTunsetup()`). A current
+  output (`i(V1)`) is a syntax error. The input source needs an AC value; without one ngspice
+  prints `Warning: Noise input source v1 has no AC value`, `doAnalyses: ac input not found` and
+  `noise simulation(s) aborted`. The AC magnitude does not change `inoise_spectrum`.
+- `noise` makes two plots: the density curves (`noise1`: `frequency`, `onoise_spectrum`,
+  `inoise_spectrum`, in V/√Hz) and the integrated noise (`noise2`: `onoise_total`, `inoise_total`,
+  one value each), which is the current plot after the analysis. The plot names count up with
+  each analysis (`noise3`, `noise4`, ...); `setplot previous` goes back to the curves whatever
+  their name. One `wrdata` cannot mix vectors of different lengths (`No data written`).
+  `onoise_total` is the sum, over the noise sources of every element, of each source integrated
+  as a power of the frequency between the points (`Nintegrate` in
+  `src/spicelib/analysis/ninteg.c`, called by each device's `*noise.c`); the input total weights
+  each source by the inverse squared gain at the point. Reproduce with `V1 in 0 DC 0 AC 1`,
+  `R1 in out 1k`, `C1 out 0 1n` and `noise v(out) V1 dec 2 1 1Meg` (`onoise_total` 1.874e-6, below
+  the kT/C of 2.035e-6 since the band stops at 1 MHz).
+
+### 6.7 Elements and device parameters
+
+Verified with ngspice 44.2:
+
+- A lossless transmission line (`T1 p1 n1 p2 n2 z0=50 td=1n`) does not limit the time step by
+  its delay: a `tran` gave the same number of points with `td` of 1 ps and of 10 ns.
+- A parameter wins over the value of an `R`, `C` or `L` element: `R1 a 0 10k r=22k` is 22 kΩ, and
+  `resistance=`, `c=` and `l=` do the same (`print @r1[resistance]` after `op`).
+- A device parameter (`@r1[p]`, `@d1[id]`, `@r.x1.r2[p]` for an element in the subcircuit
+  instance `x1`; the element name in any case) is a vector of an analysis only if it is saved
+  before it (`save all @r1[p]`; `save` alone keeps only the listed vectors). Without the `save`,
+  `wrdata @r1[p]` after a `tran` writes, without a warning, the value the instance holds at the
+  end at every point, and `print @r1[p]` after `op` the operating point's value. The `save` stays
+  in effect for the analyses after it; an `ac` after it still has its node voltages. An unknown
+  parameter (`@r1[foo]`) is `Error: no such vector`. `show r1` lists the parameters of an
+  instance after an analysis. In ngspice 44.2 the power of a diode (`@d1[p]`) is `inf` at the
+  operating point and in a `tran`, while `@d1[id]` (the current) is right; the power of a
+  resistor (`@r1[p]`) and of a bipolar transistor (`@q1[p]`) are right, and those of a capacitor
+  and an inductor are the signed power of the stored energy. Reproduce with `V1 in 0 1`,
+  `R1 in b 100`, `D1 b 0 dmod`, `.model dmod d`, then `op` and `show d1`.
+
+### 6.8 Errors and warnings
+
+Verified with ngspice 44.2:
+
+- Errors are printed as `Error ...` lines (`Error: unknown subckt: ...`, `Error: measure  half
+  when(WHEN) : out of interval`); warnings do not stop the run. `SpiceDeck::run` fails if
+  ngspice exits with an error, or prints a line starting with the word `Error` (in any case) or
+  ending with `simulation(s) aborted`. A value whose name starts with the word is no error
+  (`meas tran error_max ...` prints `error_max = 1.0e+00`), nor is `PPerror: ...`, which is followed
+  by an `Error` line.
+- Lines that tell why a run failed, as ngspice 44.2 prints them: `doAnalyses: TRAN:  Timestep too
+  small; time = ..., timestep = ...: trouble with node "1"` followed by `tran simulation(s)
+  aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);
+  `doAnalyses: Too many iterations without convergence` with `op simulation(s) aborted`; and
+  `DC solution failed -` before the table of the last node voltages.
+- Warnings of runs that succeed (exit status 0, with values), which `Simulation::warnings` collects:
+  a node without a DC path to ground (`V1 in 0 1`, `C1 in mid 1n`, `C2 mid 0 1n` and `op`; or a
+  current source into a capacitor) prints `Warning: singular matrix:  check node mid` several
+  times and `Warning: Dynamic gmin stepping failed`, `Warning: True gmin stepping failed`,
+  `Warning: source stepping failed`, and then finds an operating point by a transient analysis. A
+  second `op` in the same deck may print nothing and give another voltage (0.5 V, then 0 V).
+  `.ic v(nosuch)=1` prints `Warning : IC on non-existent node - nosuch, ignored` (with a space
+  before the colon) and the line of the deck on the next line (`   Please check line .ic ...`).
+- Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
+  unknown name in `.options`.
 
 ## 7. Minimal form
 

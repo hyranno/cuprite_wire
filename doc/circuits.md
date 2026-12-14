@@ -159,7 +159,7 @@ for unit in 1..=4 {
   `SpiceNetlist::warnings`) when a pin of a unit that is not placed is alone on its net. A test
   bench that simulates one channel with a part of its own places the other units too and ties
   their inputs, which also silences the warning, or sets `rshunt`
-  (`doc/spice_netlist_usage.md` section 3). A shared part none of
+  (`doc/spice_netlist_usage.md` section 3.2). A shared part none of
   whose units are placed is still a component, with no UUID in its `tstamps`; KiCad has no such
   state.
 - A subcircuit that places a unit of a part outside it is checked alone with `check_subcircuit`

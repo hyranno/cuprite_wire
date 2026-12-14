@@ -67,13 +67,13 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - Results are read by position, not by the column names: the generator knows the columns (the
   scale, then each probe, two columns for complex values), and the names ngspice writes are not
   stable (`v("/OUT")` becomes `v(/OUT)`, the scale of `op` is a node of the plot; see
-  [SPICE netlist format](spice_netlist_format.md) 6). The count of columns is checked.
+  [SPICE netlist format](spice_netlist_format.md) 6.4). The count of columns is checked.
 - AC values are written as `real(<probe>) imag(<probe>)` and returned as a small `Complex` with
   `norm`, `db`, `phase` (radians, as `vp()`) and `phase_degrees`, without a dependency on a complex
   number crate. `AcResult` computes `continuous_phase` (`cph()`) and `group_delay` from the values
   instead of recording `cph()` and `group_delay()` of ngspice: the probes stay the vectors, any
   probe (including a voltage between nodes) gets them, and the ends of the scale use a plain
-  one-sided difference (see [SPICE netlist format](spice_netlist_format.md) 6).
+  one-sided difference (see [SPICE netlist format](spice_netlist_format.md) 6.4).
 - `AcResult` has no `interpolate` of the complex values: linear interpolation of the real and
   imaginary parts on a linear frequency is not what a Bode plot shows. `FrequencyResponse`
   (`spice::measure`, from `AcResult::response`, `transfer` and `loop_gain`) interpolates the gain
@@ -410,7 +410,7 @@ the text of a `Value` field.
   checked.
 - **Power and current come from device parameters** (`@r1[p]`, `@r1[i]`, `@d1[id]`), which
   ngspice records only when they are saved before the analysis, and otherwise writes as a
-  constant without a warning (`doc/dev/spice_netlist_format.md` section 6). A probe therefore
+  constant without a warning (`doc/dev/spice_netlist_format.md` section 6.7). A probe therefore
   carries whether it must be saved, and an analysis with such probes writes `save all ...` before
   its command; `all` keeps the node voltages and currents the other probes read. The power of a
   diode is its current times its voltage, as `@d1[p]` is `inf` in ngspice 44.2. Power and current

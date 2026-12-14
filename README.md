@@ -42,7 +42,7 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   WebAssembly, with controls the page changes while the circuit runs (`cuprite_wire_web`). Vendor
   models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes.
   The simulation covers the circuit, not the layout: parasitics of traces and coupling between parts
-  are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3).
+  are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3.6).
 - **Verification.** Tests measure what the simulations give (rise times, overshoot, gains,
   bandwidths, stability margins, noise), run them over the tolerances of the parts (corners and
   Monte Carlo), check that no part goes beyond its ratings, and check the values of parts against

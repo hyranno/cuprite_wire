@@ -9,7 +9,7 @@ link (reflections, ringing, overshoot cut by the clamp diodes, edges into a real
 with `cargo test` like the rest of the board.
 
 The files are read by the crate `cuprite_wire_ibis`, re-exported as `cuprite_wire::ibis`
-(section 8). See `doc/spice_netlist_usage.md` for test benches and running ngspice; its section 3
+(section 8). See `doc/spice_netlist_usage.md` for test benches and running ngspice; its section 3.5
 compares IBIS buffers with the linear pin models of `cuprite_wire::spice::digital`, which are
 simpler when only the logic levels matter. A complete example is
 `examples/ibis_signal_integrity/` (section 7):
