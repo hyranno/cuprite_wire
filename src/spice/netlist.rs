@@ -26,7 +26,7 @@ use crate::{
         variation::{Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
-    values::parse_value,
+    values::{parse_value, same},
 };
 
 /// The node name of the ground.
@@ -566,7 +566,6 @@ fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option
     }
     let value = overrides.value.as_ref()?;
     let number = parse_value(value)?;
-    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
     let own = parse_value(&part.value());
     if own.is_some_and(|own| same(own, number)) {
         return None;

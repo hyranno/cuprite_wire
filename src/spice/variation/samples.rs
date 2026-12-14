@@ -4,6 +4,7 @@ use std::{fmt, num::NonZeroUsize};
 
 use crate::spice::{
     SpiceDeck, SpiceNetlist,
+    subcircuit::fnv1a,
     variation::{Distribution, Parameter, Toleranced, Variation},
 };
 
@@ -347,29 +348,23 @@ fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<&Toleranced> {
 struct Rng(u64);
 
 impl Rng {
-    /// The generator of the value `t` in the draw `draw` from `seed`, by FNV-1a over them
-    /// (a hash that does not change between platforms or Rust versions).
+    /// The generator of the value `t` in the draw `draw` from `seed`, by a hash of them that does
+    /// not change between platforms or Rust versions.
     fn for_value(seed: u64, draw: usize, t: &Toleranced) -> Self {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut feed = |bytes: &[u8]| {
-            for &byte in bytes {
-                hash ^= u64::from(byte);
-                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        };
-        feed(&seed.to_le_bytes());
-        feed(&(draw as u64).to_le_bytes());
-        feed(t.instance.as_bytes());
-        feed(&[0]);
+        let mut key = Vec::new();
+        key.extend(seed.to_le_bytes());
+        key.extend((draw as u64).to_le_bytes());
+        key.extend(t.instance.as_bytes());
+        key.push(0);
         match &t.parameter {
-            Parameter::Value => feed(&[0]),
+            Parameter::Value => key.push(0),
             Parameter::Named(name) => {
-                feed(&[1]);
+                key.push(1);
                 // Names match case-insensitively.
-                feed(name.to_ascii_lowercase().as_bytes());
+                key.extend(name.to_ascii_lowercase().as_bytes());
             }
         }
-        Rng(hash)
+        Rng(fnv1a(&key))
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -547,6 +542,22 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .starts_with("#3 (Monte Carlo, seed 7, draw 3): /a value ×")
+        );
+    }
+
+    /// The draws of a seed stay the same from one version to the next.
+    #[test]
+    fn test_monte_carlo_fixed_draws() {
+        let value = |parameter| Toleranced {
+            instance: "/amp/r#1".into(),
+            parameter,
+            tolerance: Tolerance::percent(1.0),
+        };
+        let first = |t: &Toleranced| Rng::for_value(7, 3, t).next_u64();
+        assert_eq!(first(&value(Parameter::Value)), 26396765448097862);
+        assert_eq!(
+            first(&value(Parameter::Named("IC".into()))),
+            4264082000016270293
         );
     }
 

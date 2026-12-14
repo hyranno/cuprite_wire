@@ -481,18 +481,16 @@ impl<B> CircuitBuilder<B> {
             .part_names
             .assign(name.as_deref(), &prefix, &trace, &mut self.errors);
         let pin_mapping = add_pin_nodes(&mut self.nets, part.as_ref(), &trace, &mut self.errors);
-        let mut seen = std::collections::HashSet::new();
         let pins = part
             .pin_ids()
             .into_iter()
-            .filter(|pin| seen.insert(pin.clone()))
             .map(|pin| {
                 let node = self.node(pin_mapping[&pin]);
                 (pin, node)
             })
             .collect();
-        // Unknown and repeated pins of the units are skipped here, and reported when the netlist
-        // is created.
+        // Repeated pins, and unknown and repeated pins of the units, are skipped here, and reported
+        // when the netlist is created.
         let nodes = PartNodes::new(pins, &part.unit_pins());
         self.parts.push(PartInstance {
             part,
