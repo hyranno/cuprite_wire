@@ -373,8 +373,6 @@ fn test_analysis_added_twice() {
     let _ = deck.analysis(&tran).analysis(&tran);
 }
 
-/// `with_uic` starts from the discharged capacitor instead of the operating point, `with_start`
-/// records from its time on, and `with_max_step` makes ngspice take more points.
 /// `.ic` and `.nodeset` on a net checked like a probe: the capacitor of an RC filter driven by 0 V
 /// starts at 2 V and discharges.
 fn typed_initial_conditions(simulator: &dyn Simulator) {
@@ -461,6 +459,8 @@ fn optran_without_control(simulator: &dyn Simulator) {
     assert!(sim.log().contains("Transient op started"), "{}", sim.log());
 }
 
+/// `with_uic` starts from the discharged capacitor instead of the operating point, `with_start`
+/// records from its time on, and `with_max_step` makes ngspice take more points.
 fn typed_transient_options(simulator: &dyn Simulator) {
     use crate::spice::analysis::Tran;
     let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
