@@ -59,6 +59,9 @@ pub(crate) enum NetFinding {
 pub(crate) struct NetFlags {
     /// The net has a no-connect mark.
     pub no_connect: bool,
+    /// The pins are all on one board, and the no-connect marks are outside it: they are about the
+    /// interface of the board, which may connect several of its pins.
+    pub no_connect_outside_board: bool,
     /// The net has a label.
     pub labeled: bool,
 }
@@ -102,9 +105,23 @@ fn is_stacked(a: &NetPin, b: &NetPin) -> bool {
 pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> Vec<NetFinding> {
     let NetFlags {
         no_connect,
+        no_connect_outside_board,
         labeled,
     } = flags;
     let mut findings = pin_to_pin(pins, pin_map);
+
+    // Pins of parts, counting connected pins of one part once.
+    let mut seen = HashSet::new();
+    let unique: Vec<usize> = (0..pins.len())
+        .filter(|&i| match pins[i].stack {
+            Stack::Group { .. } => seen.insert((pins[i].stack, pins[i].pin_type)),
+            Stack::Alone => true,
+            Stack::Virtual => false,
+        })
+        .collect();
+    // Several pins of a board whose interface is not connected are a net of the board like any
+    // other: not a mistake, but they need a driver.
+    let no_connect = no_connect && !(no_connect_outside_board && unique.len() > 1);
 
     // Pins needing a driver. A net with a `power_in` pin is a power net, which only `power_out`
     // pins drive; on it, a `power_in` pin is reported rather than an input pin.
@@ -131,15 +148,6 @@ pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> V
         });
     }
 
-    // Pins of parts, counting connected pins of one part once.
-    let mut seen = HashSet::new();
-    let unique: Vec<usize> = (0..pins.len())
-        .filter(|&i| match pins[i].stack {
-            Stack::Group { .. } => seen.insert((pins[i].stack, pins[i].pin_type)),
-            Stack::Alone => true,
-            Stack::Virtual => false,
-        })
-        .collect();
     if no_connect {
         if unique.len() > 1 {
             findings.push(NetFinding::NoConnectConnected { pins: unique });
@@ -228,6 +236,7 @@ mod tests {
         let flags = NetFlags {
             no_connect,
             labeled,
+            ..Default::default()
         };
         check_net(pins, flags, &PinMap::default())
     }

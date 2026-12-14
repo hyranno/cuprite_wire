@@ -23,6 +23,10 @@ break the API).
   In the whole circuit, references are numbered on each board and written after its name
   (`supply/R1`, the SPICE element `Rsupply:R1`), and `netlist::Component::board` is the board of a
   component. `to_kicad` on a circuit with boards is the error `KicadNetlistOfBoards`.
+- ERC rules for circuits of several boards, both warnings: `ErcRule::BoardPortNotConnected` (an
+  interface node of a board is connected to nothing outside it; silenced by `no_connect`) and
+  `ErcRule::BoardNetNamesDiffer` (the boards connected by a net have no name for it in common).
+  `erc::NodeMark::board` is the board a mark was attached on. `doc/erc.md` section 3.2.
 
 ## [0.6.0] - 2026-12-14
 

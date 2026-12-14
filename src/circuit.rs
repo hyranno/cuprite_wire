@@ -412,7 +412,11 @@ impl<B> CircuitBuilder<B> {
         let location = Location::caller();
         if let Some(node) = self.index_of(node, location) {
             let trace = Trace::new(location);
-            self.nets[node].marks.push(NodeMark { mark, trace });
+            self.nets[node].marks.push(NodeMark {
+                mark,
+                board: None,
+                trace,
+            });
         }
     }
 
@@ -990,11 +994,17 @@ impl ExpandedCircuit {
         let location = instance.location;
         let name = instance.name.as_str();
         let instance_path = HierPath::default().prepended(name);
+        // The net on the board of each of its nodes.
+        let mut board_nets = HashMap::<NodeIndex, usize>::new();
         if instance.is_board {
             other.check_board(name);
+            let circuit = BuiltCircuit::from(other.clone());
+            for (net, nodes) in circuit.connected_nodes().into_iter().enumerate() {
+                board_nets.extend(nodes.into_iter().map(|node| (node, net)));
+            }
             self.boards.push(Board {
                 path: instance_path.clone(),
-                circuit: other.clone().into(),
+                circuit,
                 trace: Trace::new(location),
             });
         }
@@ -1010,10 +1020,12 @@ impl ExpandedCircuit {
             .copied()
             .zip(instance.interface.iter().copied())
             .collect();
-        for (&outer, port_name) in instance.interface.iter().zip(&instance.interface_names) {
+        let names = instance.interface_names.iter();
+        for ((&outer, port_name), inner) in instance.interface.iter().zip(names).zip(interface) {
             self.nets[outer].interface_ports.push(InterfacePort {
                 instance: instance_path.clone(),
                 name: port_name.clone(),
+                board_net: board_nets.get(inner).copied(),
             });
         }
         let mut index_map = HashMap::<NodeIndex, NodeIndex>::new();
@@ -1023,11 +1035,13 @@ impl ExpandedCircuit {
             let sim_aliases = inner.sim_aliases.iter().map(outer_label);
             let marks = inner.marks.iter().map(|mark| NodeMark {
                 mark: mark.mark.clone(),
+                board: outer_board(mark.board.as_ref(), name, instance.is_board),
                 trace: mark.trace.prepended(location),
             });
             let interface_ports = inner.interface_ports.iter().map(|port| InterfacePort {
                 instance: port.instance.prepended(name),
                 name: port.name.clone(),
+                board_net: port.board_net,
             });
             let merged_node = match outer_node.get(&node) {
                 // The interface node keeps its own trace and collects the labels and marks from both sides.

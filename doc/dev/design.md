@@ -589,7 +589,20 @@ Not checked:
 - **The `GND` of a board is not the SPICE ground.** Making every one `0` would short the boards
   again; which net is the reference is a choice of the test bench.
 - **`MultipleNetNames` compares the names within a board**: a wire between boards always joins a
-  name of each, and they are different names even for the same signal.
+  name of each, and they are different names even for the same signal. The names of different boards
+  are compared by the ERC rule `BoardNetNamesDiffer` instead, without their paths. It looks at the
+  net, not at connectors or cables, so it works for any way of connecting boards. It is a warning,
+  since some wires join different names on purpose (`TX` to `RX`), and silent about a board without
+  a name for the net, since most of those would be correct.
+- **`BoardPortNotConnected` needs the nets of the board alone**: a wire between two interface nodes
+  of one board is a connection, but two nodes connected on the board are not, and the whole
+  circuit has one net in both cases. `InterfacePort::board_net` records the difference when the
+  board is merged.
+- **A `no_connect` outside a board is not taken for one on its net.** It says that nothing is
+  connected to the interface, and the net on the board often has several pins (a connector and what
+  drives it), which would be `NoConnectConnected`. With several pins, the rest of the net is checked
+  as if there were no mark; otherwise the mark would hide an unpowered net on the board.
+  `NodeMark::board` tells where a mark was attached.
 - **The circuit of a board is the one its generator described**, kept before it is merged into the
   circuit around it (`Board`, in `ExpandedCircuit::merge`): the generators run once, with the
   options of the whole circuit, and the references, net names and UUIDs are those of a circuit that

@@ -112,6 +112,8 @@ pub struct InterfacePort {
     pub instance: HierPath,
     /// The name of the value in the interface ([`Interface::names`]).
     pub name: String,
+    /// For the interface of a board, which net of the board alone the value is on.
+    pub(crate) board_net: Option<usize>,
 }
 
 /// The values of `G`'s interface holding `U`s, e.g. `FollowerPorts<Option<PinType>>`.
