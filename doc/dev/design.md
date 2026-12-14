@@ -444,7 +444,10 @@ the text of a `Value` field.
   into another. The reference is on the component line only.
 - **The comparison is semantic**: `assert_matches` parses the file and compares the content, so
   a checkout with `\r\n` line ends (Git on Windows) or a hand-formatted file still matches, and
-  the failure message is the `NetlistDiff`, not a text diff.
+  the failure message is the `NetlistDiff`, not a text diff. It fails only if that difference is
+  not empty, so the order of the properties, which `NetlistDiff` does not compare, never fails a
+  test without a reason in the message. A duplicate field would be missed the same way, and the
+  file could not be read back, so it panics before the comparison.
 - **Nets are matched by pins, then by name, then by shared pins**: an unnamed net's name follows
   a reference (`Net-(R1-Pad2)`), so the name is not an identity; the same pins under another name
   is a rename whatever caused it. A net whose pins changed keeps its match by name, and the

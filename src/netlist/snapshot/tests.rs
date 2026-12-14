@@ -265,16 +265,25 @@ fn test_label_removed() {
     assert!(diff.moved_pins.is_empty());
 }
 
+/// A directory for the snapshots of the test `name`, not created yet.
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "cuprite_wire_snapshot_{name}_{}",
+        std::process::id()
+    ))
+}
+
+/// The message of the panic of `f`.
+fn message(f: &dyn Fn()) -> String {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+    payload.downcast_ref::<String>().unwrap().clone()
+}
+
 #[test]
 fn test_assert_matches() {
-    let dir =
-        std::env::temp_dir().join(format!("cuprite_wire_snapshot_test_{}", std::process::id()));
+    let dir = temp_dir("assert_matches");
     let path = dir.join("rc.snapshot");
     let expected = snapshot(&rc_filter());
-    let message = |f: &dyn Fn()| {
-        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
-        payload.downcast_ref::<String>().unwrap().clone()
-    };
     assert!(message(&|| expected.assert_matches(&path)).contains("is missing"));
 
     std::fs::create_dir_all(&dir).unwrap();
@@ -286,4 +295,58 @@ fn test_assert_matches() {
     assert!(text.contains(UPDATE_ENV), "{text}");
     assert!(text.ends_with("~ component /r (R1 -> R2)\n"), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fields in another order are not a difference, but an update writes the new order.
+#[test]
+fn test_property_order() {
+    let with_fields = |fields: &[(&str, &str)]| {
+        let mut circuit = CircuitBuilder::new();
+        let mut part = Resistor("10k").with_field("Z", "0");
+        for (name, value) in fields {
+            part = part.with_field(*name, *value);
+        }
+        let r = circuit.instantiate_part(Named("r", part));
+        circuit.label(r["1"], NetLabel::local("A"));
+        circuit.label(r["2"], NetLabel::local("B"));
+        snapshot(&circuit)
+    };
+    let old = with_fields(&[("A", "x"), ("B", "y")]);
+    let new = with_fields(&[("B", "y"), ("A", "x")]);
+    assert_ne!(old, new);
+    assert!(old.diff(&new).is_empty());
+
+    let dir = temp_dir("property_order");
+    let path = dir.join("r.snapshot");
+    old.check_file(&path, true);
+    new.check_file(&path, false);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), old.to_string());
+
+    // The values swapped are a difference.
+    let swapped = with_fields(&[("B", "x"), ("A", "y")]);
+    let text = message(&|| swapped.check_file(&path, false));
+    assert!(text.contains("field:A: x -> y"), "{text}");
+
+    new.check_file(&path, true);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), new.to_string());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A snapshot that could not be read back is reported and not written.
+#[test]
+fn test_duplicate_field() {
+    let mut twice = snapshot(&rc_filter());
+    for value in ["x", "y"] {
+        let property = ("field:MPN".to_string(), value.to_string());
+        twice.components[0].properties.push(property);
+    }
+    let dir = temp_dir("duplicate_field");
+    for update in [false, true] {
+        let text = message(&|| twice.check_file(&dir.join("rc.snapshot"), update));
+        assert!(
+            text.contains("the property `field:MPN` is given twice"),
+            "{text}"
+        );
+    }
+    assert!(!dir.exists());
 }

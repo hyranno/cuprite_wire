@@ -598,7 +598,7 @@ the netlist differs from the snapshot .../board.snapshot; run with CUPRITE_WIRE_
 | `Netlist::snapshot()` | the `NetlistSnapshot` of the netlist; `Display` writes the text |
 | `NetlistSnapshot::parse(text)` (`FromStr`) | reads the text (`SnapshotParseError` with the line); blank lines and `#` comments are ignored, `\r\n` is accepted |
 | `components`, `nets`, `component(path)`, `net(name)`, `net_of(&pin)` | the content: `SnapshotComponent { path, ref_name, properties }`, `SnapshotNet { name, pins }`, `PinRef { component, pin }` |
-| `assert_matches(path)` | panics with the difference if the file differs (compared by content, not by text), is missing or cannot be read; with `CUPRITE_WIRE_UPDATE_SNAPSHOTS` set (not `0`) writes the file instead |
+| `assert_matches(path)` | panics with the difference if the file differs (compared by content, not by text: the order of the properties does not matter), is missing or cannot be read; with `CUPRITE_WIRE_UPDATE_SNAPSHOTS` set (not `0`) writes the file instead |
 | `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `moved_pins` (`PinMove` with the old and new net); `is_empty()`; `Display` writes the summary above |
 
 Components are matched by instance path. Nets are matched first by their pins (a net with the same
@@ -615,17 +615,29 @@ not in it either. The pins of a unit that is not placed (`doc/circuits.md` secti
 
 The test makes a pull request that changes the circuit without its snapshot fail. To show the
 difference in the pull request itself, a workflow can run the test and post the message, e.g. in
-GitHub Actions (an example; this repository does not run it):
+GitHub Actions (a job of a workflow run `on: pull_request`; an example, this repository does not
+run it):
 
 ```yaml
-- name: Check the netlist snapshot
-  run: cargo test --example sensor_frontend board_snapshot 2>&1 | tee snapshot.log
-- name: Comment the difference
-  if: failure()
-  run: gh pr comment ${{ github.event.pull_request.number }} --body-file snapshot.log
-  env:
-    GH_TOKEN: ${{ github.token }}
+snapshot:
+  runs-on: ubuntu-latest
+  permissions:
+    contents: read
+    pull-requests: write # for `gh pr comment`
+  steps:
+    - uses: actions/checkout@v7
+    - name: Check the netlist snapshot
+      shell: bash # sets `pipefail`: without it the step has the status of `tee` and never fails
+      run: cargo test --example sensor_frontend board_snapshot 2>&1 | tee snapshot.log
+    - name: Comment the difference
+      if: failure()
+      run: gh pr comment ${{ github.event.pull_request.number }} --body-file snapshot.log
+      env:
+        GH_TOKEN: ${{ github.token }}
 ```
+
+The token of a pull request from a fork is read-only whatever `permissions` says, so the comment
+fails there; the check itself still works, and the message is in its log.
 
 The example `sensor_frontend` commits its snapshot as `examples/sensor_frontend/board.snapshot`
 (the test `board_snapshot`).
