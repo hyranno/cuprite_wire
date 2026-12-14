@@ -481,6 +481,30 @@ fn check_node_name(node: &str) -> Option<String> {
     None
 }
 
+/// The name of the element of `device` of `component` with the suffix `suffix`.
+///
+/// On a board, it is the device letter followed by the reference with `:` after the name of the
+/// board (`Rsupply:R1` for `supply/R1`): ngspice reads `/` in `@Rsupply/R1[p]` as a division
+/// (44.2). Other characters of the name of the board than ASCII letters, digits and `_` become
+/// `_`, as the `#` of automatic names. The device letter is always written, so that the
+/// elements of the boards `x` and `Rx` differ.
+fn component_element_name(component: &Component, device: char, suffix: &str) -> String {
+    let Some(board) = &component.board else {
+        return element_name(device, &component.ref_name, suffix);
+    };
+    let mut name = String::from(device);
+    for part in board.names() {
+        name.extend(part.chars().map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '_' => c,
+            _ => '_',
+        }));
+        name.push(':');
+    }
+    // The reference on the board: the name of the board is everything before the last `/`.
+    let ref_name = component.ref_name.rsplit('/').next().unwrap_or_default();
+    name + ref_name + suffix
+}
+
 /// The element name: the device letter followed by the reference, unless the reference
 /// already starts with it (case-sensitively, like KiCad), and the suffix.
 fn element_name(device: char, ref_name: &str, suffix: &str) -> String {
@@ -726,7 +750,7 @@ impl<'a> Conversion<'a> {
     ) {
         let names: Vec<String> = elements
             .iter()
-            .map(|element| element_name(element.device, &component.ref_name, &element.suffix))
+            .map(|element| component_element_name(component, element.device, &element.suffix))
             .collect();
         for (element, name) in elements.iter().zip(&names) {
             for model in &element.models {

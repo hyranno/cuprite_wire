@@ -65,7 +65,20 @@ impl Netlist {
     /// a footprint, a pin without KiCad pin information, pins sharing a pad, a NUL character in a
     /// text, ...). All errors are collected, each with
     /// the trace of the component.
+    ///
+    /// A circuit with boards ([`CircuitBuilder::instantiate_board`]) gives only
+    /// [`CircuitErrorKind::KicadNetlistOfBoards`]: a KiCad netlist is that of one board, so convert
+    /// the circuit of each ([`BuiltCircuit::boards`]).
+    ///
+    /// [`CircuitBuilder::instantiate_board`]: crate::circuit::CircuitBuilder::instantiate_board
+    /// [`BuiltCircuit::boards`]: crate::circuit::BuiltCircuit::boards
     pub fn to_kicad(&self) -> Result<KicadNetlist, CircuitErrors> {
+        if let Some(error) = self.boards_error() {
+            return Err(CircuitErrors {
+                errors: vec![error],
+                warnings: self.warnings.clone(),
+            });
+        }
         let mut errors = Vec::new();
         let infos: Vec<Option<&KicadPartInfo>> = self
             .components
@@ -110,6 +123,20 @@ impl Netlist {
                 nets,
             },
         )
+    }
+
+    /// The error for a netlist with boards, which cannot be that of one.
+    fn boards_error(&self) -> Option<CircuitError> {
+        let ((_, trace), others) = self.boards.split_first()?;
+        let error = CircuitError::new(
+            CircuitErrorKind::KicadNetlistOfBoards {
+                boards: self.boards.iter().map(|(name, _)| name.clone()).collect(),
+            },
+            trace.clone(),
+        );
+        Some(others.iter().fold(error, |error, (name, trace)| {
+            error.with_note(format!("the board {name:?} is here"), trace.clone())
+        }))
     }
 
     /// The net `net` with the code `code`, with the placed pins of the components that have KiCad

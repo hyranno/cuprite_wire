@@ -590,3 +590,18 @@ Not checked:
   again; which net is the reference is a choice of the test bench.
 - **`MultipleNetNames` compares the names within a board**: a wire between boards always joins a
   name of each, and they are different names even for the same signal.
+- **The circuit of a board is the one its generator described**, kept before it is merged into the
+  circuit around it (`Board`, in `ExpandedCircuit::merge`): the generators run once, with the
+  options of the whole circuit, and the references, net names and UUIDs are those of a circuit that
+  is only the board, as pcbnew needs to keep the footprints when boards are added around it.
+- **A reference in the whole circuit is `supply/R1`**, with the number on the board: it is the one
+  printed on the board, so that a message about the whole circuit points at the part. Reference
+  prefixes cannot contain `/`, so it is also unique and is not escaped in `Net-(supply/R1-Pad2)`.
+- **The SPICE element of `supply/R1` is `Rsupply:R1`.** ngspice 44.2 simulates `Rsupply/R1`, but reads
+  the `/` in `@Rsupply/R1[p]` as a division (`no such device or model name rsupply`) and rejects
+  `noise v(out) Vsupply/V1 ...`; `:` works in both. The `#` of automatic names and other
+  characters become `_`; if two names become equal, `SpiceElementCollision` reports them. The device
+  letter is always prepended, or `R1` on the boards `x` and `Rx` would both be `Rx:R1`.
+  The test `elements_on_boards` covers the typed analyses.
+- **`to_kicad` on the whole circuit is an error even for a single board**: the result would be a
+  valid file with the wrong references and UUIDs. `Netlist::boards` keeps the names for it.

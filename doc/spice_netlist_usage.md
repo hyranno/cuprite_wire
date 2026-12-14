@@ -492,7 +492,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
-| `SpiceElementCollision` | two element names differ only in case |
+| `SpiceElementCollision` | two element names differ only in case, or are equal as the names of two [boards](circuits.md#boards) differ only in characters written as `_` |
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element |
 
@@ -633,3 +633,6 @@ checked against KiCad's SPICE export as described in [`doc/dev/verifying.md`](de
   reference). KiCad uses the schematic order; ngspice does not care.
 - Element names are the device letter, the reference and the suffix (`XU1A`). The letter is
   prepended only when the reference does not already start with it (`R1`, not `RR1`), as KiCad does.
+  On a [board](circuits.md#boards), it is always prepended, and the name of the board is written
+  with `:`, and `_` for other characters than ASCII letters, digits and `_`: `Rsupply:R1` for
+  `supply/R1`, `RLoad_1:R1` for `Load#1/R1`.

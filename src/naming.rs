@@ -54,6 +54,13 @@ impl HierPath {
         HierPath(self.0[base.0.len()..].to_vec())
     }
 
+    /// The names joined with `/`, without one at the ends (`rack/supply`): how the board at this
+    /// path is written in net names and references. Empty at the root.
+    pub(crate) fn joined(&self) -> String {
+        let names: Vec<_> = self.0.iter().map(|name| escape_name(name)).collect();
+        names.join("/")
+    }
+
     /// UUIDs of the subcircuit instances on the path, from the root.
     /// Each is derived from the instance names up to it, so it does not change between builds.
     pub fn uuids(&self) -> Vec<Uuid> {
@@ -279,12 +286,7 @@ impl NodeLabel {
         match (&self.label, &self.board) {
             (NetLabel::Global(name), None) => escape_name(name),
             (NetLabel::Global(name), Some(board)) => {
-                let path = board.to_string();
-                format!(
-                    "{}{BOARD_SEPARATOR}{}",
-                    path.trim_matches('/'),
-                    escape_name(name)
-                )
+                format!("{}{BOARD_SEPARATOR}{}", board.joined(), escape_name(name))
             }
             (NetLabel::Local(name), _) => format!("{}{}", self.scope, escape_name(name)),
         }

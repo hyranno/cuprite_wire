@@ -18,6 +18,11 @@ break the API).
   has its resistance. `naming::NodeLabel::board` is the board of a label. A board inside a board is
   reported as `NestedBoard`, and a unit of a shared part placed on a board without the part as
   `SharedPartAcrossBoards`. Circuits without boards are unchanged. `doc/circuits.md` section 3.
+- `BuiltCircuit::boards` gives the circuit of each board alone (`circuit::Board`), for its KiCad
+  netlist, BOM, snapshot and schematic, the same as if the board were described without the others.
+  In the whole circuit, references are numbered on each board and written after its name
+  (`supply/R1`, the SPICE element `Rsupply:R1`), and `netlist::Component::board` is the board of a
+  component. `to_kicad` on a circuit with boards is the error `KicadNetlistOfBoards`.
 
 ## [0.6.0] - 2026-12-14
 

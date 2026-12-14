@@ -26,6 +26,7 @@ on_each_simulator!(
     noise_input_without_ac,
     ac_without_source,
     ground_wire_between_boards,
+    elements_on_boards,
 );
 
 /// A board with a 4 ohm resistor between its supply and its global `GND`.
@@ -83,6 +84,64 @@ fn ground_wire_between_boards(simulator: &dyn Simulator) {
     // sqrt(4 k T R) of 4 ohm and 1 ohm in parallel.
     let density = sim.result(&noise).unwrap().output_density()[0];
     let expected = (4.0 * 1.380649e-23 * 300.15 * 0.8_f64).sqrt();
+    assert!((density / expected - 1.0).abs() < 1e-3, "{density}");
+}
+
+/// ngspice reads the names of the elements on boards (`Rload_1:R1`) in the probes and as the
+/// input of a noise analysis.
+fn elements_on_boards(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Dc, Noise, Op, Tran};
+    #[derive(Debug, Clone)]
+    struct SupplyBoard;
+    impl SubcircuitGenerator for SupplyBoard {
+        type Options = ();
+        type Interface = [Node; 2];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [out, gnd]: [Node; 2]) {
+            let v = c.instantiate_part(Named("v", IndependentSource::voltage(8.0).with_ac(1.0)));
+            let r = c.instantiate_part(Named("r", Resistor("4")));
+            c.connect(v[IndependentSource::P], r["1"]);
+            c.connect(r["2"], out);
+            c.connect(v[IndependentSource::N], gnd);
+        }
+    }
+    let mut circuit = CircuitBuilder::new();
+    let [vout, gnd] = circuit.instantiate_board(Named("bench supply", SupplyBoard));
+    // `LoadBoard#1`
+    let [vin, load_gnd] = circuit.instantiate_board(LoadBoard);
+    circuit.connect(vout, vin);
+    circuit.connect(gnd, load_gnd);
+    circuit.label(gnd, NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let text = deck.netlist().to_string();
+    for name in ["Vbench_supply:V1 ", "Rbench_supply:R1 ", "RLoadBoard_1:R1 "] {
+        assert!(text.lines().any(|line| line.starts_with(name)), "{text}");
+    }
+
+    let current = deck.current("/bench supply/v").unwrap();
+    let power = deck.device_parameter("/LoadBoard#1/R#1", "p").unwrap();
+    let out = deck.voltage("LoadBoard#1:+5V").unwrap();
+    let source = deck.source("/bench supply/v").unwrap();
+    let op = Op::new().probes([current.clone(), power.clone()]);
+    let tran = Tran::new(1e-6, 1e-5).probes([current.clone(), power.clone()]);
+    let dc = Dc::new(&source, 8.0, 16.0, 8.0).probe(&power);
+    let noise = Noise::decade(&out, &source, 1, 10.0, 100.0);
+    let deck = deck
+        .analysis(&op)
+        .analysis(&tran)
+        .analysis(&dc)
+        .analysis(&noise);
+    let sim = simulator.run(&deck).unwrap();
+    let result = sim.result(&op).unwrap();
+    assert!((result.get(&current).unwrap() + 1.0).abs() < 1e-6);
+    assert!((result.get(&power).unwrap() - 4.0).abs() < 1e-6);
+    let result = sim.result(&tran).unwrap();
+    assert!((result.get(&current).unwrap()[1] + 1.0).abs() < 1e-6);
+    assert!((result.get(&power).unwrap()[1] - 4.0).abs() < 1e-6);
+    let swept = sim.result(&dc).unwrap().get(&power).unwrap()[1];
+    assert!((swept - 16.0).abs() < 1e-5, "{swept}");
+    // sqrt(4 k T R) of 4 ohm and 4 ohm in parallel.
+    let density = sim.result(&noise).unwrap().output_density()[0];
+    let expected = (4.0 * 1.380649e-23 * 300.15 * 2.0_f64).sqrt();
     assert!((density / expected - 1.0).abs() < 1e-3, "{density}");
 }
 

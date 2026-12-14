@@ -2,11 +2,12 @@
 
 use super::{check_golden, rc_filter_bench};
 use crate::{
-    circuit::{CircuitBuilder, Named},
+    circuit::{CircuitBuilder, Named, Node},
     error::{CircuitErrorKind, CircuitWarningKind},
     naming::NetLabel,
     parts::PartExt,
     spice::{IndependentSource, ModelSource, SpiceElement, SpiceOptions, SpicePartInfo},
+    subcircuit::SubcircuitGenerator,
     test_parts::{
         self, CustomPart, IDEAL_OPAMP, MultiGndIc, OpAmp, RcStage, Resistor, rc_filter,
         spice_netlist,
@@ -358,6 +359,50 @@ fn test_spice_errors_are_collected() {
     // Duplicates point at both places.
     assert!(errors[4..].iter().all(|e| e.trace.innermost().is_some()));
     assert_eq!(errors[4].notes.len(), 1);
+}
+
+/// Element names on boards differ for boards whose names differ, or are reported.
+#[test]
+fn test_element_names_on_boards() {
+    #[derive(Debug, Clone)]
+    struct Board;
+    impl SubcircuitGenerator for Board {
+        type Options = ();
+        type Interface = [Node; 0];
+        fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, _: [Node; 0]) {
+            let r = circuit.instantiate_part(Resistor("1k"));
+            circuit.label(r["1"], NetLabel::local("A"));
+            circuit.label(r["2"], NetLabel::local("B"));
+        }
+    }
+    let spice = |boards: [&str; 2]| {
+        let mut circuit = CircuitBuilder::new();
+        for board in boards {
+            circuit.instantiate_board(Named(board, Board));
+        }
+        let r = circuit.instantiate_part(Resistor("1k"));
+        circuit.label(r["1"], NetLabel::global("GND"));
+        circuit.label(r["2"], NetLabel::local("C"));
+        circuit.build(&()).to_netlist().unwrap().to_spice()
+    };
+    let netlist = spice(["x", "Rx"]).unwrap().to_string();
+    for name in ["R1 ", "Rx:R1 ", "RRx:R1 "] {
+        assert!(netlist.lines().any(|l| l.starts_with(name)), "{netlist}");
+    }
+    let errors = spice(["a b", "a-b"]).unwrap_err().errors;
+    assert!(
+        errors[0]
+            .to_string()
+            .contains("two SPICE elements are named")
+    );
+    let kinds: Vec<_> = errors.into_iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [CircuitErrorKind::SpiceElementCollision {
+            name: "Ra_b:R1".into(),
+            other: "Ra_b:R1".into(),
+        }]
+    );
 }
 
 #[test]

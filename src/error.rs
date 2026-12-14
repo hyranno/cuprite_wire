@@ -134,6 +134,15 @@ pub enum CircuitErrorKind {
         /// The instance name of the board around it.
         outer: String,
     },
+    /// A circuit with boards
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board))
+    /// is converted to a single KiCad netlist, which would put their parts on one board. Convert
+    /// the circuit of each board
+    /// ([`BuiltCircuit::boards`](crate::circuit::BuiltCircuit::boards)).
+    KicadNetlistOfBoards {
+        /// The names of the boards.
+        boards: Vec<String>,
+    },
     /// A part lists the same pin ID more than once.
     DuplicatePinId {
         /// Reference designator of the part.
@@ -367,6 +376,13 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::NestedBoard { board, outer } => {
                 write!(f, "the board {board:?} is inside the board {outer:?}")
             }
+            CircuitErrorKind::KicadNetlistOfBoards { boards } => {
+                write!(
+                    f,
+                    "a KiCad netlist is that of one board, but the circuit has the boards {}; convert the circuit of each (`BuiltCircuit::boards`)",
+                    boards.join(", ")
+                )
+            }
             CircuitErrorKind::DuplicatePinId { ref_name, pin_id } => {
                 write!(f, "{ref_name}: pin ID {pin_id:?} is listed more than once")
             }
@@ -495,6 +511,13 @@ impl fmt::Display for CircuitErrorKind {
                 f,
                 "the simulation alias {alias:?} of net {net:?} also names net {other:?}"
             ),
+            // Only the names of boards are changed to characters that ngspice reads.
+            CircuitErrorKind::SpiceElementCollision { name, other } if name == other => {
+                write!(
+                    f,
+                    "two SPICE elements are named {name:?}; give the boards names that differ in their ASCII letters and digits"
+                )
+            }
             CircuitErrorKind::SpiceElementCollision { name, other } => {
                 write!(
                     f,
