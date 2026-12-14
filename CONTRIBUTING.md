@@ -43,8 +43,9 @@ others get the same environment.
    ```
 
    It checks the formatting (the default rustfmt settings), runs clippy and rustdoc with warnings
-   denied, checks the licenses and sources of the dependencies with
-   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`), and runs the tests,
+   denied, checks the links between the documents, checks the licenses and sources of the
+   dependencies with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`),
+   and runs the tests,
    including the ignored tests reading the KiCad libraries and demos. `cargo xtask help` lists
    the tasks and their options (e.g. `cargo xtask test --no-kicad` without a KiCad
    installation). The commands are in `xtask/src/main.rs`; the CI workflow runs the same tasks, and
@@ -123,6 +124,13 @@ review, not rules.
 | [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
 
 The user documentation is listed in [`README.md`](README.md#documentation).
+
+In the documents under `doc/`, refer to another document with a link, to the heading if you name a
+section. `cargo xtask lint` checks the links.
+
+```md
+See [`erc.md`](erc.md#3-rules) section 3.
+```
 
 ## Language
 
