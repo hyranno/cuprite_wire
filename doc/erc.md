@@ -71,7 +71,8 @@ Notes:
   if it contains `GND`, or is `EARTH` (or starts with `EARTH_`), `VSS` or `VSSA`, ignoring case;
   pin names come from `Part::kicad`. A net is a ground net if its name is a ground name, or if a
   word of the name of a virtual pin on it is (such as the port `gnd` of `check_subcircuit`, the
-  virtual pin `port gnd`, section 5). If one of the power pins of a part is on a ground net, each
+  virtual pin `port gnd`, section 5). A name given on a [board](circuits.md#boards) counts without the
+  name of the board (`VSS` for `main:VSS`). If one of the power pins of a part is on a ground net, each
   power pin with a ground name on another net is reported.
 - Pins of one part in the same group of `Part::internal_connections` and of the same type are
   treated like KiCad's stacked pins: they never conflict with each other and count as one pin.

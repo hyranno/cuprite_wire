@@ -245,9 +245,10 @@ impl<B> CircuitBuilder<B> {
     ///
     /// The nodes are connected to the part when the circuit that has the part
     /// ([`shared_part`](Self::shared_part)) is built. Placing a unit twice is reported as
-    /// [`CircuitErrorKind::DuplicateUnitPlacement`], and placing it outside that circuit and the
-    /// subcircuits inside it as [`CircuitErrorKind::ForeignSharedPart`]; such a placement is not
-    /// connected. A subcircuit that places units of a part outside it can be checked alone with
+    /// [`CircuitErrorKind::DuplicateUnitPlacement`], placing it outside that circuit and the
+    /// subcircuits inside it as [`CircuitErrorKind::ForeignSharedPart`], and placing it on a board
+    /// ([`instantiate_board`](Self::instantiate_board)) that does not have the part as
+    /// [`CircuitErrorKind::SharedPartAcrossBoards`]; such a placement is not connected. A subcircuit that places units of a part outside it can be checked alone with
     /// [`check_subcircuit`](crate::erc::check_subcircuit), which puts the part in it.
     ///
     /// # Panics
@@ -400,6 +401,20 @@ impl ExpandedCircuit {
         }
         let ids: Vec<_> = stand_ins.into_iter().map(|(id, _)| id).collect();
         self.resolve_placements(&ids);
+    }
+
+    /// Reports the placements left in the circuit of the board `board`: their parts are not on it.
+    pub(super) fn report_placements_across_boards(&mut self, board: &str) {
+        for placement in std::mem::take(&mut self.placements) {
+            self.errors.push(CircuitError::new(
+                CircuitErrorKind::SharedPartAcrossBoards {
+                    part: placement.part_name,
+                    unit: placement.unit,
+                    board: board.to_string(),
+                },
+                placement.trace,
+            ));
+        }
     }
 
     /// Reports the placements left after building the circuit: their parts are not in it.

@@ -323,6 +323,9 @@ pub(crate) struct SubcircuitInstance<B = ()> {
     pub(crate) interface_names: Vec<String>,
     /// Explicit or automatic instance name.
     pub(crate) name: String,
+    /// Whether the subcircuit is a board
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)).
+    pub(crate) is_board: bool,
     /// Where the subcircuit was instantiated.
     pub(crate) location: Loc,
 }
@@ -334,6 +337,7 @@ impl<B> Clone for SubcircuitInstance<B> {
             interface: self.interface.clone(),
             interface_names: self.interface_names.clone(),
             name: self.name.clone(),
+            is_board: self.is_board,
             location: self.location,
         }
     }
@@ -344,6 +348,7 @@ impl<B> Debug for SubcircuitInstance<B> {
         f.debug_struct("SubcircuitInstance")
             .field("interface", &self.interface)
             .field("name", &self.name)
+            .field("is_board", &self.is_board)
             .field("location", &self.location)
             .finish_non_exhaustive()
     }

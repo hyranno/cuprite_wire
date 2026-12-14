@@ -12,6 +12,10 @@ const UUID_NAMESPACE: Uuid = Uuid::from_u128(0x472d540a_1f37_4bd8_a634_de0cd5e63
 /// Character reserved for automatic instance names (`R#1`, `OpAmpStage#2`, ...).
 pub(crate) const AUTO_NAME_SEPARATOR: char = '#';
 
+/// Character between the path of a board and the name of a global label on it (`supply:GND`).
+/// ngspice reads it in node names like a letter.
+const BOARD_SEPARATOR: char = ':';
+
 /// Character starting an escape sequence (`{slash}`). Rejected in names and labels so that
 /// [`escape_name`] is injective on them.
 const ESCAPE_START: char = '{';
@@ -42,6 +46,12 @@ impl HierPath {
         names.push(name.to_string());
         names.extend_from_slice(&self.0);
         HierPath(names)
+    }
+
+    /// This path from the subcircuit instance at `base`, which it is in.
+    fn relative_to(&self, base: &HierPath) -> Self {
+        debug_assert!(self.0.starts_with(&base.0), "{self} is not in {base}");
+        HierPath(self.0[base.0.len()..].to_vec())
     }
 
     /// UUIDs of the subcircuit instances on the path, from the root.
@@ -206,6 +216,11 @@ pub(crate) fn case_insensitive_duplicates<'a>(
 pub enum NetLabel {
     /// Connects every node with the same name anywhere in the circuit (like a KiCad power symbol
     /// or global label). The net is named `NAME`.
+    ///
+    /// On a board ([`CircuitBuilder::instantiate_board`]), it connects only the nodes on the same
+    /// board, and the net is named `board:NAME`.
+    ///
+    /// [`CircuitBuilder::instantiate_board`]: crate::circuit::CircuitBuilder::instantiate_board
     Global(String),
     /// Connects nodes with the same name in the same (sub)circuit instance (like a KiCad local
     /// label). The net is named `/path/NAME`.
@@ -239,16 +254,50 @@ pub struct NodeLabel {
     pub label: NetLabel,
     /// The path of the subcircuit instance the label was attached in.
     pub scope: HierPath,
+    /// The path of the board the label was attached on
+    /// ([`CircuitBuilder::instantiate_board`]), or `None` outside the boards.
+    ///
+    /// [`CircuitBuilder::instantiate_board`]: crate::circuit::CircuitBuilder::instantiate_board
+    pub board: Option<HierPath>,
     /// Where the label was attached.
     pub trace: Trace,
 }
 
 impl NodeLabel {
+    /// A label attached at `trace` in the circuit being described.
+    pub(crate) fn new(label: NetLabel, trace: Trace) -> Self {
+        NodeLabel {
+            label,
+            scope: HierPath::default(),
+            board: None,
+            trace,
+        }
+    }
+
     /// The net name this label gives.
     pub fn net_name(&self) -> String {
-        match &self.label {
-            NetLabel::Global(name) => escape_name(name),
-            NetLabel::Local(name) => format!("{}{}", self.scope, escape_name(name)),
+        match (&self.label, &self.board) {
+            (NetLabel::Global(name), None) => escape_name(name),
+            (NetLabel::Global(name), Some(board)) => {
+                let path = board.to_string();
+                format!(
+                    "{}{BOARD_SEPARATOR}{}",
+                    path.trim_matches('/'),
+                    escape_name(name)
+                )
+            }
+            (NetLabel::Local(name), _) => format!("{}{}", self.scope, escape_name(name)),
+        }
+    }
+
+    /// The net name this label gives on its board alone, or in the circuit if it is not on a board.
+    pub(crate) fn name_on_board(&self) -> String {
+        match (&self.label, &self.board) {
+            (NetLabel::Global(name), _) => escape_name(name),
+            (NetLabel::Local(name), Some(board)) => {
+                format!("{}{}", self.scope.relative_to(board), escape_name(name))
+            }
+            (NetLabel::Local(_), None) => self.net_name(),
         }
     }
 }
@@ -292,6 +341,7 @@ mod tests {
         let label = |label, scope: &[&str]| NodeLabel {
             label,
             scope: HierPath(scope.iter().map(|s| s.to_string()).collect()),
+            board: None,
             trace: Trace::default(),
         };
         assert_eq!(label(NetLabel::global("+3V3"), &["a"]).net_name(), "+3V3");
@@ -301,6 +351,39 @@ mod tests {
             "/amp/I{slash}O"
         );
         assert_eq!(unescape_name("/amp/I{slash}O"), "/amp/I/O");
+    }
+
+    #[test]
+    fn test_net_names_on_a_board() {
+        let label = |label, scope: &[&str], board: &[&str]| {
+            let path = |names: &[&str]| HierPath(names.iter().map(|s| s.to_string()).collect());
+            NodeLabel {
+                label,
+                scope: path(scope),
+                board: Some(path(board)),
+                trace: Trace::default(),
+            }
+        };
+        let names = |label: NodeLabel| (label.net_name(), label.name_on_board());
+        let expected = |whole: &str, board: &str| (whole.to_string(), board.to_string());
+        let global = || NetLabel::global("I/O");
+        let local = || NetLabel::local("OUT");
+        assert_eq!(
+            names(label(global(), &["load", "amp"], &["load"])),
+            expected("load:I{slash}O", "I{slash}O")
+        );
+        assert_eq!(
+            names(label(global(), &["rack", "a/b"], &["rack", "a/b"])),
+            expected("rack/a{slash}b:I{slash}O", "I{slash}O")
+        );
+        assert_eq!(
+            names(label(local(), &["load"], &["load"])),
+            expected("/load/OUT", "/OUT")
+        );
+        assert_eq!(
+            names(label(local(), &["rack", "load", "amp"], &["rack", "load"])),
+            expected("/rack/load/amp/OUT", "/amp/OUT")
+        );
     }
 
     #[test]

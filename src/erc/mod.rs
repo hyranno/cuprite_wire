@@ -963,9 +963,13 @@ fn is_ground_name(name: &str) -> bool {
 
 impl Net {
     /// Whether the net is a ground net: its name is a ground name, or a word of the name of a
-    /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`).
+    /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`). A name
+    /// given on a board counts without the name of the board, whichever board names the net.
     fn is_ground(&self) -> bool {
-        is_ground_name(&self.name)
+        let mut on_boards = self.labels.iter().filter(|label| label.board.is_some());
+        let named_by_board = on_boards.clone().any(|label| label.net_name() == self.name);
+        (!named_by_board && is_ground_name(&self.name))
+            || on_boards.any(|label| is_ground_name(&label.name_on_board()))
             || self.marks.iter().any(|mark| match &mark.mark {
                 ErcMark::VirtualPin { name, .. } => name.split_whitespace().any(is_ground_name),
                 _ => false,

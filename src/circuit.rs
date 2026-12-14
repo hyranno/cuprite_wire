@@ -30,6 +30,8 @@ use crate::{
     trace::{Loc, Trace},
 };
 
+#[cfg(test)]
+mod board_tests;
 mod shared;
 
 pub use shared::SharedPart;
@@ -262,6 +264,7 @@ impl<B> CircuitBuilder<B> {
             parts,
             nets,
             placements,
+            boards: Vec::new(),
             errors,
         };
 
@@ -339,11 +342,7 @@ impl<B> CircuitBuilder<B> {
         let Some(node) = self.index_of(node, location) else {
             return;
         };
-        self.nets[node].labels.push(NodeLabel {
-            label,
-            scope: HierPath::default(),
-            trace,
-        });
+        self.nets[node].labels.push(NodeLabel::new(label, trace));
     }
 
     /// Gives the net containing `node` a name for the simulation only, e.g. to refer to a node
@@ -366,11 +365,9 @@ impl<B> CircuitBuilder<B> {
         let Some(node) = self.index_of(node, location) else {
             return;
         };
-        self.nets[node].sim_aliases.push(NodeLabel {
-            label: NetLabel::local(alias),
-            scope: HierPath::default(),
-            trace,
-        });
+        self.nets[node]
+            .sim_aliases
+            .push(NodeLabel::new(NetLabel::local(alias), trace));
     }
 
     /// Marks the net containing `node` as intentionally unconnected (KiCad's no-connect flag).
@@ -432,7 +429,73 @@ impl<B> CircuitBuilder<B> {
     /// [`SubcircuitGenerator::with_options`]: crate::subcircuit::SubcircuitGenerator::with_options
     #[track_caller]
     pub fn instantiate_subcircuit<S: IntoSubcircuit<B>>(&mut self, subcircuit: S) -> S::Interface {
-        let location = Location::caller();
+        self.add_subcircuit(subcircuit, false, Location::caller())
+    }
+
+    /// Instantiates a subcircuit as a board of its own, in a circuit of several boards, and
+    /// returns its interface like [`instantiate_subcircuit`](Self::instantiate_subcircuit).
+    ///
+    /// Boards are connected only where this circuit connects them: a global label
+    /// ([`NetLabel::Global`]) connects only the nodes on its board, so that the `GND` of two boards
+    /// are different nets until their interfaces are connected. The net is named after the board
+    /// (`supply:GND` for `GND` on the board `supply`); a global label outside the boards keeps its
+    /// name. In SPICE, too, the `GND` of a board is not the ground by itself: give the global label
+    /// `GND` in this circuit to the net that is, or name it with
+    /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net).
+    ///
+    /// Any generator can be a board; instantiate it with `instantiate_subcircuit` for a part of the
+    /// same board. A board inside a board is reported as [`CircuitErrorKind::NestedBoard`], and a
+    /// unit of a shared part outside the board placed on it as
+    /// [`CircuitErrorKind::SharedPartAcrossBoards`].
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::Resistor0603,
+    ///     circuit::{CircuitBuilder, Named, Node},
+    ///     naming::NetLabel,
+    ///     subcircuit::SubcircuitGenerator,
+    /// };
+    ///
+    /// #[derive(Debug, Clone)]
+    /// struct Load;
+    ///
+    /// impl SubcircuitGenerator for Load {
+    ///     type Options = ();
+    ///     type Interface = [Node; 2];
+    ///
+    ///     fn construct_subcircuit(
+    ///         &self,
+    ///         _options: &(),
+    ///         c: &mut CircuitBuilder,
+    ///         [vin, gnd]: Self::Interface,
+    ///     ) {
+    ///         let r = c.instantiate_part(Resistor0603::new("1k"));
+    ///         c.connect(r["1"], vin);
+    ///         c.connect(r["2"], gnd);
+    ///         c.label(gnd, NetLabel::global("GND"));
+    ///     }
+    /// }
+    ///
+    /// let mut c = CircuitBuilder::new();
+    /// let a = c.instantiate_board(Named("a", Load));
+    /// let b = c.instantiate_board(Named("b", Load));
+    /// c.connect(a[0], b[0]);
+    /// // Nothing connects the grounds.
+    /// let netlist = c.build(&()).to_netlist().unwrap();
+    /// let names: Vec<_> = netlist.nets.iter().map(|net| net.name.as_str()).collect();
+    /// assert_eq!(names, ["Net-(R1-Pad1)", "a:GND", "b:GND"]);
+    /// ```
+    #[track_caller]
+    pub fn instantiate_board<S: IntoSubcircuit<B>>(&mut self, board: S) -> S::Interface {
+        self.add_subcircuit(board, true, Location::caller())
+    }
+
+    fn add_subcircuit<S: IntoSubcircuit<B>>(
+        &mut self,
+        subcircuit: S,
+        is_board: bool,
+        location: Loc,
+    ) -> S::Interface {
         let (name, bound) = subcircuit.into_named_subcircuit();
         if name.is_none() {
             check_name(
@@ -454,6 +517,7 @@ impl<B> CircuitBuilder<B> {
             interface: interface_nodes(&interface),
             interface_names: S::Interface::names(),
             name,
+            is_board,
             location,
         });
         interface
@@ -683,11 +747,9 @@ fn add_pin_nodes(
     for (pin, name) in part.global_labels() {
         check_name(&name, check_label_name, trace, errors);
         if let Some(&node) = pin_mapping.get(&pin) {
-            nets[node].labels.push(NodeLabel {
-                label: NetLabel::Global(name),
-                scope: HierPath::default(),
-                trace: trace.clone(),
-            });
+            nets[node]
+                .labels
+                .push(NodeLabel::new(NetLabel::Global(name), trace.clone()));
         }
     }
     pin_mapping
@@ -855,7 +917,18 @@ pub(crate) struct ExpandedCircuit {
     nets: NetGraph,
     /// The units placed in this circuit whose shared parts are outside it.
     placements: Vec<UnitPlacement>,
+    /// The boards in this circuit.
+    boards: Vec<BoardInstance>,
     errors: Vec<CircuitError>,
+}
+
+/// A board in an [`ExpandedCircuit`] ([`CircuitBuilder::instantiate_board`]).
+#[derive(Debug, Clone)]
+struct BoardInstance {
+    /// The instance name.
+    name: String,
+    /// Where the board was instantiated.
+    trace: Trace,
 }
 
 impl ExpandedCircuit {
@@ -863,15 +936,23 @@ impl ExpandedCircuit {
     /// `interface` (in the order of `instance.interface`).
     fn merge<B>(
         &mut self,
-        other: ExpandedCircuit,
+        mut other: ExpandedCircuit,
         interface: &[NodeIndex],
         instance: &SubcircuitInstance<B>,
     ) {
         let location = instance.location;
         let name = instance.name.as_str();
+        let instance_path = HierPath::default().prepended(name);
+        if instance.is_board {
+            other.check_board(name);
+        }
         let outer_label = |label: &NodeLabel| NodeLabel {
             label: label.label.clone(),
             scope: label.scope.prepended(name),
+            board: match &label.board {
+                Some(board) => Some(board.prepended(name)),
+                None => instance.is_board.then(|| instance_path.clone()),
+            },
             trace: label.trace.prepended(location),
         };
 
@@ -880,7 +961,6 @@ impl ExpandedCircuit {
             .copied()
             .zip(instance.interface.iter().copied())
             .collect();
-        let instance_path = HierPath::default().prepended(name);
         for (&outer, port_name) in instance.interface.iter().zip(&instance.interface_names) {
             self.nets[outer].interface_ports.push(InterfacePort {
                 instance: instance_path.clone(),
@@ -951,12 +1031,39 @@ impl ExpandedCircuit {
                 .map(|placement| placement.merged(&index_map, location)),
         );
 
+        self.boards
+            .extend(other.boards.into_iter().map(|board| BoardInstance {
+                name: board.name,
+                trace: board.trace.prepended(location),
+            }));
+        if instance.is_board {
+            self.boards.push(BoardInstance {
+                name: instance.name.clone(),
+                trace: Trace::new(location),
+            });
+        }
+
         self.errors.extend(
             other
                 .errors
                 .into_iter()
                 .map(|error| error.prepended(location)),
         );
+    }
+
+    /// Reports what cannot be in this circuit if it is the board `name`: other boards, and units
+    /// of shared parts outside it. Removes them, so that they are reported once.
+    fn check_board(&mut self, name: &str) {
+        for inner in std::mem::take(&mut self.boards) {
+            self.errors.push(CircuitError::new(
+                CircuitErrorKind::NestedBoard {
+                    board: inner.name,
+                    outer: name.to_string(),
+                },
+                inner.trace,
+            ));
+        }
+        self.report_placements_across_boards(name);
     }
 }
 
@@ -1002,17 +1109,19 @@ impl BuiltCircuit {
     }
 
     /// Groups nodes into nets: nodes connected by edges, by the same global label,
-    /// or by the same local label in the same subcircuit instance.
+    /// or by the same local label in the same subcircuit instance. A global label connects the
+    /// nodes of its board, or those outside the boards.
     /// Each group is sorted, and groups are sorted by their first node.
     pub(crate) fn connected_nodes(&self) -> Vec<Vec<NodeIndex>> {
         let mut union_find = UnionFind::<usize>::new(self.nets.node_count());
         for edge in self.nets.edge_references() {
             union_find.union(edge.source().index(), edge.target().index());
         }
-        let mut first_node_by_name = HashMap::<(bool, String), NodeIndex>::new();
+        let mut first_node_by_name = HashMap::<(bool, Option<&HierPath>, String), NodeIndex>::new();
         for node in self.nets.node_indices() {
             for label in &self.nets[node].labels {
-                let key = (matches!(label.label, NetLabel::Global(_)), label.net_name());
+                let is_global = matches!(label.label, NetLabel::Global(_));
+                let key = (is_global, label.board.as_ref(), label.net_name());
                 let first = *first_node_by_name.entry(key).or_insert(node);
                 union_find.union(first.index(), node.index());
             }

@@ -255,7 +255,8 @@ impl Component {
 #[non_exhaustive]
 pub struct Net {
     /// The net name, unique in the netlist: given by a label (`NAME` for a global one, `/path/NAME`
-    /// for a local one), or, for nets without labels, after one of its pins like KiCad
+    /// for a local one, `board:NAME` for a global one on a
+    /// [board](crate::circuit::CircuitBuilder::instantiate_board)), or, for nets without labels, after one of its pins like KiCad
     /// (`Net-(R1-Pad2)`, or `unconnected-(U1-NC-Pad7)` for a single pin). `/` in the label and
     /// in the instance names on the path is escaped as `{slash}`, as KiCad does
     /// ([`NetLabel`]).
@@ -284,7 +285,9 @@ pub struct Net {
 
 impl Net {
     /// The distinct names the labels of the net give it, sorted: [`name`](Net::name) for a
-    /// labeled net, and the other names a [`CircuitWarningKind::MultipleNetNames`] lists.
+    /// labeled net, and the other names, which a [`CircuitWarningKind::MultipleNetNames`] lists
+    /// unless they are the only name on their
+    /// [board](crate::circuit::CircuitBuilder::instantiate_board).
     /// Empty for a net without labels.
     pub fn label_names(&self) -> Vec<String> {
         distinct_names(&self.labels.iter().collect::<Vec<_>>())
@@ -550,12 +553,13 @@ fn sheet_order<'a>(paths: impl Iterator<Item = &'a HierPath>) -> HashMap<&'a Hie
     rank
 }
 
-/// Picks the label naming a net: global labels first, then labels in shallower
-/// subcircuit instances, then the smallest name.
+/// Picks the label naming a net: global labels first (those outside the boards before those of a
+/// board), then labels in shallower subcircuit instances, then the smallest name.
 fn choose_label<'a>(labels: &[&'a NodeLabel]) -> Option<&'a NodeLabel> {
-    let rank = |label: &NodeLabel| match label.label {
-        NetLabel::Global(_) => 0,
-        NetLabel::Local(_) => 1,
+    let rank = |label: &NodeLabel| match (&label.label, &label.board) {
+        (NetLabel::Global(_), None) => 0,
+        (NetLabel::Global(_), Some(_)) => 1,
+        (NetLabel::Local(_), _) => 2,
     };
     labels.iter().copied().min_by(|a, b| {
         rank(a)
@@ -565,15 +569,23 @@ fn choose_label<'a>(labels: &[&'a NodeLabel]) -> Option<&'a NodeLabel> {
     })
 }
 
-/// The warning for a net named `name` by `label` that the other `labels` name differently.
+/// The warning for a net named `name` by `label` that the other `labels` name differently. Each
+/// board, and the circuit outside the boards, has its own name for the net: only different names
+/// given in the same one are reported.
 fn multiple_names_warning(
     name: &str,
     label: &NodeLabel,
     labels: &[&NodeLabel],
 ) -> Option<CircuitWarning> {
-    let others: Vec<_> = distinct_names(labels)
-        .into_iter()
-        .filter(|other| other != name)
+    let is_ambiguous = |label: &NodeLabel| {
+        labels
+            .iter()
+            .any(|other| other.board == label.board && other.net_name() != label.net_name())
+    };
+    let others: Vec<&NodeLabel> = labels
+        .iter()
+        .copied()
+        .filter(|other| other.net_name() != name && is_ambiguous(other))
         .collect();
     if others.is_empty() {
         return None;
@@ -581,11 +593,11 @@ fn multiple_names_warning(
     let mut warning = CircuitWarning::new(
         CircuitWarningKind::MultipleNetNames {
             used: name.to_string(),
-            others,
+            others: distinct_names(&others),
         },
         label.trace.clone(),
     );
-    for other in labels.iter().filter(|other| other.net_name() != name) {
+    for other in others {
         warning = warning.with_note(
             format!("also named {:?} here", other.net_name()),
             other.trace.clone(),

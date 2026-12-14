@@ -115,6 +115,25 @@ pub enum CircuitErrorKind {
         /// The unit, from 1.
         unit: u32,
     },
+    /// A unit of a shared part is placed on a board
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board))
+    /// that does not have the part. The placement is ignored.
+    SharedPartAcrossBoards {
+        /// The instance name of the shared part.
+        part: String,
+        /// The unit, from 1.
+        unit: u32,
+        /// The instance name of the board the unit is placed on.
+        board: String,
+    },
+    /// A board is instantiated inside another board
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)).
+    NestedBoard {
+        /// The instance name of the board inside.
+        board: String,
+        /// The instance name of the board around it.
+        outer: String,
+    },
     /// A part lists the same pin ID more than once.
     DuplicatePinId {
         /// Reference designator of the part.
@@ -338,6 +357,15 @@ impl fmt::Display for CircuitErrorKind {
                     f,
                     "unit {unit} of the shared part {part:?} is placed outside the circuit that has the part"
                 )
+            }
+            CircuitErrorKind::SharedPartAcrossBoards { part, unit, board } => {
+                write!(
+                    f,
+                    "unit {unit} of the shared part {part:?} is placed on the board {board:?}, which does not have the part"
+                )
+            }
+            CircuitErrorKind::NestedBoard { board, outer } => {
+                write!(f, "the board {board:?} is inside the board {outer:?}")
             }
             CircuitErrorKind::DuplicatePinId { ref_name, pin_id } => {
                 write!(f, "{ref_name}: pin ID {pin_id:?} is listed more than once")
