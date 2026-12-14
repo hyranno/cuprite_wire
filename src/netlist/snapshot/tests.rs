@@ -3,7 +3,7 @@ use crate::{
     circuit::{CircuitBuilder, Named},
     naming::NetLabel,
     parts::PartExt,
-    test_parts::{Capacitor, Resistor, check_golden, rc_filter},
+    test_parts::{Capacitor, Resistor, check_golden, dual_comparator, rc_filter},
 };
 
 fn snapshot(circuit: &CircuitBuilder) -> NetlistSnapshot {
@@ -29,6 +29,26 @@ fn rc_filter_with_load() -> CircuitBuilder {
 #[test]
 fn test_golden() {
     check_golden("rc_filter.snapshot", &snapshot(&rc_filter()).to_string());
+}
+
+/// The pins of units that are not placed are left out, and so are the nets with only such pins.
+#[test]
+fn test_unplaced_units() {
+    let pins = |units: &[u32]| {
+        let mut circuit = CircuitBuilder::new();
+        let u = circuit.shared_part(Named("u", dual_comparator()));
+        for &unit in units {
+            circuit.place_unit(&u, unit);
+        }
+        let snapshot = snapshot(&circuit);
+        assert_eq!(snapshot.components.len(), 1);
+        assert!(snapshot.nets.iter().all(|net| !net.pins.is_empty()));
+        let mut pins: Vec<_> = snapshot.nets.iter().flat_map(|net| &net.pins).collect();
+        pins.sort();
+        pins.iter().map(|p| p.pin.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(pins(&[2]), ["4", "5", "6", "7", "8"]);
+    assert_eq!(pins(&[1, 2]).len(), 8);
 }
 
 #[test]

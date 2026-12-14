@@ -102,7 +102,7 @@ A part instantiated with `CircuitBuilder::shared_part` has only the units placed
 `place_unit`, like a KiCad symbol whose units are placed one by one. KiCad 10 has no pins for a
 unit that is not placed, so neither does ERC: they are not reported as not connected or not
 driven. They are also left out of the KiCad netlist (a pin of a unit that is not placed is on no
-net, and `tstamps` has a UUID for each placed unit), but not of the SPICE netlist, whose model has
+net, and `tstamps` has a UUID for each placed unit), the schematic and the snapshot, but not of the SPICE netlist, whose model has
 every pin. `Component::unplaced_units` lists the units, and `Component::is_pin_placed` tells the
 pins.
 

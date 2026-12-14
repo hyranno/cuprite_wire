@@ -5,7 +5,7 @@ pub mod snapshot;
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
 
 use petgraph::graph::NodeIndex;
@@ -89,7 +89,8 @@ impl Component {
 
     /// Whether the pin `pin_id` is placed: it is not a pin of one of
     /// [`Component::unplaced_units`]. Like KiCad, which has no such pins in its schematic, the
-    /// KiCad netlist and ERC leave out the pins that are not placed.
+    /// KiCad netlist, ERC, the [schematic](crate::schematic) and the [snapshot] leave out the pins
+    /// that are not placed.
     pub fn is_pin_placed(&self, pin_id: &str) -> bool {
         !self.unplaced_pins.contains(pin_id)
     }
@@ -130,7 +131,8 @@ impl Component {
         ok.then_some(info)
     }
 
-    /// Reports the pin IDs of the part that are duplicated or unknown, and the pins given a type
+    /// Reports the pin IDs of the part that are duplicated or unknown (in its internal connections,
+    /// global labels, units, schematic symbols or extra pin types), and the pins given a type
     /// by both the KiCad pin information and [`Part::extra_pin_types`] (`extra_ids`).
     fn check_pin_ids(&self, extra_ids: Vec<String>, errors: &mut Vec<CircuitError>) {
         let error = |kind| CircuitError::new(kind, self.trace.clone());
@@ -156,6 +158,17 @@ impl Component {
             }
         }
         self.check_unit_pins(errors);
+        // A pin may be on several symbols (the supplies of op-amp units): it is reported once.
+        let symbols = self.part.schematic_symbols().unwrap_or_default();
+        let symbol_pins: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
+        for pin_id in symbol_pins {
+            if !self.pins.contains(pin_id) {
+                errors.push(error(CircuitErrorKind::UnknownPinId {
+                    ref_name: ref_name(),
+                    pin_id: pin_id.to_string(),
+                }));
+            }
+        }
         for pin_id in extra_ids {
             if self
                 .kicad
@@ -1152,6 +1165,35 @@ mod tests {
             errors[3].to_string().lines().next().unwrap(),
             "error: U2: pin ID \"1\" is in no unit of the part's units but in unit 1 of its KiCad pin information"
         );
+    }
+
+    /// Pins of [`Part::schematic_symbols`] that the part does not have are reported, once each; a pin
+    /// on several symbols is accepted.
+    #[test]
+    fn test_schematic_symbols_are_checked() {
+        use crate::{parts::PartExt, schematic::SchematicSymbol};
+        let op_amp = |supply: &str, output| {
+            SchematicSymbol::op_amp_with_supplies("3", "2", output, supply, "4")
+        };
+        let mut circuit = CircuitBuilder::<()>::new();
+        circuit.instantiate_part(
+            crate::test_parts::dual_comparator()
+                .with_schematic_symbols([op_amp("8", "1"), op_amp("8", "7")]),
+        );
+        assert!(circuit.build(&()).to_netlist().is_ok());
+
+        let mut circuit = CircuitBuilder::<()>::new();
+        circuit.instantiate_part(
+            crate::test_parts::dual_comparator()
+                .with_schematic_symbols([op_amp("vcc", "1"), op_amp("vcc", "out")]),
+        );
+        let errors = circuit.build(&()).to_netlist().unwrap_err().errors;
+        let kinds: Vec<_> = errors.iter().map(|e| e.kind.clone()).collect();
+        let unknown = |pin_id: &str| CircuitErrorKind::UnknownPinId {
+            ref_name: "U1".into(),
+            pin_id: pin_id.into(),
+        };
+        assert_eq!(kinds, [unknown("out"), unknown("vcc")]);
     }
 
     /// The pins of [`Part::global_labels`] get global labels: unknown pin IDs and invalid names

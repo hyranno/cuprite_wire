@@ -542,6 +542,7 @@ impl KeyedNodes {
     }
 
     /// The node of `key`; panics with `owner` (e.g. "the part") and the keys if there is none.
+    #[track_caller]
     fn by_key(&self, key: &str, owner: impl std::fmt::Display) -> &Node {
         match self.index.get(key) {
             Some(&i) => &self.pins[i].1,
@@ -658,8 +659,6 @@ fn get_unit(units: &[UnitNodes], unit: u32) -> Option<&UnitNodes> {
     units.get(index)
 }
 
-/// The unit `unit` (from 1) of `units`; panics with `owner` (e.g. "the part") if there is none.
-#[track_caller]
 /// Adds a node for each pin of `part` instantiated at `trace` to `nets`, with the part's internal
 /// connections and global labels. Returns the node of each pin ID.
 fn add_pin_nodes(
@@ -696,6 +695,8 @@ fn add_pin_nodes(
     pin_mapping
 }
 
+/// The unit `unit` (from 1) of `units`; panics with `owner` (e.g. "the part") if there is none.
+#[track_caller]
 fn unit_or_panic(units: &[UnitNodes], unit: u32, owner: impl std::fmt::Display) -> &UnitNodes {
     match get_unit(units, unit) {
         Some(nodes) => nodes,
@@ -707,6 +708,7 @@ fn unit_or_panic(units: &[UnitNodes], unit: u32, owner: impl std::fmt::Display) 
 impl std::ops::Index<&str> for PartNodes {
     type Output = Node;
 
+    #[track_caller]
     fn index(&self, id: &str) -> &Node {
         self.pins.by_key(id, "the part")
     }
@@ -715,6 +717,7 @@ impl std::ops::Index<&str> for PartNodes {
 impl std::ops::Index<&String> for PartNodes {
     type Output = Node;
 
+    #[track_caller]
     fn index(&self, id: &String) -> &Node {
         self.pins.by_key(id, "the part")
     }
@@ -778,6 +781,7 @@ impl UnitNodes {
 impl std::ops::Index<&str> for UnitNodes {
     type Output = Node;
 
+    #[track_caller]
     fn index(&self, key: &str) -> &Node {
         self.pins
             .by_key(key, format_args!("unit {} of the part", self.unit))
@@ -787,6 +791,7 @@ impl std::ops::Index<&str> for UnitNodes {
 impl std::ops::Index<&String> for UnitNodes {
     type Output = Node;
 
+    #[track_caller]
     fn index(&self, key: &String) -> &Node {
         &self[key.as_str()]
     }

@@ -143,7 +143,9 @@ impl Netlist {
     /// The KiCad properties (footprint, symbol, flags, fields) are those of
     /// [`Part::kicad`](crate::parts::Part::kicad); a part without KiCad information has only its
     /// value. Simulation models (and the `Sim.*` fields of KiCad, which hold the path of a model
-    /// file), tolerances and ratings are not in the snapshot.
+    /// file), tolerances and ratings are not in the snapshot. Like the KiCad netlist, it has no pins
+    /// that are not placed ([`Component::is_pin_placed`](crate::netlist::Component::is_pin_placed)),
+    /// nor the nets with only such pins.
     pub fn snapshot(&self) -> NetlistSnapshot {
         let components = self
             .components
@@ -196,6 +198,7 @@ impl Netlist {
                 pins: net
                     .nodes
                     .iter()
+                    .filter(|node| self.components[node.component].is_pin_placed(&node.pin_id))
                     .map(|node| {
                         PinRef::new(
                             self.components[node.component].instance_path(),
@@ -204,6 +207,7 @@ impl Netlist {
                     })
                     .collect(),
             })
+            .filter(|net: &SnapshotNet| !net.pins.is_empty())
             .collect();
         NetlistSnapshot::sorted(components, nets)
     }

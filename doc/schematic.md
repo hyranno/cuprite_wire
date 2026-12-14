@@ -17,7 +17,7 @@ use cuprite_wire::schematic::SchematicOptions;
 
 let netlist = circuit.build(&()).to_netlist()?;
 std::fs::write("board.json", netlist.to_schematic().to_string())?;     // the whole circuit
-let preamp = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/preamp/"));
+let preamp = netlist.to_schematic_with(&SchematicOptions::new().subcircuit("/preamp/"))?;
 preamp.write(&mut std::fs::File::create("preamp.json")?)?;              // one subcircuit
 ```
 
@@ -64,6 +64,11 @@ Each component is drawn with the symbols of the analog skin (`SchematicSymbol`),
 and a box with the pins on none of them. A component with several symbols (the units of a dual
 op-amp) is named `U1A`, `U1B`, ... like the units of a KiCad symbol.
 
+The units of a shared part that are not placed (`doc/circuits.md` section 3) are not drawn, as in
+KiCad, and the others keep their letters: `U1B` if only the second op-amp is placed. An op-amp whose
+supply pins are in a unit that is not placed is drawn without them, and a box has only the
+placed pins.
+
 Without symbols given by the part, they are inferred, in this order:
 
 1. **Op-amps** from the KiCad pins: one symbol for each unit with an input pin `+`, an input pin
@@ -92,7 +97,10 @@ c.instantiate_part(DiodeSod123::new("BAT54").with_schematic_symbols([schottky]))
 
 The symbols are resistors, capacitors, inductors, crystals, diodes, LEDs, Schottky diodes,
 voltage and current sources, NPN and PNP transistors and op-amps (`SchematicSymbol::op_amp`,
-`op_amp_with_supplies`); each takes the pin IDs of the part on its terminals.
+`op_amp_with_supplies`); each takes the pin IDs of the part on its terminals. `to_netlist` reports
+a pin ID the part does not have (`UnknownPinId`). The terminals of a current source are those of
+SPICE: a positive current flows from the positive terminal (on top) through the source to the negative
+one, and the symbol has no arrow.
 
 ## 4. Supplies and net names
 
@@ -108,7 +116,8 @@ voltage and current sources, NPN and PNP transistors and op-amps (`SchematicSymb
 
 A whole board gets crowded; a subcircuit instance is easier to read alone.
 `SchematicOptions::subcircuit` takes the path of the instance (`/preamp/`, `/amp/stage#1/` for a
-nested one; the slashes at the ends may be left out, and `/` draws the whole circuit):
+nested one; the slashes at the ends may be left out, and `/` draws the whole circuit). A path the
+circuit does not have is an error (`UnknownSubcircuitError`), which lists the paths it has.
 
 - the drawing has the components inside the instance;
 - the nets connected to its interface, or to pins outside, are flags named after the fields of the

@@ -85,7 +85,9 @@ pub trait Part: Any + Debug + DynClone {
     /// The symbols the part is drawn with in a [schematic](crate::schematic), one cell for each
     /// (e.g. the units of a dual op-amp); the pins on none of them are drawn in a box. `None`
     /// (the default) infers them from the KiCad information and the SPICE description, and
-    /// `Some(vec![])` draws the part as a box.
+    /// `Some(vec![])` draws the part as a box. Converting the circuit to a netlist reports the pins
+    /// on them that the part does not have
+    /// ([`CircuitErrorKind::UnknownPinId`](crate::error::CircuitErrorKind::UnknownPinId)).
     fn schematic_symbols(&self) -> Option<Vec<SchematicSymbol>> {
         None
     }
@@ -129,13 +131,22 @@ pub struct UnitPins {
 
 impl UnitPins {
     /// A unit with the pins `pins`, as `(role name, pin ID)`.
+    ///
+    /// # Panics
+    ///
+    /// If a role name is given twice.
+    #[track_caller]
     pub fn new(pins: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
-        UnitPins {
-            pins: pins
-                .into_iter()
-                .map(|(role, pin)| (role.into(), pin.into()))
-                .collect(),
+        let mut unit = UnitPins::default();
+        // A loop, as the location of the caller does not go through a closure.
+        for (role, pin) in pins {
+            let (role, pin) = (role.into(), pin.into());
+            if let Some(first) = unit.pins.get(&role) {
+                panic!("the role `{role}` is given to two pins of the unit: `{first}` and `{pin}`");
+            }
+            unit.pins.insert(role, pin);
         }
+        unit
     }
 }
 
@@ -357,6 +368,12 @@ impl fmt::Display for PinType {
 mod tests {
     use super::*;
     use crate::test_parts::strings;
+
+    #[test]
+    #[should_panic(expected = "the role `out` is given to two pins of the unit: `1` and `2`")]
+    fn test_duplicate_role() {
+        UnitPins::new([("out", "1"), ("in", "3"), ("out", "2")]);
+    }
 
     #[test]
     fn test_part_pins() {
