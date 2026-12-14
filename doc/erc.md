@@ -193,7 +193,10 @@ let ports = McuPorts::from_fn(|index| match names[index].as_str() {
 });
 check_subcircuit(&Mcu, &(), &ports, &ErcSettings::default())?.assert_clean();
 ```
+
 `check_subcircuit` fails only if the subcircuit cannot be converted to a netlist.
+`examples/sensor_frontend/` checks each of its subcircuits this way, and the whole board before
+writing its netlist.
 
 A subcircuit that places units of a shared part of the circuit around it (`doc/circuits.md`
 section 3) is given a `SharedPart` made by another builder for the test. `check_subcircuit` puts
@@ -216,5 +219,4 @@ check_subcircuit(&Channel { comparator, unit: 2 }, &(), &ports, &ErcSettings::de
 The units placed outside the subcircuit are left out, and `MissingUnit` and the rules after it are
 not reported. The pins common to every unit are checked if the subcircuit connects them, and left
 to the circuit around it if no placement connects them to anything.
-`examples/sensor_frontend/` checks each of its subcircuits this way, and the whole board before
-writing its netlist.
+`examples/comparator_bank.rs` checks a channel of its board this way.

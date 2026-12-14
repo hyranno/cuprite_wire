@@ -20,7 +20,8 @@
 //! A circuit is described with a [`circuit::CircuitBuilder`], built
 //! ([`circuit::CircuitBuilder::build`]) and converted into a [`netlist::Netlist`]
 //! ([`circuit::BuiltCircuit::to_netlist`]), which is exported to KiCad ([`netlist::Netlist::to_kicad`]), to SPICE
-//! ([`netlist::Netlist::to_spice`]) or checked by ERC ([`netlist::Netlist::erc`]).
+//! ([`netlist::Netlist::to_spice`]), drawn as a schematic ([`netlist::Netlist::to_schematic`]) or
+//! checked by ERC ([`netlist::Netlist::erc`]).
 //!
 //! # Guides
 //!
@@ -29,6 +30,7 @@
 //! | [Getting started](https://github.com/hyranno/cuprite_wire/blob/main/doc/getting_started.md) | from an empty project to a netlist in pcbnew: parts, a subcircuit, its ERC and SPICE tests, the board and its snapshot |
 //! | [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md) | parts, labels, subcircuits, errors ([`circuit`], [`parts`], [`subcircuit`]) |
 //! | [Exporting a KiCad netlist](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_netlist_usage.md) | the netlist for pcbnew and the bill of materials ([`kicad`]) |
+//! | [Drawing a schematic](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md) | the circuit as an SVG drawn by netlist2svg, its symbols ([`schematic`]) |
 //! | [Generating parts from KiCad libraries](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_part_macro.md) | [`kicad_part!`] and [`basic`] |
 //! | [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) | [`spice_part!`], the `sim` block, dialects |
 //! | [Pins of IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis_part_macro.md) | `ibis_part!` (feature `ibis`): the pins of IBIS models, checked at compile time |

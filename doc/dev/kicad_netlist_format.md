@@ -61,7 +61,8 @@ pcbnew does not use its contents. It may be emitted as human-readable informatio
 ```
 
 Eeschema writes one `sheet` per hierarchical sheet, and `title_block` contains `comment` 1 through 9.
-Since this project has no schematic, `design` can be omitted or kept minimal.
+cuprite_wire writes only `source` (if set) and `tool`: there is no sheet to describe, and a date
+would change the output on every export (`doc/kicad_netlist_usage.md` section 4).
 
 ## 3. `components` section
 
@@ -118,8 +119,9 @@ When updating from a netlist, pcbnew matches existing footprints to netlist comp
 If "Link footprints using symbol references" is selected in the dialog, matching uses the reference instead.
 
 - Unless the **same UUID** is emitted for the same component on every export, pcbnew treats the
-  footprint as a different one and it must be placed again. cuprite_wire should derive UUIDs
-  deterministically from component identity (e.g. UUID v5 with a fixed namespace).
+  footprint as a different one and it must be placed again. cuprite_wire derives them (UUID v5 with
+  a fixed namespace) from the hierarchical path and the instance name
+  (`doc/kicad_netlist_usage.md` section 3).
 - For multi-unit parts (e.g. a dual op-amp), Eeschema has one symbol per unit, so they are merged into
   one `comp` whose `tstamps` lists several UUIDs
   (`(tstamps "uuid-A" "uuid-B" "uuid-C")`). pcbnew keeps all of them.
@@ -161,7 +163,8 @@ If "Link footprints using symbol references" is selected in the dialog, matching
 
 - For components whose `libsource` (`lib`, `part`) matches, pcbnew only sets
   the footprint filters from `footprints` and the pin count from the number of `pins`.
-  These mainly serve footprint-assignment tools, so this project, which always specifies `footprint`, may omit the section.
+  These mainly serve footprint-assignment tools. cuprite_wire always writes the `footprint`, so it
+  does not write this section.
 - `aliases` / `alias` are also read, but current Eeschema does not emit them.
 - `type` of `pin` is the electrical type of the symbol pin (same vocabulary as `pintype` in section 6).
 
