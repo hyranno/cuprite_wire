@@ -1,0 +1,791 @@
+//! Simulations with typed analyses, and the measurements of their results.
+
+use super::rc_filter_bench;
+use crate::{
+    circuit::{CircuitBuilder, Named},
+    naming::NetLabel,
+    spice::{Ammeter, IndependentSource, Simulator, Waveform},
+    test_parts::{RcStage, Resistor, deck_of, simulation_error_message},
+};
+
+on_each_simulator!(
+    typed_analyses,
+    typed_measurements,
+    pwl_cascade,
+    typed_operating_point,
+    typed_transient_options,
+    typed_initial_conditions,
+    simulator_settings,
+    optran_without_control,
+    typed_result_errors,
+    typed_ac_probes,
+    typed_ac_phase,
+    typed_ac_measurements,
+    typed_noise,
+    noise_input_without_ac,
+    ac_without_source,
+);
+
+/// Without a source with an AC value ngspice gives 0 everywhere; the measurements say why.
+fn ac_without_source(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Ac;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let ac = Ac::decade(5, 10.0, 1e3).probes([input.clone(), out.clone()]);
+    let sim = simulator.run(&deck.analysis(&ac)).unwrap();
+    let result = sim.result(&ac).unwrap();
+    assert!(result.get(&out).unwrap().iter().all(|v| v.norm() == 0.0));
+    for response in [result.response(&out), result.transfer(&out, &input)] {
+        let error = response.unwrap_err().to_string();
+        assert!(error.contains("with_ac"), "{error}");
+    }
+}
+
+/// The measurements of [`crate::spice::measure`] on the RC filter (tau = 1 ms) driven by a pulse
+/// from 1 ms to 6 ms, against the solution: the edges between 10 % and 90 % take ln 9 tau, 50 % is
+/// reached ln 2 tau after the input, and the capacitor takes the charge C (1 - exp(-5)).
+fn typed_measurements(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::{Dc, Tran},
+        measure::{Levels, Threshold},
+    };
+    let tau = 1e-3;
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(Waveform::Pulse {
+            initial: 0.0,
+            pulsed: 1.0,
+            delay: 1e-3,
+            rise: 1e-9,
+            fall: 1e-9,
+            width: 5e-3,
+            period: 1.0,
+        }),
+    ));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let current = deck.current("V1").unwrap();
+    let tran = Tran::new(10e-6, 12e-3).probes([input.clone(), out.clone(), current.clone()]);
+    // Sweeping down: the scale decreases.
+    let dc = Dc::new(&deck.source("V1").unwrap(), 1.0, 0.0, -0.5).probe(&out);
+    let sim = simulator.run(&deck.analysis(&tran).analysis(&dc)).unwrap();
+    let result = sim.result(&tran).unwrap();
+    let near = |what: &str, actual: Option<f64>, expected: f64| {
+        let actual = actual.unwrap_or_else(|| panic!("{what}: none"));
+        assert!(
+            (actual - expected).abs() < expected.abs() * 0.01,
+            "{what}: {actual}, expected {expected}"
+        );
+    };
+
+    let signal = result.signal(&out).unwrap();
+    let edges = Levels::absolute(0.1, 0.9);
+    near("rise", signal.rise_time(edges), 9f64.ln() * tau);
+    near("fall", signal.fall_time(edges), 9f64.ln() * tau);
+    let delay = result.signal(&input).unwrap().delay(
+        Threshold::rising(0.5),
+        &signal,
+        Threshold::rising(0.5),
+    );
+    near("delay", delay, 2f64.ln() * tau);
+    let pulse = signal.window(1e-3..6e-3).unwrap();
+    let settled = 1.0 - (-5.0f64).exp();
+    near("final", Some(pulse.final_value()), settled);
+    near("max", Some(signal.max().value), settled);
+    near("max at", Some(signal.max().at), 6e-3);
+    // Within 1 % of 1 V after ln 100 tau.
+    near(
+        "settling",
+        pulse.settling_time(1.0, 0.01),
+        100f64.ln() * tau,
+    );
+    assert_eq!(pulse.overshoot(1.0), Some(0.0));
+    // The current flows out of the source's positive pin, so its charge is negative.
+    let charge = result
+        .signal(&current)
+        .unwrap()
+        .window(1e-3..6e-3)
+        .unwrap()
+        .integral();
+    near("charge", Some(charge), -100e-9 * settled);
+
+    let Err(crate::spice::SimulationError::Analysis(reason)) =
+        sim.result(&dc).unwrap().signal(&out)
+    else {
+        panic!("a decreasing scale is measured");
+    };
+    assert!(reason.contains("decreases from 1 to 0.5"), "{reason}");
+}
+
+/// The thermal noise of the RC filter: √(4kTR) at the input at any temperature, and kT/C at the
+/// output over the whole band, as ngspice integrates it.
+fn typed_noise(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    const BOLTZMANN: f64 = 1.380649e-23;
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(1.0),
+    ))
+    .temperature(125.0);
+    let out = deck.voltage("/OUT").unwrap();
+    let source = deck.source("V1").unwrap();
+    let noise = Noise::decade(&out, &source, 20, 0.01, 100e6);
+    // Across the resistor: the noise of the output, the other way around.
+    let across = Noise::linear(
+        &deck.voltage_between("/IN", "/OUT").unwrap(),
+        &source,
+        3,
+        1.0,
+        3.0,
+    );
+    let deck = deck
+        .analysis(&noise)
+        .control(["setplot next", "print onoise_total"])
+        .analysis(&across);
+    let sim = simulator.run(&deck).unwrap();
+    let result = sim.result(&noise).unwrap();
+    let kt = BOLTZMANN * (125.0 + 273.15);
+    let near = |what: &str, actual: f64, expected: f64, tolerance: f64| {
+        assert!(
+            ((actual - expected) / expected).abs() < tolerance,
+            "{what}: {actual}, expected {expected}"
+        );
+    };
+    let resistor = (4.0 * kt * 10e3).sqrt();
+    for (f, density) in result.frequency().iter().zip(result.input_density()) {
+        near(&format!("input at {f} Hz"), *density, resistor, 1e-4);
+    }
+    // Low-pass at 1 / (2π RC) = 159 Hz.
+    let corner = 1.0 / (std::f64::consts::TAU * 1e-3);
+    let at = |f: f64| resistor / (1.0 + (f / corner).powi(2)).sqrt();
+    near(
+        "output at 1 kHz",
+        result.output_density_at(1e3).unwrap(),
+        at(1e3),
+        1e-3,
+    );
+    let total = result.integrated_output(..).unwrap();
+    near("kT/C", total, (kt / 100e-9).sqrt(), 1e-3);
+    near(
+        "onoise_total",
+        total,
+        sim.expect_value("onoise_total"),
+        1e-6,
+    );
+    // Below the corner, the noise is nearly white.
+    near(
+        "band",
+        result.integrated_output(1.0..10.0).unwrap(),
+        resistor * 3.0,
+        1e-3,
+    );
+
+    let across = sim.result(&across).unwrap();
+    near("across", across.output_density()[0], at(1.0), 1e-4);
+}
+
+/// The input source of a noise analysis needs an AC value.
+fn noise_input_without_ac(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(0.0)));
+    let noise = Noise::decade(
+        &deck.voltage("/OUT").unwrap(),
+        &deck.source("V1").unwrap(),
+        1,
+        1.0,
+        10.0,
+    );
+    let error = simulation_error_message(simulator.run(&deck.analysis(&noise)).unwrap_err());
+    assert!(error.contains("has no AC value"), "{error}");
+}
+
+/// Typed analyses mixed with string commands in one deck, read without file or column names.
+fn typed_analyses(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Ac, Dc, Tran};
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0)
+            .with_ac(1.0)
+            .with_waveform(Waveform::Pulse {
+                initial: 0.0,
+                pulsed: 1.0,
+                delay: 0.0,
+                rise: 1e-9,
+                fall: 1e-9,
+                width: 1.0,
+                period: 2.0,
+            }),
+    ));
+    let out = deck.voltage("/OUT").unwrap();
+    let across = deck.voltage_between("/IN", "/OUT").unwrap();
+    let current = deck.current("V1").unwrap();
+    let tran = Tran::new(10e-6, 5e-3).probes([out.clone(), across.clone(), current.clone()]);
+    let ac = Ac::decade(50, 1.0, 100e3).probes([out.clone(), current.clone()]);
+    let dc = Dc::new(&deck.source("V1").unwrap(), 0.0, 2.0, 0.5).probe(&out);
+    let deck = deck
+        .analysis(&tran)
+        .analysis(&ac)
+        // `meas ... WHEN` takes a vector or `vdb(<node>)`, not an expression like `db(v(...))`.
+        .control([r#"meas ac f3db WHEN vdb("/OUT")=-3"#])
+        .analysis(&dc);
+    let sim = simulator.run(&deck).unwrap();
+
+    let t = sim.result(&tran).unwrap();
+    let v = t.interpolate(&out, 1e-3).unwrap().unwrap();
+    assert!((v - 0.632).abs() < 0.01, "{v}");
+    let vr = t.interpolate(&across, 1e-3).unwrap().unwrap();
+    assert!((v + vr - 1.0).abs() < 1e-3, "{v} + {vr}");
+    let i = t.interpolate(&current, 1e-3).unwrap().unwrap();
+    // The current flows out of the positive pin of the source: -(1 - v) / 10k.
+    assert!((i + (1.0 - v) / 10e3).abs() < 1e-6, "{i}");
+
+    let a = sim.result(&ac).unwrap();
+    let index = a.frequency().iter().position(|&f| f >= 10e3).unwrap();
+    let gain = a.get(&out).unwrap()[index].db();
+    assert!((gain + 36.0).abs() < 0.2, "{gain}");
+    assert!(a.get(&across).is_err());
+    let f3db = sim.expect_value("f3db");
+    assert!((f3db - 159.15).abs() < 2.0, "{f3db}");
+
+    let d = sim.result(&dc).unwrap();
+    assert_eq!(d.scale(), [0.0, 0.5, 1.0, 1.5, 2.0]);
+    assert_eq!(d.get(&out).unwrap(), d.scale());
+
+    // An analysis of another deck.
+    assert!(matches!(
+        sim.result(&Tran::new(10e-6, 5e-3).probe(&out)),
+        Err(crate::spice::SimulationError::Analysis(_))
+    ));
+}
+
+/// The result of one deck drives a source of another as a simplified PWL waveform.
+fn pwl_cascade(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Tran;
+    let pulse = Waveform::Pulse {
+        initial: 0.0,
+        pulsed: 1.0,
+        delay: 0.2e-3,
+        rise: 1e-6,
+        fall: 1e-6,
+        width: 1e-3,
+        period: 2e-3,
+    };
+    let upstream = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(pulse),
+    ));
+    let up_out = upstream.voltage("/OUT").unwrap();
+    let up_tran = Tran::new(1e-6, 4e-3).probe(&up_out);
+    let up = simulator
+        .run(&upstream.analysis(&up_tran))
+        .unwrap()
+        .result(&up_tran)
+        .unwrap();
+    let tolerance = 1e-3;
+    let pwl = up.pwl(&up_out, tolerance).unwrap();
+    let Waveform::Pwl(points) = &pwl else {
+        unreachable!()
+    };
+    assert!(
+        points.len() * 10 < up.scale().len(),
+        "{} of {}",
+        points.len(),
+        up.scale().len()
+    );
+
+    let downstream = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_waveform(pwl.clone()),
+    ));
+    let down_in = downstream.voltage("/IN").unwrap();
+    let down_tran = Tran::new(1e-6, 4e-3).probe(&down_in);
+    let down = simulator
+        .run(&downstream.analysis(&down_tran))
+        .unwrap()
+        .result(&down_tran)
+        .unwrap();
+    for (&t, &v) in up.scale().iter().zip(up.get(&up_out).unwrap()) {
+        let driven = down.interpolate(&down_in, t).unwrap().unwrap();
+        // The tolerance, and the interpolation between the time points of the second deck.
+        assert!((driven - v).abs() < 2.0 * tolerance, "{t}: {driven} vs {v}");
+    }
+}
+
+fn typed_operating_point(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Op, ProbeError};
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(Named("vin", IndependentSource::voltage(10.0)));
+    let meter = circuit.instantiate_part(Ammeter);
+    let top = circuit.instantiate_part(Resistor("1k"));
+    let bottom = circuit.instantiate_part(Resistor("3k"));
+    circuit.connect(v[IndependentSource::P], meter[Ammeter::P]);
+    circuit.connect(meter[Ammeter::N], top["1"]);
+    circuit.connect(top["2"], bottom["1"]);
+    circuit.label(bottom["1"], NetLabel::local("MID"));
+    circuit.label(bottom["2"], NetLabel::global("GND"));
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let mid = deck.voltage("/MID").unwrap();
+    let current = deck.current("vm1").unwrap();
+    assert_eq!(current.expression(), "i(VM1)");
+    assert_eq!(deck.voltage("GND"), Err(ProbeError::Ground("GND".into())));
+    assert_eq!(
+        deck.voltage("/NONE"),
+        Err(ProbeError::UnknownNet("/NONE".into()))
+    );
+    let candidates = vec![
+        ("V1".to_string(), "/vin".to_string()),
+        ("VM1".to_string(), "/VM#1".to_string()),
+    ];
+    assert_eq!(
+        deck.current("R1"),
+        Err(ProbeError::UnknownVoltageSource {
+            name: "R1".into(),
+            candidates: candidates.clone(),
+        })
+    );
+    assert_eq!(
+        deck.current("/R#1").unwrap_err().to_string(),
+        "no voltage source named \"/R#1\" (give the element name, e.g. `V1`, or the instance \
+         path, e.g. `/sub/vin`); the voltage sources are V1 (/vin), VM1 (/VM#1)"
+    );
+    assert_eq!(deck.current("/vin").unwrap().expression(), "i(V1)");
+    assert_eq!(deck.current("/VM#1").unwrap(), current);
+    assert_eq!(deck.source("v1").unwrap().element(), "V1");
+    assert_eq!(deck.source("/vin").unwrap().element(), "V1");
+    assert_eq!(
+        deck.source("R1"),
+        Err(ProbeError::UnknownSource {
+            name: "R1".into(),
+            candidates,
+        })
+    );
+    let ground = deck.voltage_between("GND", "/MID").unwrap();
+    assert_eq!(ground.expression(), r#"(-v("/MID"))"#);
+    let op = Op::new().probes([mid.clone(), current.clone(), ground.clone()]);
+    let sim = simulator.run(&deck.analysis(&op)).unwrap();
+    let result = sim.result(&op).unwrap();
+    assert!((result.get(&mid).unwrap() - 7.5).abs() < 1e-6);
+    assert!((result.get(&current).unwrap() - 2.5e-3).abs() < 1e-9);
+    assert!((result.get(&ground).unwrap() + 7.5).abs() < 1e-6);
+}
+
+#[test]
+#[should_panic(expected = "the deck already has the analysis tran 1e-5 0.001")]
+fn test_analysis_added_twice() {
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let out = deck.voltage("/OUT").unwrap();
+    let tran = crate::spice::analysis::Tran::new(10e-6, 1e-3).probe(&out);
+    let _ = deck.analysis(&tran).analysis(&tran);
+}
+
+/// `.ic` and `.nodeset` on a net checked like a probe: the capacitor of an RC filter driven by 0 V
+/// starts at 2 V and discharges.
+fn typed_initial_conditions(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Op, ProbeError, Tran};
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(0.0)));
+    assert_eq!(
+        deck.clone().initial_condition("/NONE", 1.0).unwrap_err(),
+        ProbeError::UnknownNet("/NONE".into())
+    );
+    assert_eq!(
+        deck.clone().nodeset("GND", 1.0).unwrap_err(),
+        ProbeError::Ground("GND".into())
+    );
+    let out = deck.voltage("/OUT").unwrap();
+    let uic = Tran::new(10e-6, 2e-3).with_uic().probe(&out);
+    let op = Op::new().probe(&out);
+    let deck = deck
+        .initial_condition("/OUT", 2.0)
+        .unwrap()
+        .nodeset("/OUT", 1.5)
+        .unwrap();
+    assert!(
+        deck.to_string()
+            .contains(".ic v(\"/OUT\")=2\n.nodeset v(\"/OUT\")=1.5\n"),
+        "{deck}"
+    );
+    let sim = simulator.run(&deck.analysis(&uic).analysis(&op)).unwrap();
+    let uic = sim.result(&uic).unwrap();
+    let v0 = uic.get(&out).unwrap()[0];
+    assert!((v0 - 2.0).abs() < 1e-3, "{v0}");
+    // tau = 10k * 100n = 1 ms
+    let v = uic.interpolate(&out, 1e-3).unwrap().unwrap();
+    assert!((v - 2.0 * (-1.0f64).exp()).abs() < 0.02, "{v}");
+    // The node set is only a guess: the operating point is 0 V.
+    let v = sim.result(&op).unwrap().get(&out).unwrap();
+    assert!(v.abs() < 1e-6, "{v}");
+}
+
+/// `.temp`, `.options` and `optran`, whose effects the log reports.
+fn simulator_settings(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::Op,
+        options::{Method, Optran, SimOptions},
+    };
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let out = deck.voltage("/OUT").unwrap();
+    let op = Op::new().probe(&out);
+    let deck = deck
+        .temperature(125.0)
+        .options(SimOptions::new().method(Method::Gear).reltol(1e-4))
+        .options(SimOptions::new())
+        .optran(Optran::new(1e-6, 10e-3).ramp(1e-3))
+        .analysis(&op);
+    let text = deck.to_string();
+    assert!(
+        text.contains(".temp 125\n.options method=gear reltol=1e-4\n.control\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("set wr_vecnames\noptran 0 0 0 1e-6 0.01 0.001\nop\n"),
+        "{text}"
+    );
+    let sim = simulator.run(&deck).unwrap();
+    assert!(sim.log().contains("TEMP = 125.0"), "{}", sim.log());
+    assert!(sim.log().contains("Transient op started"), "{}", sim.log());
+    // The operating point is the end of the transient analysis: the capacitor (tau = 1 ms) has
+    // settled after 9 ms (it would be at 0.1 V after 0.1 ms).
+    let v = sim.result(&op).unwrap().get(&out).unwrap();
+    assert!((v - 1.0).abs() < 1e-3, "{v}");
+}
+
+/// Without control commands, `optran` is followed by `run`, which runs the analyses of the
+/// directives.
+fn optran_without_control(simulator: &dyn Simulator) {
+    use crate::spice::options::Optran;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)))
+        .directive(".op")
+        .optran(Optran::new(1e-6, 100e-6));
+    assert!(
+        deck.to_string().contains("optran 0 0 0 1e-6 1e-4 0\nrun\n"),
+        "{deck}"
+    );
+    let sim = simulator.run(&deck).unwrap();
+    assert!(sim.log().contains("Transient op started"), "{}", sim.log());
+}
+
+/// `with_uic` starts from the discharged capacitor instead of the operating point, `with_start`
+/// records from its time on, and `with_max_step` makes ngspice take more points.
+fn typed_transient_options(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Tran;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let out = deck.voltage("/OUT").unwrap();
+    let from_op = Tran::new(10e-6, 2e-3).probe(&out);
+    let uic = Tran::new(10e-6, 2e-3).with_uic().probe(&out);
+    let late = Tran::new(10e-6, 2e-3)
+        .with_start(1e-3)
+        .with_uic()
+        .probe(&out);
+    let fine = Tran::new(10e-6, 2e-3)
+        .with_max_step(1e-6)
+        .with_uic()
+        .probe(&out);
+    let sim = simulator
+        .run(
+            &deck
+                .analysis(&from_op)
+                .analysis(&uic)
+                .analysis(&late)
+                .analysis(&fine),
+        )
+        .unwrap();
+
+    let from_op = sim.result(&from_op).unwrap();
+    assert!(
+        from_op
+            .get(&out)
+            .unwrap()
+            .iter()
+            .all(|v| (v - 1.0).abs() < 1e-6)
+    );
+    let uic = sim.result(&uic).unwrap();
+    // The capacitor starts discharged (ngspice gives 1e-4 V at the first point).
+    let v0 = uic.get(&out).unwrap()[0];
+    assert!(v0.abs() < 1e-3, "{v0}");
+    let v = uic.interpolate(&out, 1e-3).unwrap().unwrap();
+    assert!((v - 0.632).abs() < 0.01, "{v}");
+
+    let late = sim.result(&late).unwrap();
+    let first = late.scale()[0];
+    assert!((1e-3..1.01e-3).contains(&first), "{first}");
+    let v = late.interpolate(&out, 1.5e-3).unwrap().unwrap();
+    assert!((v - 0.777).abs() < 0.01, "{v}");
+
+    let fine = sim.result(&fine).unwrap();
+    assert!(
+        fine.scale().len() > 2 * uic.scale().len(),
+        "{} points for {}",
+        fine.scale().len(),
+        uic.scale().len()
+    );
+    assert!(fine.scale().windows(2).all(|t| t[1] - t[0] <= 1.000_001e-6));
+}
+
+#[test]
+fn test_transient_command() {
+    use crate::spice::analysis::{AnalysisCommand, Tran};
+    let tran = Tran::new(10e-6, 2e-3);
+    assert_eq!(tran.command(), "tran 1e-5 0.002");
+    assert_eq!(tran.clone().with_uic().command(), "tran 1e-5 0.002 uic");
+    assert_eq!(
+        tran.clone().with_start(1e-3).command(),
+        "tran 1e-5 0.002 0.001"
+    );
+    assert_eq!(
+        tran.clone().with_max_step(1e-6).with_uic().command(),
+        "tran 1e-5 0.002 0 1e-6 uic"
+    );
+    assert_eq!(
+        tran.clone().with_max_step(1e-6).with_start(1e-3).command(),
+        "tran 1e-5 0.002 0.001 1e-6"
+    );
+    // A changed analysis is another analysis.
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0))).analysis(&tran);
+    assert!(deck.analyses().contains(&tran));
+    assert!(!deck.analyses().contains(&tran.clone().with_uic()));
+}
+
+/// The errors reading a typed result: an analysis without probes, a probe the analysis does not
+/// record, and an output file overwritten with other columns.
+fn typed_result_errors(simulator: &dyn Simulator) {
+    use crate::spice::{
+        SimulationError,
+        analysis::{Dc, Op, Tran},
+    };
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
+    let out = deck.voltage("/OUT").unwrap();
+    let input = deck.voltage("/IN").unwrap();
+    let bare = Op::new();
+    let op = Op::new().probe(&out);
+    let dc = Dc::new(&deck.source("V1").unwrap(), 0.0, 1.0, 0.5).probe(&out);
+    let tran = Tran::new(10e-6, 1e-3).probe(&out);
+    let deck = deck
+        .analysis(&bare)
+        .analysis(&op)
+        .analysis(&dc)
+        .analysis(&tran)
+        // Overwrites the output of `tran` with two probes.
+        .control([format!("wrdata analysis4.txt {out} {input}")]);
+    let sim = simulator.run(&deck).unwrap();
+
+    let message = |error: SimulationError| error.to_string();
+    assert_eq!(
+        message(sim.result(&bare).unwrap_err()),
+        "cannot read the result of op: the analysis has no probes"
+    );
+    let op = sim.result(&op).unwrap();
+    assert!((op.get(&out).unwrap() - 1.0).abs() < 1e-6);
+    assert_eq!(
+        message(op.get(&input).unwrap_err()),
+        r#"cannot read the result of the analysis: v("/IN") is not one of its probes"#
+    );
+    let dc = sim.result(&dc).unwrap();
+    assert!(matches!(dc.get(&input), Err(SimulationError::Analysis(_))));
+    assert!(matches!(
+        dc.interpolate(&input, 0.5),
+        Err(SimulationError::Analysis(_))
+    ));
+    assert_eq!(dc.interpolate(&out, 0.25).unwrap(), Some(0.25));
+    assert_eq!(dc.interpolate(&out, 2.0).unwrap(), None);
+    match sim.result(&tran) {
+        Err(SimulationError::Table { file, reason }) => {
+            assert_eq!(file, "analysis4.txt");
+            assert_eq!(reason, "3 columns for 2 (the scale and the probes)");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The values of the voltage across the resistor and the current of the source in an AC analysis,
+/// and the phase in degrees.
+fn typed_ac_probes(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Ac, Complex};
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(1.0),
+    ));
+    let out = deck.voltage("/OUT").unwrap();
+    let across = deck.voltage_between("/IN", "/OUT").unwrap();
+    let current = deck.current("V1").unwrap();
+    let ac = Ac::decade(10, 10.0, 10e3).probes([out.clone(), across.clone(), current.clone()]);
+    let sim = simulator.run(&deck.analysis(&ac)).unwrap();
+    let a = sim.result(&ac).unwrap();
+    assert_eq!(a.frequency().len(), 31);
+    // `wrdata` writes 9 significant digits.
+    let close = |x: Complex, y: Complex| (x.re - y.re).hypot(x.im - y.im) < 1e-8 * y.norm();
+    for (i, &f) in a.frequency().iter().enumerate() {
+        // H = 1 / (1 + jωRC) with RC = 1 ms.
+        let wrc = std::f64::consts::TAU * f * 1e-3;
+        let denominator = 1.0 + wrc * wrc;
+        let expected = Complex {
+            re: 1.0 / denominator,
+            im: -wrc / denominator,
+        };
+        let v = a.get(&out).unwrap()[i];
+        assert!(close(v, expected), "{f}: {v:?} for {expected:?}");
+        let vr = a.get(&across).unwrap()[i];
+        assert!(close(
+            Complex {
+                re: v.re + vr.re,
+                im: v.im + vr.im
+            },
+            Complex { re: 1.0, im: 0.0 }
+        ));
+        // The current flows out of the positive pin of the source: -vr / 10k.
+        let current = a.get(&current).unwrap()[i];
+        let expected = Complex {
+            re: -vr.re / 10e3,
+            im: -vr.im / 10e3,
+        };
+        assert!(
+            close(current, expected),
+            "{f}: {current:?} for {expected:?}"
+        );
+        assert!((v.phase_degrees() + wrc.atan().to_degrees()).abs() < 1e-6);
+    }
+}
+
+/// The phases and the group delay of three RC stages (whose phase goes down to -3π/2) match
+/// `vp()`, `cph()` and `group_delay()` of ngspice.
+fn typed_ac_phase(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Ac;
+    let mut circuit = CircuitBuilder::new();
+    let stages =
+        ["s1", "s2", "s3"].map(|name| circuit.instantiate_subcircuit(Named(name, RcStage)));
+    circuit.connect(stages[0][1], stages[1][0]);
+    circuit.connect(stages[1][1], stages[2][0]);
+    let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+    circuit.connect(v[IndependentSource::P], stages[0][0]);
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let out = deck.voltage("/s3/OUT").unwrap();
+    let ac = Ac::decade(50, 1.0, 100e3).probe(&out);
+    let deck = deck.analysis(&ac).control([format!(
+        r#"wrdata ngspice_phase.txt vp("/s3/OUT") cph({out}) group_delay({out})"#
+    )]);
+    let sim = simulator.run(&deck).unwrap();
+    let a = sim.result(&ac).unwrap();
+    let table = sim.table("ngspice_phase.txt").unwrap();
+    let column = |i: usize| table.column(&table.names()[i]).unwrap();
+    assert_eq!(column(0), a.frequency());
+
+    let values = a.get(&out).unwrap();
+    for (value, vp) in values.iter().zip(column(1)) {
+        assert!((value.phase() - vp).abs() < 1e-6, "{value:?}: {vp}");
+    }
+    let phase = a.continuous_phase(&out).unwrap();
+    for (phase, cph) in phase.iter().zip(column(2)) {
+        assert!((phase - cph).abs() < 1e-6, "{phase}: {cph}");
+    }
+    let last = *phase.last().unwrap();
+    assert!(last < -std::f64::consts::PI, "{last}");
+
+    // The group delay goes from 6 ms (RC of 1 ms each: R1C1 + R2C2 + R3C3 + R1C2 + R1C3 + R2C3)
+    // down to nearly 0 as the phase settles at -3π/2.
+    let delay = a.group_delay(&out).unwrap();
+    assert!((delay[0] - 6e-3).abs() < 1e-5, "{}", delay[0]);
+    assert!(
+        delay.last().unwrap().abs() < 1e-7,
+        "{}",
+        delay.last().unwrap()
+    );
+    // ngspice differs at the ends, where it takes a difference of lower order.
+    let n = delay.len();
+    for (i, (delay, ngspice)) in delay.iter().zip(column(3)).enumerate().take(n - 1).skip(1) {
+        assert!(
+            (delay - ngspice).abs() < 1e-2 * ngspice.abs() + 1e-9,
+            "{}: {delay} for {ngspice}",
+            a.frequency()[i]
+        );
+    }
+}
+
+/// The probes that cannot be made.
+#[test]
+fn test_probe_errors() {
+    use crate::spice::analysis::ProbeError;
+    let mut circuit = rc_filter_bench(IndependentSource::voltage(1.0));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.label(r["1"], NetLabel::local("a$b"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    assert_eq!(
+        deck.voltage_between("GND", "GND"),
+        Err(ProbeError::Ground("GND".into()))
+    );
+    assert_eq!(
+        deck.voltage_between("/OUT", "/NONE"),
+        Err(ProbeError::UnknownNet("/NONE".into()))
+    );
+    assert_eq!(
+        deck.voltage_between("/NONE", "GND"),
+        Err(ProbeError::UnknownNet("/NONE".into()))
+    );
+    assert_eq!(
+        deck.voltage_between("/IN", "/OUT").unwrap().expression(),
+        r#"v("/IN")-v("/OUT")"#
+    );
+    let unsupported = ProbeError::UnsupportedNode {
+        net: "/a$b".into(),
+        node: "/a$b".into(),
+    };
+    assert_eq!(deck.voltage("/a$b"), Err(unsupported.clone()));
+    assert_eq!(deck.voltage_between("/OUT", "/a$b"), Err(unsupported));
+}
+
+/// The frequency response of the RC filter (1 ms): the cutoff against the analytic value and
+/// `meas ... WHEN vdb()` of ngspice, the gain and phase between the frequencies.
+fn typed_ac_measurements(simulator: &dyn Simulator) {
+    use crate::spice::{
+        analysis::Ac,
+        measure::{Reference, Threshold},
+    };
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(2.0),
+    ));
+    let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+    let ac = Ac::decade(50, 1.0, 100e3).probes([input.clone(), out.clone()]);
+    let linear = Ac::linear(11, 0.0, 1e3).probe(&out);
+    let deck = deck
+        .analysis(&ac)
+        .control([r#"meas ac f3db WHEN vdb("/OUT")=3.0103"#])
+        .analysis(&linear);
+    let sim = simulator.run(&deck).unwrap();
+    let a = sim.result(&ac).unwrap();
+    let fc = 1.0 / (std::f64::consts::TAU * 1e-3);
+
+    // The source has an AC magnitude of 2: the response of OUT is 6 dB above the transfer.
+    let h = a.transfer(&out, &input).unwrap();
+    let band = h.band(Reference::Lowest, 10.0 * 2f64.log10()).unwrap();
+    let cutoff = band.high.unwrap();
+    assert!((cutoff - fc).abs() < 1e-3 * fc, "{cutoff} for {fc}");
+    let response = a.response(&out).unwrap();
+    let f3db = sim.expect_value("f3db");
+    let crossing = response.db_crossings(Threshold::falling(3.0103));
+    assert_eq!(crossing.len(), 1);
+    // ngspice interpolates linearly on the frequency, not its logarithm.
+    assert!(
+        (crossing[0] - f3db).abs() < 1e-3 * fc,
+        "{crossing:?}: {f3db}"
+    );
+    // The band is measured from the gain at 1 Hz, 0.0002 dB below that at 0 Hz.
+    assert!(
+        (crossing[0] - cutoff).abs() < 1e-4 * fc,
+        "{crossing:?}: {cutoff}"
+    );
+
+    // Between the frequencies of the analysis.
+    for f in [3.0, 250.0, 7.7e3] {
+        let wrc = f / fc;
+        let gain = h.gain_at(f).unwrap();
+        let expected = -10.0 * (1.0 + wrc * wrc).log10();
+        assert!((gain.db - expected).abs() < 1e-3, "{f}: {gain:?}");
+        let phase = -wrc.atan().to_degrees();
+        assert!((gain.phase_degrees() - phase).abs() < 0.05, "{f}: {gain:?}");
+        let out = response.gain_at(f).unwrap();
+        assert!((out.db - gain.db - 20.0 * 2f64.log10()).abs() < 1e-6);
+    }
+    assert_eq!(h.gain_at(200e3), None);
+
+    // A linear analysis from 0 has no logarithmic scale.
+    let Err(crate::spice::SimulationError::Analysis(reason)) =
+        sim.result(&linear).unwrap().response(&out)
+    else {
+        panic!("a frequency of 0 is measured");
+    };
+    assert!(reason.contains("start the analysis above 0"), "{reason}");
+}

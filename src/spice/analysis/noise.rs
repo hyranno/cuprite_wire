@@ -1,10 +1,11 @@
 //! The noise analysis, `noise`, and its result.
 
-use std::ops::{Bound, RangeBounds};
+use std::ops::RangeBounds;
 
 use crate::spice::{
     SimulationError,
     analysis::{Analysis, FrequencySweep, Probe, Source, next_id, sealed},
+    measure::range_within,
 };
 
 /// A small-signal noise analysis,
@@ -244,24 +245,9 @@ fn integrate(
     range: impl RangeBounds<f64>,
 ) -> Result<f64, SimulationError> {
     let (first, last) = (f[0], f[f.len() - 1]);
-    let bound = |bound: Bound<&f64>, unbounded: f64| match bound {
-        Bound::Included(x) | Bound::Excluded(x) => *x,
-        Bound::Unbounded => unbounded,
-    };
-    let from = bound(range.start_bound(), first);
-    let to = bound(range.end_bound(), last);
-    let error = |what: &str| {
-        SimulationError::Analysis(format!(
-            "the band {from} to {to} Hz of the noise from {first} to {last} Hz: {what}"
-        ))
-    };
-    // Written so that a NaN end fails too.
-    if !(first <= from && to <= last) {
-        return Err(error("it reaches out of the analysis"));
-    }
-    if from >= to {
-        return Err(error("it is empty"));
-    }
+    let (from, to) = range_within(&range, first, last, "analysis", |from, to| {
+        format!("the band {from} to {to} Hz of the noise from {first} to {last} Hz")
+    })?;
     let s: Vec<f64> = density.iter().map(|d| d * d).collect();
     let power: f64 = (0..f.len() - 1)
         .map(|i| segment_integral(f, &s, i, from.max(f[i]), to.min(f[i + 1])))
@@ -349,5 +335,9 @@ mod tests {
                 "{band:?}"
             );
         }
+        let error = noise.integrated_output(1.0..50.0).unwrap_err();
+        assert!(error.to_string().ends_with(
+            "the band 1 to 50 Hz of the noise from 10 to 100 Hz: it reaches out of the analysis"
+        ));
     }
 }

@@ -189,6 +189,35 @@ fn invalid(reason: impl std::fmt::Display) -> SimulationError {
     SimulationError::Analysis(format!("the signal: {reason}"))
 }
 
+/// The ends of `range`, which must not be empty nor reach out of `first` to `last`, the ends of
+/// the `whole` (e.g. "signal"). `describe` names the range from its ends in the error.
+pub(super) fn range_within(
+    range: &impl RangeBounds<f64>,
+    first: f64,
+    last: f64,
+    whole: &str,
+    describe: impl Fn(f64, f64) -> String,
+) -> Result<(f64, f64), SimulationError> {
+    let bound = |bound: Bound<&f64>, unbounded: f64| match bound {
+        Bound::Included(x) | Bound::Excluded(x) => *x,
+        Bound::Unbounded => unbounded,
+    };
+    let from = bound(range.start_bound(), first);
+    let to = bound(range.end_bound(), last);
+    // Written so that a NaN end fails too.
+    let problem = if !(first <= from && to <= last) {
+        format!("it reaches out of the {whole}")
+    } else if from >= to {
+        "it is empty".to_string()
+    } else {
+        return Ok((from, to));
+    };
+    Err(SimulationError::Analysis(format!(
+        "{}: {problem}",
+        describe(from, to)
+    )))
+}
+
 impl Signal {
     /// The signal of `values` at the points of `scale`.
     ///
@@ -262,26 +291,10 @@ impl Signal {
     /// [`SimulationError::Analysis`] if the range reaches out of the signal, is empty (its start
     /// not before its end) or has an end that is NaN.
     pub fn window(&self, range: impl RangeBounds<f64>) -> Result<Signal, SimulationError> {
-        let bound = |bound: Bound<&f64>, unbounded: f64| match bound {
-            Bound::Included(x) | Bound::Excluded(x) => *x,
-            Bound::Unbounded => unbounded,
-        };
-        let from = bound(range.start_bound(), self.start());
-        let to = bound(range.end_bound(), self.end());
-        let error = |what: &str| {
-            SimulationError::Analysis(format!(
-                "the window {from} to {to} of the signal from {} to {}: {what}",
-                self.start(),
-                self.end()
-            ))
-        };
-        // Written so that a NaN end fails too.
-        if !(self.start() <= from && to <= self.end()) {
-            return Err(error("it reaches out of the signal"));
-        }
-        if from >= to {
-            return Err(error("it is empty"));
-        }
+        let (start, end) = (self.start(), self.end());
+        let (from, to) = range_within(&range, start, end, "signal", |from, to| {
+            format!("the window {from} to {to} of the signal from {start} to {end}")
+        })?;
         let first = self.scale.partition_point(|&x| x < from);
         let last = self.scale.partition_point(|&x| x <= to);
         let mut scale = Vec::with_capacity(last - first + 2);
@@ -635,6 +648,13 @@ mod tests {
                 "{range:?}"
             );
         }
+        let message = |range| ramp.window(range).unwrap_err().to_string();
+        assert!(message(1.0..4.0).ends_with(
+            "the window 1 to 4 of the signal from 0 to 3: it reaches out of the signal"
+        ));
+        assert!(
+            message(2.0..1.0).ends_with("the window 2 to 1 of the signal from 0 to 3: it is empty")
+        );
     }
 
     #[test]

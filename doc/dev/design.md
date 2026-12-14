@@ -233,7 +233,7 @@ an option of `SharedNgspice`: the results after the run then hold one point, whi
 does not read them wants.
 
 ngspice sets `savenone` in a static variable and never clears it. Natively the library is
-unloaded after the run, and `test_shared_library_save_none` (`src/spice/tests.rs`) checks that the
+unloaded after the run, and `test_shared_library_save_none` (`src/spice/tests/shared.rs`) checks that the
 next run saves all its points again; in WebAssembly a module runs one deck.
 
 ### 4.3 Controls: a constant transition time

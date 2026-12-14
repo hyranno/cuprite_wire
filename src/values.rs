@@ -455,7 +455,8 @@ pub struct Pair {
     pub error: f64,
 }
 
-fn same(a: f64, b: f64) -> bool {
+/// Whether `a` and `b` are the same value but for rounding errors.
+pub(crate) fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= SAME * a.abs().max(b.abs())
 }
 

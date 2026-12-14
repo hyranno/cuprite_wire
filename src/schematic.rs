@@ -50,7 +50,7 @@ use crate::{
     erc::ErcMark,
     kicad::unit_letters,
     naming::{NetLabel, natural_cmp},
-    netlist::{Component, Net, Netlist},
+    netlist::{Component, Net, NetNode, Netlist},
     parts::PinType,
 };
 
@@ -343,15 +343,7 @@ impl Netlist {
             .iter()
             .map(|component| component.path.to_string().starts_with(scope))
             .collect();
-        let mut next_bit = 2;
-        let mut new_bit = || {
-            next_bit += 1;
-            next_bit - 1
-        };
-        let mut pin_bits: HashMap<(usize, &str), u32> = HashMap::new();
-        // Flags, with whether the net crosses the boundary of the drawing.
-        let mut ports = Vec::new();
-        let mut supply_cells = Vec::new();
+        let mut drawing = Drawing::default();
         for net in &self.nets {
             let (nodes, outside): (Vec<_>, Vec<_>) = net
                 .nodes
@@ -362,147 +354,141 @@ impl Netlist {
                 continue;
             }
             if let Some((supply, name)) = supply_of(net, &self.components) {
-                for node in nodes {
-                    let bit = new_bit();
-                    pin_bits.insert((node.component, &node.pin_id), bit);
-                    supply_cells.push(Cell {
-                        // `#` is not allowed in references.
-                        name: format!("#PWR{}", supply_cells.len() + 1),
-                        cell_type: supply.cell_type().to_string(),
-                        ports: vec![CellPort {
-                            name: "A".to_string(),
-                            direction: match supply {
-                                Supply::Positive => Direction::Output,
-                                Supply::Ground | Supply::Negative => Direction::Input,
-                            },
-                            bit,
-                        }],
-                        attributes: vec![("name", name.clone())],
-                    });
-                }
+                drawing.add_supply_net(&nodes, supply, &name);
             } else {
-                let bit = new_bit();
-                for node in &nodes {
-                    pin_bits.insert((node.component, &node.pin_id), bit);
-                }
                 let crosses = !outside.is_empty()
                     || (scope != "/"
                         && net
                             .interface_ports
                             .iter()
                             .any(|port| port.instance.to_string() == scope));
-                if let Some(name) = flag_name(net, scope, crosses) {
-                    // A flag of a net crossing the boundary of the drawing is an input unless
-                    // the net is driven from inside; a flag of a label only names the net.
+                let flag = flag_name(net, scope, crosses).map(|name| {
                     let driven = nodes.iter().any(|node| {
                         is_output(self.components[node.component].pin_types.get(&node.pin_id))
                     });
-                    ports.push((
+                    Flag {
+                        name,
                         crosses,
-                        CellPort {
-                            name,
-                            direction: if crosses && !driven {
-                                Direction::Input
-                            } else {
-                                Direction::Output
-                            },
-                            bit,
-                        },
-                    ));
-                }
+                        driven,
+                    }
+                });
+                drawing.add_net(&nodes, flag);
             }
         }
-        // Flags must have unique names; those of the boundary keep theirs.
-        let mut port_names = HashSet::new();
-        for crossing in [true, false] {
-            for (_, port) in ports.iter_mut().filter(|(crosses, _)| *crosses == crossing) {
-                port.name = unique_name(std::mem::take(&mut port.name), &mut port_names);
-            }
-        }
-        let ports = ports.into_iter().map(|(_, port)| port).collect();
         let mut cells = Vec::new();
         for (index, component) in self.components.iter().enumerate() {
-            if !inside[index] {
-                continue;
-            }
-            let pin_ids = component.pins.ids();
-            let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
-            if !pin_ids.is_empty() && !pin_ids.iter().any(|pin_id| is_placed(pin_id)) {
-                continue;
-            }
-            // Every placed pin is on a net; the others have no bit, and are left out.
-            let bit = |pin_id: &str| pin_bits.get(&(index, pin_id)).copied();
-            let symbols = symbols_of(component);
-            // The symbols of units that are not placed are left out, but still counted in the
-            // names of the others, which then keep the letters of their units.
-            let drawn: Vec<(usize, &SchematicSymbol)> = symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, symbol)| symbol.required_pins().into_iter().all(is_placed))
-                .collect();
-            let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
-            let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
-            let box_pins: Vec<&String> = pin_ids
-                .iter()
-                .filter(|pin_id| is_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
-                .collect();
-            let has_box = symbols.is_empty() || !box_pins.is_empty();
-            // Whether the part has a box with every unit placed.
-            let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
-            let count = symbols.len() + usize::from(has_box || has_full_box);
-            let name = |unit: usize| match count {
-                1 => component.ref_name.clone(),
-                _ => format!("{}{}", component.ref_name, unit_letters(unit as u32 + 1)),
-            };
-            let value = component.part.value();
-            for (unit, symbol) in drawn {
-                cells.push(Cell {
-                    name: name(unit),
-                    cell_type: symbol.cell_type().to_string(),
-                    ports: symbol
-                        .ports()
-                        .into_iter()
-                        .filter_map(|(port, pin_id, direction)| {
-                            Some(CellPort {
-                                name: port.to_string(),
-                                direction,
-                                bit: bit(pin_id)?,
-                            })
-                        })
-                        .collect(),
-                    attributes: vec![("value", value.clone())],
-                });
-            }
-            if has_box {
-                let name = name(symbols.len());
-                cells.push(Cell {
-                    // The type of a box is shown on it.
-                    cell_type: name.clone(),
-                    name,
-                    ports: box_pins
-                        .into_iter()
-                        .filter_map(|pin_id| {
-                            Some(CellPort {
-                                name: box_pin_name(component, pin_id),
-                                direction: if is_output(component.pin_types.get(pin_id)) {
-                                    Direction::Output
-                                } else {
-                                    Direction::Input
-                                },
-                                bit: bit(pin_id)?,
-                            })
-                        })
-                        .collect(),
-                    attributes: vec![("value", value.clone())],
-                });
+            if inside[index] {
+                let bit = |pin_id: &str| drawing.pin_bits.get(&(index, pin_id)).copied();
+                cells.extend(component_cells(component, bit));
             }
         }
-        // A supply pin on several cells (the shared supplies of op-amp units) gets a symbol on
-        // each, as every other supply pin does.
-        let supply_of_bit: HashMap<u32, usize> = supply_cells
+        drawing.finish(cells)
+    }
+}
+
+/// The flag of a net.
+struct Flag {
+    name: String,
+    /// Whether the net crosses the boundary of the drawing.
+    crosses: bool,
+    /// Whether an output pin in the drawing drives the net.
+    driven: bool,
+}
+
+/// The nets of a [`Schematic`] being drawn. A net is a bit in the connections of the cells,
+/// numbered from 2 as Yosys does.
+#[derive(Default)]
+struct Drawing<'a> {
+    bit_count: u32,
+    /// The bit of each pin, by the index of the component and the pin ID.
+    pin_bits: HashMap<(usize, &'a str), u32>,
+    /// Flags, with whether the net crosses the boundary of the drawing.
+    flags: Vec<(bool, CellPort)>,
+    /// The supply symbols, each with a bit of its own.
+    supplies: Vec<SupplySymbol>,
+}
+
+/// A supply symbol, at one pin.
+#[derive(Clone)]
+struct SupplySymbol {
+    supply: Supply,
+    /// The name of the net.
+    name: String,
+    bit: u32,
+}
+
+impl SupplySymbol {
+    /// The cell of the symbol, the `number`-th from 1.
+    fn cell(self, number: usize) -> Cell {
+        Cell {
+            // `#` is not allowed in references.
+            name: format!("#PWR{number}"),
+            cell_type: self.supply.cell_type().to_string(),
+            ports: vec![CellPort {
+                name: "A".to_string(),
+                direction: match self.supply {
+                    Supply::Positive => Direction::Output,
+                    Supply::Ground | Supply::Negative => Direction::Input,
+                },
+                bit: self.bit,
+            }],
+            attributes: vec![("name", self.name)],
+        }
+    }
+}
+
+impl<'a> Drawing<'a> {
+    fn new_bit(&mut self) -> u32 {
+        self.bit_count += 1;
+        self.bit_count + 1
+    }
+
+    /// Adds a supply net: a symbol at each of its pins `nodes`.
+    fn add_supply_net(&mut self, nodes: &[&'a NetNode], supply: Supply, name: &str) {
+        for node in nodes {
+            let bit = self.new_bit();
+            self.pin_bits.insert((node.component, &node.pin_id), bit);
+            self.supplies.push(SupplySymbol {
+                supply,
+                name: name.to_string(),
+                bit,
+            });
+        }
+    }
+
+    /// Adds a net wired between its pins `nodes`, with its flag.
+    fn add_net(&mut self, nodes: &[&'a NetNode], flag: Option<Flag>) {
+        let bit = self.new_bit();
+        for node in nodes {
+            self.pin_bits.insert((node.component, &node.pin_id), bit);
+        }
+        if let Some(flag) = flag {
+            // A flag of a net crossing the boundary of the drawing is an input unless the net is
+            // driven from inside; a flag of a label only names the net.
+            let direction = if flag.crosses && !flag.driven {
+                Direction::Input
+            } else {
+                Direction::Output
+            };
+            self.flags.push((
+                flag.crosses,
+                CellPort {
+                    name: flag.name,
+                    direction,
+                    bit,
+                },
+            ));
+        }
+    }
+
+    /// Gives a supply pin on several of the `cells` (the shared supplies of op-amp units) a
+    /// symbol on each, as every other supply pin has.
+    fn separate_supplies(&mut self, cells: &mut [Cell]) {
+        let supply_of_bit: HashMap<u32, usize> = self
+            .supplies
             .iter()
             .enumerate()
-            .map(|(index, cell)| (cell.ports[0].bit, index))
+            .map(|(index, symbol)| (symbol.bit, index))
             .collect();
         let mut used = HashSet::new();
         for port in cells.iter_mut().flat_map(|cell| &mut cell.ports) {
@@ -510,16 +496,103 @@ impl Netlist {
                 continue;
             };
             if !used.insert(port.bit) {
-                let mut copy = supply_cells[index].clone();
-                port.bit = new_bit();
-                copy.name = format!("#PWR{}", supply_cells.len() + 1);
-                copy.ports[0].bit = port.bit;
-                supply_cells.push(copy);
+                port.bit = self.new_bit();
+                self.supplies.push(SupplySymbol {
+                    bit: port.bit,
+                    ..self.supplies[index].clone()
+                });
             }
         }
-        cells.extend(supply_cells);
+    }
+
+    /// The drawing with the `cells` of the components.
+    fn finish(mut self, mut cells: Vec<Cell>) -> Schematic {
+        self.separate_supplies(&mut cells);
+        cells.extend((self.supplies.into_iter().zip(1..)).map(|(symbol, n)| symbol.cell(n)));
+        // Flags must have unique names; those of the boundary keep theirs.
+        let mut names = HashSet::new();
+        for crossing in [true, false] {
+            for (_, port) in (self.flags.iter_mut()).filter(|(crosses, _)| *crosses == crossing) {
+                port.name = unique_name(std::mem::take(&mut port.name), &mut names);
+            }
+        }
+        let ports = self.flags.into_iter().map(|(_, port)| port).collect();
         Schematic { ports, cells }
     }
+}
+
+/// The cells of `component`: its symbols, and a box with the pins on none of them. `bit` is the
+/// net of a pin: every placed pin is on one; the others have none, and are left out.
+fn component_cells(component: &Component, bit: impl Fn(&str) -> Option<u32>) -> Vec<Cell> {
+    let pin_ids = component.pins.ids();
+    let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
+    if !pin_ids.is_empty() && !pin_ids.iter().any(|pin_id| is_placed(pin_id)) {
+        return Vec::new();
+    }
+    let symbols = symbols_of(component);
+    // The symbols of units that are not placed are left out, but still counted in the names of
+    // the others, which then keep the letters of their units.
+    let drawn: Vec<(usize, &SchematicSymbol)> = symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, symbol)| symbol.required_pins().into_iter().all(is_placed))
+        .collect();
+    let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
+    let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
+    let box_pins: Vec<&String> = pin_ids
+        .iter()
+        .filter(|pin_id| is_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
+        .collect();
+    let has_box = symbols.is_empty() || !box_pins.is_empty();
+    // Whether the part has a box with every unit placed.
+    let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
+    let count = symbols.len() + usize::from(has_box || has_full_box);
+    let name = |unit: usize| match count {
+        1 => component.ref_name.clone(),
+        _ => format!("{}{}", component.ref_name, unit_letters(unit as u32 + 1)),
+    };
+    let attributes = vec![("value", component.part.value())];
+    let port = |name: String, direction: Direction, pin_id: &str| {
+        Some(CellPort {
+            name,
+            direction,
+            bit: bit(pin_id)?,
+        })
+    };
+    let mut cells: Vec<Cell> = drawn
+        .into_iter()
+        .map(|(unit, symbol)| Cell {
+            name: name(unit),
+            cell_type: symbol.cell_type().to_string(),
+            ports: symbol
+                .ports()
+                .into_iter()
+                .filter_map(|(name, pin_id, direction)| port(name.to_string(), direction, pin_id))
+                .collect(),
+            attributes: attributes.clone(),
+        })
+        .collect();
+    if has_box {
+        let name = name(symbols.len());
+        cells.push(Cell {
+            // The type of a box is shown on it.
+            cell_type: name.clone(),
+            name,
+            ports: box_pins
+                .into_iter()
+                .filter_map(|pin_id| {
+                    let direction = if is_output(component.pin_types.get(pin_id)) {
+                        Direction::Output
+                    } else {
+                        Direction::Input
+                    };
+                    port(box_pin_name(component, pin_id), direction, pin_id)
+                })
+                .collect(),
+            attributes,
+        });
+    }
+    cells
 }
 
 impl Schematic {

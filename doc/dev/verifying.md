@@ -13,7 +13,7 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   (or `--all-features` with `CUPRITE_VENDOR_MODELS_DIR` set, for the vendor models too). Do not add outputs
   generated from the KiCad demos (see the license notes in `doc/dev/kicad_netlist_format.md`).
   Golden files write the repository as `${CARGO_MANIFEST_DIR}`, which the tools below set for KiCad.
-- **Simulations**: `src/spice/tests.rs` checks analyses against hand-calculated results
+- **Simulations**: `src/spice/tests.rs` and `src/spice/tests/` check analyses against hand-calculated results
   (RC corner frequency and time constant, a divider with an ammeter, an amplifier with a
   subcircuit model). They need `ngspice` (`doc/spice_netlist_usage.md` section 5).
   The CLI copies its input with glibc `tmpfile()`, which always writes to `/tmp` and ignores

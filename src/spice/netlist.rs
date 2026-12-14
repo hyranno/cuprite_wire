@@ -26,7 +26,7 @@ use crate::{
         variation::{Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
-    values::parse_value,
+    values::{parse_value, same},
 };
 
 /// The node name of the ground.
@@ -566,7 +566,6 @@ fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option
     }
     let value = overrides.value.as_ref()?;
     let number = parse_value(value)?;
-    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
     let own = parse_value(&part.value());
     if own.is_some_and(|own| same(own, number)) {
         return None;
@@ -605,6 +604,145 @@ fn element_value(element: &SpiceElement) -> Option<(&str, f64)> {
         return None;
     }
     Some((text, parse_spice_number(text)?))
+}
+
+/// What [`Netlist::to_spice_with`] collects from the components, in their order.
+#[derive(Default)]
+struct Conversion<'a> {
+    lines: Vec<PendingLine<'a>>,
+    /// [`SpiceNetlist::instances`].
+    instances: BTreeMap<String, Vec<String>>,
+    tolerances: Vec<TolerancedValue>,
+    parts: Vec<SimulatedPart>,
+    models: Models<'a>,
+    errors: Vec<CircuitError>,
+    warnings: Vec<CircuitWarning>,
+}
+
+impl<'a> Conversion<'a> {
+    /// Checks `component` and adds its elements, unless it has none or cannot be exported. `net`
+    /// is the index of the net of a pin, and `alone` whether the pin is the only one on it.
+    fn add_component(
+        &mut self,
+        component: &'a Component,
+        net: impl Fn(&str) -> usize,
+        alone: impl Fn(&str) -> bool,
+    ) {
+        let Some(SpicePartInfo::Elements {
+            elements,
+            tolerances,
+            ratings,
+            ..
+        }) = check_component(component, &mut self.errors)
+        else {
+            return;
+        };
+        self.warnings
+            .extend(floating_unplaced_units(component, &elements, alone));
+        self.warnings.extend(simulated_dnp(component));
+        self.warnings
+            .extend(unsimulated_value(component, &elements));
+        self.warnings.extend(tolerance_not_in_transient(
+            component,
+            &elements,
+            &tolerances,
+        ));
+        self.add_part(component, &elements, ratings);
+        self.add_tolerances(component, &elements, tolerances);
+        self.add_lines(component, &elements, net);
+    }
+
+    /// Adds `component` with its `ratings` for the stress check, before the lines of its
+    /// `elements`.
+    fn add_part(&mut self, component: &Component, elements: &[SpiceElement], ratings: Ratings) {
+        if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
+            self.errors.push(CircuitError::new(
+                CircuitErrorKind::InvalidRating {
+                    ref_name: component.ref_name.clone(),
+                    reason,
+                },
+                component.trace.clone(),
+            ));
+        }
+        let first = self.lines.len();
+        self.parts.push(SimulatedPart {
+            instance: component.instance_path(),
+            ref_name: component.ref_name.clone(),
+            ratings,
+            elements: first..first + elements.len(),
+            trace: component.trace.clone(),
+        });
+    }
+
+    /// Adds the `tolerances` of `component` with the places of the values, before the lines of its
+    /// `elements`.
+    fn add_tolerances(
+        &mut self,
+        component: &Component,
+        elements: &[SpiceElement],
+        tolerances: Vec<(Parameter, Tolerance)>,
+    ) {
+        for (parameter, tolerance) in tolerances {
+            let places = elements
+                .iter()
+                .zip(self.lines.len()..)
+                .map(|(element, index)| {
+                    let (token, prefix, nominal) =
+                        find_value(element.device, element.args.trim(), &parameter)?;
+                    Ok(ValuePlace {
+                        element: index,
+                        token,
+                        prefix,
+                        nominal,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>();
+            match places {
+                Ok(places) => self.tolerances.push(TolerancedValue {
+                    item: Toleranced {
+                        instance: component.instance_path(),
+                        parameter,
+                        tolerance,
+                    },
+                    places,
+                }),
+                Err(reason) => self.errors.push(CircuitError::new(
+                    CircuitErrorKind::InvalidTolerance {
+                        ref_name: component.ref_name.clone(),
+                        reason,
+                    },
+                    component.trace.clone(),
+                )),
+            }
+        }
+    }
+
+    /// Adds the lines of the `elements` of `component` and their models.
+    fn add_lines(
+        &mut self,
+        component: &'a Component,
+        elements: &[SpiceElement],
+        net: impl Fn(&str) -> usize,
+    ) {
+        let names: Vec<String> = elements
+            .iter()
+            .map(|element| element_name(element.device, &component.ref_name, &element.suffix))
+            .collect();
+        for (element, name) in elements.iter().zip(&names) {
+            for model in &element.models {
+                self.models.add(model, &component.trace, &mut self.errors);
+            }
+            self.lines.push(PendingLine {
+                name: name.clone(),
+                nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
+                args: element.args.trim().to_string(),
+                trace: &component.trace,
+                #[cfg(feature = "shared-ngspice")]
+                cosim_device: component.part.cosim_device().cloned(),
+            });
+        }
+        self.instances.insert(component.instance_path(), names);
+    }
 }
 
 impl Netlist {
@@ -663,8 +801,6 @@ impl Netlist {
         reason = "panics only if the netlist breaks its invariant that every pin is on a net"
     )]
     pub fn to_spice_with(&self, options: &SpiceOptions) -> Result<SpiceNetlist, CircuitErrors> {
-        let mut errors = Vec::new();
-        let mut warnings = self.unknown_ground_nets(options);
         let net_of_pin: HashMap<(usize, &str), usize> = self
             .nets
             .iter()
@@ -675,115 +811,28 @@ impl Netlist {
                     .map(move |node| ((node.component, node.pin_id.as_str()), net))
             })
             .collect();
-
-        let mut lines = Vec::new();
-        let mut instances = BTreeMap::new();
-        let mut tolerances = Vec::new();
-        let mut parts = Vec::new();
-        let mut models = Models::default();
+        let mut conversion = Conversion {
+            warnings: self.unknown_ground_nets(options),
+            ..Conversion::default()
+        };
         for (index, component) in self.components.iter().enumerate() {
-            let Some(SpicePartInfo::Elements {
-                elements,
-                tolerances: part_tolerances,
-                ratings,
-                ..
-            }) = check_component(component, &mut errors)
-            else {
-                continue;
+            let net = |pin_id: &str| {
+                *net_of_pin
+                    .get(&(index, pin_id))
+                    .expect("every pin of a component belongs to a net")
             };
-            if let Some(warning) = floating_unplaced_units(component, &elements, |pin| {
-                self.nets[net_of_pin[&(index, pin)]].nodes.len() == 1
-            }) {
-                warnings.push(warning);
-            }
-            warnings.extend(simulated_dnp(component));
-            warnings.extend(unsimulated_value(component, &elements));
-            warnings.extend(tolerance_not_in_transient(
-                component,
-                &elements,
-                &part_tolerances,
-            ));
-            if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
-                errors.push(CircuitError::new(
-                    CircuitErrorKind::InvalidRating {
-                        ref_name: component.ref_name.clone(),
-                        reason,
-                    },
-                    component.trace.clone(),
-                ));
-            }
-            parts.push(SimulatedPart {
-                instance: component.instance_path(),
-                ref_name: component.ref_name.clone(),
-                ratings,
-                elements: lines.len()..lines.len() + elements.len(),
-                trace: component.trace.clone(),
-            });
-            for (parameter, tolerance) in part_tolerances {
-                let places = elements
-                    .iter()
-                    .enumerate()
-                    .map(|(i, element)| {
-                        let (token, prefix, nominal) =
-                            find_value(element.device, element.args.trim(), &parameter)?;
-                        Ok(ValuePlace {
-                            element: lines.len() + i,
-                            token,
-                            prefix,
-                            nominal,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>();
-                match places {
-                    Ok(places) => tolerances.push(TolerancedValue {
-                        item: Toleranced {
-                            instance: component.instance_path(),
-                            parameter,
-                            tolerance,
-                        },
-                        places,
-                    }),
-                    Err(reason) => errors.push(CircuitError::new(
-                        CircuitErrorKind::InvalidTolerance {
-                            ref_name: component.ref_name.clone(),
-                            reason,
-                        },
-                        component.trace.clone(),
-                    )),
-                }
-            }
-            instances.insert(
-                component.instance_path(),
-                elements
-                    .iter()
-                    .map(|element| {
-                        element_name(element.device, &component.ref_name, &element.suffix)
-                    })
-                    .collect(),
-            );
-            for element in elements {
-                for model in &element.models {
-                    models.add(model, &component.trace, &mut errors);
-                }
-                let nets = element
-                    .nodes
-                    .iter()
-                    .map(|pin_id| {
-                        *net_of_pin
-                            .get(&(index, pin_id.as_str()))
-                            .expect("every pin of a component belongs to a net")
-                    })
-                    .collect();
-                lines.push(PendingLine {
-                    name: element_name(element.device, &component.ref_name, &element.suffix),
-                    nets,
-                    args: element.args.trim().to_string(),
-                    trace: &component.trace,
-                    #[cfg(feature = "shared-ngspice")]
-                    cosim_device: component.part.cosim_device().cloned(),
-                });
-            }
+            let alone = |pin_id: &str| self.nets[net(pin_id)].nodes.len() == 1;
+            conversion.add_component(component, net, alone);
         }
+        let Conversion {
+            lines,
+            instances,
+            mut tolerances,
+            mut parts,
+            models,
+            mut errors,
+            mut warnings,
+        } = conversion;
 
         warnings.extend(models.misread_limits(&lines));
 
