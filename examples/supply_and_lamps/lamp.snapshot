@@ -1,0 +1,131 @@
+# cuprite_wire netlist snapshot 1
+
+component /c_decoupling C1
+  value 10u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /j1 J1
+  value Conn_01x04
+  footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
+  symbol Connector_Generic:Conn_01x04
+  description "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+
+component /led1 D1
+  value red
+  footprint cuprite_basic:LED_0603
+  symbol cuprite_basic:LED
+  description "Light-emitting diode, generic red LED model (cuprite_wire basic library)"
+
+component /led2 D2
+  value red
+  footprint cuprite_basic:LED_0603
+  symbol cuprite_basic:LED
+  description "Light-emitting diode, generic red LED model (cuprite_wire basic library)"
+
+component /led3 D3
+  value red
+  footprint cuprite_basic:LED_0603
+  symbol cuprite_basic:LED
+  description "Light-emitting diode, generic red LED model (cuprite_wire basic library)"
+
+component /led4 D4
+  value red
+  footprint cuprite_basic:LED_0603
+  symbol cuprite_basic:LED
+  description "Light-emitting diode, generic red LED model (cuprite_wire basic library)"
+
+component /led5 D5
+  value red
+  footprint cuprite_basic:LED_0603
+  symbol cuprite_basic:LED
+  description "Light-emitting diode, generic red LED model (cuprite_wire basic library)"
+
+component /r_led1 R1
+  value 220
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_led2 R2
+  value 220
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_led3 R3
+  value 220
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_led4 R4
+  value 220
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_led5 R5
+  value 220
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_lower R7
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+component /r_upper R6
+  value 10k
+  footprint cuprite_basic:R_0603
+  symbol cuprite_basic:R
+  description "Resistor (cuprite_wire basic library)"
+
+net +5V
+  /c_decoupling 1
+  /j1 1
+  /r_led1 1
+  /r_led2 1
+  /r_led3 1
+  /r_led4 1
+  /r_led5 1
+  /r_upper 1
+
+net /MONITOR
+  /j1 4
+  /r_lower 1
+  /r_upper 2
+
+net GND
+  /c_decoupling 2
+  /j1 2
+  /j1 3
+  /led1 k
+  /led2 k
+  /led3 k
+  /led4 k
+  /led5 k
+  /r_lower 2
+
+net Net-(D1-A)
+  /led1 a
+  /r_led1 2
+
+net Net-(D2-A)
+  /led2 a
+  /r_led2 2
+
+net Net-(D3-A)
+  /led3 a
+  /r_led3 2
+
+net Net-(D4-A)
+  /led4 a
+  /r_led4 2
+
+net Net-(D5-A)
+  /led5 a
+  /r_led5 2

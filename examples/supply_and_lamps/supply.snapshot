@@ -1,0 +1,75 @@
+# cuprite_wire netlist snapshot 1
+
+component /c_in C1
+  value 10u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /j1 J1
+  value Conn_01x04
+  footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
+  symbol Connector_Generic:Conn_01x04
+  description "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+
+component /output1/c_out C2
+  value 10u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /output1/j J2
+  value Conn_01x04
+  footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
+  symbol Connector_Generic:Conn_01x04
+  description "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+
+component /output2/c_out C3
+  value 10u
+  footprint cuprite_basic:C_0603
+  symbol cuprite_basic:C
+  description "Capacitor (cuprite_wire basic library)"
+
+component /output2/j J3
+  value Conn_01x04
+  footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
+  symbol Connector_Generic:Conn_01x04
+  description "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+
+component /regulator U1
+  value AMS1117-5.0
+  footprint Package_TO_SOT_SMD:SOT-223-3_TabPin2
+  symbol Regulator_Linear:AMS1117-5.0
+  datasheet http://www.advanced-monolithic.com/pdf/ds1117.pdf
+  description "1A Low Dropout regulator, positive, 5.0V fixed output, SOT-223"
+
+net +5V
+  /output1/c_out 1
+  /output1/j 1
+  /output2/c_out 1
+  /output2/j 1
+  /regulator out
+
+net /output1/MONITOR
+  /j1 3
+  /output1/j 4
+
+net /output2/MONITOR
+  /j1 4
+  /output2/j 4
+
+net GND
+  /c_in 2
+  /j1 2
+  /output1/c_out 2
+  /output1/j 2
+  /output1/j 3
+  /output2/c_out 2
+  /output2/j 2
+  /output2/j 3
+  /regulator gnd
+
+net VIN
+  /c_in 1
+  /j1 1
+  /regulator in

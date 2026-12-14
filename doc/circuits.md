@@ -230,83 +230,13 @@ let amp = circuit.instantiate_subcircuit(Amplifier.with_options(|board: &BoardOp
 
 ### Boards
 
-In a circuit of several boards, `instantiate_board` instantiates a subcircuit as a board of its own.
-Any generator can be one; the same generator can also be a part of a single board with
-`instantiate_subcircuit`.
+In a circuit of several boards, `instantiate_board` instantiates a subcircuit as a board of its own:
+its global labels connect only the nodes on the board, and `BuiltCircuit::boards` gives its circuit
+alone, for its KiCad netlist. `connect_pins` and `connect_pin_map` connect rows of nodes, such as the
+pins of two connectors, by their numbers. See [`boards.md`](boards.md).
 
-```rust
-let supply = circuit.instantiate_board(Named("supply", Supply));
-let load = circuit.instantiate_board(Named("load", Load));
-circuit.connect(supply.vout, load.vin);
-circuit.connect(supply.gnd, load.gnd);   // without it, the GND of the boards are two nets
-```
-
-- Boards are connected only where the circuit around them connects them. A global label connects
-  the nodes on its board, and those outside the boards connect each other (section 5), so ERC
-  finds a missing ground wire, and a simulation has the voltage drop of a wire described with a
-  resistor.
-- ERC also warns of an interface node of a board that is connected to nothing outside it, and of a
-  wire between nets that the boards name differently
-  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
-- Connectors are wired by their pin numbers with `connect_pins` and `connect_pin_map`
-  ([below](#wiring-by-pin-number)).
-- Parts of the circuit around the boards (a motor, a panel switch) are on no board.
-- A board inside a board is reported as `NestedBoard`, and a unit of a shared part placed on a board
-  that does not have the part as `SharedPartAcrossBoards`. A board can be inside a subcircuit that
-  is not a board.
-
-The built circuit is the whole one, for ERC and simulation. `BuiltCircuit::boards` gives the circuit
-of each board, for what is made per board: the KiCad netlist, the BOM, the snapshot and the
-schematic.
-
-```rust
-let built = circuit.build(&options);
-built.to_netlist()?.erc(&settings);                    // the whole circuit
-for board in built.boards() {
-    let netlist = board.circuit().to_netlist()?;       // this board alone
-    netlist.to_kicad()?.write(&mut File::create(format!("{}.net", board.name()))?)?;
-}
-```
-
-- A part on a board has the reference it has on the board alone, after the name of the board in the
-  whole circuit: `R1` of `supply` is `supply/R1` in the messages of ERC and in the whole circuit's
-  snapshot and schematic. Parts outside the boards are numbered separately (`R1`).
-- The circuit of a board is the same as if the board were described alone: references, net names,
-  instance paths and UUIDs do not change when it is put in a circuit of several boards, nor with
-  the other boards. Its interface is connected to nothing, so run ERC on the whole circuit, or on a
-  board with `check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
-- `to_kicad` on the whole circuit is an error (`KicadNetlistOfBoards`): a KiCad netlist is that of
-  one board.
-
-### Wiring by pin number
-
-When the interface of a board is the pins of its connector, the wires are pairs of pin numbers.
-`connect_pins` connects the same numbers, and `connect_pin_map` those in a table, from 1. They take
-arrays, slices and iterators of nodes, on boards or not:
-
-```rust
-// The interface of each board is `[Node; N]`: the pins of its connectors in order.
-let control = circuit.instantiate_board(Named("control", Control));   // a header of 20 pins, then one of 6
-let power = circuit.instantiate_board(Named("power", Power));         // a header of 20 pins
-let panel = circuit.instantiate_board(Named("panel", Panel));         // a header of 4 pins
-
-circuit.connect_pins(&control[..20], power);                          // a flat cable, or mating connectors
-circuit.connect_pin_map(&control[20..], panel, [(1, 4), (2, 3), (6, 1)]);   // a harness
-circuit.connect_pin_map(a, b, (1..=20).map(|pin| (pin, 21 - pin)));   // a cable that reverses the order
-```
-
-- `connect_pins` with different numbers of pins is reported as `PinCountMismatch`, where a loop over
-  `zip` would leave the rest unconnected.
-- A number in the table that the connector does not have is reported as `UnknownPinNumber`, and one
-  that is twice on the same side as `DuplicatePinNumber`. Where a wire splits to two pins, add the
-  second one with `connect`.
-- One node may be at several positions of a row, e.g. a ground on two pins of a connector.
-- A table may leave pins out. ERC reports those of a board that are connected to nothing, and a
-  table that connects different signals, if the boards label them
-  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
-
-`instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source location with `#[track_caller]`, which is used in error
-messages (section 6).
+`instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source
+location with `#[track_caller]`, which is used in error messages (section 6).
 
 ## 4. Instance names
 
@@ -329,7 +259,7 @@ section 3).
 > Give explicit names to parts whose placement you want to keep.
 
 Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over the whole circuit,
-or on each [board](#boards) (`supply/R1`).
+or on each [board](boards.md#1-boards) (`supply/R1`).
 
 ## 5. Net names
 
@@ -338,7 +268,7 @@ or on each [board](#boards) (`supply/R1`).
 | Label | Connects | Net name |
 |---|---|---|
 | `NetLabel::global("GND")` | every node with the same global name | `GND` |
-| `NetLabel::global("GND")` on a [board](#boards) | nodes with the same global name on the same board | `supply:GND` |
+| `NetLabel::global("GND")` on a [board](boards.md#1-boards) | nodes with the same global name on the same board | `supply:GND` |
 | `NetLabel::local("OUT")` | nodes with the same local name in the same subcircuit instance | `/OUT`, `/amp_left/OUT` |
 | (none) | - | `Net-(R1-Pad2)`, `Net-(U1-OUT)`, `unconnected-(U1-NC-Pad7)` |
 
@@ -395,10 +325,10 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `UnitPinMismatch` | a pin whose unit in `Part::unit_pins` is not its unit in the KiCad pin information (`KicadPinInfo::unit`; a pin in no unit must have 0) |
 | `DuplicateUnitPlacement` | a unit of a shared part placed more than once (section 3; the note points at the first placement) |
 | `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3) |
-| `SharedPartAcrossBoards` | a unit of a shared part placed on a board that does not have the part (section 3) |
-| `NestedBoard` | a board inside another board (section 3) |
-| `PinCountMismatch` | `connect_pins` with different numbers of nodes (section 3) |
-| `UnknownPinNumber` / `DuplicatePinNumber` | a pin number in the table of `connect_pin_map` that the nodes do not have, or that is twice on one side (section 3) |
+| `SharedPartAcrossBoards` | a unit of a shared part placed on a board that does not have the part ([`boards.md`](boards.md#1-boards) section 1) |
+| `NestedBoard` | a board inside another board ([`boards.md`](boards.md#1-boards) section 1) |
+| `PinCountMismatch` | `connect_pins` with different numbers of nodes ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
+| `UnknownPinNumber` / `DuplicatePinNumber` | a pin number in the table of `connect_pin_map` that the nodes do not have, or that is twice on one side ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
 | `DuplicateRef` | two parts with the same reference designator |
 | `DuplicateNetName` | two nets with the same name |
 

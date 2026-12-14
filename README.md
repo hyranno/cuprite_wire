@@ -51,6 +51,8 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
 - **KiCad netlist.** The board is exported as a KiCad S-expression netlist (`.net`) that pcbnew
   imports directly. The output is deterministic. A bill of materials is written as CSV in the
   format of KiCad's BOM export.
+- **Several boards.** A product of several boards is one circuit: ERC finds missing and crossed
+  wires between the boards, a simulation includes the cables, and each board has its own netlist.
 - **Schematic drawings.** The circuit, or one subcircuit, is written as a netlist that
   netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
@@ -115,6 +117,7 @@ program or shim with this note.
 |---|---|
 | [`doc/getting_started.md`](doc/getting_started.md) | **start here**: from an empty project to a netlist in pcbnew, with tests |
 | [`doc/circuits.md`](doc/circuits.md) | describing circuits: parts, labels, subcircuits, errors |
+| [`doc/boards.md`](doc/boards.md) | a product of several boards: wiring, ERC and simulation of the whole, a netlist per board |
 | [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew |
 | [`doc/kicad_part_macro.md`](doc/kicad_part_macro.md) | generating parts from KiCad symbols and footprints |
 | [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
@@ -130,7 +133,8 @@ program or shim with this note.
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 The guide's code is `examples/getting_started/`. Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
 `examples/comparator_bank.rs` (feature `kicad-libraries`) places the units of a quad comparator in
-subcircuits, `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
+subcircuits, `examples/supply_and_lamps/` (feature `kicad-libraries`) describes a product of three
+boards, `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
 `examples/pwm_dac_feedback.rs` (feature `shared-ngspice`) co-simulates a Rust model of a
 microcontroller regulating a PWM DAC, and `examples/web_backup_supply/` runs a circuit in a web
 page whose values change while it runs.
