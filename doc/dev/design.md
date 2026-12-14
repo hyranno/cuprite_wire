@@ -571,3 +571,22 @@ Not checked:
   broken for its gain**: nothing in the result tells them from a correct one.
 - **An `erc_allow` that excluded nothing**: a subcircuit may need it only when checked alone, or only
   on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).
+
+## 13. Circuits of several boards
+
+- **A board is a subcircuit with a mark on the instance** (`instantiate_board`), not a trait or a
+  property of the generator: the same generator can then be a board in one product and a part of a
+  larger board in another. There is no `System` type around the boards, which would need the ERC,
+  simulation and probe APIs of a circuit a second time.
+- **Global labels stop at the board.** They used to connect across the whole circuit, so two boards
+  with a `GND` label each stayed connected without a ground wire: ERC did not report the missing
+  wire, and a resistor for the wire was shorted. `NodeLabel::board` records the board, and
+  `BuiltCircuit::connected_nodes` joins global labels of the same board only.
+- **The name is `supply:GND`**, not `/supply/GND`, which is the name of a local label `GND` at the
+  top of the board. ngspice 44.2 reads `:` in node names like a letter, unquoted (element lines, B
+  sources including `a ? b : c`, `noise`) and quoted (`v("supply:GND")`); the test
+  `ground_wire_between_boards` covers the typed analyses.
+- **The `GND` of a board is not the SPICE ground.** Making every one `0` would short the boards
+  again; which net is the reference is a choice of the test bench.
+- **`MultipleNetNames` compares the names within a board**: a wire between boards always joins a
+  name of each, and they are different names even for the same signal.

@@ -2,9 +2,10 @@
 
 use super::rc_filter_bench;
 use crate::{
-    circuit::{CircuitBuilder, Named},
+    circuit::{CircuitBuilder, Named, Node},
     naming::NetLabel,
     spice::{Ammeter, IndependentSource, Simulator, Waveform},
+    subcircuit::SubcircuitGenerator,
     test_parts::{RcStage, Resistor, deck_of, simulation_error_message},
 };
 
@@ -24,7 +25,66 @@ on_each_simulator!(
     typed_noise,
     noise_input_without_ac,
     ac_without_source,
+    ground_wire_between_boards,
 );
+
+/// A board with a 4 ohm resistor between its supply and its global `GND`.
+#[derive(Debug, Clone)]
+struct LoadBoard;
+
+impl SubcircuitGenerator for LoadBoard {
+    type Options = ();
+    type Interface = [Node; 2];
+
+    fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
+        let r = circuit.instantiate_part(Resistor("4"));
+        circuit.connect(r["1"], vin);
+        circuit.connect(r["2"], gnd);
+        circuit.label(vin, NetLabel::global("+5V"));
+        circuit.label(gnd, NetLabel::global("GND"));
+    }
+}
+
+/// The `GND` of a board is not the ground, so the resistance of its ground wire has a voltage
+/// drop. ngspice reads the names of global labels on boards (`load:GND`) in each analysis.
+fn ground_wire_between_boards(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Ac, Noise, Op, Tran};
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(Named("v", IndependentSource::voltage(5.0).with_ac(1.0)));
+    let [vin, gnd] = circuit.instantiate_board(Named("load", LoadBoard));
+    let wire = circuit.instantiate_part(Resistor("1"));
+    circuit.connect(v[IndependentSource::P], vin);
+    circuit.connect(gnd, wire["1"]);
+    circuit.connect(wire["2"], v[IndependentSource::N]);
+    circuit.label(wire["2"], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    assert_eq!(deck.netlist().node("GND"), Some("0"));
+    assert_eq!(deck.netlist().node("load:GND"), Some("load:GND"));
+
+    let drop = deck.voltage("load:GND").unwrap();
+    let across = deck.voltage_between("load:+5V", "load:GND").unwrap();
+    let op = Op::new().probes([drop.clone(), across.clone()]);
+    let ac = Ac::decade(1, 10.0, 100.0).probe(&drop);
+    let tran = Tran::new(1e-6, 1e-5).probe(&across);
+    let noise = Noise::decade(&drop, &deck.source("/v").unwrap(), 1, 10.0, 100.0);
+    let deck = deck
+        .analysis(&op)
+        .analysis(&ac)
+        .analysis(&tran)
+        .analysis(&noise);
+    let sim = simulator.run(&deck).unwrap();
+    let result = sim.result(&op).unwrap();
+    assert!((result.get(&drop).unwrap() - 1.0).abs() < 1e-6);
+    assert!((result.get(&across).unwrap() - 4.0).abs() < 1e-6);
+    let gain = sim.result(&ac).unwrap().get(&drop).unwrap()[0].norm();
+    assert!((gain - 0.2).abs() < 1e-6, "{gain}");
+    let v = sim.result(&tran).unwrap().get(&across).unwrap()[0];
+    assert!((v - 4.0).abs() < 1e-6, "{v}");
+    // sqrt(4 k T R) of 4 ohm and 1 ohm in parallel.
+    let density = sim.result(&noise).unwrap().output_density()[0];
+    let expected = (4.0 * 1.380649e-23 * 300.15 * 0.8_f64).sqrt();
+    assert!((density / expected - 1.0).abs() < 1e-3, "{density}");
+}
 
 /// Without a source with an AC value ngspice gives 0 everywhere; the measurements say why.
 fn ac_without_source(simulator: &dyn Simulator) {

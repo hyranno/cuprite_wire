@@ -10,6 +10,15 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `CircuitBuilder::instantiate_board` instantiates a subcircuit as a board of its own. A global
+  label on it connects only the nodes of the board and names the net `board:NAME`, so that the
+  grounds of two boards are connected only by a wire: ERC reports a missing one, and a simulation
+  has its resistance. `naming::NodeLabel::board` is the board of a label. A board inside a board is
+  reported as `NestedBoard`, and a unit of a shared part placed on a board without the part as
+  `SharedPartAcrossBoards`. Circuits without boards are unchanged. `doc/circuits.md` section 3.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

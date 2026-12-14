@@ -228,7 +228,29 @@ options the circuit is built with (its `Options` must be the same type, e.g. `()
 let amp = circuit.instantiate_subcircuit(Amplifier.with_options(|board: &BoardOptions| board.amp.clone()));
 ```
 
-`instantiate_part` and `instantiate_subcircuit` record the calling source location with `#[track_caller]`, which is used in error
+### Boards
+
+In a circuit of several boards, `instantiate_board` instantiates a subcircuit as a board of its own.
+Any generator can be one; the same generator can also be a part of a single board with
+`instantiate_subcircuit`.
+
+```rust
+let supply = circuit.instantiate_board(Named("supply", Supply));
+let load = circuit.instantiate_board(Named("load", Load));
+circuit.connect(supply.vout, load.vin);
+circuit.connect(supply.gnd, load.gnd);   // without it, the GND of the boards are two nets
+```
+
+- Boards are connected only where the circuit around them connects them. A global label connects
+  the nodes on its board, and those outside the boards connect each other (section 5), so ERC
+  finds a missing ground wire, and a simulation has the voltage drop of a wire described with a
+  resistor.
+- Parts of the circuit around the boards (a motor, a panel switch) are on no board.
+- A board inside a board is reported as `NestedBoard`, and a unit of a shared part placed on a board
+  that does not have the part as `SharedPartAcrossBoards`. A board can be inside a subcircuit that
+  is not a board.
+
+`instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source location with `#[track_caller]`, which is used in error
 messages (section 6).
 
 ## 4. Instance names
@@ -260,15 +282,18 @@ Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over
 | Label | Connects | Net name |
 |---|---|---|
 | `NetLabel::global("GND")` | every node with the same global name | `GND` |
+| `NetLabel::global("GND")` on a [board](#boards) | nodes with the same global name on the same board | `supply:GND` |
 | `NetLabel::local("OUT")` | nodes with the same local name in the same subcircuit instance | `/OUT`, `/amp_left/OUT` |
 | (none) | - | `Net-(R1-Pad2)`, `Net-(U1-OUT)`, `unconnected-(U1-NC-Pad7)` |
 
 - Sheet paths are made from the instance names of the subcircuits (`/amp_left/stage#1/`).
   `/` in names is written as `{slash}`, so `{` is not allowed in explicit names and labels.
 - A net with several names is not an error (as in KiCad). The name is chosen by:
-  global over local, then the label in the shallower subcircuit instance, then the smallest name.
+  global over local (those outside the boards first), then the label in the shallower subcircuit instance, then the smallest name.
   A `MultipleNetNames` warning is reported, and the other names still connect nets
-  (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`).
+  (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`). Each board has its
+  own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one named
+  `load:GND` and `load:PGND` does.
   `netlist::Net::labels` keeps every label of the net with the path of the instance it is in,
   and `Net::label_names()` lists the names: e.g. to check that a cable connects signals of the
   same name on two boards, compare them on the nets of `circuit.build(&options).to_netlist()?`
@@ -315,6 +340,8 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `UnitPinMismatch` | a pin whose unit in `Part::unit_pins` is not its unit in the KiCad pin information (`KicadPinInfo::unit`; a pin in no unit must have 0) |
 | `DuplicateUnitPlacement` | a unit of a shared part placed more than once (section 3; the note points at the first placement) |
 | `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3) |
+| `SharedPartAcrossBoards` | a unit of a shared part placed on a board that does not have the part (section 3) |
+| `NestedBoard` | a board inside another board (section 3) |
 | `DuplicateRef` | two parts with the same reference designator |
 | `DuplicateNetName` | two nets with the same name |
 

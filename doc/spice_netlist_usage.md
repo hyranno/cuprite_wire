@@ -427,6 +427,9 @@ section 5), converted as KiCad does, so that the deck can be compared with KiCad
 | `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
 | `GND` (any case), `0` | `0` (the ground) |
 
+The `GND` of a [board](circuits.md#boards) (`supply:GND`) is not the ground: give the global label
+`GND` outside the boards to the net that is the reference of the simulation, or name it as below.
+
 Other nets become the ground with `to_spice_with` and `SpiceOptions::ground_net`, given by their exact
 net names (`AGND` for a global label, `/sensor/AGND` for a local label in a subcircuit). They may sit
 next to `GND`, which ties the grounds together in the simulation only:
