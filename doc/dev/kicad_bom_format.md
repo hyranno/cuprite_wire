@@ -46,7 +46,8 @@ kicad-cli sch export bom --help        # the defaults of every option
   with `,` whatever `--ref-delimiter` is (with `--group-by Footprint`:
   `"0.1uF,10nF,1nF,1uF,..."`; with `--group-by Value`: `"easyeda2kicad:C0402,easyeda2kicad:C0603"`).
 - `Datasheet` and `Description` columns show the symbol's fields; a `~` datasheet is an empty
-  cell (as in the `.net`, which omits it: `doc/dev/kicad_netlist_format.md` section 3).
+  cell (as in the `.net`, which omits it:
+  [`kicad_netlist_format.md`](kicad_netlist_format.md#3-components-section) section 3).
 - `--field-delimiter` separates the cells, `--string-delimiter` surrounds them and is doubled
   inside (`'6''8"0,n'` with `'`); an empty string delimiter writes the cells as they are, with
   nothing escaped. `--ref-delimiter` separates the references and `--ref-range-delimiter` joins a

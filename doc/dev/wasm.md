@@ -2,7 +2,8 @@
 
 How to build ngspice for `wasm32-unknown-emscripten` and link it into a Rust program using
 `SharedNgspice`, with what was observed doing it. Why the program and ngspice are one module, and
-how `spice::shared` links it, is in [`design.md`](design.md) section 4.
+how `spice::shared` links it, is in [`design.md`](design.md#4-co-simulation-in-webassembly)
+section 4.
 
 Observed with ngspice 44.2, Emscripten 7.0.1 and Node 24, as in the devcontainer.
 

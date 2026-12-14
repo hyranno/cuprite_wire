@@ -375,8 +375,9 @@ keys a value, so adding a part does not move the factors to another one.
 
 A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
 `10100`), and `vary` with no factors gives the same netlist. Each sample can be run, kept
-(`CUPRITE_WIRE_KEEP_RUNS`, `doc/spice_netlist_usage.md` section 5) and run again with
-`ngspice -b`, without the parameters and functions of a Monte Carlo deck.
+(`CUPRITE_WIRE_KEEP_RUNS`, [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
+section 5) and run again with `ngspice -b`, without the parameters and functions of a Monte Carlo
+deck.
 
 The tolerance of a source varies its DC value, which `Op`, `Dc` and `Ac` use. A transient analysis
 takes the waveform of a source that has one (`with_waveform`), which is not varied: whether the
@@ -611,7 +612,8 @@ The snapshot has what the KiCad netlist describes: the value of every part, and 
 symbol, datasheet, description, flags (`dnp`, `exclude_from_bom`, `exclude_from_board`) and fields
 of the parts with KiCad information. The `Sim.*` fields are left out, as `Sim.Library` is an
 absolute path that differs between machines; the simulation models, tolerances and ratings are
-not in it either. The pins of a unit that is not placed (`doc/circuits.md` section 3) are on no net.
+not in it either. The pins of a unit that is not placed
+([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3) are on no net.
 
 The test makes a pull request that changes the circuit without its snapshot fail. To show the
 difference in the pull request itself, a workflow can run the test and post the message, e.g. in

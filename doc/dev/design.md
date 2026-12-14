@@ -410,12 +410,13 @@ the text of a `Value` field.
   checked.
 - **Power and current come from device parameters** (`@r1[p]`, `@r1[i]`, `@d1[id]`), which
   ngspice records only when they are saved before the analysis, and otherwise writes as a
-  constant without a warning (`doc/dev/spice_netlist_format.md` section 6.7). A probe therefore
-  carries whether it must be saved, and an analysis with such probes writes `save all ...` before
-  its command; `all` keeps the node voltages and currents the other probes read. The power of a
-  diode is its current times its voltage, as `@d1[p]` is `inf` in ngspice 44.2. Power and current
-  are limited to the elements whose parameters are known (`R`, `D`; `R`, `C`, `L`, `D`), and
-  `to_spice` reports other ratings rather than the check skipping them.
+  constant without a warning
+  ([`spice_netlist_format.md`](spice_netlist_format.md#67-elements-and-device-parameters)
+  section 6.7). A probe therefore carries whether it must be saved, and an analysis with such probes
+  writes `save all ...` before its command; `all` keeps the node voltages and currents the other
+  probes read. The power of a diode is its current times its voltage, as `@d1[p]` is `inf` in
+  ngspice 44.2. Power and current are limited to the elements whose parameters are known (`R`, `D`;
+  `R`, `C`, `L`, `D`), and `to_spice` reports other ratings rather than the check skipping them.
 - **Power is compared on average over the window, voltage and current at their peaks**: a
   resistor's power rating is for a continuous load, while a voltage over the rating breaks a part
   at once. The peak power is in the report for parts rated for pulses. Over a DC sweep the power
@@ -555,11 +556,13 @@ checks were considered and left out.
 
 Not checked:
 
-- **The defaults of a `VDMOS` model** (`doc/spice_part_macro.md` section 2): omitted capacitances
-  can be detected in the macros, but a procedural macro has no stable way to give a warning, and
-  an error would reject models that are fine for a DC analysis.
-- **Automatic instance names**, whose UUIDs change when the circuit is edited (`doc/circuits.md`
-  section 4): nearly every circuit has them, so a warning would always be there.
+- **The defaults of a `VDMOS` model**
+  ([`doc/spice_part_macro.md`](../spice_part_macro.md#2-mapping-pins-to-ports) section 2): omitted
+  capacitances can be detected in the macros, but a procedural macro has no stable way to give a
+  warning, and an error would reject models that are fine for a DC analysis.
+- **Automatic instance names**, whose UUIDs change when the circuit is edited
+  ([`doc/circuits.md`](../circuits.md#4-instance-names) section 4): nearly every circuit has them,
+  so a warning would always be there.
 - **The pads of hand-written parts**: checking them needs the footprint libraries, which the
   library does not read at run time. `tools/check_netlist_footprints.py` does it.
 - **A missing DC path to ground**, before the simulation: the paths inside a model are not known from
@@ -567,4 +570,4 @@ Not checked:
 - **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
   broken for its gain**: nothing in the result tells them from a correct one.
 - **An `erc_allow` that excluded nothing**: a subcircuit may need it only when checked alone, or only
-  on the board (`doc/erc.md` section 4).
+  on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).

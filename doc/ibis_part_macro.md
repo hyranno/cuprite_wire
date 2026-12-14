@@ -36,12 +36,12 @@ let usb = bench.instantiate_part(IbisDiffReceiver::new(Mcu::usb(Corner::Typ)?));
 to the crate, absolute, or with `${VAR}`), files read are tracked for rebuilds, errors point at
 the option concerned, and only the path of the file is written into the code. The difference is
 who reads the file at run time: ngspice reads a SPICE library itself, while an IBIS file is read
-by `cuprite_wire`, which writes the subcircuits (`doc/ibis.md`).
+by `cuprite_wire`, which writes the subcircuits ([`ibis.md`](ibis.md)).
 
 For a KiCad symbol simulating an IBIS pin (`Sim.Device IBIS`, or KiCad's
 `Simulation_SPICE:IBIS_DRIVER` with the model given in the macro), `kicad_part!` generates a part
-with the symbol's pins instead (`doc/kicad_part_macro.md` section 4, "IBIS models"); it shares the
-checks of `ibis_part!`.
+with the symbol's pins instead ([`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice)
+section 4, "IBIS models"); it shares the checks of `ibis_part!`.
 
 ## 1. Options
 
@@ -109,6 +109,6 @@ error: pin `14` has no model: `IO_4MA` is not a model of `io_sel`; the models of
 ## 4. Licenses of vendor models
 
 IBIS files of vendors usually restrict redistribution like their SPICE models
-(`doc/spice_part_macro.md` section 7). `ibis_part!` writes only the path into the code, and
-nothing of the file is copied: give it with an environment variable
-(`library: "${VENDOR_MODELS}/mcu.ibs"`) to keep vendor files out of the repository.
+([`spice_part_macro.md`](spice_part_macro.md#7-licenses-of-vendor-models) section 7). `ibis_part!`
+writes only the path into the code, and nothing of the file is copied: give it with an environment
+variable (`library: "${VENDOR_MODELS}/mcu.ibs"`) to keep vendor files out of the repository.

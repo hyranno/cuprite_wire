@@ -62,7 +62,8 @@ pcbnew does not use its contents. It may be emitted as human-readable informatio
 
 Eeschema writes one `sheet` per hierarchical sheet, and `title_block` contains `comment` 1 through 9.
 cuprite_wire writes only `source` (if set) and `tool`: there is no sheet to describe, and a date
-would change the output on every export (`doc/kicad_netlist_usage.md` section 4).
+would change the output on every export
+([`doc/kicad_netlist_usage.md`](../kicad_netlist_usage.md#4-output) section 4).
 
 ## 3. `components` section
 
@@ -121,7 +122,7 @@ If "Link footprints using symbol references" is selected in the dialog, matching
 - Unless the **same UUID** is emitted for the same component on every export, pcbnew treats the
   footprint as a different one and it must be placed again. cuprite_wire derives them (UUID v5 with
   a fixed namespace) from the hierarchical path and the instance name
-  (`doc/kicad_netlist_usage.md` section 3).
+  ([`doc/kicad_netlist_usage.md`](../kicad_netlist_usage.md#3-uuids) section 3).
 - For multi-unit parts (e.g. a dual op-amp), Eeschema has one symbol per unit, so they are merged into
   one `comp` whose `tstamps` lists several UUIDs
   (`(tstamps "uuid-A" "uuid-B" "uuid-C")`). pcbnew keeps all of them.
@@ -140,7 +141,8 @@ If "Link footprints using symbol references" is selected in the dialog, matching
   schematic under `kicad-cli sch erc` reports `missing_unit` (warning), `missing_input_pin`
   (warning) and `missing_power_pin` (error; for every unit of the 4011, whose supply pins are
   common) once per symbol, and no `pin_not_connected` for the pins of the missing units
-  (`ERC_TESTER::TestMissingUnits` in `eeschema/erc/erc.cpp`, ref. 10; `doc/erc.md` section 3.1).
+  (`ERC_TESTER::TestMissingUnits` in `eeschema/erc/erc.cpp`, ref. 10;
+  [`doc/erc.md`](../erc.md#31-units-that-are-not-placed) section 3.1).
 - UUIDs are lowercase hex in the hyphenated `8-4-4-4-12` form.
 - The `tstamps` inside `sheetpath` is read as a single path string.
 
@@ -327,8 +329,9 @@ However, without `tstamps` components cannot be matched when updating from a net
 
 ## 8. What cuprite_wire writes
 
-See `doc/kicad_netlist_usage.md` section 4 for which elements cuprite_wire writes and how it orders
-them, and `doc/dev/verifying.md` for how the output is checked against pcbnew and Eeschema.
+See [`doc/kicad_netlist_usage.md`](../kicad_netlist_usage.md#4-output) section 4 for which elements
+cuprite_wire writes and how it orders them, and [`verifying.md`](verifying.md) for how the output is
+checked against pcbnew and Eeschema.
 
 ## References
 

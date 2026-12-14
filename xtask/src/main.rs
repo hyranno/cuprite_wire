@@ -4,6 +4,8 @@
 //! The checks of CI are defined here only: the CI workflow, the git hooks in `.githooks/` and
 //! `CONTRIBUTING.md` run these tasks.
 
+mod docs;
+
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -18,7 +20,8 @@ Usage: cargo xtask <TASK>... [OPTIONS]
 
 Tasks:
   fmt         Check the formatting
-  lint        Clippy and rustdoc warnings, with and without the optional features
+  lint        Clippy and rustdoc warnings, with and without the optional features, and the links
+              between the Markdown documents
   check       cargo check with the optional features (CI runs it with the minimum supported Rust)
   deny        Check the licenses and sources of the dependencies (cargo-deny)
   advisories  Check the dependencies for security advisories (cargo-deny; needs the network)
@@ -111,6 +114,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
 }
 
 fn lint() -> Result<(), String> {
+    docs::check(workspace_root())?;
     cargo(&format!(
         "clippy --workspace --all-targets --features {FEATURES} -- -D warnings"
     ))?;

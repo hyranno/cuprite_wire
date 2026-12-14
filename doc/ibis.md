@@ -9,10 +9,10 @@ link (reflections, ringing, overshoot cut by the clamp diodes, edges into a real
 with `cargo test` like the rest of the board.
 
 The files are read by the crate `cuprite_wire_ibis`, re-exported as `cuprite_wire::ibis`
-(section 8). See `doc/spice_netlist_usage.md` for test benches and running ngspice; its section 3.5
-compares IBIS buffers with the linear pin models of `cuprite_wire::spice::digital`, which are
-simpler when only the logic levels matter. A complete example is
-`examples/ibis_signal_integrity/` (section 7):
+(section 8). See [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running
+ngspice; its section 3.5 compares IBIS buffers with the linear pin models of
+`cuprite_wire::spice::digital`, which are simpler when only the logic levels matter. A complete
+example is `examples/ibis_signal_integrity/` (section 7):
 
 ```sh
 cargo run --example ibis_signal_integrity --features ibis
@@ -52,7 +52,8 @@ let read = rx.input().unwrap().decode(result.scale(), result.get(&pin)?);
 - The I-V tables are simulated by the XSPICE code model `pwl` (`analog.cm`), which the usual
   builds of ngspice load.
 - IBIS files of vendors usually restrict redistribution: keep them out of the repository and give
-  their location with an environment variable (`doc/ibis_part_macro.md` section 4).
+  their location with an environment variable
+  ([`ibis_part_macro.md`](ibis_part_macro.md#4-licenses-of-vendor-models) section 4).
 
 ## 2. Getting the buffers
 
@@ -64,7 +65,7 @@ corner. There are three ways to get one:
 | Gives | `IbisBuffer`, `IbisDiffBuffer`, `IbisSeries` | the same, one function per pin | a part (driver or receiver) with the pins of a KiCad symbol |
 | The pin is checked | when the test runs (`Err`) | at compile time | at compile time |
 | Use for | files chosen at run time, tools | test benches | KiCad symbols with `Sim.Device IBIS` |
-| Documented in | this document | `doc/ibis_part_macro.md` | `doc/kicad_part_macro.md` section 4 |
+| Documented in | this document | [`ibis_part_macro.md`](ibis_part_macro.md) | [`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice) section 4 |
 
 ```rust
 let ibs = read_file("mcu.ibs")?; // or cuprite_wire::ibis::parse(&text)
@@ -234,7 +235,8 @@ states. The API reference is on [docs.rs](https://docs.rs/cuprite_wire_ibis).
 
 The subcircuits have the structure of KiCad's IBIS conversion (the package, `C_comp`, the I-V
 tables as `pwl` models), and their results are compared with KiCad's in the tests
-(`doc/dev/verifying.md`). `doc/dev/ibis.md` describes KiCad's conversion and the design.
+([`doc/dev/verifying.md`](dev/verifying.md)). [`doc/dev/ibis.md`](dev/ibis.md) describes KiCad's
+conversion and the design.
 
 ## 9. Not supported
 

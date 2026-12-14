@@ -177,7 +177,9 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
 ## 4. Nodes (nets)
 
 - Node names are arbitrary tokens. KiCad uses the net names of the `.net` export
-  (see `doc/dev/kicad_netlist_format.md` section 6.1), converted as follows:
+  (see
+  [`kicad_netlist_format.md`](kicad_netlist_format.md#61-net-naming-conventions-following-eeschema)
+  section 6.1), converted as follows:
   - Eeschema escapes (`{slash}` etc.) are unescaped first.
   - Text markup is then replaced by its text (`NETLIST_EXPORTER_SPICE::ConvertToSpiceMarkup` in
     `eeschema/netlist_exporters/netlist_exporter_spice.cpp` of KiCad 10, read for reference only):
@@ -218,7 +220,7 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   "transient op", and may report a plausible-looking operating point instead of failing.
   ERC finds unconnected pins but not a missing DC path, since the paths inside a model are not known
   from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
-  (section 6.8, `doc/dev/design.md` section 12).
+  (section 6.8, [`design.md`](design.md#12-errors-warnings-and-what-is-not-checked) section 12).
 
 ## 5. Models and subcircuits
 
@@ -227,7 +229,7 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
 - The same holds for the files named by parameters of XSPICE code models (such as the state file
   of `d_state`): ngspice 44.2 opens them relative to its working directory, even when
   `sourcepath` is set. cuprite_wire makes them absolute when it copies a `.subckt`
-  (`sim_model: inline`, `doc/spice_part_macro.md`).
+  (`sim_model: inline`, [`doc/spice_part_macro.md`](../spice_part_macro.md)).
 - `.lib "path" section` includes one section of a library file.
 - `.model NAME TYPE( param=value ... )` defines a device model
   (types: `D NPN PNP NMOS PMOS NJF PJF VDMOS SW CSW R C L` ...; VDMOS takes `NCHAN`/`PCHAN`).
@@ -557,9 +559,9 @@ C1 /out 0 1u
 
 ## 8. What cuprite_wire writes
 
-See `doc/spice_netlist_usage.md` for the netlist cuprite_wire writes (section 6), its node names
-(section 4) and running ngspice (section 5), and `doc/dev/verifying.md` for the comparison with KiCad's
-export.
+See [`doc/spice_netlist_usage.md`](../spice_netlist_usage.md) for the netlist cuprite_wire writes
+(section 6), its node names (section 4) and running ngspice (section 5), and
+[`verifying.md`](verifying.md) for the comparison with KiCad's export.
 
 ## References
 
@@ -581,4 +583,5 @@ export.
   (the vendor `.lib` files have their own licenses). Create test circuits and expected outputs in this project.
 - Vendor SPICE models used in tests must be checked for redistribution terms before being committed.
 - Do not commit KiCad library files (symbols, footprints, `Simulation_SPICE.sp`) or excerpts of them;
-  `kicad_part!` reads them at compile time (see `doc/kicad_part_macro.md` section 6).
+  `kicad_part!` reads them at compile time (see
+  [`doc/kicad_part_macro.md`](../kicad_part_macro.md#6-licenses-of-libraries) section 6).

@@ -11,14 +11,16 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   regenerate them and review the diff. Some golden tests need features, so run the whole
   workspace with them: `UPDATE_GOLDEN=1 cargo test --workspace --features ibis,shared-ngspice,kicad-libraries`
   (or `--all-features` with `CUPRITE_VENDOR_MODELS_DIR` set, for the vendor models too). Do not add outputs
-  generated from the KiCad demos (see the license notes in `doc/dev/kicad_netlist_format.md`).
-  Golden files write the repository as `${CARGO_MANIFEST_DIR}`, which the tools below set for KiCad.
+  generated from the KiCad demos (see the license notes in
+  [`kicad_netlist_format.md`](kicad_netlist_format.md)). Golden files write the repository as
+  `${CARGO_MANIFEST_DIR}`, which the tools below set for KiCad.
 - **Simulations**: `src/spice/tests.rs` and `src/spice/tests/` check analyses against hand-calculated results
   (RC corner frequency and time constant, a divider with an ammeter, an amplifier with a
-  subcircuit model). They need `ngspice` (`doc/spice_netlist_usage.md` section 5).
-  The CLI copies its input with glibc `tmpfile()`, which always writes to `/tmp` and ignores
-  `$TMPDIR`; the devcontainer's `ngspice` wrapper (`.devcontainer/tmpfile_shim.c`) redirects it
-  to `$TMPDIR`, so the tests also run where `/tmp` is read-only (e.g. the Claude Code sandbox).
+  subcircuit model). They need `ngspice`
+  ([`doc/spice_netlist_usage.md`](../spice_netlist_usage.md#5-running-ngspice) section 5). The CLI
+  copies its input with glibc `tmpfile()`, which always writes to `/tmp` and ignores `$TMPDIR`; the
+  devcontainer's `ngspice` wrapper (`.devcontainer/tmpfile_shim.c`) redirects it to `$TMPDIR`, so
+  the tests also run where `/tmp` is read-only (e.g. the Claude Code sandbox).
 - **KiCad libraries**: `cargo test --features kicad-libraries --test kicad_libraries` generates
   parts from the installed KiCad libraries, compares the netlists of a circuit using them with
   `tests/golden/kicad_libraries.*`, and simulates it with KiCad's models. The ignored tests of
@@ -50,11 +52,12 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
 - **Vendor models** (opt-in, not run by CI):
   `CUPRITE_VENDOR_MODELS_DIR=... cargo test --features vendor-models --test vendor_models`
   reads real models from the directory. Do not commit them: their licenses restrict redistribution
-  (`doc/spice_part_macro.md` section 7; TI's TPS3899 model is marked "All rights reserved").
-  `tests/vendor_models.rs` lists the files it expects, TI's TPS3899DL transient model and
-  LMx58/LM2904 model, checked with ngspice 44.2. CI does not even compile `tests/vendor_models.rs`
-  and `tests/vendor_ibis.rs` (their macros read the files), so a change of an API they use breaks
-  them unnoticed: run both after such a change (`--features vendor-models,ibis`).
+  ([`doc/spice_part_macro.md`](../spice_part_macro.md#7-licenses-of-vendor-models) section 7; TI's
+  TPS3899 model is marked "All rights reserved"). `tests/vendor_models.rs` lists the files it
+  expects, TI's TPS3899DL transient model and LMx58/LM2904 model, checked with ngspice 44.2. CI does
+  not even compile `tests/vendor_models.rs` and `tests/vendor_ibis.rs` (their macros read the
+  files), so a change of an API they use breaks them unnoticed: run both after such a change
+  (`--features vendor-models,ibis`).
 - **Compile errors of the macros**: `tests/kicad_part_errors.rs` (trybuild, `tests/ui/*.stderr`)
   and, with the feature `ibis`, `tests/ibis_part_errors.rs` (`tests/ui/ibis/*.stderr`); regenerate
   the messages with `TRYBUILD=overwrite cargo test --test kicad_part_errors` and

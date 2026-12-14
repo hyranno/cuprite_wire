@@ -24,11 +24,11 @@ is shaped as it is.
   same, and netlist2svg leaves room for the labels, which netlistsvg cuts at the edge.
 
 The output is kept readable by both, so that it does not depend on either. The documentation
-(`doc/schematic.md`) recommends netlist2svg, and netlistsvg for the layouts netlist2svg 1.2.1
-fails on (section 4): netlistsvg has drawn every netlist tried so far. The devcontainer installs
-both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and CI installs the same
-versions from there. The input is JSON that cuprite_wire writes and a skin from the package, so
-the advisories of the parsers do not apply to untrusted input.
+([`doc/schematic.md`](../schematic.md)) recommends netlist2svg, and netlistsvg for the layouts
+netlist2svg 1.2.1 fails on (section 4): netlistsvg has drawn every netlist tried so far. The
+devcontainer installs both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and
+CI installs the same versions from there. The input is JSON that cuprite_wire writes and a skin from
+the package, so the advisories of the parsers do not apply to untrusted input.
 
 ## 2. How netlistsvg reads the netlist
 
@@ -73,58 +73,45 @@ the advisories of the parsers do not apply to untrusted input.
 
 ## 3. The shape of the output
 
-- A component is drawn with the symbols of `Part::schematic_symbols` (or
-  `PartExt::with_schematic_symbols`), one cell for each, and a box with the pins on none of them.
-  A component with one cell names it by its reference, one with several appends `A`, `B`, ... in
-  order (the box last), like the units of a KiCad symbol.
-- The units of a shared part that are not placed have no pins in the KiCad netlist, so they are not
-  drawn: a symbol is left out if one of its pins is not placed, but still counted for the letters,
-  so that `U1B` stays the second op-amp. The supplies of an op-amp are the exception: they are often
-  in a unit of their own, and only their terminals are left out. The placed pins that are then on
-  no symbol form a box (the supply unit alone).
-- Without symbols from the part, they are inferred, in this order:
-  1. From the KiCad pins, op-amps: one for each unit with an `input` pin `+`, an `input` pin `-`
-     and an `output` pin, besides the `power_in` pins `V+` and `V-`, which are drawn on each of
-     them (`OPAMP_DUAL` of the basic library and `LM2904` of KiCad have them in a separate unit,
-     a single op-amp in its only unit).
-  2. From the KiCad symbol name (`lib_source`) and pin names: an LED (a name starting with `LED`)
-     or a Schottky diode (with `Schottky`) with pins `A` and `K`, an NPN or PNP transistor (with
-     `NPN` / `PNP`) with pins `B`, `C` and `E`. A symbol derived from another (`BC547` from
-     `Q_NPN_CBE`) does not tell what it is by its name, so it is not inferred: KiCad's netlist and
-     `lib_source` carry the derived name.
-  3. A part simulated as a single two-terminal element (`R`, `C`, `L`, `D`, `V`, `I`) whose nodes
-     are all its pins gets its symbol, the first SPICE node at the top (the anode of a diode, `+`
-     of a source). The SPICE information says what such a part is and in which order its pins
-     go, which the KiCad symbol does not say in a form that can be read reliably.
+The rules the drawing follows (which symbol a part gets, how a box names its pins, which nets are
+supplies, how the flags of a subcircuit are named) are in [`doc/schematic.md`](../schematic.md)
+sections 3 to 5. This section has how they are written as cells, and the reasons.
+
+- **Cells.** A component is one cell for each symbol, and a box for the pins on none of them, named
+  by the reference, with a letter if there are several.
+- **Units that are not placed** have no pins in the KiCad netlist, so they are not drawn. Their
+  symbols still count for the letters, so that `U1B` stays the second op-amp. The supplies of an
+  op-amp do not keep it from being drawn, as they are often in a unit of their own.
+- **Inferred symbols.**
+  - The supplies of an op-amp are looked for in the whole part: `OPAMP_DUAL` of the basic library
+    and `LM2904` of KiCad have them in a separate unit, a single op-amp in its only unit.
+  - A symbol derived from another (`BC547` from `Q_NPN_CBE`) does not tell what it is by its name,
+    so it is not inferred: KiCad's netlist and `lib_source` carry the derived name.
+  - The two-terminal elements come from the SPICE information, which says what such a part is and in
+    which order its pins go; the KiCad symbol does not say it in a form that can be read reliably.
 - The two-terminal symbols are the vertical ones (`_v`), which fit the downward layout.
-- Any other part is a box. Its pins are named `<pin ID>:<KiCad pin name>` (the pin ID alone if the
-  name is missing, `~` or the ID): the pin ID is what the code uses, the name what the symbol
-  shows. `Output`, `PowerOut` and `TriState` pins are on the right, the others on the left.
+- The pins of a box have the pin ID, which is what the code uses, and the name, which is what the
+  symbol shows.
 - The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
-  part has them and an instance can replace them like its other information (`doc/dev/design.md`
-  section 1); the parts of the basic library get theirs by the inference above.
-- A net is a supply if it has a global label and the name looks like a supply (`+…`, `-…`, `0`,
-  `…GND…`, `VCC…`, `VDD…`, `VSS…`, `VEE…`, `VBAT…`), or a power pin or power flag is on it. Each pin
-  on it gets its own bit and its own `vcc` / `vee` / `gnd` cell (named `#PWR<n>`, as `#` cannot be
-  in a reference), as KiCad schematics repeat power symbols instead of drawing the wires: with
-  wires, the supply nets connect everything and the layout gets unreadable. A supply pin drawn
-  on several cells (the supplies of op-amp units) gets a symbol on each cell.
-- The other labeled nets (local, or global without a supply name) are module ports named after
-  the net.
-- A subcircuit instance drawn alone (`SchematicOptions::subcircuit`) has the components whose path
-  starts with its path. An unknown path is an error rather than an empty drawing, which looks like
-  a problem of the renderer. The known paths come from the components and from
-  `Net::interface_ports`, so an instance with neither parts nor a connected interface is unknown. A net with a pin outside, or connected to the instance's interface, is a
-  module port named after the interface value (`Net::interface_ports`, recorded when the
-  subcircuit is merged into the circuit around it, since the netlist has no other trace of the
-  interface), or after the net if it crosses through a global label only. Without the names,
-  the ports would show automatic net names such as `Net-(U1--)`. A port is an `output` if an
-  `Output`, `PowerOut` or `TriState` pin inside is on the net, an `input` (whose wires start from
-  the flag) otherwise: the pin types given to `check_subcircuit` are not in the netlist. The
-  direction only sets the direction of the wires; ELK places the flags of both directions
-  anywhere around the drawing (seen with sensor_frontend's subcircuits in both tools). The
-  labels inside are named relative to the subcircuit (`MID` for `/a/MID`). Port names are made
-  unique with `_2`, `_3`, ..., the interface ports first. Supply nets stay supply symbols.
+  part has them and an instance can replace them like its other information
+  ([`design.md`](design.md#1-part-types-and-instance-overrides) section 1); the parts of the basic
+  library get theirs by the inference.
+- **Supplies.** Each pin on a supply net gets its own bit and its own `vcc` / `vee` / `gnd` cell
+  (named `#PWR<n>`, as `#` cannot be in a reference), as KiCad schematics repeat power symbols
+  instead of drawing the wires: with wires, the supply nets connect everything and the layout gets
+  unreadable.
+- The other labeled nets are module ports named after the net.
+- **A subcircuit instance drawn alone** has the components whose path starts with its path.
+  - An unknown path is an error rather than an empty drawing, which looks like a problem of the
+    renderer. The known paths come from the components and from `Net::interface_ports`.
+  - A net crossing the boundary is a module port named after the interface value
+    (`Net::interface_ports`, recorded when the subcircuit is merged into the circuit around it,
+    since the netlist has no other trace of the interface). Without the names, the ports would show
+    automatic net names such as `Net-(U1--)`.
+  - The direction of such a port comes from the pins inside, as the pin types given to
+    `check_subcircuit` are not in the netlist. The wires of an `input` start from the flag. The
+    direction only sets the direction of the wires; ELK places the flags of both directions
+    anywhere around the drawing (seen with sensor_frontend's subcircuits in both tools).
 - Each subcircuit is drawn as its own module rather than as Yosys submodules of one netlist:
   netlistsvg draws a single module, and the hierarchy of netlist2svg 1.2 (submodules drawn
   inline) is specific to it.

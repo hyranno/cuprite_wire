@@ -2,9 +2,9 @@
 
 This document explains how to describe a circuit with cuprite_wire: parts, nodes, labels and
 subcircuits, and how errors are reported. The same circuit is exported to KiCad
-(`doc/kicad_netlist_usage.md`), simulated (`doc/spice_netlist_usage.md`), checked (`doc/erc.md`)
-and drawn (`doc/schematic.md`).
-The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
+([`kicad_netlist_usage.md`](kicad_netlist_usage.md)), simulated
+([`spice_netlist_usage.md`](spice_netlist_usage.md)), checked ([`erc.md`](erc.md)) and drawn
+([`schematic.md`](schematic.md)). The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
 `examples/sensor_frontend/` shows a whole board with subcircuits, parts from its own libraries, and tests.
 
 ## 1. Pipeline
@@ -27,9 +27,10 @@ netlist.to_schematic();                 // Schematic: a drawing for netlist2svg 
 
 ## 2. Parts
 
-Parts are usually generated from KiCad libraries with `kicad_part!` (`doc/kicad_part_macro.md`) or
-from SPICE models with `spice_part!` (`doc/spice_part_macro.md`). `cuprite_wire::basic` has
-ready-made basic parts. Parts can also be written by hand.
+Parts are usually generated from KiCad libraries with `kicad_part!`
+([`kicad_part_macro.md`](kicad_part_macro.md)) or from SPICE models with `spice_part!`
+([`spice_part_macro.md`](spice_part_macro.md)). `cuprite_wire::basic` has ready-made basic parts.
+Parts can also be written by hand.
 
 `Part` is format-independent. Format-specific information is returned as an `Option`:
 
@@ -73,7 +74,7 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   of the pins' `KicadPinInfo::unit` (0 for a common pin).
 - An instance can override the value, footprint, fields, flags (DNP, ...) and SPICE description
   (`with_spice`, `with_spice_params`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
-  (`doc/kicad_netlist_usage.md` section 2).
+  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2).
 
 ## 3. Nodes, parts and subcircuits
 
@@ -152,19 +153,19 @@ for unit in 1..=4 {
 - A unit placed twice is reported as `DuplicateUnitPlacement`, and a unit the part does not have
   panics.
 - A unit that is not placed has no pins, as in KiCad: its pins are left out of ERC, the
-  KiCad netlist, the schematic and the snapshot, and ERC reports the unit instead (`MissingUnit`, `doc/erc.md` section 3.1). The
-  SPICE netlist keeps them, since the model has every pin, and their inputs float: ngspice cannot
-  find the operating point of a model whose inputs have no DC path ("singular matrix").
-  `to_spice` warns about such a part (`UnplacedUnitPinsFloating`, logged and in
-  `SpiceNetlist::warnings`) when a pin of a unit that is not placed is alone on its net. A test
-  bench that simulates one channel with a part of its own places the other units too and ties
-  their inputs, which also silences the warning, or sets `rshunt`
-  (`doc/spice_netlist_usage.md` section 3.2). A shared part none of
-  whose units are placed is still a component, with no UUID in its `tstamps`; KiCad has no such
-  state.
+  KiCad netlist, the schematic and the snapshot, and ERC reports the unit instead (`MissingUnit`,
+  [`erc.md`](erc.md#31-units-that-are-not-placed) section 3.1). The SPICE netlist keeps them, since
+  the model has every pin, and their inputs float: ngspice cannot find the operating point of a
+  model whose inputs have no DC path ("singular matrix"). `to_spice` warns about such a part
+  (`UnplacedUnitPinsFloating`, logged and in `SpiceNetlist::warnings`) when a pin of a unit that is
+  not placed is alone on its net. A test bench that simulates one channel with a part of its own
+  places the other units too and ties their inputs, which also silences the warning, or sets
+  `rshunt` ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
+  section 3.2). A shared part none of whose units are placed is still a component, with no UUID in
+  its `tstamps`; KiCad has no such state.
 - A subcircuit that places a unit of a part outside it is checked alone with `check_subcircuit`
-  (`doc/erc.md` section 5) by giving it a `SharedPart` of its own, made by another builder:
-  `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
+  ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5) by giving it a `SharedPart` of its own,
+  made by another builder: `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
 
 `examples/comparator_bank.rs` places the four comparators of an LM339 in four channels.
 
@@ -199,7 +200,7 @@ impl SubcircuitGenerator for Follower {
 
 `Interface` is also implemented for arrays (`type Interface = [Node; 2]`) and for `()`.
 The same struct holding other values gives them per interface node, e.g. the pin types of
-`check_subcircuit` (`doc/erc.md` section 5).
+`check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
 
 `names()` lists the field names (or the indices of an array) in order, and `value(name)` looks a
 value up by its name. They let a table of names wire a block with many ports, such as the pin
@@ -217,7 +218,7 @@ for (signal, pin) in PIN_ASSIGNMENT {
 ```
 
 `from_fn` builds the struct from a function of the index, which with `names()` gives a value per
-name (`doc/erc.md` section 5).
+name ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
 
 The generator is run when the circuit is built. `instantiate_subcircuit(generator)` gives it the
 options the circuit is built with (its `Options` must be the same type, e.g. `()`);
@@ -234,7 +235,8 @@ messages (section 6).
 
 Every part and subcircuit instance has a name, unique per kind in its (sub)circuit. Names make the
 sheet paths of nets (section 5) and the UUIDs of the KiCad netlist, which pcbnew uses to keep
-footprints linked to components (`doc/kicad_netlist_usage.md` section 3).
+footprints linked to components ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#3-uuids)
+section 3).
 
 - Wrapping the part or the generator in `circuit::Named` gives an explicit name
   (`Named("amp_left", Follower)`, also around `with_options`). Names must be non-empty, must not
@@ -285,7 +287,8 @@ Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over
 - A labeled net without any part pin is not written and gives a `LabelOnlyNet` warning.
 - Two different nets with the same name are an error (`DuplicateNetName`).
 
-SPICE node names are derived from these names (`doc/spice_netlist_usage.md` section 4).
+SPICE node names are derived from these names
+([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
 
 ## 6. Errors and warnings
 
@@ -315,8 +318,9 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `DuplicateRef` | two parts with the same reference designator |
 | `DuplicateNetName` | two nets with the same name |
 
-Errors specific to a format are listed in `doc/kicad_netlist_usage.md` section 5 and
-`doc/spice_netlist_usage.md` section 4.
+Errors specific to a format are listed in
+[`kicad_netlist_usage.md`](kicad_netlist_usage.md#5-errors) section 5 and
+[`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4.
 
 Warnings (`MultipleNetNames`, `LabelOnlyNet`) are kept in `Netlist::warnings` and in the ERC report,
 and are also emitted with `log::warn!` (target `cuprite_wire::error`); nothing is printed unless
@@ -326,8 +330,10 @@ the warnings, since a warning may explain an error (a net with several names nex
 net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
 `DnpSimulated`, `ToleranceNotInTransient`, `UnknownGroundNet`, `MisreadLimitFunction`;
-`doc/spice_netlist_usage.md` section 4) are in `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report.
-Later steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,
-`doc/spice_netlist_usage.md` section 5), `KicadBom::warnings()` (`doc/kicad_netlist_usage.md` section
-6) and `IbisBuffer::notes()` (`doc/ibis.md`).
-Checks based on the electrical types of pins (ERC) are a separate step, `Netlist::erc`; see `doc/erc.md`.
+[`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4) are in
+`SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report. Later
+steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,
+[`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5),
+`KicadBom::warnings()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)
+section 6) and `IbisBuffer::notes()` ([`ibis.md`](ibis.md)). Checks based on the electrical types of
+pins (ERC) are a separate step, `Netlist::erc`; see [`erc.md`](erc.md).
