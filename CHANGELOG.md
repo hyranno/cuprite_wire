@@ -10,6 +10,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 
 - `doc/spice_netlist_usage.md` section 3 lists what a simulation leaves out because it depends on
@@ -36,7 +38,6 @@ break the API).
   without ratings. `to_spice` reports ratings its elements cannot give as `InvalidRating`.
   `SpiceDeck::device_parameter` probes a device parameter (`@r1[p]`), saved before the analysis.
   `doc/verification.md` section 7.
-
 - `schematic`: `Netlist::to_schematic` draws the circuit as a Yosys JSON netlist for
   netlist2svg (or netlistsvg) and its analog skin, which lay it out as an SVG. Two-terminal parts
   get their symbol from their SPICE element (resistor, capacitor, inductor, diode, sources), other
@@ -713,7 +714,8 @@ Initial release: describing circuits in Rust, ERC, export to KiCad 9 (pcbnew) an
 simulation with ngspice, and parts generated from KiCad libraries and SPICE models
 (`kicad_part!`, `spice_part!`).
 
-[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/hyranno/cuprite_wire/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hyranno/cuprite_wire/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hyranno/cuprite_wire/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hyranno/cuprite_wire/compare/v0.2.0...v0.3.0
