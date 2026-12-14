@@ -58,6 +58,8 @@ Each net is checked for:
 | `MissingPowerPin` | error | a unit that is not placed with a `power_in` pin |
 | `MissingInputPin` | warning | a unit that is not placed with an `input` pin |
 | `MissingBidiPin` | warning | a unit that is not placed with a `bidirectional` pin |
+| `BoardPortNotConnected` | warning | an interface node of a board connected to nothing outside it, see [3.2](#32-circuits-of-several-boards) |
+| `BoardNetNamesDiffer` | warning | a net between boards that have no name for it in common |
 
 Notes:
 
@@ -122,6 +124,40 @@ supply, `no_connect` on its output), or change the severities with `ErcSettings`
 the units of one symbol that cannot occur here, since one part holds all its units
 (`different_unit_net`, `different_unit_footprint`, `unit_value_mismatch`, `extra_units`), are not
 checked.
+
+### 3.2 Circuits of several boards
+
+The rules above check the whole circuit, so a net between boards needs a driver on one of them. Two
+more rules, which KiCad does not have, find mistakes in the wiring between
+[boards](circuits.md#boards) (`instantiate_board`):
+
+- `BoardPortNotConnected` reports an interface node of a board that has pins on the board but is
+  connected to nothing outside: no pin, virtual pin, other board or other net of the same board. A
+  label is not a connection. Interface nodes that are connected to each other on the board are one
+  net, reported once, and only if none of them is connected outside.
+- `BoardNetNamesDiffer` compares the names that boards give the net between them by their labels,
+  global or local, without the path (`supply:SDA` and `/mcu/i2c/SDA` are the same name). It reports
+  the net if the boards have no name in common (with three boards or more, also through a board
+  that has two names). It does not depend on how the boards are connected (cable, mating
+  connectors, backplane).
+
+Mark what is intended in the circuit around the boards:
+
+```rust
+circuit.no_connect(supply.aux);                                        // not used in this product
+circuit.connect(mcu.tx, gps.rx);
+circuit.erc_allow(mcu.tx, ErcRule::BoardNetNamesDiffer);               // TX to RX
+```
+
+A `no_connect` attached outside a board is about its interface, so the net may have several pins on
+the board (no `NoConnectConnected`), which are still checked for a driver.
+
+`BoardNetNamesDiffer` cannot compare a net that a board has no label for: label the nets at the
+connectors of a board. The names given outside the boards are not compared.
+
+ERC sees a wire described with a resistor or an inductor as two nets: as in KiCad, the `power_in`
+pins on the side without the supply have no driver, and the names of the two sides are not compared. Run ERC on a circuit
+that connects the boards directly, and add the resistance for the simulation.
 
 ### Differences from KiCad 9
 

@@ -4,7 +4,7 @@
 use crate::{
     basic::{Capacitor0603, Resistor0603},
     circuit::{BuiltCircuit, CircuitBuilder, Named, Node, SharedPart},
-    erc::{ErcReport, ErcSettings, Severity},
+    erc::{ErcReport, ErcRule, ErcSettings, ErcViolationKind, Severity},
     error::{CircuitErrorKind, CircuitWarningKind},
     kicad::{BomOptions, KicadNetlist, KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
@@ -624,4 +624,306 @@ fn test_errors_on_a_board() {
     assert_eq!(error_kinds(outer.circuit()), error_kinds(&built));
     assert_eq!(error_kinds(outer.circuit()).len(), 1);
     assert_eq!(error_kinds(load.circuit()), []);
+}
+
+/// A board with `(interface value, label)`s, each on a resistor pin, and the interface values
+/// `tied` connected to each other on the board.
+#[derive(Debug, Clone)]
+struct Ports {
+    labels: Vec<(usize, NetLabel)>,
+    tied: Option<[usize; 2]>,
+}
+
+impl Ports {
+    fn new(labels: impl IntoIterator<Item = (usize, NetLabel)>) -> Self {
+        Ports {
+            labels: labels.into_iter().collect(),
+            tied: None,
+        }
+    }
+}
+
+impl SubcircuitGenerator for Ports {
+    type Options = ();
+    type Interface = [Node; 2];
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 2]) {
+        // Two pins on each, so that the rules about single pins do not apply.
+        for name in ["r1", "r2"] {
+            let r = c.instantiate_part(Named(name, Resistor0603::new("1k")));
+            c.connect(r["1"], ports[0]);
+            c.connect(r["2"], ports[1]);
+        }
+        for (port, label) in &self.labels {
+            c.label(ports[*port], label.clone());
+        }
+        if let Some([a, b]) = self.tied {
+            c.connect(ports[a], ports[b]);
+        }
+    }
+}
+
+/// The violations of the rules about boards.
+fn board_violations(c: &CircuitBuilder) -> Vec<ErcViolationKind> {
+    let report = netlist(c).erc(&ErcSettings::default());
+    let violations = report.violations.iter().map(|v| v.kind().clone());
+    violations
+        .filter(|kind| {
+            matches!(
+                kind,
+                ErcViolationKind::BoardPortNotConnected { .. }
+                    | ErcViolationKind::BoardNetNamesDiffer { .. }
+            )
+        })
+        .collect()
+}
+
+fn not_connected(net: &str, board: &str, ports: &[&str]) -> ErcViolationKind {
+    ErcViolationKind::BoardPortNotConnected {
+        net: net.to_string(),
+        board: board.to_string(),
+        ports: ports.iter().map(|port| port.to_string()).collect(),
+    }
+}
+
+fn names_differ(net: &str, names: &[&str]) -> ErcViolationKind {
+    ErcViolationKind::BoardNetNamesDiffer {
+        net: net.to_string(),
+        names: names.iter().map(|name| name.to_string()).collect(),
+    }
+}
+
+#[test]
+fn test_board_port_not_connected() {
+    let ports = || Ports::new([(0, NetLabel::global("A")), (1, NetLabel::global("B"))]);
+    let mut c = CircuitBuilder::new();
+    let line = line!() + 1;
+    let x = c.instantiate_board(Named("x", ports()));
+    let r = c.instantiate_part(Resistor0603::new("1k"));
+    // A part outside the boards is a connection.
+    c.connect(x[0], r["1"]);
+    assert_eq!(board_violations(&c), [not_connected("x:B", "x", &["1"])]);
+    let report = netlist(&c).erc(&ErcSettings::default());
+    let violation = report
+        .violations
+        .iter()
+        .find(|v| matches!(v.kind(), ErcViolationKind::BoardPortNotConnected { .. }))
+        .unwrap();
+    assert_eq!(violation.severity, Severity::Warning);
+    assert_eq!(violation.diagnostic.trace.0[0].line(), line);
+    assert_eq!(
+        violation.kind().to_string(),
+        "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: 1"
+    );
+
+    // A label is not a connection, and a pin of the test bench is.
+    let mut labeled = c.clone();
+    labeled.label(x[1], NetLabel::global("OUT"));
+    assert_eq!(
+        board_violations(&labeled),
+        [not_connected("OUT", "x", &["1"])]
+    );
+    let mut bench = c.clone();
+    bench.virtual_pin(x[1], PinType::Input, "load");
+    assert_eq!(board_violations(&bench), []);
+    // So is another board.
+    let y = c.instantiate_board(Named("y", ports()));
+    c.connect(x[0], y[0]);
+    c.connect(x[1], y[1]);
+    assert_eq!(board_violations(&c), []);
+}
+
+/// Interface values connected on the board are reported together, and a wire between two nets of
+/// one board is a connection of both.
+#[test]
+fn test_ports_of_one_board_on_a_net() {
+    let mut c = CircuitBuilder::new();
+    c.instantiate_board(Named(
+        "x",
+        Ports {
+            labels: vec![(0, NetLabel::global("A"))],
+            tied: Some([0, 1]),
+        },
+    ));
+    assert_eq!(
+        board_violations(&c),
+        [not_connected("x:A", "x", &["0", "1"])]
+    );
+
+    let mut c = CircuitBuilder::new();
+    let x = c.instantiate_board(Named("x", Ports::new([])));
+    c.connect(x[0], x[1]);
+    assert_eq!(board_violations(&c), []);
+}
+
+/// Only the interfaces of boards are checked, also of those inside a subcircuit.
+#[test]
+fn test_ports_of_a_board_in_a_subcircuit() {
+    #[derive(Debug, Clone)]
+    struct Rack;
+    impl SubcircuitGenerator for Rack {
+        type Options = ();
+        type Interface = [Node; 2];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 2]) {
+            let x = c.instantiate_board(Named("x", Ports::new([(0, NetLabel::local("A"))])));
+            let inner = c.instantiate_subcircuit(Named("inner", Ports::new([])));
+            c.connect(x[0], ports[0]);
+            c.connect(x[1], inner[1]);
+        }
+    }
+    let mut c = CircuitBuilder::new();
+    c.instantiate_subcircuit(Named("rack", Rack));
+    // The interface of the rack has nothing on it.
+    assert_eq!(
+        board_violations(&c),
+        [not_connected("/rack/x/A", "rack/x", &["0"])]
+    );
+}
+
+/// A no-connect mark outside the board is about its interface, not about the net on the board:
+/// the pins on it may be several, and still need a driver.
+#[test]
+fn test_no_connect_on_a_board_port() {
+    /// A net with `pins` pins, and a supply pin if `powered`. The mark is on the board if `marked`.
+    #[derive(Debug, Clone)]
+    struct Aux {
+        pins: usize,
+        powered: bool,
+        marked: bool,
+    }
+    impl SubcircuitGenerator for Aux {
+        type Options = ();
+        type Interface = [Node; 1];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [aux]: [Node; 1]) {
+            for _ in 0..self.pins {
+                let r = c.instantiate_part(Resistor0603::new("1k"));
+                c.connect(r["1"], aux);
+                c.no_connect(r["2"]);
+            }
+            if self.powered {
+                c.virtual_pin(aux, PinType::PowerIn, "supply");
+            }
+            if self.marked {
+                c.no_connect(aux);
+            }
+        }
+    }
+    let rules = |pins, powered, marked| -> Vec<&'static str> {
+        let mut c = CircuitBuilder::new();
+        let [aux] = c.instantiate_board(Aux {
+            pins,
+            powered,
+            marked,
+        });
+        if !marked {
+            c.no_connect(aux);
+        }
+        let report = netlist(&c).erc(&ErcSettings::default());
+        let rules = report.violations.iter().map(|v| match v.kind() {
+            ErcViolationKind::NoConnectConnected { .. } => "connected",
+            ErcViolationKind::PowerPinNotDriven { .. } => "not driven",
+            kind => panic!("{kind}"),
+        });
+        rules.collect()
+    };
+    assert_eq!(rules(2, false, false), [""; 0]);
+    assert_eq!(rules(2, true, false), ["not driven"]);
+    // A single floating pin is what the mark says, as in KiCad.
+    assert_eq!(rules(1, false, false), [""; 0]);
+    assert_eq!(rules(1, true, false), [""; 0]);
+    // The mark of the board itself is about its net.
+    assert_eq!(rules(2, false, true), ["connected"]);
+
+    // Connected to another board, the mark is wrong.
+    let mut c = CircuitBuilder::new();
+    let x = c.instantiate_board(Named("x", Ports::new([])));
+    let y = c.instantiate_board(Named("y", Ports::new([])));
+    for i in 0..2 {
+        c.connect(x[i], y[i]);
+    }
+    c.no_connect(x[0]);
+    let report = netlist(&c).erc(&ErcSettings::default());
+    assert!(
+        matches!(
+            report.violations[0].kind(),
+            ErcViolationKind::NoConnectConnected { .. }
+        ),
+        "{report}"
+    );
+}
+
+/// Connects the boards by both values of their interfaces, the second named `GND` on each.
+fn wired_boards<const N: usize>(names: [&[NetLabel]; N]) -> (CircuitBuilder, Node) {
+    let mut c = CircuitBuilder::new();
+    let mut first: Option<[Node; 2]> = None;
+    for (i, labels) in names.into_iter().enumerate() {
+        let labels = labels.iter().map(|label| (0, label.clone()));
+        let board = Ports::new(labels.chain([(1, NetLabel::global("GND"))]));
+        let name = format!("b{i}");
+        let ports = c.instantiate_board(Named(&name, board));
+        let first = *first.get_or_insert(ports);
+        if i > 0 {
+            c.connect(first[0], ports[0]);
+            c.connect(first[1], ports[1]);
+        }
+    }
+    (c, first.unwrap()[0])
+}
+
+#[test]
+fn test_boards_naming_a_net_differently() {
+    let global = |name: &str| NetLabel::global(name);
+    let local = |name: &str| NetLabel::local(name);
+    let violations = |names: [&[NetLabel]; 2]| board_violations(&wired_boards(names).0);
+    // Global or local, the name is the same.
+    assert_eq!(violations([&[global("SDA")], &[local("SDA")]]), []);
+    // A board without a name for the net cannot be compared.
+    assert_eq!(violations([&[global("SDA")], &[]]), []);
+    assert_eq!(
+        violations([&[global("SDA")], &[local("SCL")]]),
+        [names_differ("b0:SDA", &["/b1/SCL", "b0:SDA"])]
+    );
+    // Any common name is enough.
+    assert_eq!(
+        violations([&[global("SDA"), local("D")], &[global("D"), local("X")]]),
+        []
+    );
+
+    // Three boards: a name in common with one of them, also through a board with two names.
+    let (c, _) = wired_boards([&[global("A")], &[global("B")], &[global("A")]]);
+    assert_eq!(
+        board_violations(&c),
+        [names_differ("b0:A", &["b0:A", "b1:B"])]
+    );
+    let (c, _) = wired_boards([&[global("A")], &[global("B")], &[global("A"), global("B")]]);
+    assert_eq!(board_violations(&c), []);
+
+    // Names outside the boards are not compared.
+    let (mut c, node) = wired_boards([&[global("A")], &[global("A")]]);
+    c.label(node, global("WIRE"));
+    assert_eq!(board_violations(&c), []);
+}
+
+#[test]
+fn test_allowed_board_rules() {
+    let (mut c, node) = wired_boards([&[NetLabel::global("TX")], &[NetLabel::global("RX")]]);
+    let report = netlist(&c).erc(&ErcSettings::default());
+    let [violation] = report.violations.as_slice() else {
+        panic!("{report}");
+    };
+    assert_eq!(violation.severity, Severity::Warning);
+    assert_eq!(violation.diagnostic.notes.len(), 1);
+    assert_eq!(
+        violation.kind().to_string(),
+        "net \"b0:TX\" connects boards that name it differently: \"b0:TX\", \"b1:RX\""
+    );
+    c.erc_allow(node, ErcRule::BoardNetNamesDiffer);
+    netlist(&c).erc(&ErcSettings::default()).assert_clean();
+
+    let mut c = CircuitBuilder::new();
+    let x = c.instantiate_board(Named("x", Ports::new([])));
+    for port in x {
+        c.erc_allow(port, ErcRule::BoardPortNotConnected);
+    }
+    netlist(&c).erc(&ErcSettings::default()).assert_clean();
 }

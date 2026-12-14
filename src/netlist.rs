@@ -569,7 +569,7 @@ fn sheet_order<'a>(paths: impl Iterator<Item = &'a HierPath>) -> HashMap<&'a Hie
 
 /// Picks the label naming a net: global labels first (those outside the boards before those of a
 /// board), then labels in shallower subcircuit instances, then the smallest name.
-fn choose_label<'a>(labels: &[&'a NodeLabel]) -> Option<&'a NodeLabel> {
+pub(crate) fn choose_label<'a>(labels: &[&'a NodeLabel]) -> Option<&'a NodeLabel> {
     let rank = |label: &NodeLabel| match (&label.label, &label.board) {
         (NetLabel::Global(_), None) => 0,
         (NetLabel::Global(_), Some(_)) => 1,

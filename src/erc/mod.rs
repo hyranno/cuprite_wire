@@ -14,6 +14,7 @@
 //! [`CircuitBuilder::virtual_pin`]: crate::circuit::CircuitBuilder::virtual_pin
 //! [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
 
+mod boards;
 mod rules;
 mod subcircuit;
 #[cfg(test)]
@@ -28,7 +29,7 @@ pub use subcircuit::check_subcircuit;
 
 use crate::{
     error::{CircuitWarningKind, Diagnostic, write_lines},
-    naming::case_insensitive_duplicates,
+    naming::{HierPath, case_insensitive_duplicates},
     netlist::{Net, NetNode, Netlist, PinlessNet},
     parts::PinType,
     trace::Trace,
@@ -58,6 +59,11 @@ pub enum ErcMark {
 pub struct NodeMark {
     /// The mark.
     pub mark: ErcMark,
+    /// The path of the board the mark was attached on
+    /// ([`CircuitBuilder::instantiate_board`]), or `None` outside the boards.
+    ///
+    /// [`CircuitBuilder::instantiate_board`]: crate::circuit::CircuitBuilder::instantiate_board
+    pub board: Option<HierPath>,
     /// Where the mark was attached, reported by violations about it.
     pub trace: Trace,
 }
@@ -176,10 +182,18 @@ pub enum ErcRule {
     /// A unit that is not placed, or a pin common to every unit, has a `bidirectional` pin
     /// (`missing_bidi_pin`).
     MissingBidiPin,
+    /// An interface value of a board
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board))
+    /// is connected to nothing outside the board. Not a rule of KiCad.
+    BoardPortNotConnected,
+    /// Boards connected by a net have no name for it in common: a wire between different signals.
+    /// Not a rule of KiCad.
+    BoardNetNamesDiffer,
 }
 
 impl ErcRule {
-    /// The default severity, KiCad's except for [`ErcRule::LabelOnlyNet`] (an error in KiCad).
+    /// The default severity, KiCad's except for [`ErcRule::LabelOnlyNet`] (an error in KiCad) and
+    /// the rules KiCad does not have.
     pub fn default_severity(self) -> Severity {
         match self {
             ErcRule::PinToPin
@@ -197,7 +211,9 @@ impl ErcRule {
             | ErcRule::GroundPinNotGround
             | ErcRule::MissingUnit
             | ErcRule::MissingInputPin
-            | ErcRule::MissingBidiPin => Severity::Warning,
+            | ErcRule::MissingBidiPin
+            | ErcRule::BoardPortNotConnected
+            | ErcRule::BoardNetNamesDiffer => Severity::Warning,
         }
     }
 }
@@ -372,6 +388,24 @@ pub enum ErcViolationKind {
         /// The names of the units that are not placed and have such pins, counting the common pins.
         units: Vec<String>,
     },
+    /// [`ErcRule::BoardPortNotConnected`]. Traced to the board.
+    BoardPortNotConnected {
+        /// The name of the net.
+        net: String,
+        /// The name of the board ([`Board::name`](crate::circuit::Board::name)).
+        board: String,
+        /// The names of the interface values ([`Interface::names`](crate::subcircuit::Interface::names))
+        /// on the net: several if they are connected on the board.
+        ports: Vec<String>,
+    },
+    /// [`ErcRule::BoardNetNamesDiffer`]. Traced to the label giving the first of `names`, with a
+    /// note at each other.
+    BoardNetNamesDiffer {
+        /// The name of the net.
+        net: String,
+        /// The names the boards give the net, sorted: one for the boards that have a name in common.
+        names: Vec<String>,
+    },
     /// A warning of the netlist conversion ([`ErcRule::MultipleNetNames`] or [`ErcRule::LabelOnlyNet`]).
     Netlist(CircuitWarningKind),
 }
@@ -442,6 +476,19 @@ impl fmt::Display for ErcViolationKind {
                 "part {ref_name} has bidirectional pins in units that are not placed: {}",
                 units.join(", ")
             ),
+            ErcViolationKind::BoardPortNotConnected { net, board, ports } => write!(
+                f,
+                "net {net:?}: the interface of the board {board:?} is not connected to anything outside the board: {}",
+                ports.join(", ")
+            ),
+            ErcViolationKind::BoardNetNamesDiffer { net, names } => {
+                let names: Vec<_> = names.iter().map(|name| format!("{name:?}")).collect();
+                write!(
+                    f,
+                    "net {net:?} connects boards that name it differently: {}",
+                    names.join(", ")
+                )
+            }
             ErcViolationKind::Netlist(kind) => kind.fmt(f),
         }
     }
@@ -546,6 +593,8 @@ impl Netlist {
         self.check_unplaced_units(&mut report);
         self.check_pinless_nets(&mut report);
         self.check_similar_net_names(&mut report);
+        self.check_board_ports(&mut report);
+        self.check_board_net_names(&mut report);
         self.report_warnings(&mut report);
         ErcReport {
             violations: report.violations,
@@ -566,6 +615,12 @@ impl Netlist {
                 .find(|mark| mark.mark == ErcMark::NoConnect);
             let flags = NetFlags {
                 no_connect: no_connect.is_some(),
+                no_connect_outside_board: self.only_board(net).is_some()
+                    && net
+                        .marks
+                        .iter()
+                        .filter(|mark| mark.mark == ErcMark::NoConnect)
+                        .all(|mark| mark.board.is_none()),
                 labeled: net.labeled,
             };
             for finding in check_net(&net_pins, flags, &report.settings.pin_map) {

@@ -245,6 +245,9 @@ circuit.connect(supply.gnd, load.gnd);   // without it, the GND of the boards ar
   the nodes on its board, and those outside the boards connect each other (section 5), so ERC
   finds a missing ground wire, and a simulation has the voltage drop of a wire described with a
   resistor.
+- ERC also warns of an interface node of a board that is connected to nothing outside it, and of a
+  wire between nets that the boards name differently
+  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
 - Parts of the circuit around the boards (a motor, a panel switch) are on no board.
 - A board inside a board is reported as `NestedBoard`, and a unit of a shared part placed on a board
   that does not have the part as `SharedPartAcrossBoards`. A board can be inside a subcircuit that
@@ -319,9 +322,8 @@ or on each [board](#boards) (`supply/R1`).
   own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one named
   `load:GND` and `load:PGND` does.
   `netlist::Net::labels` keeps every label of the net with the path of the instance it is in,
-  and `Net::label_names()` lists the names: e.g. to check that a cable connects signals of the
-  same name on two boards, compare them on the nets of `circuit.build(&options).to_netlist()?`
-  instead of reading the warnings.
+  and `Net::label_names()` lists the names. ERC compares the names that different boards give a net
+  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
 - An unnamed net is named after one of its pins, as Eeschema does: `Net-(<ref>-<pin name>)`, or
   `Net-(<ref>-Pad<number>)` for a pin without a name or named as its pad number. A pin name shared
   by several pins of the part is followed by the pad (`Net-(U1-GND-Pad5)`); duplicate pins (on the
