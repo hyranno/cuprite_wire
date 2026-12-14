@@ -15,11 +15,11 @@ let netlist = bench               // CircuitBuilder: the test bench (section 3)
     .to_spice()?                  // SpiceNetlist: SPICE information resolved and checked
     .with_title("rc_filter");     // optional title line (default: "cuprite_wire")
 let deck = netlist.deck();        // SpiceDeck: the netlist with analyses
-let out = deck.voltage("/OUT")?;  // Probe: the voltage of a net (section 3)
+let out = deck.voltage("/OUT")?;  // Probe: the voltage of a net (section 3.1)
 let ac = Ac::decade(20, 1.0, 100e3).probe(&out);
 let deck = deck
     .directive(".options reltol=1e-4")
-    .analysis(&ac)                // typed analysis (section 3)
+    .analysis(&ac)                // typed analysis (section 3.1)
     .control([r#"meas ac f3db WHEN vdb("/OUT")=-3"#]);   // ngspice front-end commands
 let simulation = deck.run()?;     // runs ngspice (section 5)
 let gain = simulation.result(&ac)?.get(&out)?[0].db();   // the result of a typed analysis
@@ -119,7 +119,7 @@ Analyses and stimuli belong to the test, not to the circuit:
     let model = DiodeModel::new().saturation_current(1e-19).emission_coefficient(1.8);
     let led = Led0603::new("red").with_spice(SpicePartInfo::element(model.element("a", "k")));
     ```
-  - Digital stimuli in `cuprite_wire::spice::digital` (see below), and drivers and receivers of
+  - Digital stimuli in `cuprite_wire::spice::digital` (section 3.4), and drivers and receivers of
     IBIS models in `cuprite_wire::spice::ibis` (feature `ibis`, `doc/ibis.md`).
 
   These parts have no KiCad information, so the bench cannot be exported to KiCad; the circuit
@@ -130,12 +130,12 @@ Analyses and stimuli belong to the test, not to the circuit:
   the defaults of its `params:` for that instance, e.g. the time a fault starts, without a control
   pin or a global net. A parameter the subcircuit does not have is an error of `to_spice`
   (`UnknownSpiceParam`, section 4), since ngspice would simulate the default without one.
-- Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (below), `directive(...)` for
-  dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands. The
-  `.control` block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
+- Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
+  for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
+  The `.control` block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
   has the typed analyses and the commands in the order they were added, and ends with `quit`.
 
-### Typed analyses and probes
+### 3.1 Typed analyses and probes
 
 `cuprite_wire::spice::analysis` writes `op`, `tran`, `dc` and `ac` with the vectors to record, and
 reads their results without file or column names:
@@ -215,7 +215,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - The typed analyses run on both backends and with co-simulation models (`run_with`; a `Tran`
   with `with_start` is rejected there, `doc/cosimulation.md`).
 
-### Simulator settings and convergence
+### 3.2 Simulator settings and convergence
 
 `cuprite_wire::spice::options` sets up the simulator for a deck:
 
@@ -279,7 +279,7 @@ after the start, so choose a stop time after that.
 `SimOptions` rejects it; use `optran` with a ramp, or ramp the source itself
 (`Waveform::Pwl` or `Waveform::Pulse`).
 
-### Solving a circuit in parts
+### 3.3 Solving a circuit in parts
 
 ngspice makes every point of a PWL source a breakpoint and shortens its time step there, so a
 `Waveform::Pwl` leaves out the points in the middle of a flat stretch (the same value as both
@@ -306,7 +306,7 @@ with the vertical distance), keeping the first and the last. A result of thousan
 taken whole would give the downstream deck as many breakpoints. The source holds the last value
 after the end of the result, so run the upstream deck at least as long as the downstream one.
 
-### Digital stimuli
+### 3.4 Digital stimuli
 
 `cuprite_wire::spice::digital` drives a circuit with logic levels through the electrical model
 of a pin, for open-loop tests of the digital inputs of a circuit (UART, PWM, open-drain lines):
@@ -351,7 +351,7 @@ let read = input.decode(result.scale(), result.get(&rx)?);
   turns the samples of a transient analysis into a `DigitalSequence`, with the times of the
   changes interpolated at the thresholds.
 
-### IBIS buffers
+### 3.5 IBIS buffers
 
 With the feature `ibis`, `cuprite_wire::spice::ibis` simulates the I/O buffers of a device from its
 IBIS model (`.ibs`) instead of `OutputCharacteristics` / `InputCharacteristics`: `IbisDriver`
@@ -368,7 +368,7 @@ Which to use:
 | Use for | logic-level tests of a circuit's inputs | signal integrity: ringing, overshoot, clamping, edges into a real load | closed-loop tests with firmware |
 | Needs | ngspice | ngspice with XSPICE; feature `ibis` | the ngspice shared library; feature `shared-ngspice` |
 
-### What is not simulated: the layout
+### 3.6 What is not simulated: the layout
 
 The simulation covers the circuit as a netlist of lumped elements, not the board. A part has no
 position and a net has no length: a net is one ideal node, and two parts affect each other only
@@ -450,7 +450,7 @@ Included libraries are not read by `to_spice`; the part macros check them (`doc/
 section 4).
 
 `SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
-`/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3) do this for you.
+`/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
 
 To refer to a net inside a subcircuit without a label on the board (the node of an integrator's
 capacitor for `initial_condition`, the input of an ADC for a probe), give it a simulation alias in
@@ -494,7 +494,7 @@ trace of the part or the label):
 `SpiceDeck::run()` writes the deck to a new directory under the system temporary directory
 (`$TMPDIR`), runs ngspice there and returns a `Simulation`:
 
-- `result(&analysis)` reads the result of a typed analysis (section 3).
+- `result(&analysis)` reads the result of a typed analysis (section 3.1).
 - `table("ac.txt")` reads a `wrdata` file of your own commands: `names()`, `scale()`, `column(name)` and
   `interpolate(name, x)`. Column names are matched case-insensitively and ignoring double quotes
   (ngspice writes `v("/OUT")` as `v(/OUT)` but keeps the quotes of `vdb("/OUT")`). Write complex
