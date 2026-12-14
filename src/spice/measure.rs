@@ -460,7 +460,12 @@ impl Signal {
     /// How far a step from the first value of the signal to `final_value` goes beyond it, as a
     /// fraction of the step (0.05 for 5 %): above it for a rising step, below it for a falling
     /// one. 0 if it does not go beyond; `None` if the first value is `final_value`.
+    ///
+    /// # Panics
+    /// If `final_value` is not finite.
+    #[track_caller]
     pub fn overshoot(&self, final_value: f64) -> Option<f64> {
+        check_final_value(final_value);
         let step = final_value - self.values[0];
         if step == 0.0 {
             return None;
@@ -474,9 +479,10 @@ impl Signal {
     /// within from the start, `None` if it is out of the band at its end.
     ///
     /// # Panics
-    /// If `band` is negative or not finite.
+    /// If `final_value` is not finite, or `band` is negative or not finite.
     #[track_caller]
     pub fn settling_time(&self, final_value: f64, band: f64) -> Option<f64> {
+        check_final_value(final_value);
         assert!(
             band.is_finite() && band >= 0.0,
             "the band must be finite and not negative, not {band}"
@@ -545,6 +551,16 @@ impl Signal {
             .sum();
         Some(above / (last - first))
     }
+}
+
+/// Panics if `final_value` is not finite: every comparison with a NaN fails, which would look like
+/// a perfect step.
+#[track_caller]
+fn check_final_value(final_value: f64) {
+    assert!(
+        final_value.is_finite(),
+        "the final value must be finite, not {final_value}"
+    );
 }
 
 #[cfg(test)]
@@ -821,5 +837,17 @@ mod tests {
             0.05 / 0.25,
             1e-12,
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "the final value must be finite, not NaN")]
+    fn test_overshoot_of_nan() {
+        let _ = signal(&[(0.0, 0.0), (1.0, 5.0), (2.0, 1.0)]).overshoot(f64::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "the final value must be finite, not NaN")]
+    fn test_settling_time_to_nan() {
+        let _ = signal(&[(0.0, 0.0), (1.0, 5.0), (2.0, 1.0)]).settling_time(f64::NAN, 0.1);
     }
 }

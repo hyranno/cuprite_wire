@@ -330,6 +330,13 @@ the text of a `Value` field.
   is not a number is reported with the trace of the part, like the other errors of the
   description, rather than when a sample is made. The places of the values (element, token,
   nominal value) are kept in `SpiceNetlist`, and `vary` only rewrites those tokens.
+- **A tolerance that could never have an effect is an error** (section 12): on a value of 0, or on
+  the first argument when a parameter gives the value (observed in ngspice 44.2: `1k r=2k`,
+  `1k r 2k` and `DC 5 dc=6` simulate the parameter, but `5 dc=6` the 5).
+- **The waveform of a source is not varied.** A tolerance on the value of a source is on its DC
+  value; a factor on the waveform too would need to know whether the offset, the amplitude or both
+  have the tolerance. It is a warning (`ToleranceNotInTransient`), not an error, as the tolerance
+  works in `op`, `dc` and `ac`.
 - **Each sample is a plain netlist with numbers**, rather than ngspice's own Monte Carlo
   (`agauss` / `unif` in `.param`, a control loop with `reset` / `alter`): every run then reads
   its results through the one `wrdata` path (section 2), the samples are made and chosen in Rust
@@ -411,7 +418,9 @@ the text of a `Value` field.
   `to_spice` reports other ratings rather than the check skipping them.
 - **Power is compared on average over the window, voltage and current at their peaks**: a
   resistor's power rating is for a continuous load, while a voltage over the rating breaks a part
-  at once. The peak power is in the report for parts rated for pulses.
+  at once. The peak power is in the report for parts rated for pulses. Over a DC sweep the power
+  is compared at its peak: its scale is not time, and the circuit can stay at any point of it.
+  `SweepResult` therefore knows which analysis it is from.
 - **The check gives probes and reads a result** instead of running the deck itself: it is used
   with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
   analyses and probes of the test in the same run, and the report of a window or an operating
@@ -524,7 +533,8 @@ records how it was applied where a mistake used to change the result without a m
 checks were considered and left out.
 
 - **An error only for what never has the intended effect**: an unknown subcircuit parameter
-  (`UnknownSpiceParam`), `ngbehavior` and `ramptime` in `SimOptions`, `LIMIT` with an explicit wrong
+  (`UnknownSpiceParam`), a tolerance on a value that a factor does not change
+  (`InvalidTolerance`, section 6), `ngbehavior` and `ramptime` in `SimOptions`, `LIMIT` with an explicit wrong
   `dialect`. What may be intentional is a warning (section 1).
 - **Warnings are values of the result they are about**, and are logged as well:
   `Netlist::warnings`, `SpiceNetlist::warnings`, `Simulation::warnings`, `KicadBom::warnings`,

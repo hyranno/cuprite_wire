@@ -7,7 +7,7 @@ use crate::{
     parts::PartExt,
     spice::{
         IndependentSource, SpicePartInfo, Waveform,
-        analysis::{Op, Tran},
+        analysis::{Dc, Op, Tran},
     },
     subcircuit::SubcircuitGenerator,
     test_parts::{Capacitor, Resistor, spice_netlist},
@@ -218,6 +218,28 @@ fn test_transient_with_derating_and_window() {
         ),
         "{text}"
     );
+}
+
+/// Each point of a DC sweep is a steady state: the power is compared at its peak. Up to 5 V across
+/// 2 × 100 Ω, each dissipates 62.5 mW at most, but 21 mW on average over the sweep.
+#[test]
+fn test_dc_sweep() {
+    let netlist = divider(IndependentSource::voltage(0.0));
+    let check = StressCheck::new(&netlist).unwrap().derating(0.5);
+    let deck = netlist.deck();
+    let dc = Dc::new(&deck.source("/vin").unwrap(), 0.0, 5.0, 0.5).probes(check.probes());
+    let result = deck.analysis(&dc).run().unwrap().result(&dc).unwrap();
+    let report = check.report(&result).unwrap();
+    let power = report.get("/r1", Quantity::Power).unwrap();
+    assert!(close(power.value, 0.0625, 1e-6), "{power}");
+    assert_eq!(power.peak_at, Some(5.0));
+    assert!(!power.passed());
+    assert_eq!(
+        power.to_string(),
+        "R1 (/r1): power 0.0625 W is 62 % of the rating 0.1 W (peak 0.0625 W at the swept value 5), \
+         limit 0.05 W"
+    );
+    assert!(check.derating(0.7).report(&result).unwrap().passed());
 }
 
 /// The power of a diode is its current times its voltage; its current and voltage are checked.

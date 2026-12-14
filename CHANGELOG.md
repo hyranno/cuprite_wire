@@ -31,8 +31,8 @@ break the API).
   `ratings` option of `kicad_part!` and `spice_part!` give them; the parts of `basic` have
   typical ratings (0.1 W and 75 V for `Resistor0603`, ...). `StressCheck::new(netlist)` gives the
   probes to record in a `Tran` or an `Op`, with a `derating` factor and a `window`, and
-  `report` / `report_op` return a `StressReport` of each rated quantity (average power, peak
-  voltage across the part, peak current) with where the parts were instantiated, and the parts
+  `report` / `report_op` return a `StressReport` of each rated quantity (average power, or its peak
+  over a `Dc` sweep, peak voltage across the part, peak current) with where the parts were instantiated, and the parts
   without ratings. `to_spice` reports ratings its elements cannot give as `InvalidRating`.
   `SpiceDeck::device_parameter` probes a device parameter (`@r1[p]`), saved before the analysis.
   `doc/verification.md` section 7.
@@ -81,8 +81,10 @@ break the API).
   asymmetric `range`, with a `Distribution`, uniform or `gaussian`); a part type gives its own with
   `SpicePartInfo::with_tolerance` / `with_param_tolerance`. `SpiceNetlist::tolerances` lists them
   (`Toleranced`), and `SpiceNetlist::vary` makes the netlist with the values multiplied by the
-  factors of a `Variation`. `to_spice` reports a tolerance on a value that is not a number
-  (`CircuitErrorKind::InvalidTolerance`). `doc/verification.md` section 5.
+  factors of a `Variation`. `to_spice` reports a tolerance on a value that is not a number, is 0, or
+  is replaced by a parameter such as `r=2k` (`CircuitErrorKind::InvalidTolerance`), and warns about
+  one on a source with a waveform, which a transient analysis takes as it is
+  (`CircuitWarningKind::ToleranceNotInTransient`). `doc/verification.md` section 5.
 - `spice::variation::Samples`: corner and Monte Carlo analyses. `Samples::corners` (every
   combination of the ends of the tolerances, up to `MAX_CORNERS`), `one_at_a_time`,
   `monte_carlo(count, seed)` (drawn from the distributions; the same seed gives the same samples

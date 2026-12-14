@@ -827,6 +827,7 @@ impl Netlist {
                 // Warnings of the SPICE netlist, about the simulation only.
                 CircuitWarningKind::SimulatedValueDiffers { .. }
                 | CircuitWarningKind::DnpSimulated { .. }
+                | CircuitWarningKind::ToleranceNotInTransient { .. }
                 | CircuitWarningKind::UnknownGroundNet { .. }
                 | CircuitWarningKind::MisreadLimitFunction { .. } => continue,
             };

@@ -96,6 +96,7 @@ an error (`SimulationError::Analysis`).
   `overshoot` compares with the first value of the window and is 0 for a step that does not go
   beyond; `settling_time` returns `None` if the signal is out of the band at its end. To average
   out ringing or noise in the final value, use `window(t..).average()` instead of `final_value()`.
+  A final value that is not finite panics.
 - **Periodic signals**: `period` averages the time between the first and the last rising
   crossing; the crossings themselves show the jitter.
 
@@ -366,7 +367,8 @@ let deck = netlist.vary(&corner).deck();
 The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
 trace of the part if a value is not a number in the elements (an expression such as `{2*k}`, a
 parameter the elements do not have, or the value of an element other than `R`, `C`, `L`, `V` and
-`I`). Every element of a part gets the same factor: a part is one sample. A factor outside the
+`I`), or if a factor could not change what is simulated: the value is 0, or a parameter gives it in
+place of the first argument (`1k r=2k`, where ngspice uses 2k; give `r` the tolerance). Every element of a part gets the same factor: a part is one sample. A factor outside the
 tolerance is allowed (to try a margin), but one for a value without a tolerance panics, listing the
 values with one, as it is most likely a wrong instance path. The instance path, not the reference,
 keys a value, so adding a part does not move the factors to another one.
@@ -375,6 +377,11 @@ A varied netlist is a plain netlist: the varied values are written as numbers (`
 `10100`), and `vary` with no factors gives the same netlist. Each sample can be run, kept
 (`CUPRITE_WIRE_KEEP_RUNS`, `doc/spice_netlist_usage.md` section 5) and run again with
 `ngspice -b`, without the parameters and functions of a Monte Carlo deck.
+
+The tolerance of a source varies its DC value, which `Op`, `Dc` and `Ac` use. A transient analysis
+takes the waveform of a source that has one (`with_waveform`), which is not varied: whether the
+tolerance is on its offset or its amplitude is not known. `to_spice` warns about such a source
+(`ToleranceNotInTransient`). To vary a waveform, build the test bench with another one.
 
 The tolerance of a part is separate from its E series (section 4) and from its `Value` field:
 KiCad's `Tolerance` field is not read, as the official libraries have none and its format differs
@@ -466,7 +473,7 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 
 | Quantity | What is compared | Elements |
 |---|---|---|
-| `Power` (W) | the average over the window of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode | `R`, `D` |
+| `Power` (W) | the average over the window (the peak for a `Dc` sweep) of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode | `R`, `D` |
 | `Voltage` (V) | the peak of the highest node voltage of the elements minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
 | `Current` (A) | the peak of the largest magnitude of the current of the elements | `R`, `C`, `L`, `D` |
 
@@ -477,8 +484,8 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 | `SpicePartInfo::with_ratings(r)`, the `ratings` option of `kicad_part!` / `spice_part!` | ratings given by a part type to all its instances |
 | `StressCheck::new(netlist)` | the check of the parts with ratings; `unrated()` lists the others |
 | `derating(f)` | compare with `f` times the ratings (1 by default) |
-| `window(range)` | the part of a `Tran` to check, e.g. `1e-3..` to leave out the start-up |
-| `probes()` | the probes to record in the `Tran` or `Op` |
+| `window(range)` | the part of a `Tran` (or a `Dc`) to check, e.g. `1e-3..` to leave out the start-up |
+| `probes()` | the probes to record in the `Tran`, `Dc` or `Op` |
 | `report(&sweep)`, `report_op(&op)` | the `StressReport` of the result |
 | `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
 | `StressItem` | `instance`, `ref_name`, `quantity`, `value` (compared), `peak`, `peak_at`, `rating`, `limit` (rating × derating), `trace`, `passed()`, `ratio()` |
@@ -501,7 +508,8 @@ so a part is not passed by mistake; the sources and ideal parts of a test bench 
 Power is compared on average, as the power rating of a resistor is for a continuous load; the
 peak is in the report (`peak`, `peak_at`), and a part rated for pulses can be checked against it
 in the test. Voltage and current are compared at their peaks. The report of an operating point
-compares the values at that point.
+compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
+stay at, so its power is compared at the peak too, and `peak_at` is the swept value.
 
 The power and the current are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
 only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis

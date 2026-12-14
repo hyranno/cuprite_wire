@@ -441,7 +441,8 @@ The warnings of the conversion are logged and returned by `SpiceNetlist::warning
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
 they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
 `DnpSimulated`, `doc/kicad_netlist_usage.md` section 2), about floating pins of units that are not
-placed (`UnplacedUnitPinsFloating`, `doc/circuits.md` section 3), and about PSpice's
+placed (`UnplacedUnitPinsFloating`, `doc/circuits.md` section 3), about a tolerance on a source with a
+waveform (`ToleranceNotInTransient`, `doc/verification.md` section 5), and about PSpice's
 `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or the arguments of an element
 (`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it to 0 (a random value in a
 parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice model with `.pspice()`.
@@ -477,7 +478,7 @@ trace of the part or the label):
 | `SpiceUnsupported` | `spice()` returns `None` |
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
 | `InvalidRating` | a power rating on a part without `R` or `D` elements, or a current rating on one without `R`, `C`, `L` or `D` elements (`doc/verification.md` section 7) |
-| `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression (`doc/verification.md` section 5) |
+| `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression; or on one where it has no effect: 0, or a first value replaced by a parameter such as `r=2k` (`doc/verification.md` section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros, or with `SpiceElement::with_declared_params` |

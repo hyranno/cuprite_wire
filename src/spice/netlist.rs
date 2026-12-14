@@ -23,7 +23,7 @@ use crate::{
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
         value::parse_spice_number,
-        variation::{Parameter, Toleranced, Variation},
+        variation::{Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
     values::parse_value,
@@ -130,6 +130,12 @@ fn find_value(
     let tokens: Vec<&str> = args.split_whitespace().collect();
     let (token, prefix, text) = match parameter {
         Parameter::Value => {
+            if let Some(name) = value_parameter(device, &tokens) {
+                return Err(format!(
+                    "the parameter {name:?} gives the value that ngspice uses, so a tolerance on \
+                     the first value has no effect (use `with_param_tolerance({name:?}, ...)`)"
+                ));
+            }
             let token = match device {
                 'R' | 'C' | 'L' => 0,
                 'V' | 'I' if tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("dc")) => 1,
@@ -162,11 +168,81 @@ fn find_value(
             })?,
     };
     match parse_spice_number(text) {
+        Some(0.0) => Err(format!(
+            "the {parameter} is 0, which stays 0 when multiplied by a factor, so the tolerance has \
+             no effect"
+        )),
         Some(nominal) if nominal.is_finite() => Ok((token, prefix, nominal)),
         _ => Err(format!(
             "the {parameter} {text:?} is not a number, so it cannot be varied"
         )),
     }
+}
+
+/// The name of the parameter in the arguments `tokens` of an element of `device` (`r=2k` or
+/// `r 2k` in `R1 a b 1k r=2k`) that gives its value in place of the first one, if any: ngspice
+/// prefers it.
+fn value_parameter<'a>(device: char, tokens: &[&'a str]) -> Option<&'a str> {
+    let (names, start): (&[&str], usize) = match device {
+        'R' => (&["r", "resistance"], 0),
+        'C' => (&["c", "capacitance"], 0),
+        'L' => (&["l", "inductance"], 0),
+        // `DC 5 dc=6` is 6, but `5 dc=6` is 5.
+        'V' | 'I' if tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("dc")) => (&["dc"], 2),
+        _ => return None,
+    };
+    tokens
+        .iter()
+        .enumerate()
+        .skip(start)
+        .find_map(|(i, token)| {
+            let (name, assigned) = match token.split_once('=') {
+                Some((name, _)) => (name, true),
+                // `r 2k` and `r = 2k` too, but not a model of this name: `1k r` or `1k r tc1=0.1`.
+                None => {
+                    let next = tokens.get(i + 1);
+                    let value = next.is_some_and(|t| t.starts_with('=') || !t.contains('='));
+                    (*token, value)
+                }
+            };
+            (assigned && names.iter().any(|n| name.eq_ignore_ascii_case(n))).then_some(name)
+        })
+}
+
+/// The keyword of the waveform of a `V` or `I` element with the arguments `args`, if it has one
+/// whose values replace the DC value in a transient analysis. (`TRNOISE` and `TRRANDOM` add to it.)
+fn transient_waveform(device: char, args: &str) -> Option<String> {
+    if !matches!(device, 'V' | 'I') {
+        return None;
+    }
+    args.split_whitespace()
+        .filter_map(|token| token.split('(').next())
+        .map(str::to_ascii_uppercase)
+        .find(|word| {
+            matches!(
+                word.as_str(),
+                "SIN" | "PULSE" | "EXP" | "AM" | "SFFM" | "PWL"
+            )
+        })
+}
+
+/// The warning about a tolerance on the value of `component` with a waveform in its `elements`.
+fn tolerance_not_in_transient(
+    component: &Component,
+    elements: &[SpiceElement],
+    tolerances: &[(Parameter, Tolerance)],
+) -> Option<CircuitWarning> {
+    if !tolerances.iter().any(|(p, _)| *p == Parameter::Value) {
+        return None;
+    }
+    let waveform = (elements.iter()).find_map(|e| transient_waveform(e.device, &e.args))?;
+    Some(CircuitWarning::new(
+        CircuitWarningKind::ToleranceNotInTransient {
+            ref_name: component.ref_name.clone(),
+            waveform,
+        },
+        component.trace.clone(),
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -520,18 +596,12 @@ fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option
 /// The value of an `R`, `C` or `L` element, as written and as a number. `None` if a parameter
 /// (`r=`, `resistance=`, ...) gives it, which ngspice prefers to the first argument.
 fn element_value(element: &SpiceElement) -> Option<(&str, f64)> {
-    let names = match element.device {
-        'R' => ["r", "resistance"],
-        'C' => ["c", "capacitance"],
-        'L' => ["l", "inductance"],
-        _ => return None,
-    };
-    let text = element.args.split_whitespace().next()?;
-    let by_parameter = element.args.split_whitespace().any(|token| {
-        let name = token.split('=').next().unwrap_or_default();
-        names.iter().any(|n| name.eq_ignore_ascii_case(n))
-    });
-    if by_parameter {
+    if !matches!(element.device, 'R' | 'C' | 'L') {
+        return None;
+    }
+    let tokens: Vec<&str> = element.args.split_whitespace().collect();
+    let text = *tokens.first()?;
+    if value_parameter(element.device, &tokens).is_some() {
         return None;
     }
     Some((text, parse_spice_number(text)?))
@@ -628,6 +698,11 @@ impl Netlist {
             }
             warnings.extend(simulated_dnp(component));
             warnings.extend(unsimulated_value(component, &elements));
+            warnings.extend(tolerance_not_in_transient(
+                component,
+                &elements,
+                &part_tolerances,
+            ));
             if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
                 errors.push(CircuitError::new(
                     CircuitErrorKind::InvalidRating {
@@ -966,8 +1041,10 @@ impl SpiceNetlist {
 
     /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
-    /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`]), or
-    /// pins of units that are not placed float ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
+    /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`]), a
+    /// tolerance has no effect in a transient analysis
+    /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
+    /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
     /// Those of the netlist are in [`Netlist::warnings`].
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
