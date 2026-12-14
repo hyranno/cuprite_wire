@@ -356,6 +356,7 @@ impl ExpandedCircuit {
                 pin_mapping,
                 name: placement.part_name.clone(),
                 path: HierPath::default(),
+                board: None,
                 trace: placement.trace.clone(),
                 shared: Some(SharedUnits {
                     id: placement.part,

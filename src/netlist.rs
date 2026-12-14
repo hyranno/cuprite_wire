@@ -41,13 +41,17 @@ pub struct Netlist {
     pub pinless_nets: Vec<PinlessNet>,
     /// The warnings of the conversion (several names on a net, labels on nets without part pins).
     pub warnings: Vec<CircuitWarning>,
+    /// The name and the trace of each board in the circuit ([`BuiltCircuit::boards`]).
+    pub(crate) boards: Vec<(String, Trace)>,
 }
 
 /// A part instance in a [`Netlist`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Component {
-    /// The reference designator (e.g. `R1`), unique in the netlist.
+    /// The reference designator (e.g. `R1`), unique in the netlist. That of a part on a
+    /// [board](crate::circuit::CircuitBuilder::instantiate_board) is its reference on the board
+    /// alone after the name of the board (`supply/R1`).
     pub ref_name: String,
     /// The part.
     pub part: Box<dyn Part>,
@@ -62,6 +66,10 @@ pub struct Component {
     pub pin_types: BTreeMap<String, PinType>,
     /// Path of the subcircuit instance containing the component.
     pub path: HierPath,
+    /// Path of the board the component is on
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)),
+    /// or `None` outside the boards.
+    pub board: Option<HierPath>,
     /// The instance name in its subcircuit instance: explicit ([`Named`](crate::circuit::Named)),
     /// or automatic (`<reference prefix>#<n>`).
     pub name: String,
@@ -362,6 +370,11 @@ impl BuiltCircuit {
             nets,
             pinless_nets,
             warnings,
+            boards: self
+                .boards()
+                .iter()
+                .map(|board| (board.name(), board.trace().clone()))
+                .collect(),
         })
     }
 
@@ -447,6 +460,7 @@ impl BuiltCircuit {
             pin_problems,
             pin_types,
             path: part.path.clone(),
+            board: part.board.clone(),
             name: part.name.clone(),
             uuid: part.uuid(),
             trace: part.trace.clone(),
@@ -645,6 +659,9 @@ fn distinct_names(labels: &[&NodeLabel]) -> Vec<String> {
 /// As KiCad does, a pin written by its name alone is preferred to one written with the pad,
 /// and among those the smallest name in string order (not natural order) is chosen.
 ///
+/// References are written as they are: the only `/` in one is after the name of a board
+/// (`Net-(supply/R1-Pad2)`), whose own `/` are escaped, as the prefix has none (`check_ref_prefix`).
+///
 /// Pin names and pad numbers come from the KiCad information of the parts. Pins of parts
 /// without it are used only when no pin has it, and are named by their pin IDs.
 fn unnamed_net_name(
@@ -662,7 +679,7 @@ fn unnamed_net_name(
         .unwrap_or_else(|| {
             // `nodes` is sorted, so the first node is the smallest.
             let node = &nodes[0];
-            let ref_name = escape_name(&components[node.component].ref_name);
+            let ref_name = &components[node.component].ref_name;
             format!("{prefix}-({ref_name}-{})", escape_name(&node.pin_id))
         })
 }
@@ -689,7 +706,7 @@ fn net_name_candidates(
         .as_deref()
         .filter(|name| !name.is_empty() && *name != pin.pad);
     let Some(name) = name else {
-        return vec![(true, format!("{prefix}-({}-{pad})", escape_name(ref_name)))];
+        return vec![(true, format!("{prefix}-({ref_name}-{pad})"))];
     };
     // (unit, suffix of the reference): unit 0 stands for the single unit.
     let units: Vec<(u32, &str)> = match (info.unit_count(), pin.unit) {
@@ -700,7 +717,7 @@ fn net_name_candidates(
     units
         .into_iter()
         .map(|(unit, suffix)| {
-            let unit_ref = escape_name(&format!("{ref_name}{suffix}"));
+            let unit_ref = format!("{ref_name}{}", escape_name(suffix));
             let label = if unconnected || info.is_pin_name_shared(pin, unit) {
                 (true, format!("{}-{pad}", escape_name(name)))
             } else {

@@ -1,11 +1,12 @@
-//! Tests of the boundary of boards ([`CircuitBuilder::instantiate_board`]).
+//! Tests of boards ([`CircuitBuilder::instantiate_board`]): their boundary in the whole circuit, and
+//! the circuit of each ([`BuiltCircuit::boards`]).
 
 use crate::{
-    basic::Resistor0603,
+    basic::{Capacitor0603, Resistor0603},
     circuit::{BuiltCircuit, CircuitBuilder, Named, Node, SharedPart},
     erc::{ErcReport, ErcSettings, Severity},
     error::{CircuitErrorKind, CircuitWarningKind},
-    kicad::{KicadPartInfo, KicadPinInfo},
+    kicad::{BomOptions, KicadNetlist, KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
     netlist::Netlist,
     parts::PinType,
@@ -429,4 +430,198 @@ fn test_shared_part_on_a_board() {
     let built = c.build(&());
     assert_eq!(error_kinds(&built), []);
     assert_eq!(built.to_netlist().unwrap().components.len(), 2);
+}
+
+/// A board with parts in and out of a subcircuit, of several prefixes.
+#[derive(Debug, Clone)]
+struct Panel;
+
+impl SubcircuitGenerator for Panel {
+    type Options = ();
+    type Interface = [Node; 2];
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
+        let c1 = c.instantiate_part(Capacitor0603::new("100n"));
+        let r = c.instantiate_part(Named("sense", Resistor0603::new("1")));
+        // An unnamed net.
+        c.connect(c1["1"], r["1"]);
+        c.connect(c1["2"], gnd);
+        for _ in 0..2 {
+            let [load_in, load_gnd] = c.instantiate_subcircuit(Load);
+            c.connect(load_in, vin);
+            c.connect(load_gnd, gnd);
+        }
+        c.connect(r["2"], vin);
+        c.instantiate_part(Resistor0603::new("10k"));
+    }
+}
+
+/// The circuit of `board` described without another circuit around it.
+fn standalone(
+    board: impl SubcircuitGenerator<Options = (), Interface = [Node; 2]>,
+) -> BuiltCircuit {
+    let mut c = CircuitBuilder::new();
+    let ports = [c.add_node(), c.add_node()];
+    board.construct_subcircuit(&(), &mut c, ports);
+    c.build(&())
+}
+
+/// The circuit of each board gives what its generator gives alone: references, names and UUIDs.
+#[test]
+fn test_outputs_of_boards_are_those_of_the_boards_alone() {
+    let mut c = CircuitBuilder::new();
+    // Numbered outside the boards only.
+    c.instantiate_part(Named("wire", Resistor0603::new("0")));
+    let supply = c.instantiate_board(Named("supply", Supply));
+    for name in ["a", "b"] {
+        let panel = c.instantiate_board(Named(name, Panel));
+        c.connect(panel[0], supply[0]);
+        c.connect(panel[1], supply[1]);
+    }
+    let built = c.build(&());
+    let names: Vec<_> = built.boards().iter().map(|board| board.name()).collect();
+    assert_eq!(names, ["supply", "a", "b"]);
+
+    let alone = [standalone(Supply), standalone(Panel), standalone(Panel)];
+    for (board, alone) in built.boards().iter().zip(&alone) {
+        assert!(board.circuit().boards().is_empty());
+        let board = board.circuit().to_netlist().unwrap();
+        let alone = alone.to_netlist().unwrap();
+        let (kicad, alone_kicad) = (board.to_kicad().unwrap(), alone.to_kicad().unwrap());
+        assert_eq!(kicad.to_string(), alone_kicad.to_string());
+        let bom = |netlist: &KicadNetlist| netlist.bom(&BomOptions::default()).to_string();
+        assert_eq!(bom(&kicad), bom(&alone_kicad));
+        assert_eq!(board.snapshot(), alone.snapshot());
+        assert_eq!(
+            board.to_schematic().to_string(),
+            alone.to_schematic().to_string()
+        );
+    }
+}
+
+/// The reference of a part in the whole circuit is the one on its board, after the board.
+#[test]
+fn test_references_of_boards() {
+    #[derive(Debug, Clone)]
+    struct Rack;
+    impl SubcircuitGenerator for Rack {
+        type Options = ();
+        type Interface = [Node; 0];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
+            c.instantiate_part(Named("shunt", Resistor0603::new("1m")));
+            c.instantiate_board(Named("a/b", Panel));
+        }
+    }
+    let mut c = CircuitBuilder::new();
+    let r = c.instantiate_part(Named("r", Resistor0603::new("1k")));
+    c.label(r["1"], NetLabel::global("X"));
+    let line = line!() + 1;
+    c.instantiate_subcircuit(Named("rack", Rack));
+    let built = c.build(&());
+    let whole = built.to_netlist().unwrap();
+    let components = |netlist: &Netlist| -> Vec<(String, String)> {
+        let components = netlist.components.iter();
+        components
+            .map(|c| (c.instance_path(), c.ref_name.clone()))
+            .collect()
+    };
+    let expected = |parts: &[(&str, &str)]| -> Vec<(String, String)> {
+        parts
+            .iter()
+            .map(|&(path, ref_name)| (path.to_string(), ref_name.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        components(&whole),
+        expected(&[
+            ("/r", "R1"),
+            ("/rack/shunt", "R2"),
+            ("/rack/a{slash}b/C#1", "rack/a{slash}b/C1"),
+            ("/rack/a{slash}b/sense", "rack/a{slash}b/R1"),
+            ("/rack/a{slash}b/R#1", "rack/a{slash}b/R2"),
+            ("/rack/a{slash}b/Load#1/r", "rack/a{slash}b/R3"),
+            ("/rack/a{slash}b/Load#2/r", "rack/a{slash}b/R4"),
+        ])
+    );
+    let [board] = built.boards() else {
+        panic!("{:?}", built.boards());
+    };
+    assert_eq!(board.name(), "rack/a{slash}b");
+    assert_eq!(board.trace().0.len(), 2);
+    assert_eq!(board.trace().0[0].line(), line);
+    let on_board: Vec<_> = whole.components.iter().map(|c| c.board.as_ref()).collect();
+    assert_eq!(on_board[..3], [None, None, Some(board.path())]);
+    assert_eq!(
+        components(&board.circuit().to_netlist().unwrap()),
+        expected(&[
+            ("/C#1", "C1"),
+            ("/sense", "R1"),
+            ("/R#1", "R2"),
+            ("/Load#1/r", "R3"),
+            ("/Load#2/r", "R4"),
+        ])
+    );
+
+    // Nets without labels are named after the references.
+    let has_net = |name: &str| whole.nets.iter().any(|net| net.name == name);
+    assert!(
+        has_net("Net-(rack/a{slash}b/C1-Pad1)"),
+        "{:?}",
+        nets(&whole)
+    );
+    // The snapshot is read back.
+    let snapshot = whole.snapshot();
+    assert_eq!(snapshot.to_string().parse(), Ok(snapshot));
+}
+
+/// A KiCad netlist with the parts of several boards is an error.
+#[test]
+fn test_kicad_netlist_of_the_whole_circuit() {
+    let errors = netlist(&supply_and_load(2)).to_kicad().unwrap_err();
+    let [error] = errors.errors.as_slice() else {
+        panic!("{errors}");
+    };
+    assert_eq!(
+        error.kind,
+        CircuitErrorKind::KicadNetlistOfBoards {
+            boards: vec!["supply".to_string(), "load".to_string()],
+        }
+    );
+    assert_eq!(error.notes.len(), 1);
+    let text = error.to_string();
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "error: a KiCad netlist is that of one board, but the circuit has the boards supply, load; \
+         convert the circuit of each (`BuiltCircuit::boards`)"
+    );
+    assert!(text.contains("note: the board \"load\" is here"), "{text}");
+
+    // Also of a single board: its references and UUIDs would not be those of the board.
+    let mut c = CircuitBuilder::new();
+    c.instantiate_board(Load);
+    assert!(netlist(&c).to_kicad().is_err());
+}
+
+/// The errors of a board are also those of its circuit.
+#[test]
+fn test_errors_on_a_board() {
+    #[derive(Debug, Clone)]
+    struct Twice;
+    impl SubcircuitGenerator for Twice {
+        type Options = ();
+        type Interface = [Node; 0];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
+            c.instantiate_board(Named("inner", Load));
+        }
+    }
+    let mut c = CircuitBuilder::new();
+    c.instantiate_board(Named("outer", Twice));
+    c.instantiate_board(Named("load", Load));
+    let built = c.build(&());
+    let [outer, load] = built.boards() else {
+        panic!("{:?}", built.boards());
+    };
+    assert_eq!(error_kinds(outer.circuit()), error_kinds(&built));
+    assert_eq!(error_kinds(outer.circuit()).len(), 1);
+    assert_eq!(error_kinds(load.circuit()), []);
 }

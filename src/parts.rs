@@ -271,6 +271,10 @@ pub(crate) struct PartInstance {
     pub name: String,
     /// Path of the subcircuit instance containing the part.
     pub path: HierPath,
+    /// Path of the board the part is on
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)),
+    /// `None` outside the boards.
+    pub board: Option<HierPath>,
     /// Where the part was instantiated, through the chain of subcircuit instantiations.
     pub trace: Trace,
     /// For a part instantiated by

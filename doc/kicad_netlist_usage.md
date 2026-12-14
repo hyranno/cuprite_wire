@@ -17,6 +17,9 @@ let netlist = circuit             // CircuitBuilder
 netlist.write(&mut file)?;        // or `netlist.to_string()`
 ```
 
+For a circuit of several [boards](circuits.md#boards), convert the circuit of each
+(`BuiltCircuit::boards`); `to_kicad()` on the whole circuit is an error.
+
 `to_kicad()` returns `Err(CircuitErrors)` with all errors found (section 5). `with_source` panics
 if the source contains a NUL character.
 
@@ -136,6 +139,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 
 | Error (`CircuitErrorKind`) | Cause |
 |---|---|
+| `KicadNetlistOfBoards` | the circuit has [boards](circuits.md#boards): convert the circuit of each (`BuiltCircuit::boards`). No other error is reported then |
 | `KicadUnsupported` | `kicad()` returns `None` |
 | `FootprintMissing` | no footprint assigned |
 | `PinInfoMissing` | no `KicadPinInfo` for a pin ID |

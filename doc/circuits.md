@@ -250,6 +250,29 @@ circuit.connect(supply.gnd, load.gnd);   // without it, the GND of the boards ar
   that does not have the part as `SharedPartAcrossBoards`. A board can be inside a subcircuit that
   is not a board.
 
+The built circuit is the whole one, for ERC and simulation. `BuiltCircuit::boards` gives the circuit
+of each board, for what is made per board: the KiCad netlist, the BOM, the snapshot and the
+schematic.
+
+```rust
+let built = circuit.build(&options);
+built.to_netlist()?.erc(&settings);                    // the whole circuit
+for board in built.boards() {
+    let netlist = board.circuit().to_netlist()?;       // this board alone
+    netlist.to_kicad()?.write(&mut File::create(format!("{}.net", board.name()))?)?;
+}
+```
+
+- A part on a board has the reference it has on the board alone, after the name of the board in the
+  whole circuit: `R1` of `supply` is `supply/R1` in the messages of ERC and in the whole circuit's
+  snapshot and schematic. Parts outside the boards are numbered separately (`R1`).
+- The circuit of a board is the same as if the board were described alone: references, net names,
+  instance paths and UUIDs do not change when it is put in a circuit of several boards, nor with
+  the other boards. Its interface is connected to nothing, so run ERC on the whole circuit, or on a
+  board with `check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
+- `to_kicad` on the whole circuit is an error (`KicadNetlistOfBoards`): a KiCad netlist is that of
+  one board.
+
 `instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source location with `#[track_caller]`, which is used in error
 messages (section 6).
 
@@ -273,7 +296,8 @@ section 3).
 > Either changes the UUID, so pcbnew no longer links the footprint to the component.
 > Give explicit names to parts whose placement you want to keep.
 
-Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over the whole circuit.
+Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over the whole circuit,
+or on each [board](#boards) (`supply/R1`).
 
 ## 5. Net names
 

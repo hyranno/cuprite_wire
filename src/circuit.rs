@@ -439,7 +439,10 @@ impl<B> CircuitBuilder<B> {
     /// ([`NetLabel::Global`]) connects only the nodes on its board, so that the `GND` of two boards
     /// are different nets until their interfaces are connected. The net is named after the board
     /// (`supply:GND` for `GND` on the board `supply`); a global label outside the boards keeps its
-    /// name. In SPICE, too, the `GND` of a board is not the ground by itself: give the global label
+    /// name. The references of the parts are numbered on each board, after its name (`supply/R1`).
+    /// [`BuiltCircuit::boards`] gives the circuit of each board alone, for its KiCad netlist.
+    ///
+    /// In SPICE, too, the `GND` of a board is not the ground by itself: give the global label
     /// `GND` in this circuit to the net that is, or name it with
     /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net).
     ///
@@ -483,7 +486,7 @@ impl<B> CircuitBuilder<B> {
     /// // Nothing connects the grounds.
     /// let netlist = c.build(&()).to_netlist().unwrap();
     /// let names: Vec<_> = netlist.nets.iter().map(|net| net.name.as_str()).collect();
-    /// assert_eq!(names, ["Net-(R1-Pad1)", "a:GND", "b:GND"]);
+    /// assert_eq!(names, ["Net-(a/R1-Pad1)", "a:GND", "b:GND"]);
     /// ```
     #[track_caller]
     pub fn instantiate_board<S: IntoSubcircuit<B>>(&mut self, board: S) -> S::Interface {
@@ -561,6 +564,7 @@ impl<B> CircuitBuilder<B> {
             pin_mapping,
             name: name.clone(),
             path: HierPath::default(),
+            board: None,
             trace,
             shared: None,
         });
@@ -918,17 +922,60 @@ pub(crate) struct ExpandedCircuit {
     /// The units placed in this circuit whose shared parts are outside it.
     placements: Vec<UnitPlacement>,
     /// The boards in this circuit.
-    boards: Vec<BoardInstance>,
+    boards: Vec<Board>,
     errors: Vec<CircuitError>,
 }
 
-/// A board in an [`ExpandedCircuit`] ([`CircuitBuilder::instantiate_board`]).
+/// A board in a [`BuiltCircuit`] ([`CircuitBuilder::instantiate_board`], [`BuiltCircuit::boards`]).
 #[derive(Debug, Clone)]
-struct BoardInstance {
-    /// The instance name.
-    name: String,
-    /// Where the board was instantiated.
+pub struct Board {
+    path: HierPath,
+    circuit: BuiltCircuit,
     trace: Trace,
+}
+
+impl Board {
+    /// The name of the board in the net names (`supply:GND`) and references (`supply/R1`) of the
+    /// whole circuit: its instance name, after those of the subcircuits around it if any
+    /// (`rack/supply`), `/` in a name escaped as `{slash}`.
+    pub fn name(&self) -> String {
+        self.path.joined()
+    }
+
+    /// The path of the board, as in [`NodeLabel::board`] and
+    /// [`Component::board`](crate::netlist::Component::board).
+    pub fn path(&self) -> &HierPath {
+        &self.path
+    }
+
+    /// The circuit of the board alone, for its KiCad netlist, BOM, snapshot and schematic: what
+    /// its generator describes, with the references, net names, paths and UUIDs of a circuit
+    /// that is nothing but the board. The nodes of its interface are connected to nothing
+    /// outside.
+    pub fn circuit(&self) -> &BuiltCircuit {
+        &self.circuit
+    }
+
+    /// Where the board was instantiated.
+    pub fn trace(&self) -> &Trace {
+        &self.trace
+    }
+
+    /// This board, in the circuit that the subcircuit `name` with it is merged into at `location`.
+    fn merged(mut self, name: &str, location: Loc) -> Self {
+        self.path = self.path.prepended(name);
+        self.trace = self.trace.prepended(location);
+        self
+    }
+}
+
+/// The path, in the circuit around the subcircuit `name`, of the board that something in the
+/// subcircuit is on: the board `board` inside the subcircuit, or the subcircuit if it `is_board`.
+fn outer_board(board: Option<&HierPath>, name: &str, is_board: bool) -> Option<HierPath> {
+    match board {
+        Some(board) => Some(board.prepended(name)),
+        None => is_board.then(|| HierPath::default().prepended(name)),
+    }
 }
 
 impl ExpandedCircuit {
@@ -945,14 +992,16 @@ impl ExpandedCircuit {
         let instance_path = HierPath::default().prepended(name);
         if instance.is_board {
             other.check_board(name);
+            self.boards.push(Board {
+                path: instance_path.clone(),
+                circuit: other.clone().into(),
+                trace: Trace::new(location),
+            });
         }
         let outer_label = |label: &NodeLabel| NodeLabel {
             label: label.label.clone(),
             scope: label.scope.prepended(name),
-            board: match &label.board {
-                Some(board) => Some(board.prepended(name)),
-                None => instance.is_board.then(|| instance_path.clone()),
-            },
+            board: outer_board(label.board.as_ref(), name, instance.is_board),
             trace: label.trace.prepended(location),
         };
 
@@ -1018,6 +1067,7 @@ impl ExpandedCircuit {
                 pin_mapping,
                 name: part.name,
                 path: part.path.prepended(name),
+                board: outer_board(part.board.as_ref(), name, instance.is_board),
                 trace: part.trace.prepended(location),
                 part: part.part,
                 shared: part.shared,
@@ -1031,17 +1081,12 @@ impl ExpandedCircuit {
                 .map(|placement| placement.merged(&index_map, location)),
         );
 
-        self.boards
-            .extend(other.boards.into_iter().map(|board| BoardInstance {
-                name: board.name,
-                trace: board.trace.prepended(location),
-            }));
-        if instance.is_board {
-            self.boards.push(BoardInstance {
-                name: instance.name.clone(),
-                trace: Trace::new(location),
-            });
-        }
+        self.boards.extend(
+            other
+                .boards
+                .into_iter()
+                .map(|board| board.merged(name, location)),
+        );
 
         self.errors.extend(
             other
@@ -1057,7 +1102,7 @@ impl ExpandedCircuit {
         for inner in std::mem::take(&mut self.boards) {
             self.errors.push(CircuitError::new(
                 CircuitErrorKind::NestedBoard {
-                    board: inner.name,
+                    board: inner.path.names().last().cloned().unwrap_or_default(),
                     outer: name.to_string(),
                 },
                 inner.trace,
@@ -1068,23 +1113,31 @@ impl ExpandedCircuit {
 }
 
 impl From<ExpandedCircuit> for BuiltCircuit {
-    /// Numbers the references of each prefix in the order of the parts.
+    /// Numbers the references of each prefix in the order of the parts, on each board and outside
+    /// the boards separately: a part on a board has its reference on the board alone, after the
+    /// name of the board.
     fn from(expanded: ExpandedCircuit) -> Self {
-        let mut counters = HashMap::<String, u32>::new();
+        let mut counters = HashMap::<(Option<&HierPath>, String), u32>::new();
         let ref_names = expanded
             .parts
             .iter()
             .map(|part| {
                 let prefix = part.part.ref_prefix();
-                let counter = counters.entry(prefix.clone()).or_insert(0);
+                let counter = counters
+                    .entry((part.board.as_ref(), prefix.clone()))
+                    .or_insert(0);
                 *counter += 1;
-                format!("{prefix}{counter}")
+                match &part.board {
+                    Some(board) => format!("{}/{prefix}{counter}", board.joined()),
+                    None => format!("{prefix}{counter}"),
+                }
             })
             .collect();
         BuiltCircuit {
             parts: expanded.parts,
             ref_names,
             nets: expanded.nets,
+            boards: expanded.boards,
             errors: expanded.errors,
         }
     }
@@ -1098,6 +1151,7 @@ pub struct BuiltCircuit {
     /// The reference designator of each part.
     pub(crate) ref_names: Vec<String>,
     pub(crate) nets: NetGraph,
+    boards: Vec<Board>,
     /// Errors found while describing the circuit (reported by the netlist conversion).
     pub(crate) errors: Vec<CircuitError>,
 }
@@ -1106,6 +1160,44 @@ impl BuiltCircuit {
     /// The errors found while describing the circuit, reported by [`BuiltCircuit::to_netlist`].
     pub fn errors(&self) -> &[CircuitError] {
         &self.errors
+    }
+
+    /// The boards of the circuit ([`CircuitBuilder::instantiate_board`]), in the order of their
+    /// instantiation, each with a circuit of its own ([`Board::circuit`]). Empty for a circuit
+    /// without boards, which is a single board as a whole.
+    ///
+    /// ```
+    /// # use cuprite_wire::{
+    /// #     basic::Resistor0603,
+    /// #     circuit::{CircuitBuilder, Named, Node},
+    /// #     subcircuit::SubcircuitGenerator,
+    /// # };
+    /// # #[derive(Debug, Clone)]
+    /// # struct Load;
+    /// # impl SubcircuitGenerator for Load {
+    /// #     type Options = ();
+    /// #     type Interface = [Node; 2];
+    /// #     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [a, b]: [Node; 2]) {
+    /// #         let r = c.instantiate_part(Resistor0603::new("1k"));
+    /// #         c.connect(r["1"], a);
+    /// #         c.connect(r["2"], b);
+    /// #     }
+    /// # }
+    /// let mut c = CircuitBuilder::new();
+    /// c.instantiate_board(Named("a", Load));
+    /// c.instantiate_board(Named("b", Load));
+    /// let built = c.build(&());
+    /// // The references of the whole circuit have the name of the board.
+    /// assert_eq!(built.to_netlist()?.components[1].ref_name, "b/R1");
+    /// for board in built.boards() {
+    ///     let netlist = board.circuit().to_netlist()?;
+    ///     assert_eq!(netlist.components[0].ref_name, "R1");
+    ///     let _net_file = netlist.to_kicad()?.to_string();
+    /// }
+    /// # Ok::<(), cuprite_wire::error::CircuitErrors>(())
+    /// ```
+    pub fn boards(&self) -> &[Board] {
+        &self.boards
     }
 
     /// Groups nodes into nets: nodes connected by edges, by the same global label,
