@@ -267,9 +267,14 @@ pub trait PartExt: Sized {
     /// The part with the tolerance `tolerance` on its value (the first argument of an `R`, `C` or
     /// `L` element, the DC value of a `V` or `I` element), for corner and Monte Carlo analyses
     /// ([`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary)). Every element of the SPICE
-    /// description must be of one of these devices, with a number as the value, which is checked
-    /// when the SPICE netlist is made. It does not change the value of the part or what is
+    /// description must be of one of these devices, with a number other than 0 as the value, not
+    /// given by a parameter instead (`r=2k`: use [`PartExt::with_param_tolerance`]), which is
+    /// checked when the SPICE netlist is made. It does not change the value of the part or what is
     /// simulated by default.
+    ///
+    /// The waveform of a source is not varied, so the tolerance has no effect on it in a transient
+    /// analysis, which is a warning
+    /// ([`CircuitWarningKind::ToleranceNotInTransient`](crate::error::CircuitWarningKind::ToleranceNotInTransient)).
     ///
     /// ```
     /// use cuprite_wire::{
@@ -291,7 +296,8 @@ pub trait PartExt: Sized {
     /// The part with the tolerance `tolerance` on the parameter `name` (`name=value` in the
     /// arguments of its SPICE elements, case-insensitively), e.g. a parameter set with
     /// [`PartExt::with_spice_params`] or a parameter of a subcircuit. Every element must have
-    /// the parameter, with a number as the value, which is checked when the SPICE netlist is made.
+    /// the parameter, with a number other than 0 as the value, which is checked when the SPICE
+    /// netlist is made.
     ///
     /// ```
     /// use cuprite_wire::{

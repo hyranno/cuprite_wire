@@ -684,7 +684,7 @@ impl sealed::Sealed for Tran {
         &self.probes.probes
     }
     fn read(&self, columns: Vec<Vec<f64>>) -> SweepResult {
-        SweepResult::new(self.probes.probes.clone(), columns)
+        SweepResult::new(SweepScale::Time, self.probes.probes.clone(), columns)
     }
 }
 
@@ -745,7 +745,7 @@ impl sealed::Sealed for Dc {
         &self.probes.probes
     }
     fn read(&self, columns: Vec<Vec<f64>>) -> SweepResult {
-        SweepResult::new(self.probes.probes.clone(), columns)
+        SweepResult::new(SweepScale::SourceValue, self.probes.probes.clone(), columns)
     }
 }
 
@@ -921,22 +921,38 @@ impl OpResult {
     }
 }
 
+/// What the scale of a [`SweepResult`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SweepScale {
+    /// The time of a [`Tran`].
+    Time,
+    /// The value of the source of a [`Dc`]: each point is a steady state.
+    SourceValue,
+}
+
 /// The values of the probes over a sweep: time for [`Tran`], the source value for [`Dc`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SweepResult {
+    scale_kind: SweepScale,
     probes: Vec<Probe>,
     scale: Vec<f64>,
     values: Vec<Vec<f64>>,
 }
 
 impl SweepResult {
-    fn new(probes: Vec<Probe>, columns: Vec<Vec<f64>>) -> Self {
+    fn new(scale_kind: SweepScale, probes: Vec<Probe>, columns: Vec<Vec<f64>>) -> Self {
         let mut columns = columns.into_iter();
         SweepResult {
+            scale_kind,
             probes,
             scale: columns.next().unwrap_or_default(),
             values: columns.collect(),
         }
+    }
+
+    /// What [`Self::scale`] is.
+    pub(crate) fn scale_kind(&self) -> SweepScale {
+        self.scale_kind
     }
 
     /// The time or the swept value of each point.

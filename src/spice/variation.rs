@@ -128,7 +128,8 @@ pub enum Distribution {
     Uniform,
     /// A normal distribution centred on the middle of the range, with each half of the range
     /// `sigmas` standard deviations wide, cut at the ends of the range. Make it with
-    /// [`Distribution::gaussian`].
+    /// [`Distribution::gaussian`], which checks the number.
+    #[non_exhaustive]
     Gaussian {
         /// The half-width of the range in standard deviations, e.g. 3.
         sigmas: f64,
@@ -405,6 +406,14 @@ mod tests {
                 .with_spice_params([("tc1", "{2*k}")])
                 .with_param_tolerance("tc1", Tolerance::percent(1.0)),
             Resistor("{r}").with_tolerance(Tolerance::percent(1.0)),
+            // ngspice uses the parameter, not the first value.
+            Resistor("1k")
+                .with_spice_params([("R", "2k")])
+                .with_tolerance(Tolerance::percent(1.0)),
+            // Zero times a factor is zero.
+            Resistor("1k")
+                .with_spice_params([("tc1", "0")])
+                .with_param_tolerance("tc1", Tolerance::percent(1.0)),
         ];
         for part in parts {
             let r = circuit.instantiate_part(part);
@@ -427,6 +436,10 @@ mod tests {
                  `PartExt::with_spice_params`)",
                 "R3: the tc1 \"{2*k}\" is not a number, so it cannot be varied",
                 "R4: the value \"{r}\" is not a number, so it cannot be varied",
+                "R5: the parameter \"R\" gives the value that ngspice uses, so a tolerance on the \
+                 first value has no effect (use `with_param_tolerance(\"R\", ...)`)",
+                "R6: the tc1 is 0, which stays 0 when multiplied by a factor, so the tolerance has \
+                 no effect",
             ]
         );
         assert!(
@@ -518,5 +531,22 @@ mod tests {
     #[should_panic(expected = "a factor must be positive and finite: 0")]
     fn test_variation_zero() {
         let _ = Variation::new().with("/r1", Parameter::Value, 0.0);
+    }
+
+    /// The tolerance on the parameter that gives the value varies what is simulated.
+    #[test]
+    fn test_vary_value_parameter() {
+        let bottom = Resistor("1k")
+            .with_spice_params([("r", "3k")])
+            .with_param_tolerance("r", Tolerance::percent(10.0));
+        let netlist = spice_netlist(&divider(Resistor("1k"), bottom));
+        let corner = Variation::new().with("/bottom", Parameter::Named("r".into()), 1.1);
+        let deck = netlist.vary(&corner).deck();
+        let mid = deck.voltage("/MID").unwrap();
+        let op = Op::new().probe(&mid);
+        let sim = Ngspice::default().run(&deck.analysis(&op)).unwrap();
+        let v = sim.result(&op).unwrap().get(&mid).unwrap();
+        let expected = 10.0 * 3.3e3 / 4.3e3;
+        assert!((v - expected).abs() < 1e-6, "{v} vs {expected}");
     }
 }

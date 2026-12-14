@@ -399,6 +399,17 @@ impl Rng {
             Distribution::Uniform => low + (high - low) * self.uniform(),
             Distribution::Gaussian { sigmas } => {
                 let (center, half) = ((low + high) / 2.0, (high - low) / 2.0);
+                if sigmas < 1.0 {
+                    // Most normal numbers would be out of a narrow range: draw within it, and
+                    // keep by the density, exp(-z^2 / 2) >= 0.6.
+                    loop {
+                        let x = 2.0 * self.uniform() - 1.0;
+                        let z = x * sigmas;
+                        if self.uniform() < (-z * z / 2.0).exp() {
+                            return center + half * x;
+                        }
+                    }
+                }
                 // Cut at the ends by drawing again: with the ends 1 σ away, 68 % are kept.
                 loop {
                     let z = self.normal();
@@ -594,5 +605,24 @@ mod tests {
     #[should_panic(expected = "the temperatures must be finite, and at least one: []")]
     fn test_no_temperatures() {
         let _ = Samples::nominal().with_temperatures([]);
+    }
+
+    /// A range much narrower than the deviation is nearly uniform, and drawn without trying
+    /// (almost) forever.
+    #[test]
+    fn test_gaussian_narrow() {
+        for sigmas in [f64::MIN_POSITIVE, 1e-9, 0.5] {
+            let tolerance =
+                Tolerance::percent(10.0).with_distribution(Distribution::gaussian(sigmas));
+            let drawn = factors(
+                &Samples::monte_carlo(&chain(&[("r", tolerance)]), 1000, 1),
+                "/r",
+            );
+            assert!(drawn.iter().all(|f| (0.9..=1.1).contains(f)));
+            let mean = drawn.iter().sum::<f64>() / 1000.0;
+            assert!((mean - 1.0).abs() < 0.01, "{sigmas}: {mean}");
+            let outer = drawn.iter().filter(|f| (*f - 1.0).abs() > 0.05).count();
+            assert!((400..600).contains(&outer), "{sigmas}: {outer}");
+        }
     }
 }

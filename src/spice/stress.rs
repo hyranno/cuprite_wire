@@ -32,7 +32,7 @@ use std::{
 use crate::{
     spice::{
         GROUND, SimulationError, SpiceNetlist,
-        analysis::{OpResult, Probe, ProbeError, SweepResult},
+        analysis::{OpResult, Probe, ProbeError, SweepResult, SweepScale},
         measure::Signal,
     },
     trace::Trace,
@@ -43,7 +43,8 @@ use crate::{
 #[non_exhaustive]
 pub enum Quantity {
     /// The power the part dissipates, in watts: of its resistors (`R` elements) and diodes (`D`),
-    /// compared on average over the window.
+    /// compared on average over the window of a transient analysis, and at its peak over a DC
+    /// sweep, where each point is a steady state.
     Power,
     /// The voltage across the part, in volts: the highest voltage of the nodes of its elements
     /// minus the lowest (the voltage between the pins of a two-pin part, the supply span of an
@@ -424,8 +425,9 @@ impl StressCheck {
         &self.unrated
     }
 
-    /// The report of a transient analysis (or a DC sweep) that recorded [`Self::probes`]: the
-    /// peak voltage and current, and the average power, in the window.
+    /// The report of a transient analysis or a DC sweep that recorded [`Self::probes`]: the peak
+    /// voltage and current in the window, and the average power of a transient analysis or the
+    /// peak power of a DC sweep.
     ///
     /// # Errors
     /// [`SimulationError::Analysis`] if the result lacks a probe, cannot be measured (see
@@ -446,11 +448,14 @@ impl StressCheck {
                 let series = part.series(quantity, scale.len(), |i, point| columns[i][point]);
                 let signal = signal(series)?;
                 let peak = signal.max();
-                let value = match quantity {
-                    Quantity::Power => signal.average(),
-                    Quantity::Voltage | Quantity::Current => peak.value,
+                let value = match (quantity, result.scale_kind()) {
+                    (Quantity::Power, SweepScale::Time) => signal.average(),
+                    // Each point of a DC sweep is a steady state that can last.
+                    (Quantity::Power, SweepScale::SourceValue)
+                    | (Quantity::Voltage | Quantity::Current, _) => peak.value,
                 };
-                items.push(self.item(part, quantity, rating, value, peak.value, Some(peak.at)));
+                let at = Some((peak.at, result.scale_kind()));
+                items.push(self.item(part, quantity, rating, value, peak.value, at));
             }
         }
         Ok(self.finish(items))
@@ -483,7 +488,7 @@ impl StressCheck {
         rating: f64,
         value: f64,
         peak: f64,
-        peak_at: Option<f64>,
+        peak_at: Option<(f64, SweepScale)>,
     ) -> StressItem {
         StressItem {
             instance: part.instance.clone(),
@@ -491,7 +496,8 @@ impl StressCheck {
             quantity,
             value,
             peak,
-            peak_at,
+            peak_at: peak_at.map(|(at, _)| at),
+            scale_kind: peak_at.map(|(_, kind)| kind),
             rating,
             limit: rating * self.derating,
             trace: part.trace.clone(),
@@ -556,13 +562,16 @@ pub struct StressItem {
     pub ref_name: String,
     /// The quantity.
     pub quantity: Quantity,
-    /// The value compared with the limit: the average of the power, the peak of the voltage and
-    /// the current.
+    /// The value compared with the limit: the average of the power over a transient analysis, the
+    /// peak otherwise.
     pub value: f64,
     /// The highest value.
     pub peak: f64,
-    /// Where the highest value is on the scale (the time), `None` for an operating point.
+    /// Where the highest value is on the scale (the time, or the swept value of a DC sweep),
+    /// `None` for an operating point.
     pub peak_at: Option<f64>,
+    /// What `peak_at` is.
+    scale_kind: Option<SweepScale>,
     /// The rating.
     pub rating: f64,
     /// The rating times the derating factor.
@@ -586,8 +595,8 @@ impl StressItem {
 impl fmt::Display for StressItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let unit = self.quantity.unit();
-        let how = match (self.quantity, self.peak_at) {
-            (Quantity::Power, Some(_)) => " on average",
+        let how = match (self.quantity, self.scale_kind) {
+            (Quantity::Power, Some(SweepScale::Time)) => " on average",
             _ => "",
         };
         write!(
@@ -601,12 +610,12 @@ impl fmt::Display for StressItem {
             self.rating,
         )?;
         if let Some(at) = self.peak_at {
-            write!(
-                f,
-                " (peak {:.4} {unit} at {:.4} s)",
-                Sig(self.peak),
-                Sig(at)
-            )?;
+            let (peak, at) = (Sig(self.peak), Sig(at));
+            if self.scale_kind == Some(SweepScale::SourceValue) {
+                write!(f, " (peak {peak:.4} {unit} at the swept value {at:.4})")?;
+            } else {
+                write!(f, " (peak {peak:.4} {unit} at {at:.4} s)")?;
+            }
         }
         if self.limit != self.rating {
             write!(f, ", limit {:.4} {unit}", Sig(self.limit))?;

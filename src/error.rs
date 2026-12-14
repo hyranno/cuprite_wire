@@ -243,7 +243,8 @@ pub enum CircuitErrorKind {
         /// The parameters of the subcircuit.
         known: Vec<String>,
     },
-    /// A tolerance of the part is on a value its SPICE elements do not have as a number
+    /// A tolerance of the part is on a value its SPICE elements do not have as a number, or one
+    /// where it has no effect: 0, or a first value that a parameter (`r=2k`) replaces
     /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)).
     InvalidTolerance {
         /// Reference designator of the part.
@@ -606,6 +607,18 @@ pub enum CircuitWarningKind {
         /// The reference of the part.
         ref_name: String,
     },
+    /// A source with a waveform has a tolerance on its value ([`PartExt::with_tolerance`]). The
+    /// tolerance varies the DC value, which `op`, `dc` and `ac` analyses use, while a transient
+    /// analysis takes the waveform, always nominal. To vary the waveform, make the circuit of each
+    /// sample with another [`Waveform`](crate::spice::Waveform).
+    ///
+    /// [`PartExt::with_tolerance`]: crate::parts::PartExt::with_tolerance
+    ToleranceNotInTransient {
+        /// The reference of the part.
+        ref_name: String,
+        /// The keyword of the waveform, e.g. `SIN`.
+        waveform: String,
+    },
     /// No net has the name given to
     /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net), so it connects nothing
     /// to the ground.
@@ -652,6 +665,10 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::DnpSimulated { ref_name } => write!(
                 f,
                 "{ref_name}: the part is marked DNP but is simulated (leave it out with `with_spice(SpicePartInfo::Excluded)`, or keep it with its description in `with_spice`)"
+            ),
+            CircuitWarningKind::ToleranceNotInTransient { ref_name, waveform } => write!(
+                f,
+                "{ref_name}: the tolerance varies the DC value only, a transient analysis uses the nominal {waveform} waveform"
             ),
             CircuitWarningKind::UnknownGroundNet { name, similar } => {
                 write!(

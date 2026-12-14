@@ -14,6 +14,7 @@ use crate::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics, Pull,
         },
+        variation::Tolerance,
     },
     test_parts::{
         self, Capacitor, CustomPart, IDEAL_OPAMP, Line, LineDeck, MultiGndIc, OpAmp, RcStage,
@@ -2375,6 +2376,89 @@ fn test_dnp_simulated() {
     let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
     assert_eq!(spice.warnings(), []);
     assert!(!spice.to_string().contains("R2"), "{spice}");
+}
+
+/// A part with one `device` element with the arguments `args`.
+fn element_part(device: char, args: &str) -> CustomPart {
+    CustomPart {
+        spice: Some(SpicePartInfo::element(SpiceElement::new(
+            device,
+            ["1", "2"],
+            args,
+        ))),
+        ..CustomPart::valid()
+    }
+}
+
+/// A tolerance on the DC value of a source with a waveform does not vary the transient analysis.
+#[test]
+fn test_tolerance_not_in_transient() {
+    let tolerance = Tolerance::percent(5.0);
+    for (args, waveform) in [
+        ("DC 5 SIN(0 1 1k)", "SIN"),
+        ("DC 5 AC 1 pulse (0 1 0 1n 1n 1u 2u)", "PULSE"),
+        ("5 PWL(0 0 1 1)", "PWL"),
+    ] {
+        assert_eq!(
+            warnings_of(element_part('V', args).with_tolerance(tolerance)),
+            [CircuitWarningKind::ToleranceNotInTransient {
+                ref_name: "X1".into(),
+                waveform: waveform.into()
+            }],
+            "{args}"
+        );
+        // Without the tolerance.
+        assert_eq!(warnings_of(element_part('V', args)), [], "{args}");
+    }
+    // The DC value is used, also with noise added to it.
+    for args in ["DC 5", "5 AC 1", "DC 5 TRNOISE(1m 1n 0 0)"] {
+        let part = element_part('I', args).with_tolerance(tolerance);
+        assert_eq!(warnings_of(part), [], "{args}");
+    }
+}
+
+/// A parameter that gives the value in place of the first one, as ngspice reads the element.
+#[test]
+fn test_tolerance_on_overridden_value() {
+    let accepted = |device: char, args: &str| {
+        let mut circuit = CircuitBuilder::new();
+        let part = element_part(device, args).with_tolerance(Tolerance::percent(1.0));
+        let nodes = circuit.instantiate_part(part);
+        circuit.label(nodes["1"], NetLabel::local("IN"));
+        circuit.label(nodes["2"], NetLabel::global("GND"));
+        let result = circuit.build(&()).to_netlist().unwrap().to_spice();
+        if let Err(errors) = &result {
+            let kinds: Vec<_> = errors.errors.iter().map(|e| &e.kind).collect();
+            assert!(
+                matches!(kinds[..], [CircuitErrorKind::InvalidTolerance { .. }]),
+                "{kinds:?}"
+            );
+        }
+        result.is_ok()
+    };
+    for (device, args) in [
+        ('R', "1k r=2k"),
+        ('R', "1k r 2k"),
+        ('R', "1k resistance = 2k"),
+        ('C', "1n tc1=0.1 C=2n"),
+        ('L', "1u inductance=2u"),
+        ('V', "DC 5 dc=6"),
+        ('V', "DC 0 AC 1"),
+        ('R', "0"),
+    ] {
+        assert!(!accepted(device, args), "{device} {args}");
+    }
+    for (device, args) in [
+        ('R', "1k"),
+        ('R', "1k tc1=0.1 tc2=0"),
+        // A model named like the parameter.
+        ('R', "1k R"),
+        ('R', "1k R tc1=0.1"),
+        ('V', "DC 5 AC 1"),
+        ('V', "5 dc=6"),
+    ] {
+        assert!(accepted(device, args), "{device} {args}");
+    }
 }
 
 #[test]

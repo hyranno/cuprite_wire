@@ -203,8 +203,13 @@ impl FrequencyResponse {
         self.phase.values()
     }
 
-    fn hertz(log: f64) -> f64 {
-        10f64.powf(log)
+    /// The frequency at `log` on the logarithmic scale. At a point of the response it is the
+    /// frequency given, which `10^log` may miss by a rounding error, even out of the response.
+    fn hertz(&self, log: f64) -> f64 {
+        match self.db.scale().binary_search_by(|x| x.total_cmp(&log)) {
+            Ok(i) => self.frequency[i],
+            Err(_) => 10f64.powf(log),
+        }
     }
 
     /// The gain and the phase at `frequency`, interpolated linearly on the logarithmic frequency
@@ -223,6 +228,15 @@ impl FrequencyResponse {
     /// resonance peaks between the frequencies of the analysis. A sharp resonance still needs
     /// enough points: about 10 Q points per decade to measure its peak within 0.1 dB.
     pub fn peak(&self) -> Extremum {
+        let peak = self.log_peak();
+        Extremum {
+            at: self.hertz(peak.at),
+            value: peak.value,
+        }
+    }
+
+    /// [`Self::peak`] with `at` on the logarithmic frequency scale.
+    fn log_peak(&self) -> Extremum {
         let (x, y) = (self.db.scale(), self.db.values());
         let point = self.db.max();
         let i = x.partition_point(|&x| x < point.at);
@@ -230,10 +244,7 @@ impl FrequencyResponse {
             .then(|| vertex([x[i - 1], x[i], x[i + 1]], [y[i - 1], y[i], y[i + 1]]))
             .flatten();
         let (at, value) = refined.unwrap_or((point.at, point.value));
-        Extremum {
-            at: Self::hertz(at),
-            value,
-        }
+        Extremum { at, value }
     }
 
     /// The frequencies where the gain crosses the level of `threshold` (in decibels) in its
@@ -242,7 +253,7 @@ impl FrequencyResponse {
         self.db
             .crossings(threshold)
             .into_iter()
-            .map(Self::hertz)
+            .map(|x| self.hertz(x))
             .collect()
     }
 
@@ -265,12 +276,12 @@ impl FrequencyResponse {
             Reference::Lowest => (scale[0], db[0]),
             Reference::Highest => (scale[n - 1], db[n - 1]),
             Reference::Peak => {
-                let peak = self.peak();
-                (peak.at.log10(), peak.value)
+                let peak = self.log_peak();
+                (peak.at, peak.value)
             }
             Reference::Db(gain) => {
                 assert!(gain.is_finite(), "the reference gain must be finite");
-                (self.peak().at.log10(), gain)
+                (self.log_peak().at, gain)
             }
         };
         let level = reference_db - drop_db;
@@ -288,10 +299,10 @@ impl FrequencyResponse {
             .into_iter()
             .find(|&x| x >= center);
         Some(Band {
-            center: Self::hertz(center),
+            center: self.hertz(center),
             level,
-            low: low.map(Self::hertz),
-            high: high.map(Self::hertz),
+            low: low.map(|x| self.hertz(x)),
+            high: high.map(|x| self.hertz(x)),
         })
     }
 
@@ -306,7 +317,7 @@ impl FrequencyResponse {
             .into_iter()
             .filter_map(|x| {
                 Some(PhaseMargin {
-                    frequency: Self::hertz(x),
+                    frequency: self.hertz(x),
                     degrees: 180.0 + self.phase.value_at(x)?.to_degrees(),
                 })
             })
@@ -325,7 +336,7 @@ impl FrequencyResponse {
             .into_iter()
             .filter_map(|x| {
                 Some(GainMargin {
-                    frequency: Self::hertz(x),
+                    frequency: self.hertz(x),
                     db: -self.db.value_at(x)?,
                 })
             })
@@ -555,5 +566,33 @@ mod tests {
         // A gain that never reaches 0 dB.
         let low = response(decade(10, 10.0, 1e3), |s| inv(pole(s, PI)));
         assert_eq!(low.phase_margin(), None);
+    }
+
+    /// `10^log10(f)` is not always `f`: a peak at an end of the response is still in it.
+    #[test]
+    fn test_peak_at_an_end() {
+        // Rounded down at the lowest frequency, and up at the highest.
+        let rounded = |f: &f64, up: bool| {
+            let back = 10f64.powf(f.log10());
+            if up { back > *f } else { back < *f }
+        };
+        let candidates = || (1..1000).map(|i| f64::from(i) * 1.37);
+        let lowest = candidates().find(|f| rounded(f, false)).unwrap();
+        let h = response(vec![lowest, 2e4, 1e5], |s| inv(pole(s, TAU * 1e4)));
+        for reference in [Reference::Peak, Reference::Db(0.0), Reference::Lowest] {
+            let band = h.band(reference, 3.0).unwrap();
+            assert_eq!(band.center, lowest);
+            assert!(band.high.is_some());
+        }
+        assert!(h.gain_at(h.peak().at).is_some());
+
+        let highest = candidates().find(|f| rounded(f, true)).unwrap();
+        let h = response(vec![1e-3, 1e-2, highest], |s| s);
+        for reference in [Reference::Peak, Reference::Highest] {
+            let band = h.band(reference, 3.0).unwrap();
+            assert_eq!(band.center, highest);
+            assert!(band.low.is_some());
+        }
+        assert!(h.gain_at(h.peak().at).is_some());
     }
 }
