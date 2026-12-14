@@ -1,0 +1,12 @@
+* 5 V linear regulator model of the supply_and_lamps example.
+* Written for cuprite_wire and released under its license (MIT).
+*
+* The output is 5 V with 20 mohm in series, or 1.1 V below the input when that is less (the
+* dropout). The input supplies the output current and 5 mA of quiescent current.
+.subckt ldo_5v in out gnd
+Breg reg gnd V = min(5, max(V(in,gnd) - 1.1, 0))
+Vsense reg sensed 0
+Rout sensed out 20m
+Fin in gnd Vsense 1
+Iq in gnd 5m
+.ends ldo_5v

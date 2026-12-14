@@ -17,7 +17,7 @@ break the API).
   grounds of two boards are connected only by a wire: ERC reports a missing one, and a simulation
   has its resistance. `naming::NodeLabel::board` is the board of a label. A board inside a board is
   reported as `NestedBoard`, and a unit of a shared part placed on a board without the part as
-  `SharedPartAcrossBoards`. Circuits without boards are unchanged. `doc/circuits.md` section 3.
+  `SharedPartAcrossBoards`. Circuits without boards are unchanged. `doc/boards.md`.
 - `BuiltCircuit::boards` gives the circuit of each board alone (`circuit::Board`), for its KiCad
   netlist, BOM, snapshot and schematic, the same as if the board were described without the others.
   In the whole circuit, references are numbered on each board and written after its name
@@ -30,7 +30,9 @@ break the API).
 - `CircuitBuilder::connect_pins` connects two rows of nodes by their numbers, such as the pins of
   two connectors, and `CircuitBuilder::connect_pin_map` by a table of numbers. Different numbers of
   nodes are reported as `PinCountMismatch`, and a wrong or repeated number in the table as
-  `UnknownPinNumber` or `DuplicatePinNumber`. `doc/circuits.md` section 3.
+  `UnknownPinNumber` or `DuplicatePinNumber`. `doc/boards.md` section 2.
+- `doc/boards.md`: a guide to circuits of several boards, with the example `supply_and_lamps`
+  (feature `kicad-libraries`), a supply board and two lamp boards of the same design.
 
 ## [0.6.0] - 2026-12-14
 

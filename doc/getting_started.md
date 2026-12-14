@@ -344,6 +344,7 @@ format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#
 | To | Read |
 |---|---|
 | use more of the circuit description: labels, net names, generics, errors | [`circuits.md`](circuits.md) |
+| describe a product of several boards | [`boards.md`](boards.md) |
 | generate parts from KiCad or vendor libraries | [`kicad_part_macro.md`](kicad_part_macro.md), [`spice_part_macro.md`](spice_part_macro.md) |
 | configure ERC or understand a violation | [`erc.md`](erc.md) |
 | write test benches, analyses and simulator settings | [`spice_netlist_usage.md`](spice_netlist_usage.md) |

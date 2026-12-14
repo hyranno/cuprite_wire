@@ -73,7 +73,7 @@ Notes:
   if it contains `GND`, or is `EARTH` (or starts with `EARTH_`), `VSS` or `VSSA`, ignoring case;
   pin names come from `Part::kicad`. A net is a ground net if its name is a ground name, or if a
   word of the name of a virtual pin on it is (such as the port `gnd` of `check_subcircuit`, the
-  virtual pin `port gnd`, section 5). A name given on a [board](circuits.md#boards) counts without the
+  virtual pin `port gnd`, section 5). A name given on a [board](boards.md#1-boards) counts without the
   name of the board (`VSS` for `main:VSS`). If one of the power pins of a part is on a ground net, each
   power pin with a ground name on another net is reported.
 - Pins of one part in the same group of `Part::internal_connections` and of the same type are
@@ -129,7 +129,7 @@ checked.
 
 The rules above check the whole circuit, so a net between boards needs a driver on one of them. Two
 more rules, which KiCad does not have, find mistakes in the wiring between
-[boards](circuits.md#boards) (`instantiate_board`):
+[boards](boards.md#1-boards) (`instantiate_board`):
 
 - `BoardPortNotConnected` reports an interface node of a board that has pins on the board but is
   connected to nothing outside: no pin, virtual pin, other board or other net of the same board. A
@@ -157,7 +157,8 @@ connectors of a board. The names given outside the boards are not compared.
 
 ERC sees a wire described with a resistor or an inductor as two nets: as in KiCad, the `power_in`
 pins on the side without the supply have no driver, and the names of the two sides are not compared. Run ERC on a circuit
-that connects the boards directly, and add the resistance for the simulation.
+that connects the boards directly, and add the resistance for the simulation
+([`boards.md`](boards.md#4-simulation) section 4).
 
 ### Differences from KiCad 9
 
