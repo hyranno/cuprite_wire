@@ -27,6 +27,10 @@ break the API).
   interface node of a board is connected to nothing outside it; silenced by `no_connect`) and
   `ErcRule::BoardNetNamesDiffer` (the boards connected by a net have no name for it in common).
   `erc::NodeMark::board` is the board a mark was attached on. `doc/erc.md` section 3.2.
+- `CircuitBuilder::connect_pins` connects two rows of nodes by their numbers, such as the pins of
+  two connectors, and `CircuitBuilder::connect_pin_map` by a table of numbers. Different numbers of
+  nodes are reported as `PinCountMismatch`, and a wrong or repeated number in the table as
+  `UnknownPinNumber` or `DuplicatePinNumber`. `doc/circuits.md` section 3.
 
 ## [0.6.0] - 2026-12-14
 

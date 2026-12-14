@@ -33,6 +33,7 @@ use crate::{
 #[cfg(test)]
 mod board_tests;
 mod shared;
+mod wiring;
 
 pub use shared::SharedPart;
 pub(crate) use shared::SharedUnits;
@@ -320,7 +321,10 @@ impl<B> CircuitBuilder<B> {
     /// Connects two nodes.
     #[track_caller]
     pub fn connect(&mut self, a: Node, b: Node) {
-        let location = Location::caller();
+        self.connect_at(a, b, Location::caller());
+    }
+
+    fn connect_at(&mut self, a: Node, b: Node, location: Loc) {
         if let (Some(a), Some(b)) = (self.index_of(a, location), self.index_of(b, location)) {
             self.nets.add_edge(a, b, location);
         }

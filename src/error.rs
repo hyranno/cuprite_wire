@@ -143,6 +143,39 @@ pub enum CircuitErrorKind {
         /// The names of the boards.
         boards: Vec<String>,
     },
+    /// Two rows of nodes with different numbers of nodes are connected by
+    /// [`CircuitBuilder::connect_pins`](crate::circuit::CircuitBuilder::connect_pins). None of
+    /// them is connected.
+    PinCountMismatch {
+        /// The number of nodes in the first row.
+        first: usize,
+        /// The number of nodes in the second row.
+        second: usize,
+    },
+    /// The table given to
+    /// [`CircuitBuilder::connect_pin_map`](crate::circuit::CircuitBuilder::connect_pin_map) has a
+    /// pin number that the nodes do not have. The pair is not connected.
+    UnknownPinNumber {
+        /// The number, which is not one from 1 to `count`.
+        pin: usize,
+        /// The pair in the table.
+        pair: (usize, usize),
+        /// The side of the pair with the number: `"first"` or `"second"`.
+        side: &'static str,
+        /// The number of nodes on that side.
+        count: usize,
+    },
+    /// The table given to
+    /// [`CircuitBuilder::connect_pin_map`](crate::circuit::CircuitBuilder::connect_pin_map) has the
+    /// same pin number twice on one side. The second pair is not connected.
+    DuplicatePinNumber {
+        /// The number.
+        pin: usize,
+        /// The second pair in the table with the number.
+        pair: (usize, usize),
+        /// The side of the pair with the number: `"first"` or `"second"`.
+        side: &'static str,
+    },
     /// A part lists the same pin ID more than once.
     DuplicatePinId {
         /// Reference designator of the part.
@@ -381,6 +414,29 @@ impl fmt::Display for CircuitErrorKind {
                     f,
                     "a KiCad netlist is that of one board, but the circuit has the boards {}; convert the circuit of each (`BuiltCircuit::boards`)",
                     boards.join(", ")
+                )
+            }
+            CircuitErrorKind::PinCountMismatch { first, second } => {
+                write!(
+                    f,
+                    "{first} pins are connected to {second} pins by their numbers; connect some of them with a table (`connect_pin_map`)"
+                )
+            }
+            CircuitErrorKind::UnknownPinNumber {
+                pin,
+                pair,
+                side,
+                count,
+            } => {
+                write!(
+                    f,
+                    "the pair {pair:?} of the pin map: the {side} side has no pin {pin} (it has {count} pins, numbered from 1)"
+                )
+            }
+            CircuitErrorKind::DuplicatePinNumber { pin, pair, side } => {
+                write!(
+                    f,
+                    "the pair {pair:?} of the pin map: pin {pin} of the {side} side is already in another pair"
                 )
             }
             CircuitErrorKind::DuplicatePinId { ref_name, pin_id } => {

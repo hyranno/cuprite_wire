@@ -618,3 +618,11 @@ Not checked:
   The test `elements_on_boards` covers the typed analyses.
 - **`to_kicad` on the whole circuit is an error even for a single board**: the result would be a
   valid file with the wrong references and UUIDs. `Netlist::boards` keeps the names for it.
+- **Wiring by pin number is two methods, not a cable type** (`connect_pins`, `connect_pin_map`): a
+  cable, mating connectors and a backplane are the same connections, and what can go wrong (a
+  missing or a wrong wire) is checked on the nets. The numbers are from 1 and positions in a row of
+  nodes, since the interface of a board is an array or a struct without pin IDs. A number used twice
+  in a table is an error, as it is nearly always a typing mistake and `connect` can write a splice;
+  a node at two positions is not, as the ground of a board is often on several pins. A
+  different number of nodes is a run-time error even for arrays, so that slices of a larger
+  interface can be given to the same method.
