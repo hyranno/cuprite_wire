@@ -348,7 +348,7 @@ impl NetlistSnapshot {
     /// with the same pins and another name is renamed), then by name, and the rest by the pins
     /// they share (each with the one it shares the most pins with, when that one does too): a
     /// net matched this way under another name is also renamed, and the pins that do not follow
-    /// it are moved.
+    /// it are moved. The order of the properties of a component is not a change.
     pub fn diff(&self, new: &NetlistSnapshot) -> NetlistDiff {
         NetlistDiff::between(self, new)
     }
@@ -358,17 +358,27 @@ impl NetlistSnapshot {
     /// changed on purpose, run the tests with the environment variable
     /// `CUPRITE_WIRE_UPDATE_SNAPSHOTS=1` to (re)write it instead.
     ///
-    /// The file is compared by its content (formatting and line ends do not matter), and a
-    /// relative `path` is relative to the current directory, which `cargo test` sets to the
-    /// directory of the package.
+    /// The file is compared by its content (formatting, line ends and the order of the properties
+    /// do not matter), and a relative `path` is relative to the current directory, which
+    /// `cargo test` sets to the directory of the package.
     ///
     /// # Panics
     /// The file differs, is missing or cannot be read (without `CUPRITE_WIRE_UPDATE_SNAPSHOTS`),
-    /// or it cannot be written.
+    /// or it cannot be written. A snapshot that could not be read back from the file, as a part has
+    /// two fields with the same name, also panics.
     #[track_caller]
     pub fn assert_matches(&self, path: impl AsRef<Path>) {
-        let path = path.as_ref();
         let update = std::env::var_os(UPDATE_ENV).is_some_and(|v| !v.is_empty() && v != "0");
+        self.check_file(path.as_ref(), update);
+    }
+
+    /// [`NetlistSnapshot::assert_matches`], which writes the file if `update`.
+    #[track_caller]
+    fn check_file(&self, path: &Path, update: bool) {
+        let text = self.to_string();
+        if let Err(error) = NetlistSnapshot::parse(&text) {
+            panic!("the netlist has no valid snapshot: {error}");
+        }
         let old = match std::fs::read_to_string(path) {
             Ok(text) => Some(NetlistSnapshot::parse(&text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -381,7 +391,7 @@ impl NetlistSnapshot {
                     std::fs::create_dir_all(dir)
                         .unwrap_or_else(|e| panic!("cannot create {}: {e}", dir.display()));
                 }
-                std::fs::write(path, self.to_string())
+                std::fs::write(path, text)
                     .unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
             }
             (None, false) => panic!(
@@ -393,12 +403,16 @@ impl NetlistSnapshot {
                  rewrite it",
                 path.display()
             ),
-            (Some(Ok(old)), false) => panic!(
-                "the netlist differs from the snapshot {}; run with {UPDATE_ENV}=1 to update \
-                 it if the change is intended\n{}",
-                path.display(),
-                old.diff(self)
-            ),
+            (Some(Ok(old)), false) => {
+                // Empty if only the order of the properties differs.
+                let diff = old.diff(self);
+                assert!(
+                    diff.is_empty(),
+                    "the netlist differs from the snapshot {}; run with {UPDATE_ENV}=1 to update \
+                     it if the change is intended\n{diff}",
+                    path.display()
+                );
+            }
         }
     }
 }
