@@ -16,6 +16,7 @@
 
 use std::{
     fmt::{self, Write},
+    ops::{Add, Div, Mul, Neg, Sub},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -1011,7 +1012,9 @@ impl SweepResult {
     }
 }
 
-/// A complex value of an AC analysis.
+/// A complex value of an AC analysis, or the amplitude and phase of a sine in a waveform
+/// ([`Signal::phasor`](crate::spice::measure::Signal::phasor)). `+`, `-`, `*` and `/` compute with
+/// them, e.g. the ratio of two for a transfer function.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Complex {
     /// The real part.
@@ -1040,13 +1043,60 @@ impl Complex {
     pub fn phase_degrees(self) -> f64 {
         self.phase().to_degrees()
     }
+}
 
-    /// `self / other`.
-    pub(crate) fn div(self, other: Complex) -> Complex {
+impl Add for Complex {
+    type Output = Complex;
+
+    fn add(self, other: Complex) -> Complex {
+        Complex {
+            re: self.re + other.re,
+            im: self.im + other.im,
+        }
+    }
+}
+
+impl Sub for Complex {
+    type Output = Complex;
+
+    fn sub(self, other: Complex) -> Complex {
+        Complex {
+            re: self.re - other.re,
+            im: self.im - other.im,
+        }
+    }
+}
+
+impl Mul for Complex {
+    type Output = Complex;
+
+    fn mul(self, other: Complex) -> Complex {
+        Complex {
+            re: self.re * other.re - self.im * other.im,
+            im: self.re * other.im + self.im * other.re,
+        }
+    }
+}
+
+impl Div for Complex {
+    type Output = Complex;
+
+    fn div(self, other: Complex) -> Complex {
         let d = other.re * other.re + other.im * other.im;
         Complex {
             re: (self.re * other.re + self.im * other.im) / d,
             im: (self.im * other.re - self.re * other.im) / d,
+        }
+    }
+}
+
+impl Neg for Complex {
+    type Output = Complex;
+
+    fn neg(self) -> Complex {
+        Complex {
+            re: -self.re,
+            im: -self.im,
         }
     }
 }
@@ -1135,7 +1185,7 @@ impl AcResult {
         input: &Probe,
     ) -> Result<FrequencyResponse, SimulationError> {
         let (output, input) = (self.get(output)?, self.get(input)?);
-        let values = output.iter().zip(input).map(|(&o, &i)| o.div(i)).collect();
+        let values = output.iter().zip(input).map(|(&o, &i)| o / i).collect();
         FrequencyResponse::new(self.frequency.clone(), values)
     }
 
@@ -1156,13 +1206,7 @@ impl AcResult {
         let values = returned
             .iter()
             .zip(driven)
-            .map(|(&r, &d)| {
-                let t = r.div(d);
-                Complex {
-                    re: -t.re,
-                    im: -t.im,
-                }
-            })
+            .map(|(&r, &d)| -(r / d))
             .collect();
         FrequencyResponse::new(self.frequency.clone(), values)
     }
@@ -1219,6 +1263,16 @@ mod tests {
 
     fn probe(expression: &str) -> Probe {
         Probe::of_expression(expression)
+    }
+
+    #[test]
+    fn test_complex_arithmetic() {
+        let (a, b) = (Complex { re: 1.0, im: 2.0 }, Complex { re: 3.0, im: -4.0 });
+        assert_eq!(a + b, Complex { re: 4.0, im: -2.0 });
+        assert_eq!(a - b, Complex { re: -2.0, im: 6.0 });
+        assert_eq!(a * b, Complex { re: 11.0, im: 2.0 });
+        assert_eq!(a / b, Complex { re: -0.2, im: 0.4 });
+        assert_eq!(-a, Complex { re: -1.0, im: -2.0 });
     }
 
     /// A delay of 1 ms (φ = -ωτ, wrapped several times) on a linear scale.

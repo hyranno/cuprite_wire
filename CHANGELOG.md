@@ -35,6 +35,12 @@ break the API).
   (feature `kicad-libraries`), a supply board and two lamp boards of the same design.
 - `KicadBom::display_row` writes a row with the labels of its columns (`Refs=R1,R2 Value=10k ...`),
   for the message of an assertion.
+- `FrequencyResponse::modulus_margin` gives the smallest distance `|1 + T|` of a loop gain from -1
+  (`ModulusMargin`), which also finds a resonance that the phase and gain margins miss.
+- `Signal::phasor` gives the complex amplitude of the sine of a frequency in a transient analysis,
+  for the frequency response of a circuit without an AC analysis (a switching converter) and for
+  harmonics. `analysis::Complex` implements `+`, `-`, `*`, `/` and the negation.
+  `doc/verification.md` sections 1.2, 2.2 and 2.4.
 - The guides link to the examples on GitHub, as the packages on crates.io do not contain them, and
   `doc/verification.md` section 1.5 shows how to check the warnings of ngspice in a test.
 
