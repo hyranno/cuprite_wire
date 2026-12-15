@@ -248,7 +248,8 @@ impl<B> CircuitBuilder<B> {
     /// [`CircuitErrorKind::DuplicateUnitPlacement`], placing it outside that circuit and the
     /// subcircuits inside it as [`CircuitErrorKind::ForeignSharedPart`], and placing it on a board
     /// ([`instantiate_board`](Self::instantiate_board)) that does not have the part as
-    /// [`CircuitErrorKind::SharedPartAcrossBoards`]; such a placement is not connected. A subcircuit that places units of a part outside it can be checked alone with
+    /// [`CircuitErrorKind::SharedPartAcrossBoards`]; such a placement is not connected. A
+    /// subcircuit that places units of a part outside it can be checked alone with
     /// [`check_subcircuit`](crate::erc::check_subcircuit), which puts the part in it.
     ///
     /// # Panics
@@ -281,7 +282,8 @@ impl<B> CircuitBuilder<B> {
 
 impl ExpandedCircuit {
     /// Connects the placements of the units of `shared_parts` (the shared parts of this circuit)
-    /// to their parts, records the placed units, and reports the units placed twice. Keeps the other placements.
+    /// to their parts, records the placed units, and reports the units placed twice. Keeps the
+    /// other placements.
     pub(super) fn resolve_placements(&mut self, shared_parts: &[SharedPartId]) {
         if shared_parts.is_empty() {
             return;

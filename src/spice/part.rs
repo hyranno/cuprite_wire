@@ -72,8 +72,8 @@ impl SpicePartInfo {
     /// Gives the value of the elements (the first argument of `R`, `C` and `L`, the DC value of
     /// `V` and `I`) the tolerance `tolerance`, replacing one given before. Every element must be
     /// of one of these devices, with a number as the value (other than 0 for a tolerance in
-    /// percent), not given by a parameter instead (`r=2k`); this is checked when the SPICE netlist is made. The waveform of a source
-    /// is not varied
+    /// percent), not given by a parameter instead (`r=2k`); this is checked when the SPICE netlist
+    /// is made. The waveform of a source is not varied
     /// ([`CircuitWarningKind::ToleranceNotInTransient`](crate::error::CircuitWarningKind::ToleranceNotInTransient)).
     /// Has no effect on [`SpicePartInfo::Excluded`]. Per part instance, it is
     /// [`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance).
@@ -84,9 +84,9 @@ impl SpicePartInfo {
 
     /// Gives the parameter `name` (`name=value` in the arguments) of the elements the tolerance
     /// `tolerance`, replacing one given before. Every element must have the parameter, with a
-    /// number as the value (other than 0 for a tolerance in percent); this is checked when the SPICE netlist is made. Has no effect on
-    /// [`SpicePartInfo::Excluded`]. Per part instance, it is
-    /// [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance).
+    /// number as the value (other than 0 for a tolerance in percent); this is checked when the
+    /// SPICE netlist is made. Has no effect on [`SpicePartInfo::Excluded`]. Per part instance, it
+    /// is [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance).
     #[must_use]
     pub fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Self {
         self.with_tolerance_of(Parameter::Named(name.into()), tolerance)
@@ -96,8 +96,9 @@ impl SpicePartInfo {
     /// given before, for the [stress check](crate::spice::stress). A power rating needs
     /// `R` or `D` elements or those measured at their terminals (`Q`, `M`, `J`, `Z`, `S`, `X`), and
     /// a current or RMS current rating these or `C` or `L`, which is checked when the SPICE netlist
-    /// is made: it has a 0 V source in series with each terminal measured. Has no effect on [`SpicePartInfo::Excluded`]. Per part
-    /// instance, it is [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings).
+    /// is made: it has a 0 V source in series with each terminal measured. Has no effect on
+    /// [`SpicePartInfo::Excluded`]. Per part instance, it is
+    /// [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings).
     #[must_use]
     pub fn with_ratings(mut self, ratings: Ratings) -> Self {
         if let SpicePartInfo::Elements { ratings: own, .. } = &mut self {
@@ -386,7 +387,8 @@ pub enum ModelSource {
         dialect: SpiceDialect,
     },
     /// A `.model` or `.subckt` definition written into the deck. Definitions are deduplicated
-    /// by name (case-insensitively, like SPICE); two different definitions with the same name are an error.
+    /// by name (case-insensitively, like SPICE); two different definitions with the same name are
+    /// an error.
     Inline {
         /// Name of the model or subcircuit, used to deduplicate definitions.
         name: String,

@@ -223,8 +223,8 @@ makes a response from other values, with the same checks.
 
 ### 2.2 Stability margins
 
-`phase_margin`, `gain_margin` and `modulus_margin` read the response as the loop gain `T` of a negative feedback
-loop, the `T` of `1 + T`, which starts near 0° at low frequencies:
+`phase_margin`, `gain_margin` and `modulus_margin` read the response as the loop gain `T` of a
+negative feedback loop, the `T` of `1 + T`, which starts near 0° at low frequencies:
 
 - the **phase margin** is 180° plus the phase where `|T|` crosses 0 dB;
 - the **gain margin** is how far `|T|` is below 0 dB where the phase crosses -180°;
@@ -581,7 +581,8 @@ written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN
 `lowest_by`, `highest_by` or `stats` panics, naming the sample.
 
 If a few samples fail because ngspice does not converge, run the deck with `run_retrying` in the
-closure ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence) section 3.2).
+closure ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
+section 3.2).
 
 ### 6.1 The worst corners with many tolerances
 
@@ -608,8 +609,9 @@ assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
 ```
 
 - `worst_corners(metric)` makes two samples for each temperature, towards the lowest and the highest
-  metric (more for a metric that is not monotonic, see below), which have their temperature already. At each temperature this is 2n + 1 samples for n
-  tolerances, and 2 for each metric: 63 for 30 tolerances and one metric.
+  metric (more for a metric that is not monotonic, see below), which have their temperature already.
+  At each temperature this is 2n + 1 samples for n tolerances, and 2 for each metric: 63 for 30
+  tolerances and one metric.
 - `sensitivities(metric)` lists the effect of each value (`Sensitivity`: `nominal`, `at_low`,
   `at_high`, `span()`), the largest first at each temperature: which parts are worth a tighter
   tolerance.
@@ -719,8 +721,8 @@ The sources do not change the simulation, and `SpiceDeck::current` does not find
 `.nodeset` of a net is also written for the nodes behind them. What they measure:
 
 - The power is what goes into the part and does not come out: of a linear regulator, the input power
-  less the output power. The average over whole periods is the dissipation. The **peak** also has the power
-  that charges the capacitances of the part and comes back later, so it is higher than the
+  less the output power. The average over whole periods is the dissipation. The **peak** also has
+  the power that charges the capacitances of the part and comes back later, so it is higher than the
   dissipation at that moment, and can be negative at others.
 - The current is the one of the pin where it is the largest, e.g. the drain or the source of a
   MOSFET including its body diode, or the supply or the output of an IC.
@@ -784,10 +786,11 @@ let check = StressCheck::new(deck.netlist())?.for_quantities(|q| !continuous.con
 ### 7.4 Device parameters
 
 The power and the current of `R`, `C`, `L` and `D` are device parameters (`@r1[p]`, `@d1[id]`),
-which ngspice records only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis
-with such a probe. Probe one yourself with `SpiceDeck::device_parameter(name, parameter)`, e.g.
-`deck.device_parameter("/q1", "ic")` for the collector current of a transistor. Do not use the power of a MOSFET (`@m1[p]`) while it
-switches: for a `VDMOS` model, ngspice 44.2 gives several times the real one.
+which ngspice records only when they are saved before the analysis: a deck writes
+`save all <vectors>` before an analysis with such a probe. Probe one yourself with
+`SpiceDeck::device_parameter(name, parameter)`, e.g. `deck.device_parameter("/q1", "ic")` for the
+collector current of a transistor. Do not use the power of a MOSFET (`@m1[p]`) while it switches:
+for a `VDMOS` model, ngspice 44.2 gives several times the real one.
 
 ### 7.5 Over the tolerances
 

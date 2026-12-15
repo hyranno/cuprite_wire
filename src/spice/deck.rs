@@ -141,7 +141,8 @@ impl SpiceDeck {
     }
 
     /// Adds `analysis` to the `.control` block, after the commands added before it, with a `wrdata`
-    /// command recording its probes (or its output, for [`Noise`](crate::spice::analysis::Noise)). Read the result with [`Simulation::result`].
+    /// command recording its probes (or its output, for [`Noise`](crate::spice::analysis::Noise)).
+    /// Read the result with [`Simulation::result`].
     ///
     /// # Panics
     /// If the deck already has the analysis.

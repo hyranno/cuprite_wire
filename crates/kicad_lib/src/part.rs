@@ -494,8 +494,8 @@ fn ibis_fields(def: &IbisDef) -> Vec<(String, String)> {
 
 /// Expands the text variables of a value (e.g. `${SIM.PARAMS}`) as KiCad does from the fields of
 /// the symbol in the schematic: `fields` of the part, the footprint, and the symbol's properties,
-/// whose `Sim.*` fields are replaced by the `sim` or `ibis` block. (`Reference` is assigned when the circuit is
-/// built, so `${REFERENCE}` is left as it is.)
+/// whose `Sim.*` fields are replaced by the `sim` or `ibis` block. (`Reference` is assigned when
+/// the circuit is built, so `${REFERENCE}` is left as it is.)
 fn expand_value(
     value: &str,
     fields: &[(String, String)],

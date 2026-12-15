@@ -72,7 +72,8 @@ impl HierPath {
             .collect()
     }
 
-    /// The UUID path written as KiCad `tstamps` of a `sheetpath`: `/` at the root, otherwise `/uuid1/uuid2/`.
+    /// The UUID path written as KiCad `tstamps` of a `sheetpath`: `/` at the root, otherwise
+    /// `/uuid1/uuid2/`.
     pub fn tstamps(&self) -> String {
         let mut tstamps = String::from("/");
         for uuid in self.uuids() {

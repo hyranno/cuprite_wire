@@ -1,12 +1,12 @@
 //! Tolerances of parts and the variation of their values, for corner and Monte Carlo analyses.
 //!
-//! A part is given a [`Tolerance`] with [`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)
-//! (its value, e.g. the resistance) or
-//! [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance) (a named
-//! parameter). [`SpiceNetlist::tolerances`](crate::spice::SpiceNetlist::tolerances) lists them,
-//! and [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary) makes the netlist with the values
-//! changed by the [`Adjustment`]s of a [`Variation`]: each sample of a corner or Monte Carlo analysis is
-//! a plain netlist, which can be run, and written and run again with `ngspice -b`.
+//! A part is given a [`Tolerance`] with
+//! [`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance) (its value, e.g. the
+//! resistance) or [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance) (a
+//! named parameter). [`SpiceNetlist::tolerances`](crate::spice::SpiceNetlist::tolerances) lists
+//! them, and [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary) makes the netlist with the
+//! values changed by the [`Adjustment`]s of a [`Variation`]: each sample of a corner or Monte Carlo
+//! analysis is a plain netlist, which can be run, and written and run again with `ngspice -b`.
 //!
 //! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
@@ -318,8 +318,8 @@ impl fmt::Display for Adjustment {
 }
 
 /// The [`Adjustment`]s of the values with a tolerance in
-/// [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary), keyed by the instance path of the part and the
-/// [`Parameter`]. A value without one keeps its nominal value.
+/// [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary), keyed by the instance path of the part
+/// and the [`Parameter`]. A value without one keeps its nominal value.
 ///
 /// ```
 /// use cuprite_wire::spice::variation::{Adjustment, Parameter, Variation};

@@ -1,7 +1,7 @@
 //! Ratings of parts and the check of their stress in a simulation (derating).
 //!
-//! A part is given [`Ratings`] (its maximum power, voltage, current and RMS current) by its type (the parts of
-//! [`basic`](crate::basic) have typical ones) or with
+//! A part is given [`Ratings`] (its maximum power, voltage, current and RMS current) by its type
+//! (the parts of [`basic`](crate::basic) have typical ones) or with
 //! [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings). A [`StressCheck`] gives the
 //! probes to record in a [`Tran`] or an [`Op`], and compares what they recorded with the ratings,
 //! times a derating factor, in a [`StressReport`]:
@@ -59,9 +59,10 @@ pub enum Quantity {
     /// `Z`), switches (`S`) and subcircuits (`X`), compared at its peak.
     Current,
     /// The RMS current through the part, in amperes: the largest RMS current of its elements or
-    /// their terminals, as for [`Quantity::Current`], over the window of a transient analysis, for a rating that is a matter of
-    /// heat, such as the ripple current of a capacitor or the continuous current of an inductor.
-    /// Over a DC sweep, where each point is a steady state, it is compared at its peak.
+    /// their terminals, as for [`Quantity::Current`], over the window of a transient analysis, for
+    /// a rating that is a matter of heat, such as the ripple current of a capacitor or the
+    /// continuous current of an inductor. Over a DC sweep, where each point is a steady state, it
+    /// is compared at its peak.
     RmsCurrent,
 }
 
@@ -315,7 +316,8 @@ struct CheckedPart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UnratedPart {
-    /// The instance path of the part ([`Component::instance_path`](crate::netlist::Component::instance_path)).
+    /// The instance path of the part
+    /// ([`Component::instance_path`](crate::netlist::Component::instance_path)).
     pub instance: String,
     /// The reference designator.
     pub ref_name: String,

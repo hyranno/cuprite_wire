@@ -27,8 +27,9 @@ use crate::{
 /// connects to anything.
 ///
 /// # Errors
-/// The errors of the netlist conversion ([`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist))
-/// if the subcircuit cannot be converted.
+/// The errors of the netlist conversion
+/// ([`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist)) if the subcircuit
+/// cannot be converted.
 #[track_caller]
 pub fn check_subcircuit<G: SubcircuitGenerator>(
     generator: &G,

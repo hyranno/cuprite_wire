@@ -72,7 +72,8 @@ impl NodeInfo {
     }
 }
 
-/// Nodes carry their creation location and labels, and edges carry the location where they were connected.
+/// Nodes carry their creation location and labels, and edges carry the location where they were
+/// connected.
 pub(crate) type NetGraph = UnGraph<NodeInfo, Loc>;
 
 /// Identifies a [`CircuitBuilder`], so that the nodes of other builders are detected. A clone
