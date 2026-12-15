@@ -439,28 +439,58 @@ let deck = netlist.vary(&corner).deck();
 |---|---|
 | `Tolerance::percent(p)` | ±`p` % |
 | `Tolerance::range(low, high)` | from `low` % to `high` % (the range contains 0) |
+| `Tolerance::absolute(low, high)` | from `low` to `high` added to the value, in its unit (the range contains 0), for a value that is 0 nominally |
 | `with_distribution(Distribution::gaussian(s))` | normally distributed, centred on the middle of the range, each half `s` standard deviations wide, cut at the ends; the default is uniform. Only Monte Carlo samples use the distribution: corners are the ends of the range |
-| `low_factor()`, `high_factor()` | the factors of the ends, `1 + low / 100` and `1 + high / 100` |
+| `low()`, `high()` | the `Adjustment` to the ends: `Factor(1 + low / 100)`, or `Offset(low)` of an absolute tolerance |
 | `PartExt::with_tolerance(t)` | a tolerance on the value: the first argument of an `R`, `C` or `L` element, the DC value of a `V` or `I` element |
 | `PartExt::with_param_tolerance(name, t)` | a tolerance on the parameter `name=value` of the elements (case-insensitively), e.g. one set by `with_spice_params` |
 | `SpicePartInfo::with_tolerance(t)`, `with_param_tolerance` | a tolerance given by a part type to all its instances; `PartExt` replaces it per instance |
 | `SpiceNetlist::tolerances()` | the values with a tolerance (`Toleranced`: `instance`, `parameter`, `tolerance`), sorted by the instance path |
-| `SpiceNetlist::vary(&variation)` | the netlist with each value multiplied by its factor in the `Variation` (keyed by instance path and `Parameter`), the others nominal |
+| `SpiceNetlist::vary(&variation)` | the netlist with each value changed by its `Adjustment` in the `Variation` (keyed by instance path and `Parameter`), the others nominal. A number is a factor, `Adjustment::Offset(x)` adds `x` |
 
 The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
 trace of the part if a value is not a number in the elements (an expression such as `{2*k}`, a
 parameter the elements do not have, or the value of an element other than `R`, `C`, `L`, `V` and
-`I`), or if a factor could not change what is simulated: the value is 0, or a parameter gives it in
-place of the first argument (`1k r=2k`, where ngspice uses 2k; give `r` the tolerance). Every element of a part gets the same factor: a part is one sample. A factor outside the
+`I`), or if the tolerance could not change what is simulated: the value is 0 and the tolerance in
+percent, or a parameter gives it in place of the first argument (`1k r=2k`, where ngspice uses 2k;
+give `r` the tolerance). An absolute tolerance must not make the value of an `R`, `C` or `L`
+element 0 or change its sign, also in `vary`, which panics. Every element of a part gets the same
+adjustment: a part is one sample. An adjustment outside the
 tolerance is allowed (to try a margin), but one for a value without a tolerance panics, listing the
 values with one, as it is most likely a wrong instance path. The instance path, not the reference,
-keys a value, so adding a part does not move the factors to another one.
+keys a value, so adding a part does not move the adjustments to another one.
 
 A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
-`10100`), and `vary` with no factors gives the same netlist. Each sample can be run, kept
+`10100`), and `vary` with no adjustments gives the same netlist. Each sample can be run, kept
 (`CUPRITE_WIRE_KEEP_RUNS`, [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
 section 5) and run again with `ngspice -b`, without the parameters and functions of a Monte Carlo
 deck.
+
+A percentage of 0 is 0, so a quantity that is 0 nominally, such as an offset voltage or a
+temperature coefficient, takes an absolute tolerance on a parameter set to 0:
+
+```rust
+use cuprite_wire::spice::{IndependentSource, variation::{Adjustment, Parameter, Tolerance, Variation}};
+
+// The input offset voltage of an op-amp of `basic`, ±5 mV (`vos1` and `vos2` of `DualOpAmpSoic8`).
+let offset = Tolerance::absolute(-5e-3, 5e-3);
+let amp = OpAmpSot23::new("LMV321")
+    .with_spice_params([("vos", "0")])
+    .with_param_tolerance("vos", offset);
+// A resistor of 1 % and ±100 ppm/K.
+let r1 = Resistor0603::new("10k")
+    .with_tolerance(Tolerance::percent(1.0))
+    .with_spice_params([("tc1", "0")])
+    .with_param_tolerance("tc1", Tolerance::absolute(-100e-6, 100e-6));
+// In the test bench, the offset of an input whose model has no parameter for it.
+let vos = IndependentSource::voltage(0.0).with_tolerance(offset);
+
+let high = Variation::new().with("/amp", Parameter::Named("vos".into()), Adjustment::Offset(5e-3));
+```
+
+The model of a vendor seldom has a parameter for its offset: put a source of 0 V with the tolerance
+in series with an input instead, as `vos` above. A temperature coefficient changes nothing at the
+nominal temperature of ngspice (27 °C), so run the samples `with_temperatures` (section 6).
 
 The tolerance of a source varies its DC value, which `Op`, `Dc` and `Ac` use. A transient analysis
 takes the waveform of a source that has one (`with_waveform`), which is not varied: whether the
@@ -504,14 +534,14 @@ assert!(*low > 20.6, "{low} dB at {sample}");
 | `with_temperatures(list)` | every sample at each temperature (°C, `.temp`) |
 | `threads(n)` | the number of threads, `available_parallelism` by default |
 | `run(&netlist, closure)` | the closure on each `SpiceDeck`, returning `SampleResults` or the first `SampleError` |
-| `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its factors |
+| `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its adjustments |
 | `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)` |
 | `Stats` | `min`, `max`, `mean`, `std_dev` (n - 1), `quantile(q)` (linear between the sorted values), `count` |
 
 The corners are the extremes when the result moves one way with each value, as it does for most
 passive networks; a result with a maximum inside the ranges, such as a resonance tuned by two
 values, needs Monte Carlo samples as well. Corners use the ends of the ranges whatever the
-distributions; Monte Carlo samples use the distributions. A tolerance of ±0 % is left out of both.
+distributions; Monte Carlo samples use the distributions. A tolerance of ±0 is left out of both.
 
 The same seed gives the same Monte Carlo samples with the same version of the crate, so that a
 failing sample can be run again; the samples may change between versions. A check that passes

@@ -1,9 +1,10 @@
 .title basic_parts
 .model __DiodeSod123_a5c8ed028cfcd6cc D is=2.5n n=1.8 rs=0.6 cjo=2p
 .model __Led0603_f5f6c67bf0330f93 D is=1e-19 n=1.9 rs=5 cjo=10p
-.subckt cuprite_opamp in+ in- vcc vee out
+.subckt cuprite_opamp in+ in- vcc vee out params: vos=0
 Rin in+ in- 10Meg
 G1 0 n1 in+ in- 1m
+Ios 0 n1 {vos*1m}
 R1 n1 0 100Meg
 C1 n1 0 159p
 E1 n2 0 n1 0 1
@@ -11,9 +12,9 @@ Rout n2 out 50
 Rvcc vcc 0 1G
 Rvee vee 0 1G
 .ends cuprite_opamp
-.subckt cuprite_opamp_dual out1 in1- in1+ vee in2+ in2- out2 vcc
-X1 in1+ in1- vcc vee out1 cuprite_opamp
-X2 in2+ in2- vcc vee out2 cuprite_opamp
+.subckt cuprite_opamp_dual out1 in1- in1+ vee in2+ in2- out2 vcc params: vos1=0 vos2=0
+X1 in1+ in1- vcc vee out1 cuprite_opamp vos={vos1}
+X2 in2+ in2- vcc vee out2 cuprite_opamp vos={vos2}
 .ends cuprite_opamp_dual
 C1 Net-_U2A-+_ 0 100n
 D1 /OUT +5V __DiodeSod123_a5c8ed028cfcd6cc

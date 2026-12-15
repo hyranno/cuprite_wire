@@ -47,7 +47,7 @@ impl Samples {
     /// run a sample again alone, take its [`Sample::deck`].
     ///
     /// # Panics
-    /// If a sample has a factor for a value `netlist` has no tolerance on (the samples were made
+    /// If a sample has an adjustment for a value `netlist` has no tolerance on (the samples were made
     /// from another netlist), or `simulate` panics: the panic is raised again with the sample
     /// in its message.
     #[track_caller]
@@ -61,7 +61,7 @@ impl Samples {
         E: Send,
         F: Fn(SpiceDeck) -> Result<T, E> + Sync,
     {
-        // Check the factors here, for a panic at the caller rather than in a thread.
+        // Check the adjustments here, for a panic at the caller rather than in a thread.
         let decks: Vec<SpiceDeck> = self.iter().map(|sample| sample.deck(netlist)).collect();
         let threads = self
             .threads

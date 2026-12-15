@@ -306,7 +306,9 @@ pub enum CircuitErrorKind {
         known: Vec<String>,
     },
     /// A tolerance of the part is on a value its SPICE elements do not have as a number, or one
-    /// where it has no effect: 0, or a first value that a parameter (`r=2k`) replaces
+    /// where it has no effect: 0 with a tolerance in percent, or a first value that a parameter
+    /// (`r=2k`) replaces; or it would make the value of an `R`, `C` or `L` element 0 or change its
+    /// sign
     /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)).
     InvalidTolerance {
         /// Reference designator of the part.

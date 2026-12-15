@@ -267,9 +267,10 @@ pub trait PartExt: Sized {
     /// The part with the tolerance `tolerance` on its value (the first argument of an `R`, `C` or
     /// `L` element, the DC value of a `V` or `I` element), for corner and Monte Carlo analyses
     /// ([`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary)). Every element of the SPICE
-    /// description must be of one of these devices, with a number other than 0 as the value, not
-    /// given by a parameter instead (`r=2k`: use [`PartExt::with_param_tolerance`]), which is
-    /// checked when the SPICE netlist is made. It does not change the value of the part or what is
+    /// description must be of one of these devices, with a number as the value, not given by a
+    /// parameter instead (`r=2k`: use [`PartExt::with_param_tolerance`]), which is checked when the
+    /// SPICE netlist is made. A value of 0 needs a [`Tolerance::absolute`], e.g. a source of 0 V in
+    /// series with an input for an offset voltage. It does not change the value of the part or what is
     /// simulated by default.
     ///
     /// The waveform of a source is not varied, so the tolerance has no effect on it in a transient
@@ -296,13 +297,14 @@ pub trait PartExt: Sized {
     /// The part with the tolerance `tolerance` on the parameter `name` (`name=value` in the
     /// arguments of its SPICE elements, case-insensitively), e.g. a parameter set with
     /// [`PartExt::with_spice_params`] or a parameter of a subcircuit. Every element must have
-    /// the parameter, with a number other than 0 as the value, which is checked when the SPICE
-    /// netlist is made.
+    /// the parameter, with a number as the value, which is checked when the SPICE netlist is made.
+    /// A parameter of 0, such as an offset voltage or a temperature coefficient, needs a
+    /// [`Tolerance::absolute`].
     ///
     /// ```
     /// use cuprite_wire::{
-    ///     circuit::CircuitBuilder, parts::PartExt, spice::devices::Behavioral,
-    ///     spice::variation::Tolerance,
+    ///     basic::Resistor0603, circuit::CircuitBuilder, parts::PartExt,
+    ///     spice::devices::Behavioral, spice::variation::Tolerance,
     /// };
     ///
     /// let fuse = Behavioral::new(["a", "b"], ["B1 a b I = time > {topen} ? 0 : V(a, b) / 0.01"])
@@ -311,6 +313,12 @@ pub trait PartExt: Sized {
     /// c.instantiate_part(
     ///     fuse.with_spice_params([("topen", "150u")])
     ///         .with_param_tolerance("topen", Tolerance::percent(10.0)),
+    /// );
+    /// // A temperature coefficient of ±100 ppm/K.
+    /// c.instantiate_part(
+    ///     Resistor0603::new("10k")
+    ///         .with_spice_params([("tc1", "0")])
+    ///         .with_param_tolerance("tc1", Tolerance::absolute(-100e-6, 100e-6)),
     /// );
     /// ```
     fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Overridden {

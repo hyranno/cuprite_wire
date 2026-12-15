@@ -43,6 +43,20 @@ break the API).
   `doc/verification.md` sections 1.2, 2.2 and 2.4.
 - The guides link to the examples on GitHub, as the packages on crates.io do not contain them, and
   `doc/verification.md` section 1.5 shows how to check the warnings of ngspice in a test.
+- `Tolerance::absolute` is a tolerance added to the value, in its unit, for a quantity that is 0
+  nominally: an offset voltage or a temperature coefficient (`tc1`). It must not make the value of
+  an `R`, `C` or `L` element 0 or change its sign (`InvalidTolerance`). `doc/verification.md`
+  section 5.
+- The op-amps of `basic` have their input offset voltage as a SPICE parameter: `vos` of
+  `OpAmpSot23`, `vos1` and `vos2` of `DualOpAmpSoic8`, 0 by default.
+
+### Changed
+
+- **Breaking**: a `Variation` has an `Adjustment` for each value, a `Factor` or an `Offset`.
+  `Variation::with` and `set` still take a number as a factor; `Variation::factor` is replaced by
+  `get`, which returns `Option<Adjustment>`, and `iter` gives `Adjustment`s. `Tolerance::low` and
+  `high` return the `Adjustment` to the end of the range instead of the percentage, and replace
+  `low_factor` and `high_factor`.
 
 ## [0.6.0] - 2026-12-14
 

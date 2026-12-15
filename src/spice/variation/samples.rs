@@ -5,16 +5,16 @@ use std::{fmt, num::NonZeroUsize};
 use crate::spice::{
     SpiceDeck, SpiceNetlist,
     subcircuit::fnv1a,
-    variation::{Distribution, Parameter, Toleranced, Variation},
+    variation::{Adjustment, Distribution, Parameter, Toleranced, Variation},
 };
 
 /// The most samples [`Samples::corners`] makes: 2¹⁰, every combination of the ends of 10
 /// tolerances.
 pub const MAX_CORNERS: usize = 1 << 10;
 
-/// One sample of a [`Samples`]: the factors of the values with a tolerance, and the temperature.
+/// One sample of a [`Samples`]: the adjustments of the values with a tolerance, and the temperature.
 ///
-/// Its [`Display`](fmt::Display) tells how it was made and lists its factors, e.g.
+/// Its [`Display`](fmt::Display) tells how it was made and lists its adjustments, e.g.
 /// `#5 (Monte Carlo, seed 42, draw 5) at 85 °C: /r1 value ×1.0032, /r2 value ×0.9971`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
@@ -48,7 +48,7 @@ impl Sample {
         self.index
     }
 
-    /// The factors of the values; the values without one are nominal.
+    /// The adjustments of the values; the values without one are nominal.
     pub fn variation(&self) -> &Variation {
         &self.variation
     }
@@ -58,12 +58,12 @@ impl Sample {
         self.temperature
     }
 
-    /// The deck of the sample: `netlist` varied by the factors
+    /// The deck of the sample: `netlist` varied by the adjustments
     /// ([`SpiceNetlist::vary`]), with `.temp` if the sample has a temperature. This is the deck
     /// [`Samples::run`] gives to its closure, to run a sample again alone.
     ///
     /// # Panics
-    /// If a factor is for a value `netlist` has no tolerance on.
+    /// If an adjustment is for a value `netlist` has no tolerance on.
     #[track_caller]
     pub fn deck(&self, netlist: &SpiceNetlist) -> SpiceDeck {
         let deck = netlist.vary(&self.variation).deck();
@@ -90,9 +90,9 @@ impl fmt::Display for Sample {
             write!(f, " at {celsius} °C")?;
         }
         let mut separator = ": ";
-        for (instance, parameter, factor) in self.variation.iter() {
-            if factor != 1.0 {
-                write!(f, "{separator}{instance} {parameter} ×{factor}")?;
+        for (instance, parameter, adjustment) in self.variation.iter() {
+            if !adjustment.is_nominal() {
+                write!(f, "{separator}{instance} {parameter} {adjustment}")?;
                 separator = ", ";
             }
         }
@@ -163,7 +163,7 @@ impl Samples {
 
     /// Every combination of the ends of the tolerances of `netlist`
     /// ([`SpiceNetlist::tolerances`]): 2ⁿ samples for n tolerances, the first one with every
-    /// value at its low end, the last one with every value at its high end. A tolerance of ±0 %
+    /// value at its low end, the last one with every value at its high end. A tolerance of ±0
     /// is left out. The distributions are not used.
     ///
     /// The corners show the extremes when the result is monotonic in each value, as it is for
@@ -190,12 +190,12 @@ impl Samples {
                     // The first tolerance is the most significant bit, so the samples go from
                     // all low to all high in the order of the tolerances.
                     let high = bits >> (tolerances.len() - 1 - i) & 1 == 1;
-                    let factor = if high {
-                        t.tolerance.high_factor()
+                    let end = if high {
+                        t.tolerance.high()
                     } else {
-                        t.tolerance.low_factor()
+                        t.tolerance.low()
                     };
-                    variation.set(t.instance.clone(), t.parameter.clone(), factor);
+                    variation.set(t.instance.clone(), t.parameter.clone(), end);
                 }
                 Sample::new(Origin::Corner, variation)
             })
@@ -205,7 +205,7 @@ impl Samples {
 
     /// Each tolerance of `netlist` at its low end, then at its high end, the other values
     /// nominal: 2n samples for n tolerances, to see which values the result is sensitive to.
-    /// A tolerance of ±0 % is left out.
+    /// A tolerance of ±0 is left out.
     ///
     /// # Panics
     /// If `netlist` has no tolerances.
@@ -214,9 +214,9 @@ impl Samples {
         let samples = varied_tolerances(netlist)
             .into_iter()
             .flat_map(|t| {
-                [t.tolerance.low_factor(), t.tolerance.high_factor()].map(|factor| {
+                [t.tolerance.low(), t.tolerance.high()].map(|end| {
                     let variation =
-                        Variation::new().with(t.instance.clone(), t.parameter.clone(), factor);
+                        Variation::new().with(t.instance.clone(), t.parameter.clone(), end);
                     Sample::new(Origin::OneAtATime, variation)
                 })
             })
@@ -248,7 +248,7 @@ impl Samples {
                 let mut variation = Variation::new();
                 for t in &tolerances {
                     let mut rng = Rng::for_value(seed, draw, t);
-                    variation.set(t.instance.clone(), t.parameter.clone(), rng.factor(t));
+                    variation.set(t.instance.clone(), t.parameter.clone(), rng.adjustment(t));
                 }
                 Sample::new(Origin::MonteCarlo { seed, draw }, variation)
             })
@@ -334,7 +334,7 @@ impl<'a> IntoIterator for &'a Samples {
 fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<&Toleranced> {
     let tolerances: Vec<&Toleranced> = netlist
         .tolerances()
-        .filter(|t| t.tolerance.low() != 0.0 || t.tolerance.high() != 0.0)
+        .filter(|t| !t.tolerance.low().is_nominal() || !t.tolerance.high().is_nominal())
         .collect();
     assert!(
         !tolerances.is_empty(),
@@ -387,31 +387,34 @@ impl Rng {
         (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
     }
 
-    /// A factor drawn from the tolerance of `t`.
-    fn factor(&mut self, t: &Toleranced) -> f64 {
-        let (low, high) = (t.tolerance.low_factor(), t.tolerance.high_factor());
-        match t.tolerance.distribution() {
-            Distribution::Uniform => low + (high - low) * self.uniform(),
-            Distribution::Gaussian { sigmas } => {
-                let (center, half) = ((low + high) / 2.0, (high - low) / 2.0);
-                if sigmas < 1.0 {
-                    // Most normal numbers would be out of a narrow range: draw within it, and
-                    // keep by the density, exp(-z^2 / 2) >= 0.6.
-                    loop {
-                        let x = 2.0 * self.uniform() - 1.0;
-                        let z = x * sigmas;
-                        if self.uniform() < (-z * z / 2.0).exp() {
-                            return center + half * x;
-                        }
-                    }
+    /// An adjustment drawn from the tolerance of `t`.
+    fn adjustment(&mut self, t: &Toleranced) -> Adjustment {
+        let fraction = match t.tolerance.distribution() {
+            Distribution::Uniform => self.uniform(),
+            Distribution::Gaussian { sigmas } => (1.0 + self.gaussian(sigmas)) / 2.0,
+        };
+        t.tolerance.low().towards(t.tolerance.high(), fraction)
+    }
+
+    /// A number in [-1, 1] of a normal distribution centred on 0 with the ends `sigmas` standard
+    /// deviations away.
+    fn gaussian(&mut self, sigmas: f64) -> f64 {
+        if sigmas < 1.0 {
+            // Most normal numbers would be out of a narrow range: draw within it, and
+            // keep by the density, exp(-z^2 / 2) >= 0.6.
+            loop {
+                let x = 2.0 * self.uniform() - 1.0;
+                let z = x * sigmas;
+                if self.uniform() < (-z * z / 2.0).exp() {
+                    return x;
                 }
-                // Cut at the ends by drawing again: with the ends 1 σ away, 68 % are kept.
-                loop {
-                    let z = self.normal();
-                    if z.abs() <= sigmas {
-                        return center + half * z / sigmas;
-                    }
-                }
+            }
+        }
+        // Cut at the ends by drawing again: with the ends 1 σ away, 68 % are kept.
+        loop {
+            let z = self.normal();
+            if z.abs() <= sigmas {
+                return z / sigmas;
             }
         }
     }
@@ -445,10 +448,18 @@ mod tests {
         spice_netlist(&circuit)
     }
 
+    fn factor(sample: &Sample, instance: &str, parameter: &Parameter) -> f64 {
+        match sample.variation().get(instance, parameter) {
+            Some(Adjustment::Factor(factor)) => factor,
+            None => 1.0,
+            Some(offset) => panic!("{offset} of {instance}"),
+        }
+    }
+
     fn factors(samples: &Samples, instance: &str) -> Vec<f64> {
         samples
             .iter()
-            .map(|s| s.variation().factor(instance, &Parameter::Value))
+            .map(|s| factor(s, instance, &Parameter::Value))
             .collect()
     }
 
@@ -467,6 +478,45 @@ mod tests {
             corners.get(1).unwrap().to_string(),
             "#1 (corner): /a value ×0.99, /b value ×1.8"
         );
+    }
+
+    #[test]
+    fn test_absolute_tolerance() {
+        let offset = Tolerance::absolute(-5.0, 10.0);
+        let netlist = chain(&[
+            ("a", Tolerance::percent(1.0)),
+            ("b", offset),
+            ("zero", Tolerance::absolute(0.0, 0.0)),
+        ]);
+        let corners: Vec<_> = Samples::corners(&netlist)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(corners.len(), 4);
+        assert_eq!(corners[1], "#1 (corner): /a value ×0.99, /b value +10");
+        assert_eq!(corners[2], "#2 (corner): /a value ×1.01, /b value -5");
+        let one = Samples::one_at_a_time(&netlist);
+        assert_eq!(
+            one.get(2).unwrap().to_string(),
+            "#2 (one at a time): /b value -5"
+        );
+        let deck = one.get(2).unwrap().deck(&netlist).to_string();
+        assert!(deck.contains(" 995\n"), "{deck}");
+
+        for distribution in [Distribution::Uniform, Distribution::gaussian(3.0)] {
+            let netlist = chain(&[("b", offset.with_distribution(distribution))]);
+            let samples = Samples::monte_carlo(&netlist, 1000, 1);
+            let drawn: Vec<f64> = samples
+                .iter()
+                .map(|s| match s.variation().get("/b", &Parameter::Value) {
+                    Some(Adjustment::Offset(offset)) => offset,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert!(drawn.iter().all(|o| (-5.0..=10.0).contains(o)));
+            let mean = drawn.iter().sum::<f64>() / 1000.0;
+            assert!((mean - 2.5).abs() < 0.6, "{distribution:?}: {mean}");
+        }
     }
 
     #[test]
@@ -581,7 +631,7 @@ mod tests {
             circuit.label(c["1"], NetLabel::global("GND"));
             Samples::monte_carlo(&spice_netlist(&circuit), 3, 1)
                 .iter()
-                .map(|s| s.variation().factor("/c", &Parameter::Named("ic".into())))
+                .map(|s| factor(s, "/c", &Parameter::Named("ic".into())))
                 .collect::<Vec<_>>()
         };
         assert_eq!(named("ic"), named("IC"));
