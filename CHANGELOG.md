@@ -53,8 +53,9 @@ break the API).
 - `SampleResults::worst_corners` makes the corners expected to give the lowest and the highest value
   of a metric from the results of `Samples::nominal` and `Samples::one_at_a_time`: the worst case of
   a circuit with more tolerances than `Samples::corners` takes. Values both ends of which move the
-  metric the same way are taken in every combination. `SampleResults::sensitivities` lists
-  how much each value changes the metric (`Sensitivity`), the largest first.
+  metric the same way are taken in every combination, with the others at either end.
+  `SampleResults::sensitivities` lists how much each value changes the metric (`Sensitivity`), the
+  largest first.
   `doc/verification.md` section 6.1.
 - `Samples::from_variations` makes samples from `Variation`s of your own, to run in parallel like the
   others.
@@ -66,8 +67,8 @@ break the API).
 - `StressCheck::for_parts` checks only the parts selected by their instance path. The report says
   how many were left out (`StressReport::left_out`), and selecting no part panics.
 - `StressCheck::for_quantities` checks only the selected quantities, e.g. without the RMS current
-  over the short window of an inrush. The report says how many ratings were left out
-  (`StressReport::left_out_quantities`), and selecting none panics. `doc/verification.md`
+  over the short window of an inrush. The check and its report say how many ratings were left out
+  (`left_out_quantities`), and selecting none panics. `doc/verification.md`
   sections 7.2 and 7.3.
 - Power, current and RMS current ratings work for transistors (`Q`, `M`, `J`, `Z`), switches (`S`)
   and subcircuit models (`X`), which were the error `InvalidRating`. The netlist of a part with

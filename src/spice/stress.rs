@@ -522,8 +522,8 @@ impl StressCheck {
     /// Checks only the quantities `select` accepts, e.g. without the RMS current over the short
     /// window of an inrush, which is not the continuous current that the rating is about. With
     /// [`Self::for_parts`], it gives one quantity of a part a [`derating`](Self::derating) of its
-    /// own. The report says how many ratings were left out
-    /// ([`StressReport::left_out_quantities`]), and their probes are not recorded.
+    /// own. The check and its report say how many ratings were left out
+    /// ([`Self::left_out_quantities`]), and their probes are not recorded.
     ///
     /// ```no_run
     /// # use cuprite_wire::spice::{SpiceNetlist, stress::{Quantity, StressCheck}};
@@ -615,6 +615,12 @@ impl StressCheck {
     /// The number of simulated parts, with or without ratings, left out by [`Self::for_parts`].
     pub fn left_out(&self) -> usize {
         self.left_out
+    }
+
+    /// The quantities left out by [`Self::for_quantities`], each with the number of parts that have
+    /// a rating of it. Parts left out by [`Self::for_parts`] do not count.
+    pub fn left_out_quantities(&self) -> impl Iterator<Item = (Quantity, usize)> + '_ {
+        self.left_out_quantities.iter().map(|(&q, &n)| (q, n))
     }
 
     /// The report of a transient analysis or a DC sweep that recorded [`Self::probes`]: the peak
