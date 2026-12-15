@@ -95,7 +95,7 @@ break the API).
 - **Breaking**: `stress::Quantity::ALL` is a slice instead of an array, and has
   `Quantity::RmsCurrent`.
 - **Breaking**: `SimulationError::Ngspice` has the field `retries`, the options `run_retrying` tried
-  without success.
+  without success, and is `#[non_exhaustive]`: match it with `..`.
 - **Breaking**: a run of `cuprite_wire_embedded_hal` panics if an output, a DAC or a PWM duty of its
   `Board` was set before the first run. `Firmware` drove it from time 0 and `AsyncFirmware` ignored
   it; set it in the closure making the task.

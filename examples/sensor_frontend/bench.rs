@@ -11,6 +11,9 @@ use cuprite_wire::{
 
 use crate::stage::StagePorts;
 
+/// What the simulation of a sample of the tolerances can fail with.
+pub type SampleFailure = Box<dyn std::error::Error + Send + Sync>;
+
 pub struct Bench {
     pub circuit: CircuitBuilder,
     /// The positive supply, driven by an ideal source.

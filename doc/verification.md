@@ -26,6 +26,8 @@ no warnings unless the test installs a logger, so assert that there are none
 | 3. Noise | `preamp::tests::input_noise`: the input-referred density and the output noise in the pass band |
 | 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
 | 5, 6. Tolerances, corners | `preamp::tests::gain_over_tolerances`: the gain over 1 % resistors and -40 °C to 85 °C |
+| 5.1 Absolute tolerances | `bias::tests::reference_over_tolerances`: the reference over its divider and the offset voltage of its op-amp |
+| 6.1 Worst corners | `filter::tests::cutoff_over_tolerances`: the cutoff over 1 % resistors and 5 % capacitors, against random samples |
 | 7. Ratings and stress | `preamp::tests::stress_when_clipping`: the parts within 90 % of their ratings with the output clipping |
 | 8. Snapshots | `tests::board_snapshot`: the board against `board.snapshot` |
 
@@ -466,6 +468,8 @@ A varied netlist is a plain netlist: the varied values are written as numbers (`
 section 5) and run again with `ngspice -b`, without the parameters and functions of a Monte Carlo
 deck.
 
+### 5.1 Values that are 0 nominally
+
 A percentage of 0 is 0, so a quantity that is 0 nominally, such as an offset voltage or a
 temperature coefficient, takes an absolute tolerance on a parameter set to 0:
 
@@ -491,6 +495,8 @@ let high = Variation::new().with("/amp", Parameter::Named("vos".into()), Adjustm
 The model of a vendor seldom has a parameter for its offset: put a source of 0 V with the tolerance
 in series with an input instead, as `vos` above. A temperature coefficient changes nothing at the
 nominal temperature of ngspice (27 °C), so run the samples `with_temperatures` (section 6).
+
+### 5.2 What a tolerance does not vary
 
 The tolerance of a source varies its DC value, which `Op`, `Dc` and `Ac` use. A transient analysis
 takes the waveform of a source that has one (`with_waveform`), which is not varied: whether the
@@ -573,6 +579,9 @@ panic in the closure is raised again with the sample in its message. To look at 
 take its deck with `sample.deck(&netlist)`: the varied netlist with its `.temp`, which can be
 written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN metric in
 `lowest_by`, `highest_by` or `stats` panics, naming the sample.
+
+If a few samples fail because ngspice does not converge, run the deck with `run_retrying` in the
+closure ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence) section 3.2).
 
 ### 6.1 The worst corners with many tolerances
 
@@ -680,6 +689,11 @@ or the current of a source, is reported by `to_spice` as `InvalidRating` with th
 voltage works for any part, from the nodes of its elements; a pin the model leaves out
 (`with_unused_pins`) is not part of it.
 
+A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
+so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
+
+### 7.1 Transistors, switches and subcircuit models
+
 The power and the current of transistors (`Q`, `M`, `J`, `Z`), switches (`S`) and subcircuit models
 (`X`: ICs, power MOSFETs of a manufacturer) are measured at their terminals. If such a part has a
 power, current or RMS current rating, its netlist has a 0 V source in series with each pin:
@@ -706,8 +720,7 @@ The sources do not change the simulation, and `SpiceDeck::current` does not find
 - A pin that is not electrical, such as the junction temperature (`Tj`) of some power MOSFET models,
   counts like the others: do not rate the power of a part with such a pin.
 
-A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
-so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
+### 7.2 Checking some of the parts
 
 `StressCheck::for_parts` checks some of the parts: without those of the test bench, with fewer
 vectors recorded, or with a derating or a window for each group of parts. Select a subcircuit with
@@ -722,6 +735,8 @@ let others = StressCheck::for_parts(deck.netlist(), |part| !in_output(part))?.de
 let tran = Tran::new(1e-7, 2e-3).probes(output.probes()).probes(others.probes());
 ```
 
+### 7.3 Averages and peaks
+
 Power is compared on average, as the power rating of a resistor is for a continuous load; the
 peak is in the report (`peak`, `peak_at`), and a part rated for pulses can be checked against it
 in the test. Voltage and current are compared at their peaks. A current rating that is a matter of
@@ -732,11 +747,15 @@ so let it start after the start-up and cover whole periods. The report of an ope
 compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
 stay at, so its power and its RMS current are compared at the peak too, and `peak_at` is the swept value.
 
-The power and the current of `R`, `C`, `L` and `D` are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
-only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis
+### 7.4 Device parameters
+
+The power and the current of `R`, `C`, `L` and `D` are device parameters (`@r1[p]`, `@d1[id]`),
+which ngspice records only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis
 with such a probe. Probe one yourself with `SpiceDeck::device_parameter(name, parameter)`, e.g.
 `deck.device_parameter("/q1", "ic")` for the collector current of a transistor. Do not use the power of a MOSFET (`@m1[p]`) while it
 switches: for a `VDMOS` model, ngspice 44.2 gives several times the real one.
+
+### 7.5 Over the tolerances
 
 The check runs in the closure of `Samples::run` (section 6) like any other analysis, to check the
 stress over the tolerances:

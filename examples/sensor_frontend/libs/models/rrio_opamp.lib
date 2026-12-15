@@ -4,10 +4,12 @@
 * Single pole: open-loop gain 100k, pole at 10 Hz (gain-bandwidth 1 MHz).
 * The output swings to within 10 mV of the supply rails, with 50 ohm output
 * resistance; the supply draws 100 uA. The internal node is clamped near the
-* rails so that the output recovers quickly from clipping.
-.subckt rrio_opamp inp inn vcc vee out
+* rails so that the output recovers quickly from clipping. vos is the input
+* offset voltage (in series with inp).
+.subckt rrio_opamp inp inn vcc vee out params: vos=0
 Rin inp inn 10Meg
 G1 0 n1 inp inn 1m
+Ios 0 n1 {vos*1m}
 R1 n1 0 100Meg
 C1 n1 0 159p
 D1 n1 vcc dclamp
