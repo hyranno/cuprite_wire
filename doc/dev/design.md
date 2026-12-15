@@ -167,7 +167,8 @@ another crate; it is documented for users writing models of several devices.
 the chip models, but are separate types rather than one with options: their promises differ (a
 step takes zero time / a wait ends when its time comes), so do the times they read the inputs (at
 the steps / at every point) and what a second transient analysis does (keep the task / make the
-future again, since a future cannot go back to time 0). Keeping `Firmware` as it was also kept its
+future again, since a future cannot go back to time 0). A `Firmware` made again on the same board is
+a power-on for both. Keeping `Firmware` as it was also kept its
 users working. A third, blocking form with interrupt handlers added to the periodic task is not
 provided: the async runner covers it. `embedded-hal-async` is an optional dependency (feature
 `async`), not a separate crate.
@@ -179,7 +180,9 @@ before. Code touching the hardware at start-up (configuring an ADC over SPI) the
 simulation, as the initialization before a firmware's loop does on the target. The signature
 requires it, so a user cannot miss it, as one could with a note in the documentation or an
 optional `with_init`. An async fn does not run until its first poll anyway, so "everything touching
-the hardware runs from time 0" holds for both runners. The pins are created before the run and
+the hardware runs from time 0" holds for both runners. A pin set before the first run is therefore
+a panic at power-on, which starts the outputs over (`Board::power_on`). Between runs it is not: the
+destructor of a firmware may set a pin to a safe level, and the next power-on undoes it. The pins are created before the run and
 moved into the closure, because the inputs and PWM channels are processed at time 0 before the
 task exists; creating a pin, an SPI device or an I2C bus once the firmware runs panics.
 

@@ -1,6 +1,9 @@
 //! The async runner: waits, delays and SPI transactions in the simulated time.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use cuprite_wire::{
     circuit::CircuitBuilder,
@@ -8,14 +11,17 @@ use cuprite_wire::{
     spice::{
         SpiceDeck,
         analysis::{Probe, Tran},
-        cosim::{CosimDevice, DeviceIo, DeviceModels},
+        cosim::{CosimDevice, DeviceBench, DeviceIo, DeviceModels},
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics,
         },
     },
 };
-use cuprite_wire_embedded_hal::{AsyncFirmware, Board, DacChannel, I2cChip, SpiChip};
+use cuprite_wire_embedded_hal::{
+    AsyncFirmware, Board, DacChannel, I2cChip, OutputPinHandle, SpiChip,
+};
+use embassy_futures::select::{Either, select};
 use embedded_hal::{
     digital::OutputPin,
     i2c::{self, ErrorKind, NoAcknowledgeSource},
@@ -282,4 +288,71 @@ fn test_i2c_transaction_time() {
         absent,
         Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))
     );
+}
+
+/// Without a circuit: a driver gives up waiting for the data-ready line after its timeout, for
+/// every delay of the line around it, also if the line never goes high. The firmware's future does
+/// not end then, and the run does.
+#[test]
+fn test_timeout_without_circuit() {
+    const TIMEOUT_US: u32 = 50;
+    let bench =
+        DeviceBench::new([CosimDevice::new("mcu").input("drdy", InputCharacteristics::cmos(3.3))]);
+    let delays = (0..100).map(|k| 1.5e-6 * f64::from(k) + 0.1e-6);
+    for ready_at in delays.chain([f64::INFINITY]) {
+        let board = Board::new();
+        let (drdy, delay) = (board.input_pin("drdy"), board.delay());
+        let outcome = Cell::new(None);
+        let mut firmware = AsyncFirmware::new(&board, || {
+            let (mut drdy, mut delay, outcome) = (drdy.clone(), delay.clone(), &outcome);
+            async move {
+                let ready = select(drdy.wait_for_high(), delay.delay_us(TIMEOUT_US)).await;
+                outcome.set(Some(matches!(ready, Either::First(_))));
+                std::future::pending().await
+            }
+        });
+        let models = DeviceModels::new().with("mcu", &mut firmware);
+        bench
+            .run(200e-6, models, |io| {
+                io.wake_at(ready_at.min(1.0));
+                let volts = if io.time() >= ready_at { 3.3 } else { 0.0 };
+                io.set_voltage("mcu", "drdy", volts);
+            })
+            .unwrap();
+        drop(firmware);
+        assert_eq!(outcome.get(), Some(ready_at < 50e-6), "{ready_at}");
+    }
+}
+
+/// Sets its pin low when it is dropped, as a guard of a power stage.
+struct Guard(OutputPinHandle);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.set_low().unwrap();
+    }
+}
+
+/// The future of the run before is dropped before the next power-on: its destructor does not undo
+/// what the new one sets first.
+#[test]
+fn test_future_dropped_before_power_on() {
+    let bench =
+        DeviceBench::new([CosimDevice::new("mcu").output("out", OutputCharacteristics::cmos(3.3))]);
+    let board = Board::new();
+    let out = board.output_pin("out");
+    let mut firmware = AsyncFirmware::new(&board, || {
+        // Set by the closure, before the future is polled.
+        let mut guard = Guard(out.clone());
+        guard.0.set_high().unwrap();
+        async move {
+            let _guard = guard;
+            std::future::pending().await
+        }
+    });
+    for _ in 0..2 {
+        let models = DeviceModels::new().with("mcu", &mut firmware);
+        let result = bench.run(1e-6, models, |_| {}).unwrap();
+        assert_eq!(result.signal("mcu", "out").value_at(0.5e-6), Some(3.3));
+    }
 }

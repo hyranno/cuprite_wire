@@ -6,8 +6,9 @@
 //! ([`I2cChip`](cuprite_wire_embedded_hal::I2cChip)) whose memory outlives the firmware, so the
 //! second transient analysis (a second power-on) starts from the level saved in the first.
 //!
-//! What the simulation adds over a host test of the storage code (e.g. with `embedded-hal-mock`)
-//! is the time: the transfers at the bus clock and the write cycle, against the circuit.
+//! The circuit is not needed to test the storage itself: a test loses the power at many moments of
+//! a save, running the same firmware and EEPROM without ngspice ([`DeviceBench`]), and checks that
+//! the next power-on never takes a half-written byte for a level.
 //!
 //! ```text
 //! button --> mcu: button   mcu: pwm --[R 1k]--+-- OUT     eeprom (I2C, no pins in the circuit)
@@ -17,8 +18,14 @@
 //! Run with `cargo run -p cuprite_wire_embedded_hal --features async --example
 //! i2c_eeprom_firmware`, test with `cargo test -p cuprite_wire_embedded_hal --features async
 //! --example i2c_eeprom_firmware` (both need the ngspice shared library).
+//!
+//! [`DeviceBench`]: cuprite_wire::spice::cosim::DeviceBench
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use cuprite_wire::{
     basic::{Capacitor0603, Resistor0603},
@@ -26,7 +33,7 @@ use cuprite_wire::{
     naming::NetLabel,
     spice::{
         analysis::Tran,
-        cosim::{CosimDevice, DeviceIo, DeviceModels, peripherals::reached},
+        cosim::{CosimDevice, DeviceIo, DeviceModel, DeviceModels, peripherals::reached},
         digital::{
             DigitalDriver, DigitalSequence, InputCharacteristics, Level, OutputCharacteristics,
         },
@@ -44,50 +51,50 @@ mod firmware {
 
     /// The EEPROM's address on the bus.
     pub const EEPROM: u8 = 0x50;
-    /// The address of the setting in the EEPROM.
-    const SETTING: u8 = 0x10;
-    /// An erased byte: no setting saved.
-    const ERASED: u8 = 0xff;
-    /// The level without a saved setting, in 1/256 of the supply.
-    const DEFAULT: u8 = 64;
-
-    /// The acknowledge polls of the last save (a `static` in the firmware crate).
-    pub static POLLS: AtomicU32 = AtomicU32::new(0);
+    /// The address of the setting in the EEPROM: the level, then its complement.
+    pub const SETTING: u8 = 0x10;
+    /// The level without a valid setting, in 1/256 of the supply.
+    pub const DEFAULT: u8 = 64;
 
     /// The firmware's main: drives the PWM at the saved level, and raises it by a quarter at each
-    /// press of the button (back to 0 after the top), saving it.
+    /// press of the button (back to 0 after the top), saving it. Counts in `polls` the acknowledge
+    /// polls of the last save, for the test (a `static` in the firmware crate).
     pub async fn run(
         mut eeprom: impl I2c,
         mut pwm: impl SetDutyCycle,
         mut button: impl Wait,
         mut delay: impl DelayNs,
+        polls: &AtomicU32,
     ) {
-        let mut saved = [0];
+        let mut saved = [0; 2];
         eeprom
             .write_read(EEPROM, &[SETTING], &mut saved)
             .await
             .unwrap();
-        let mut level = if saved[0] == ERASED {
-            DEFAULT
-        } else {
-            saved[0]
+        // Neither an erased EEPROM nor a write cut short by a power loss has the complement.
+        let mut level = match saved {
+            [level, check] if check == !level => level,
+            _ => DEFAULT,
         };
         pwm.set_duty_cycle_fraction(level.into(), 256).unwrap();
         loop {
             button.wait_for_falling_edge().await.unwrap();
             level = level.wrapping_add(64);
             pwm.set_duty_cycle_fraction(level.into(), 256).unwrap();
-            save(&mut eeprom, &mut delay, level).await;
+            save(&mut eeprom, &mut delay, level, polls).await;
         }
     }
 
     /// Writes the setting, then polls the EEPROM until it acknowledges its address again, at the
     /// end of its write cycle, waiting 100 us between the polls.
-    async fn save(eeprom: &mut impl I2c, delay: &mut impl DelayNs, level: u8) {
-        eeprom.write(EEPROM, &[SETTING, level]).await.unwrap();
-        POLLS.store(0, Ordering::Relaxed);
+    async fn save(eeprom: &mut impl I2c, delay: &mut impl DelayNs, level: u8, polls: &AtomicU32) {
+        eeprom
+            .write(EEPROM, &[SETTING, level, !level])
+            .await
+            .unwrap();
+        polls.store(0, Ordering::Relaxed);
         while eeprom.write(EEPROM, &[]).await.is_err() {
-            POLLS.fetch_add(1, Ordering::Relaxed);
+            polls.fetch_add(1, Ordering::Relaxed);
             delay.delay_us(100).await;
         }
     }
@@ -98,13 +105,14 @@ type Memory = Rc<RefCell<[u8; 256]>>;
 
 /// A 2-kbit EEPROM (as a 24C02): 256 bytes, erased to 0xff, written in pages of 8 bytes with a
 /// write cycle of 5 ms, during which it does not acknowledge its address. A write sets the word
-/// address with its first byte; a read goes on from the word address.
+/// address with its first byte; a read goes on from the word address. If the power is lost during
+/// the write cycle, the bytes are left half programmed.
 struct Eeprom {
     memory: Memory,
     /// The word address.
     pointer: u8,
-    /// The end of the write cycle.
-    busy_until: f64,
+    /// The write cycle going on: its end, and the addresses of the bytes written.
+    cycle: Option<(f64, Vec<u8>)>,
 }
 
 impl Eeprom {
@@ -115,7 +123,7 @@ impl Eeprom {
         Eeprom {
             memory,
             pointer: 0,
-            busy_until: 0.0,
+            cycle: None,
         }
     }
 }
@@ -123,9 +131,13 @@ impl Eeprom {
 impl I2cChip for Eeprom {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
-            // Power-on: the time starts over. (A write cycle cut short is kept whole here.)
-            self.busy_until = 0.0;
+            // Power-on. A write cycle was cut short if it is still going on: programming clears
+            // the bits of an erased byte, and here it had not reached the lower ones.
+            for address in self.cycle.take().into_iter().flat_map(|(_, bytes)| bytes) {
+                self.memory.borrow_mut()[usize::from(address)] |= 0x0f;
+            }
         }
+        self.cycle.take_if(|(end, _)| reached(io.time(), *end));
     }
 
     fn transaction(
@@ -133,11 +145,11 @@ impl I2cChip for Eeprom {
         io: &mut DeviceIo<'_>,
         operations: &mut [Operation<'_>],
     ) -> Result<(), ErrorKind> {
-        if !reached(io.time(), self.busy_until) {
+        if self.cycle.is_some() {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
         }
         let mut memory = self.memory.borrow_mut();
-        let (mut addressed, mut written) = (false, false);
+        let (mut addressed, mut written) = (false, Vec::new());
         for operation in operations {
             match operation {
                 Operation::Write(bytes) => {
@@ -147,10 +159,10 @@ impl I2cChip for Eeprom {
                             addressed = true;
                         } else {
                             memory[usize::from(self.pointer)] = byte;
+                            written.push(self.pointer);
                             // Within the page.
                             let page = self.pointer & !(Self::PAGE - 1);
                             self.pointer = page | (self.pointer.wrapping_add(1) & (Self::PAGE - 1));
-                            written = true;
                         }
                     }
                 }
@@ -162,11 +174,54 @@ impl I2cChip for Eeprom {
                 }
             }
         }
-        if written {
-            self.busy_until = io.time() + Self::WRITE_CYCLE;
+        if !written.is_empty() {
+            self.cycle = Some((io.time() + Self::WRITE_CYCLE, written));
         }
         Ok(())
     }
+}
+
+/// The devices of the microcontroller and the EEPROM.
+fn devices() -> [CosimDevice; 2] {
+    [
+        CosimDevice::new("mcu")
+            .input("button", InputCharacteristics::cmos(3.3))
+            .output("pwm", OutputCharacteristics::cmos(3.3)),
+        CosimDevice::new("eeprom"),
+    ]
+}
+
+/// Calls `run` with the firmware (the model of `mcu`) and its board, with the EEPROM of `memory`
+/// on the bus; returns what `run` does, and the acknowledge polls of the last save.
+fn with_firmware<R>(
+    memory: &Memory,
+    run: impl FnOnce(&Board, &mut dyn DeviceModel) -> R,
+) -> (R, u32) {
+    let board = Board::new();
+    // 400 kHz (fast mode).
+    let i2c =
+        board
+            .i2c_bus(400e3)
+            .with_chip("eeprom", firmware::EEPROM, Eeprom::new(memory.clone()));
+    let (pwm, button, delay) = (
+        board.pwm("pwm", 10e-6, 256),
+        board.input_pin("button"),
+        board.delay(),
+    );
+    let polls = AtomicU32::new(0);
+    // The closure makes the future again in each transient analysis (at each power-on): it hands
+    // it clones of the pins.
+    let mut mcu = AsyncFirmware::new(&board, || {
+        firmware::run(
+            i2c.clone(),
+            pwm.clone(),
+            button.clone(),
+            delay.clone(),
+            &polls,
+        )
+    });
+    let result = run(&board, &mut mcu);
+    (result, polls.load(Ordering::Relaxed))
 }
 
 /// What a run gives: the voltage of `OUT` at the times asked, in each of the two transient
@@ -186,12 +241,7 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
         .at(1.2e-3, Level::High);
     let driver =
         bench.instantiate_part(DigitalDriver::new(OutputCharacteristics::cmos(3.3), button));
-    let mcu = bench.instantiate_part(
-        CosimDevice::new("mcu")
-            .input("button", InputCharacteristics::cmos(3.3))
-            .output("pwm", OutputCharacteristics::cmos(3.3)),
-    );
-    let eeprom = bench.instantiate_part(CosimDevice::new("eeprom"));
+    let [mcu, eeprom] = devices().map(|device| bench.instantiate_part(device));
     let r = bench.instantiate_part(Resistor0603::new("1k"));
     let c = bench.instantiate_part(Capacitor0603::new("100n"));
     bench.connect(driver[DigitalDriver::OUT], mcu["button"]);
@@ -212,24 +262,10 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
     let deck = deck.analysis(&first).analysis(&second);
 
     let memory: Memory = Rc::new(RefCell::new([0xff; 256]));
-    let board = Board::new();
-    // 400 kHz (fast mode).
-    let i2c =
-        board
-            .i2c_bus(400e3)
-            .with_chip("eeprom", firmware::EEPROM, Eeprom::new(memory.clone()));
-    let (pwm, button, delay) = (
-        board.pwm("pwm", 10e-6, 256),
-        board.input_pin("button"),
-        board.delay(),
-    );
-    // The closure makes the future again in each transient analysis (at each power-on): it hands
-    // it clones of the pins.
-    let mut mcu = AsyncFirmware::new(&board, || {
-        firmware::run(i2c.clone(), pwm.clone(), button.clone(), delay.clone())
+    let (simulation, polls) = with_firmware(&memory, |board, mcu| {
+        deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), mcu))
     });
-    let simulation =
-        deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
+    let simulation = simulation?;
     let out = [&first, &second].map(|tran| -> Result<Vec<f64>, Box<dyn std::error::Error>> {
         let result = simulation.result(tran)?;
         times
@@ -245,7 +281,7 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
     let memory = *memory.borrow();
     Ok(Run {
         out: [first?, second?],
-        polls: firmware::POLLS.load(std::sync::atomic::Ordering::Relaxed),
+        polls,
         memory,
     })
 }
@@ -264,13 +300,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!(
         "saved: {:#04x}, polls of the last save: {}",
-        run.memory[0x10], run.polls
+        run.memory[usize::from(firmware::SETTING)],
+        run.polls
     );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use cuprite_wire::spice::cosim::DeviceBench;
+
     use super::*;
 
     /// The first power-on starts at the default level (64/256 of 3.3 V) and the press raises it to
@@ -286,7 +327,47 @@ mod tests {
                 assert!((value - volts).abs() < 0.1, "{value} V, not {volts} V");
             }
         }
-        assert_eq!(run.memory[0x10], 192);
+        assert_eq!(run.memory[0x10..0x12], [192, !192]);
         assert!((40..=42).contains(&run.polls), "{}", run.polls);
+    }
+
+    /// The power is lost at some moment from before the press at 1 ms to after the write cycle
+    /// (6.1 ms), and comes back: the firmware starts at the old level, the new one or, if the
+    /// write was cut short, the default one, but at no other. No circuit, so it takes a second or
+    /// so for both power-ons at all the moments.
+    #[test]
+    fn test_power_loss_while_saving() {
+        const OLD: u8 = 128;
+        const NEW: u8 = 192;
+        let bench = DeviceBench::new(devices());
+        let mut seen = BTreeSet::new();
+        for k in 0..160 {
+            let lost_at = 0.9e-3 + f64::from(k) * 37e-6;
+            let memory: Memory = Rc::new(RefCell::new([0xff; 256]));
+            memory.borrow_mut()[0x10..0x12].copy_from_slice(&[OLD, !OLD]);
+            let (restarted, _) = with_firmware(&memory, |board, mcu| {
+                let [_, restarted] = [lost_at, 0.5e-3].map(|stop| {
+                    let models =
+                        DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut *mcu);
+                    bench.run(stop, models, |io| {
+                        io.wake_at(1e-3);
+                        io.wake_at(1.2e-3);
+                        let pressed = (1e-3..1.2e-3).contains(&io.time());
+                        io.set_voltage("mcu", "button", if pressed { 0.0 } else { 3.3 });
+                    })
+                });
+                restarted.unwrap()
+            });
+            // Whole periods of the PWM, after the firmware has read the setting.
+            let pwm = restarted.signal("mcu", "pwm");
+            let duty = pwm.window(0.2e-3..0.4e-3).unwrap().average() / 3.3;
+            let level = (duty * 256.0).round() as u8;
+            assert!(
+                [OLD, NEW, firmware::DEFAULT].contains(&level),
+                "the power lost at {lost_at} s: the level {level}"
+            );
+            seen.insert(level);
+        }
+        assert_eq!(seen, BTreeSet::from([OLD, NEW, firmware::DEFAULT]));
     }
 }

@@ -13,7 +13,7 @@
 mod spi_adc_dac;
 
 use cuprite_wire_embedded_hal::AsyncFirmware;
-use spi_adc_dac::Chips;
+use spi_adc_dac::{Bench, Chips};
 
 /// The firmware, as in the firmware crate (`#![no_std]` there).
 mod firmware {
@@ -106,9 +106,10 @@ mod firmware {
     }
 }
 
-/// Runs the bench for `stop` seconds; returns the counts of the firmware and the voltage of `OUT`
+/// Runs `bench` for `stop` seconds; returns the counts of the firmware and the voltage of `OUT`
 /// at `times`.
 fn run(
+    bench: Bench,
     stop: f64,
     times: &[f64],
 ) -> Result<(firmware::Counters, Vec<f64>), Box<dyn std::error::Error>> {
@@ -134,14 +135,14 @@ fn run(
             &counters,
         )
     });
-    let values = spi_adc_dac::run(stop, times, &board, &mut mcu)?;
+    let values = bench(stop, times, &board, &mut mcu)?;
     drop(mcu);
     Ok((counters, values))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let times = [15e-6, 25e-6, 35e-6, 45e-6, 55e-6];
-    let (counters, values) = run(60e-6, &times)?;
+    let (counters, values) = run(spi_adc_dac::run, 60e-6, &times)?;
     for (time, value) in times.iter().zip(values) {
         println!("OUT at {:2.0} us: {value:.4} V", time * 1e6);
     }
@@ -160,8 +161,18 @@ mod tests {
     /// of the ramp over its period.
     #[test]
     fn test_follows_conversions() {
+        check(spi_adc_dac::run);
+    }
+
+    /// The same without the circuit.
+    #[test]
+    fn test_follows_conversions_without_circuit() {
+        check(spi_adc_dac::run_without_circuit);
+    }
+
+    fn check(bench: Bench) {
         let times = [17e-6, 19e-6, 29e-6, 39e-6, 49e-6, 59e-6];
-        let (counters, values) = run(60e-6, &times).unwrap();
+        let (counters, values) = run(bench, 60e-6, &times).unwrap();
         let (samples, blinks) = counters.load();
         assert_eq!(samples, 5);
         // The LED toggles at 25 and 50 us.

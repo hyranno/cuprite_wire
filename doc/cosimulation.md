@@ -239,6 +239,7 @@ let out = result.signal("dac", "out");                  // a `measure::Signal`
   power-on, with what they keep (a memory). `is_first_point()` is true at the first point of each run.
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
+Section 4.4 is about testing a firmware this way.
 
 ## 3. Peripherals
 
@@ -285,7 +286,7 @@ ones):
 | [`pwm_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/pwm_dac_firmware.rs) | the regulator of section 3 as a firmware module depending only on `core` and `embedded-hal` |
 | [`spi_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/spi_adc_dac_firmware.rs) | a periodic task reading a delta-sigma ADC and writing a DAC on an SPI bus |
 | [`async_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/async_adc_dac_firmware.rs) | the same as async tasks: waits for the ADC's data-ready line, joined with a heartbeat LED |
-| [`i2c_eeprom_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/i2c_eeprom_firmware.rs) | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses) |
+| [`i2c_eeprom_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/i2c_eeprom_firmware.rs) | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses), and a power loss at many moments without a circuit (4.4) |
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -299,7 +300,7 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
 
 A firmware is set up in three steps: a `Board` hands out the pins and buses of the device
 (4.1), a runner makes the firmware's task with a closure and runs it (4.2), and the chips on the
-buses are models of the test (4.3).
+buses are models of the test (4.3). Section 4.4 runs all this without a circuit.
 
 ### 4.1 The board and its pins
 
@@ -320,8 +321,8 @@ buses are models of the test (4.3).
 - The errors are `Infallible`, except on the I2C bus (`embedded_hal::i2c::ErrorKind`).
 - **Create the pins and buses before the run** and move them into the closure making the task
   (4.2). The pins read the circuit and drive it only while the firmware runs; creating a pin once
-  the firmware runs panics, since the pins of a step are read before it. A handle can be cloned:
-  the clone is the same pin.
+  the firmware runs panics, since the pins of a step are read before it, and so does the run if a
+  pin was set before it. A handle can be cloned: the clone is the same pin.
 - An output pin stays as the device starts it (`Low`, or `HiZ` for a bidirectional pin) until it
   is set; until then neither `is_set_high()` nor `is_set_low()` is true.
 - **Open-drain pins** (wired-OR lines, interrupt lines shared by chips): `set_low()` drives the
@@ -357,6 +358,7 @@ time 0. They differ in what the task is and when it runs:
 | Time taken by the code | none: a step, its transactions and their `DelayNs` operations take zero time | waits, `DelayNs` and transactions take simulated time (the transfer at the bus clock) |
 | Traits | `embedded-hal` | `embedded-hal` and `embedded-hal-async` (`Wait`, `DelayNs`, `SpiDevice`, `I2c`) |
 | Several transient analyses | `make_task` once (`FnOnce`); the same task runs from time 0 in each, and the outputs it set are driven again | `make_task` at time 0 of each (`FnMut`), from power-on: outputs as before they are set, PWM duties 0 |
+| Made again on the same board | from power-on: outputs as before they are set, PWM duties 0 | the same |
 | After the run | `task()` / `into_task()` give the task (`None` before the run) | the future is dropped |
 | At an accepted point | the chips' `step` (4.3), then the task, if due | the chips' `step`, then the future |
 
@@ -452,9 +454,40 @@ when the address is not acknowledged; start and stop conditions take no time.
 let i2c = board.i2c_bus(400e3).with_chip("eeprom", 0x50, Eeprom::new());
 ```
 
-The logic of storing data (the layout in an EEPROM, its checksums) does not need the circuit: a
-host test with a mock of the bus (e.g. `embedded-hal-mock`) covers it more simply. The simulation
-adds the time (the transfers at the bus clock, a write cycle) and the circuit around the chip.
+### 4.4 Testing a firmware without a circuit
+
+The steps of a driver, its errors and timeouts, or a power loss while it stores data do not need the
+circuit, but many cases. `DeviceBench` (section 2.3) runs the same firmware with the same `Board` and
+models of the chips, without ngspice: the transfers still take their time at the bus clock, and a
+write cycle or a conversion its own.
+
+```rust
+let bench = DeviceBench::new([mcu, eeprom]);            // the `CosimDevice`s of the test bench
+for lost_at in moments {
+    // ... a new board, a new chip on `memory`, and `firmware`, an `AsyncFirmware` ...
+    let peers = board.peer_devices();
+    for stop in [lost_at, 0.5e-3] {                     // the power loss, then the next power-on
+        let models = DeviceModels::new().with_peers("mcu", &peers, &mut firmware);
+        result = bench.run(stop, models, |io| { /* the voltages of the inputs */ })?;
+    }
+    // ... the level on the PWM pin of `result` is the old setting, the new one or the default ...
+}
+```
+
+- **A power loss is a run that stops early**, and the next run is the next power-on. The models of
+  the chips are kept, so a chip resets in `step` what it loses (`io.is_first_point()`), and spoils
+  there what it was writing, as the EEPROM of `i2c_eeprom_firmware` does with a write cycle cut short.
+- `AsyncFirmware` makes its future again in each run. `Firmware` goes on with the same task, as in
+  several transient analyses: for a power-on, make a new one on the same board, with clones of the
+  pins.
+- **A firmware that waits forever does not hang the test**: the run ends at its stop time. Keep in a
+  `Cell` outside the future what it got, and check that it got something.
+- What depends on the circuit (a filter settling, a loop closed through an amplifier) still needs the
+  simulation. Sharing the `CosimDevice`s and the models between both kinds of test, as the SPI
+  examples do, keeps them the same.
+
+A mock of the bus (e.g. `embedded-hal-mock`) is simpler where only the bytes of the transactions
+matter.
 
 ## 5. The netlist and the run
 

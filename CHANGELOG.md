@@ -80,7 +80,10 @@ break the API).
 - `cosim::DeviceBench` runs the models of a co-simulation without a circuit and without ngspice: the
   devices are wired to each other, a closure gives the other voltages, and the result has the
   voltage of each pin as a `Signal`. It is fast enough to test a driver in hundreds of cases.
-  `doc/cosimulation.md` section 2.3.
+  `doc/cosimulation.md` section 2.3, and section 4.4 for the firmware and the chips of
+  `cuprite_wire_embedded_hal`; the example `i2c_eeprom_firmware` loses the power at many moments of
+  a save.
+- `cosim::peripherals::Pwm::pin`, as `Adc` and `Dac` have.
 
 ### Changed
 
@@ -93,6 +96,16 @@ break the API).
   `Quantity::RmsCurrent`.
 - **Breaking**: `SimulationError::Ngspice` has the field `retries`, the options `run_retrying` tried
   without success.
+- **Breaking**: a run of `cuprite_wire_embedded_hal` panics if an output, a DAC or a PWM duty of its
+  `Board` was set before the first run. `Firmware` drove it from time 0 and `AsyncFirmware` ignored
+  it; set it in the closure making the task.
+
+### Fixed
+
+- A `Firmware` made again on the same `Board` started with the outputs, DACs and PWM duties the one
+  before it had left. It starts from power-on, as `AsyncFirmware` does in each analysis.
+- `AsyncFirmware` drops the future of the analysis before ahead of the next power-on, so that its
+  destructors do not undo what the new future sets.
 
 ## [0.6.0] - 2026-12-14
 
