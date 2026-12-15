@@ -27,7 +27,8 @@
 //!
 //! A [`FrequencyResponse`] measures an AC analysis the same way: the gain in decibels and the
 //! phase are linear between the frequencies on a logarithmic scale, as a Bode plot draws them.
-//! Get one from [`AcResult::response`], [`AcResult::transfer`] or [`AcResult::loop_gain`].
+//! Get one from [`AcResult::response`], [`AcResult::transfer`] or [`AcResult::loop_gain`], or from
+//! transient analyses with [`Signal::phasor`].
 //!
 //! [`SweepResult`]: crate::spice::analysis::SweepResult
 //! [`AcResult::response`]: crate::spice::analysis::AcResult::response
@@ -36,11 +37,13 @@
 
 use std::ops::{Bound, RangeBounds};
 
-use crate::spice::{SimulationError, simulation};
+use crate::spice::{SimulationError, analysis::Complex, simulation};
 
 mod frequency;
 
-pub use frequency::{Band, FrequencyResponse, Gain, GainMargin, PhaseMargin, Reference};
+pub use frequency::{
+    Band, FrequencyResponse, Gain, GainMargin, ModulusMargin, PhaseMargin, Reference,
+};
 
 /// The direction in which a signal crosses a level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -564,6 +567,95 @@ impl Signal {
             .sum();
         Some(above / (last - first))
     }
+
+    /// The complex amplitude of the sine of `frequency` in the signal, its Fourier coefficient:
+    /// the sine is `A cos(2π frequency t + φ)` for a phasor of magnitude `A` (the peak value, not
+    /// RMS) and phase `φ`, with `t` the scale of the signal (so a `SIN` source without a delay
+    /// has a phase of -90°). The ratio of the phasors of two signals is the transfer function at
+    /// the frequency, as an AC analysis gives it, also for a circuit that has no operating point
+    /// to linearize at, such as a switching converter. The magnitudes at multiples of a
+    /// frequency are the harmonics.
+    ///
+    /// It is integrated over the last whole periods of the signal (as many as it has), after
+    /// taking out the average and the straight line between the values at their two ends, a slow
+    /// drift. Other frequencies in the signal cancel out if the periods measured are also whole
+    /// periods of theirs: choose `frequency` so that a switching frequency is a multiple of it,
+    /// and end the signal between the edges of a switching waveform, not on one. Start it after
+    /// the start-up with [`Self::window`].
+    ///
+    /// The integral is exact for the lines between the points, which cut the peaks of a sine:
+    /// the amplitude is 3 % low with 10 points per period, 0.1 % with 50 (both signals of a ratio
+    /// alike, at the same points).
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if the signal is shorter than a period of `frequency`.
+    ///
+    /// # Panics
+    /// If `frequency` is not finite and above 0.
+    #[track_caller]
+    pub fn phasor(&self, frequency: f64) -> Result<Complex, SimulationError> {
+        assert!(
+            frequency.is_finite() && frequency > 0.0,
+            "the frequency must be finite and above 0, not {frequency}"
+        );
+        // The ends of the signal may miss the last period by a rounding error.
+        let periods = ((self.end() - self.start()) * frequency + 1e-6).floor();
+        if periods < 1.0 {
+            return Err(invalid(format_args!(
+                "it is {} long from {} to {}, shorter than a period of {frequency} Hz",
+                self.end() - self.start(),
+                self.start(),
+                self.end()
+            )));
+        }
+        let whole = self.window(self.start().max(self.end() - periods / frequency)..)?;
+        let (start, end) = (whole.start(), whole.end());
+        // Every component with whole periods between the ends has the same value at both. (The
+        // averages of the first and the last period would differ by a component slower than
+        // `frequency`.)
+        let slope = (whole.final_value() - whole.values[0]) / (end - start);
+        let (middle, average) = ((start + end) / 2.0, whole.average());
+        let omega = std::f64::consts::TAU * frequency;
+        let mut sum = Complex { re: 0.0, im: 0.0 };
+        for (x, y) in whole.scale.windows(2).zip(whole.values.windows(2)) {
+            let detrended = |i: usize| y[i] - average - slope * (x[i] - middle);
+            sum = sum + fourier_of_line(omega, [x[0], x[1]], [detrended(0), detrended(1)]);
+        }
+        let scale = 2.0 / (end - start);
+        Ok(Complex {
+            re: sum.re * scale,
+            im: sum.im * scale,
+        })
+    }
+}
+
+/// The integral of `y(t) exp(-j omega t)` over the line from `y[0]` at `t[0]` to `y[1]` at `t[1]`.
+///
+/// In the form around the middle of the line, which keeps its precision for lines much shorter
+/// than a period (the edges of a switching waveform).
+fn fourier_of_line(omega: f64, t: [f64; 2], y: [f64; 2]) -> Complex {
+    let width = t[1] - t[0];
+    let half_angle = omega * width / 2.0;
+    let (sin, cos) = half_angle.sin_cos();
+    // The integrals over u from -1 to 1 of cos(a u) / 2 and u sin(a u) / 2, with a = half_angle.
+    let (even, odd) = if half_angle < 1e-2 {
+        let square = half_angle * half_angle;
+        (
+            1.0 - square / 6.0 + square * square / 120.0,
+            half_angle * (1.0 / 3.0 - square / 30.0 + square * square / 840.0),
+        )
+    } else {
+        (
+            sin / half_angle,
+            (sin - half_angle * cos) / (half_angle * half_angle),
+        )
+    };
+    let line = Complex {
+        re: width * even * (y[0] + y[1]) / 2.0,
+        im: -width * odd * (y[1] - y[0]) / 2.0,
+    };
+    let (sin, cos) = (omega * (t[0] + t[1]) / 2.0).sin_cos();
+    line * Complex { re: cos, im: -sin }
 }
 
 /// Panics if `final_value` is not finite: every comparison with a NaN fails, which would look like
@@ -869,5 +961,116 @@ mod tests {
     #[should_panic(expected = "the final value must be finite, not NaN")]
     fn test_settling_time_to_nan() {
         let _ = signal(&[(0.0, 0.0), (1.0, 5.0), (2.0, 1.0)]).settling_time(f64::NAN, 0.1);
+    }
+
+    /// `f` sampled at `points` uneven steps from `start` to `end`.
+    fn sampled(start: f64, end: f64, points: u32, f: impl Fn(f64) -> f64) -> Signal {
+        let n = f64::from(points);
+        let t = |i: u32| {
+            let u = f64::from(i) / n;
+            start + (end - start) * (u + 0.1 / n * (u * 40.0).sin().abs())
+        };
+        let mut scale: Vec<f64> = (0..=points).map(t).collect();
+        scale[points as usize] = end;
+        let values = scale.iter().map(|&t| f(t)).collect();
+        Signal::new(scale, values).unwrap()
+    }
+
+    /// A cosine of 0.5 at 0.7 rad with an offset, a drift and harmonics, over 3.3 periods.
+    #[test]
+    fn test_phasor() {
+        let w = std::f64::consts::TAU * 1e3;
+        let check = |signal: &Signal, tolerance: f64| {
+            let phasor = signal.phasor(1e3).unwrap();
+            assert_close("magnitude", phasor.norm(), 0.5, tolerance);
+            assert_close("phase", phasor.phase(), 0.7, tolerance);
+        };
+        let sine = |t: f64| 0.5 * (w * t + 0.7).cos();
+        check(&sampled(0.0, 3.3e-3, 20_000, sine), 1e-6);
+        let all =
+            |t: f64| 100.0 + 300.0 * t + sine(t) + 2.0 * (3.0 * w * t).sin() + (20.0 * w * t).cos();
+        let signal = sampled(2e-3, 5.3e-3, 20_000, all);
+        check(&signal, 1e-4);
+        // The harmonics, and a frequency that is not in the signal.
+        assert_close("3rd", signal.phasor(3e3).unwrap().norm(), 2.0, 1e-4);
+        assert_close(
+            "3rd",
+            signal.phasor(3e3).unwrap().phase_degrees(),
+            -90.0,
+            0.01,
+        );
+        assert_close("none", signal.phasor(2e3).unwrap().norm(), 0.0, 1e-4);
+        // A single period, and whole periods that rounding errors cut short.
+        check(&signal.window(3e-3..4e-3).unwrap(), 1e-4);
+        check(&signal.window(2.1e-3..5.1e-3).unwrap(), 1e-4);
+        // 10 points per period cut the peaks by sinc^2(1/10), the phase stays.
+        let coarse: Vec<f64> = (0..=40).map(|i| f64::from(i) * 1e-4).collect();
+        let values = coarse.iter().map(|&t| sine(t)).collect();
+        let phasor = Signal::new(coarse, values).unwrap().phasor(1e3).unwrap();
+        let tenth = std::f64::consts::PI / 10.0;
+        assert_close(
+            "coarse",
+            phasor.norm(),
+            0.5 * (tenth.sin() / tenth).powi(2),
+            1e-9,
+        );
+        assert_close("coarse phase", phasor.phase(), 0.7, 1e-9);
+    }
+
+    /// A square wave with edges much shorter than its period, down to none: its harmonics are 4 / (n pi).
+    #[test]
+    fn test_phasor_of_a_square_wave() {
+        for edge in [1e-9, 1e-15, 0.0] {
+            let mut points = vec![(0.0, 1.0)];
+            for i in 0..5 {
+                let t = f64::from(i) * 1e-3;
+                points.extend([(t + 0.5e-3, 1.0), (t + 0.5e-3 + edge, -1.0)]);
+                points.extend([(t + 1e-3 - edge, -1.0), (t + 1e-3, 1.0)]);
+            }
+            let signal = signal(&points);
+            for n in [1.0, 3.0] {
+                let phasor = signal.phasor(n * 1e3).unwrap();
+                let expected = 4.0 / (n * std::f64::consts::PI);
+                assert_close("magnitude", phasor.norm(), expected, 1e-5);
+                assert_close("phase", phasor.phase_degrees(), -90.0, 1e-3);
+            }
+            assert_close("even", signal.phasor(2e3).unwrap().norm(), 0.0, 1e-5);
+        }
+    }
+
+    /// The closed form and the series of the integral meet, and agree with a sum of small steps.
+    #[test]
+    fn test_fourier_of_line() {
+        let (t, y) = ([0.3, 0.5], [2.0, -1.0]);
+        for omega in [1e-3, 0.0999, 0.1001, 1.0, 50.0] {
+            let n = 200_000;
+            let h = (t[1] - t[0]) / f64::from(n);
+            let mut sum = Complex { re: 0.0, im: 0.0 };
+            for i in 0..n {
+                let u = (f64::from(i) + 0.5) / f64::from(n);
+                let angle = omega * (t[0] + (t[1] - t[0]) * u);
+                let value = y[0] + (y[1] - y[0]) * u;
+                sum.re += h * value * angle.cos();
+                sum.im -= h * value * angle.sin();
+            }
+            let integral = fourier_of_line(omega, t, y);
+            assert_close("re", integral.re, sum.re, 1e-9);
+            assert_close("im", integral.im, sum.im, 1e-9);
+        }
+    }
+
+    #[test]
+    fn test_phasor_of_a_short_signal() {
+        let signal = signal(&[(1.0, 0.0), (1.9, 1.0)]);
+        let Err(SimulationError::Analysis(reason)) = signal.phasor(1.0) else {
+            panic!("less than a period is measured");
+        };
+        assert!(reason.contains("shorter than a period of 1 Hz"), "{reason}");
+    }
+
+    #[test]
+    #[should_panic(expected = "the frequency must be finite and above 0, not 0")]
+    fn test_phasor_at_0() {
+        let _ = signal(&[(0.0, 0.0), (1.0, 5.0)]).phasor(0.0);
     }
 }

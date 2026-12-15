@@ -85,6 +85,7 @@ an error (`SimulationError::Analysis`).
 | `settling_time(final, band)` | the time from the start until it stays within `band` of `final`, or `None` |
 | `period(level)`, `frequency(level)` | from the rising crossings of `level`; `None` with fewer than 2 |
 | `duty_cycle(level)` | the fraction of the time above `level`, over whole periods |
+| `phasor(frequency)` | the `Complex` amplitude of the sine of a frequency in the signal (its Fourier coefficient) |
 
 - **Between the points** the signal is a straight line, so every measurement interpolates or
   integrates exactly on those lines (`integral` and `average` by the trapezoidal rule, `rms` of
@@ -105,6 +106,14 @@ an error (`SimulationError::Analysis`).
   A final value that is not finite panics.
 - **Periodic signals**: `period` averages the time between the first and the last rising
   crossing; the crossings themselves show the jitter.
+- **Sines**: `phasor(f).norm()` is the amplitude (the peak value, not RMS) of `A cos(2πft + φ)` and
+  `phasor(f).phase()` its `φ`; at the multiples of a frequency it gives the harmonics. It is
+  measured over the last whole periods in the signal, without the average and the straight line
+  between the values at their ends (a slow drift). The signal must have at least one period, or it
+  is an error. Other frequencies cancel out if the periods measured are also whole periods of
+  theirs: choose `f` so that a switching frequency is a multiple of it, and end the signal between
+  two edges of a switching waveform. Take 50 points per period or more (`Tran::with_max_step`): the
+  lines between 10 points per period cut the amplitude by 3 %, between 50 by 0.1 %.
 
 ### 1.3 Errors and `None`
 
@@ -183,6 +192,7 @@ assert!(band.high.unwrap() > 20e3);
 | `band(reference, drop_db)` | `Band { center, level, low, high }` around a reference; `width()`, `q()` |
 | `phase_margin()` | `PhaseMargin { frequency, degrees }` of a loop gain, or `None` |
 | `gain_margin()` | `GainMargin { frequency, db }` of a loop gain, or `None` |
+| `modulus_margin()` | `ModulusMargin { frequency, distance, at_end }` of a loop gain |
 | `frequency()`, `db()`, `phase()` | the values at the frequencies of the analysis |
 
 - **Between the frequencies** the response is what a Bode plot shows: the gain in dB and the
@@ -211,15 +221,32 @@ makes a response from other values, with the same checks.
 
 ### 2.2 Stability margins
 
-`phase_margin` and `gain_margin` read the response as the loop gain `T` of a negative feedback
+`phase_margin`, `gain_margin` and `modulus_margin` read the response as the loop gain `T` of a negative feedback
 loop, the `T` of `1 + T`, which starts near 0° at low frequencies:
 
 - the **phase margin** is 180° plus the phase where `|T|` crosses 0 dB;
-- the **gain margin** is how far `|T|` is below 0 dB where the phase crosses -180°.
+- the **gain margin** is how far `|T|` is below 0 dB where the phase crosses -180°;
+- the **modulus margin** (or vector margin) is the smallest distance `|1 + T|` of `T` from -1, where
+  the loop would oscillate. Its inverse is how much the loop amplifies a disturbance at worst:
+  0.5 is a common minimum, for a factor of 2.
 
 If the gain or the phase crosses more than once, the smallest margin is returned with its
 frequency. A margin is `None` when its crossing is not within the analysis: a loop with one or two
 poles never reaches -180°, so it has no gain margin. Run the analysis well past the crossover.
+
+The phase and gain margins each look at one frequency. A loop can pass close to -1 between the two,
+such as with the resonance of a wire or of an output filter beyond the crossover, so assert the
+modulus margin as well:
+
+```rust
+let margin = t.modulus_margin();
+assert!(margin.distance > 0.5, "{margin:?}");
+```
+
+It does not replace the phase margin: an unstable loop has a distance from -1 too, on the other side.
+`at_end` is `true` if the closest point is the lowest or the highest frequency, so that `T` may come
+closer beyond it. This is no problem where the gain has faded away, with a distance of about 1. A
+sharp resonance needs as many points as for `peak` (2.1).
 
 ### 2.3 Measuring the loop gain
 
@@ -253,6 +280,34 @@ the test in `src/basic.rs` measures 52.4° for the single-pole `OpAmpSot23` with
 of 1 MHz in its feedback: 51.8° from the two poles, and the rest from its 50 Ω output
 resistance driving the 1 kΩ of the RC. The source belongs to the test bench,
 not to the circuit: add it in the bench, or pass a flag to the subcircuit generator.
+
+### 2.4 Frequency responses without an AC analysis
+
+An AC analysis linearizes the circuit at its operating point. A switching converter has none, and
+the operating point of some macromodels does not converge. There, drive the circuit with a small
+sine in a transient analysis and take the ratio of the `phasor`s (1.2) of two signals, once per
+frequency:
+
+```rust
+let (mut frequencies, mut values) = (Vec::new(), Vec::new());
+for f in [1e3, 2e3, 5e3, 10e3, 20e3, 50e3] {
+    let deck = bench(Waveform::sin(0.0, 1e-3, f)).deck();      // the source of 2.3 with a sine
+    let (out, x) = (deck.voltage("/OUT")?, deck.voltage("/X")?);
+    let step = 0.01 / f;
+    let tran = Tran::new(step, START_UP + 5.0 / f)             // 5 periods after the start-up
+        .with_max_step(step)
+        .probes([out.clone(), x.clone()]);
+    let result = deck.analysis(&tran).run()?.result(&tran)?;
+    let phasor = |probe| result.signal(probe)?.window(START_UP..)?.phasor(f);
+    frequencies.push(f);
+    values.push(-(phasor(&out)? / phasor(&x)?));               // the loop gain
+}
+let t = FrequencyResponse::new(frequencies, values)?;
+```
+
+Keep the sine small enough for the circuit to stay linear, but well above the tolerances of the
+simulator (`vntol`, 1 µV). The phase is made continuous from one frequency to the next, so it must
+turn by less than 180° between them.
 
 ## 3. Noise
 

@@ -88,6 +88,21 @@ pub struct GainMargin {
     pub db: f64,
 }
 
+/// The modulus margin of a loop gain: see [`FrequencyResponse::modulus_margin`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ModulusMargin {
+    /// The frequency where the loop gain is closest to -1.
+    pub frequency: f64,
+    /// The distance from -1 there, `|1 + T|`: 1 without any loop gain, 0 for a loop that
+    /// oscillates.
+    pub distance: f64,
+    /// Whether `frequency` is the lowest or the highest frequency of the response: the loop gain
+    /// may come closer to -1 beyond it, unless `distance` is about 1 because the gain has faded
+    /// away.
+    pub at_end: bool,
+}
+
 /// A frequency response to measure, as a Bode plot shows it: the gain in decibels and the
 /// continuous phase, each linear between the frequencies of the analysis on a logarithmic
 /// frequency scale. Get one from [`AcResult::response`], [`AcResult::transfer`] or
@@ -342,6 +357,83 @@ impl FrequencyResponse {
             })
             .min_by(|a, b| a.db.total_cmp(&b.db))
     }
+
+    /// The modulus margin (vector margin) of this response as a loop gain `T` (see
+    /// [`AcResult::loop_gain`]): the smallest distance `|1 + T|` of `T` from -1. Its inverse is
+    /// the highest `|1 / (1 + T)|`, how much the loop amplifies a disturbance at worst. Unlike the
+    /// phase and gain margins, which look at one frequency each, it also finds a resonance that
+    /// brings `T` close to -1 between their frequencies.
+    ///
+    /// It is a distance, so it does not tell whether the loop is stable: an unstable loop passes
+    /// -1 on the other side. Check [`Self::phase_margin`] as well.
+    ///
+    /// [`AcResult::loop_gain`]: crate::spice::analysis::AcResult::loop_gain
+    pub fn modulus_margin(&self) -> ModulusMargin {
+        let last = self.db.scale().len() - 1;
+        let point = |i: usize| {
+            let distance = distance_from_minus_one(self.db.values()[i], self.phase.values()[i]);
+            (self.db.scale()[i], distance, i == 0 || i == last)
+        };
+        let between = (0..last).flat_map(|i| {
+            let ends = |points: &[f64]| [points[i], points[i + 1]];
+            let [x0, x1] = ends(self.db.scale());
+            closest_approaches(ends(self.db.values()), ends(self.phase.values()))
+                .into_iter()
+                .map(move |(u, distance)| (x0 + (x1 - x0) * u, distance, false))
+        });
+        let (at, distance, at_end) = (1..=last)
+            .map(point)
+            .chain(between)
+            .fold(point(0), |best, x| if x.1 < best.1 { x } else { best });
+        ModulusMargin {
+            frequency: self.hertz(at),
+            distance,
+            at_end,
+        }
+    }
+}
+
+/// `|1 + T|` of the `T` with a gain of `db` and a phase of `phase` radians.
+fn distance_from_minus_one(db: f64, phase: f64) -> f64 {
+    let r = 10f64.powf(db / 20.0);
+    (1.0 + r * phase.cos()).hypot(r * phase.sin())
+}
+
+/// The minima of `|1 + T|` inside a segment where the gain goes linearly from `db[0]` to `db[1]`
+/// and the phase from `phase[0]` to `phase[1]`: how far along the segment (0 to 1), and the
+/// distance.
+fn closest_approaches(db: [f64; 2], phase: [f64; 2]) -> Vec<(f64, f64)> {
+    /// The phase turns by at most π in a segment, so the slope changes its sign a few times.
+    const PARTS: u32 = 32;
+    let at = |ends: [f64; 2], u: f64| ends[0] + (ends[1] - ends[0]) * u;
+    // Of |1 + T|^2 = 1 + 2 r cos(phase) + r^2, with r = exp(growth u + ...): the derivative
+    // divided by 2 r, which is not 0.
+    let growth = (db[1] - db[0]) * std::f64::consts::LN_10 / 20.0;
+    let turn = phase[1] - phase[0];
+    let slope = |u: f64| {
+        let (r, phase) = (10f64.powf(at(db, u) / 20.0), at(phase, u));
+        growth * (phase.cos() + r) - turn * phase.sin()
+    };
+    (0..PARTS)
+        .filter_map(|i| {
+            let (mut low, mut high) = (
+                f64::from(i) / f64::from(PARTS),
+                f64::from(i + 1) / f64::from(PARTS),
+            );
+            if !(slope(low) < 0.0 && slope(high) >= 0.0) {
+                return None;
+            }
+            for _ in 0..50 {
+                let middle = (low + high) / 2.0;
+                if slope(middle) < 0.0 {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            Some((high, distance_from_minus_one(at(db, high), at(phase, high))))
+        })
+        .collect()
 }
 
 /// The vertex of the parabola through 3 points, if it opens downward (the highest point).
@@ -393,15 +485,8 @@ mod tests {
         FrequencyResponse::new(frequency, values).unwrap()
     }
 
-    fn mul(a: Complex, b: Complex) -> Complex {
-        Complex {
-            re: a.re * b.re - a.im * b.im,
-            im: a.re * b.im + a.im * b.re,
-        }
-    }
-
     fn inv(a: Complex) -> Complex {
-        Complex { re: 1.0, im: 0.0 }.div(a)
+        Complex { re: 1.0, im: 0.0 } / a
     }
 
     /// 1 + s / p.
@@ -454,13 +539,10 @@ mod tests {
         assert_eq!(band.width(), None);
         // A high-pass: 1 - the low-pass.
         let high = response(decade(10, 10.0, 1e6), |s| {
-            mul(
-                Complex {
-                    re: 0.0,
-                    im: s.im / (TAU * 1e3),
-                },
-                inv(pole(s, TAU * 1e3)),
-            )
+            Complex {
+                re: 0.0,
+                im: s.im / (TAU * 1e3),
+            } / pole(s, TAU * 1e3)
         });
         let band = high.band(Reference::Highest, 3.0).unwrap();
         assert_close("cutoff", band.low.unwrap(), 1e3 / 0.9977, 2.0);
@@ -485,7 +567,7 @@ mod tests {
                 re: w0 * w0 - s.im * s.im,
                 im: s.im * w0 / q,
             };
-            numerator.div(denominator)
+            numerator / denominator
         });
         let peak = h.peak();
         assert_close("peak", peak.at, f0, f0 * 1e-9);
@@ -507,11 +589,10 @@ mod tests {
             Complex {
                 re: w0 * w0,
                 im: 0.0,
-            }
-            .div(Complex {
+            } / Complex {
                 re: w0 * w0 - s.im * s.im,
                 im: s.im * w0 / q,
-            })
+            }
         });
         // The peak of a second-order low-pass: f0 sqrt(1 - 1/(2Q^2)), Q / sqrt(1 - 1/(4Q^2)).
         let peak = h.peak();
@@ -538,7 +619,7 @@ mod tests {
         let (a, p) = (1e3, TAU * 1e3);
         // Three equal poles: the phase is -180° at sqrt(3) p, where |T| = A / 8.
         let t = response(decade(50, 1.0, 1e7), |s| {
-            Complex { re: a, im: 0.0 }.div(mul(mul(pole(s, p), pole(s, p)), pole(s, p)))
+            Complex { re: a, im: 0.0 } / (pole(s, p) * pole(s, p) * pole(s, p))
         });
         let gm = t.gain_margin().unwrap();
         assert_close("gm frequency", gm.frequency, 3f64.sqrt() * 1e3, 1.0);
@@ -556,7 +637,7 @@ mod tests {
         assert!(pm.degrees < 0.0, "unstable: {}", pm.degrees);
         // Two poles: no gain margin; a phase margin of 180 - 90 - atan(fc / p2).
         let t = response(decade(50, 1.0, 1e7), |s| {
-            Complex { re: 1e5, im: 0.0 }.div(mul(pole(s, TAU * 10.0), pole(s, TAU * 1e6)))
+            Complex { re: 1e5, im: 0.0 } / (pole(s, TAU * 10.0) * pole(s, TAU * 1e6))
         });
         assert_eq!(t.gain_margin(), None);
         let pm = t.phase_margin().unwrap();
@@ -566,6 +647,109 @@ mod tests {
         // A gain that never reaches 0 dB.
         let low = response(decade(10, 10.0, 1e3), |s| inv(pole(s, PI)));
         assert_eq!(low.phase_margin(), None);
+    }
+
+    /// The distance of T from -1 against the minimum solved for, or found on a dense grid.
+    #[test]
+    fn test_modulus_margin() {
+        // T = 1 / (z (1 + z)) with z = s/p: with y = |z|^2, |1 + T|^2 = (y^2 - y + 1) / (y^2 + y),
+        // whose derivative is 0 where 2 y^2 - 2 y - 1 = 0.
+        let p = TAU * 1e3;
+        let loop_gain = |s: Complex| Complex { re: p, im: 0.0 } / (s * pole(s, p));
+        let y: f64 = (1.0 + 3f64.sqrt()) / 2.0;
+        let distance = ((y * y - y + 1.0) / (y * y + y)).sqrt();
+        let m = response(decade(50, 10.0, 1e6), loop_gain).modulus_margin();
+        assert_close("frequency", m.frequency, y.sqrt() * 1e3, 5.0);
+        assert_close("distance", m.distance, distance, 1e-4);
+        assert!(!m.at_end);
+        // Coarse points do not miss it by much, and it is never above the points.
+        let coarse = response(decade(5, 10.0, 1e6), loop_gain).modulus_margin();
+        assert_close("coarse", coarse.distance, distance, 0.01);
+
+        // The analysis stops before the minimum.
+        let m = response(decade(50, 10.0, 1e3), loop_gain).modulus_margin();
+        assert!(m.at_end && m.distance > distance, "{m:?}");
+        assert_close("end", m.frequency, 1e3, 1e-9);
+        // A single pole only fades away.
+        let m = response(decade(50, 10.0, 1e6), |s| Complex { re: p, im: 0.0 } / s);
+        let m = m.modulus_margin();
+        assert!(m.at_end, "{m:?}");
+        assert_close("faded", m.distance, 1.0, 1e-6);
+    }
+
+    /// A resonance beyond the crossover, with the loop gain below 0 dB: the phase margin is 81°
+    /// and the gain margin 5 dB, but T comes closer to -1 between their frequencies.
+    #[test]
+    fn test_modulus_margin_of_a_resonance() {
+        let (w0, q) = (TAU * 10e3, 21.0);
+        let one = Complex { re: 1.0, im: 0.0 };
+        // An integrator crossing 0 dB at 900 Hz and a pole with a lag of 60° at the resonance of
+        // 10 kHz, where |T| = 0.09 cos(60°) Q = 0.945: T draws about a circle of that diameter.
+        let loop_gain = |s: Complex| {
+            let x = Complex {
+                re: 0.0,
+                im: s.im / w0,
+            };
+            let damping = Complex {
+                re: 0.0,
+                im: x.im / q,
+            };
+            let integrator = Complex {
+                re: TAU * 900.0,
+                im: 0.0,
+            } / s;
+            integrator / pole(s, w0 / 3f64.sqrt()) / (one + x * x + damping)
+        };
+        let t = response(decade(400, 10.0, 1e6), loop_gain);
+        assert_close("pm", t.phase_margin().unwrap().degrees, 81.0, 0.5);
+        assert_close("gm", t.gain_margin().unwrap().db, 5.3, 0.1);
+        // Of the loop gain itself, every 0.1 Hz.
+        let (at, distance) = (80_000..120_000)
+            .map(|i| {
+                let f = f64::from(i) / 10.0;
+                let t = loop_gain(Complex {
+                    re: 0.0,
+                    im: TAU * f,
+                });
+                (f, (one + t).norm())
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        assert!(distance < 0.36, "{distance}");
+        let m = t.modulus_margin();
+        // The lines between 400 points per decade are this close to the resonance.
+        assert_close("distance", m.distance, distance, 2e-3);
+        assert_close("frequency", m.frequency, at, 20.0);
+    }
+
+    /// The minima inside one segment, against a dense grid over it.
+    #[test]
+    fn test_closest_approaches() {
+        for (db, phase) in [
+            ([6.0, -6.0], [-PI * 0.8, -PI * 1.3]),
+            ([0.5, -40.0], [-PI + 0.3, -PI - 0.1]),
+            ([-3.0, 3.0], [0.1, -PI + 0.05]),
+            ([1.0, 1.0], [2.0, 4.0]),
+            ([-1.0, 2.0], [PI, PI]),
+        ] {
+            let grid = (0..=100_000)
+                .map(|i| {
+                    let u = f64::from(i) / 1e5;
+                    distance_from_minus_one(
+                        db[0] + (db[1] - db[0]) * u,
+                        phase[0] + (phase[1] - phase[0]) * u,
+                    )
+                })
+                .fold(f64::MAX, f64::min);
+            let ends = [0, 1].map(|i| distance_from_minus_one(db[i], phase[i]));
+            let found = closest_approaches(db, phase)
+                .into_iter()
+                .map(|(_, distance)| distance)
+                .chain(ends)
+                .fold(f64::MAX, f64::min);
+            assert_close("minimum", found, grid, 2e-5);
+            assert!(found <= grid + 1e-12);
+        }
     }
 
     /// `10^log10(f)` is not always `f`: a peak at an end of the response is still in it.

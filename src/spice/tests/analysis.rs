@@ -21,6 +21,7 @@ on_each_simulator!(
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
+    typed_transient_phasors,
     typed_ac_measurements,
     typed_noise,
     noise_input_without_ac,
@@ -809,6 +810,40 @@ fn typed_ac_phase(simulator: &dyn Simulator) {
             (delay - ngspice).abs() < 1e-2 * ngspice.abs() + 1e-9,
             "{}: {delay} for {ngspice}",
             a.frequency()[i]
+        );
+    }
+}
+
+/// The ratio of the phasors of a transient analysis is the transfer function of the AC analysis:
+/// the RC filter (1 ms) driven by two sines on an offset, after the start-up.
+fn typed_transient_phasors(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Ac, Tran};
+    for frequency in [100.0, 1e3] {
+        let period = 1.0 / frequency;
+        let deck = deck_of(&rc_filter_bench(
+            IndependentSource::voltage(0.0)
+                .with_waveform(Waveform::sin(2.0, 0.5, frequency))
+                .with_ac(1.0),
+        ));
+        let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
+        let tran = Tran::new(period / 100.0, 10e-3 + 4.5 * period)
+            .with_max_step(period / 100.0)
+            .probes([input.clone(), out.clone()]);
+        let ac = Ac::linear(2, frequency, 2.0 * frequency).probe(&out);
+        let sim = simulator.run(&deck.analysis(&tran).analysis(&ac)).unwrap();
+        let result = sim.result(&tran).unwrap();
+        let phasor = |probe| {
+            let signal = result.signal(probe).unwrap().window(10e-3..).unwrap();
+            signal.phasor(frequency).unwrap()
+        };
+        let input = phasor(&input);
+        assert!((input.norm() - 0.5).abs() < 1e-3, "{input:?}");
+        assert!((input.phase_degrees() + 90.0).abs() < 0.05, "{input:?}");
+        let h = phasor(&out) / input;
+        let expected = sim.result(&ac).unwrap().get(&out).unwrap()[0];
+        assert!(
+            (h - expected).norm() < 2e-3 * expected.norm(),
+            "{frequency}: {h:?} for {expected:?}"
         );
     }
 }

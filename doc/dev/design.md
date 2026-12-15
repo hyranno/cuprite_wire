@@ -86,7 +86,9 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   frequency; a parabola of `1 / |H|²` (exact at a resonance) was tried and extrapolates badly when
   the points are coarse, while the parabola in dB never overshot in the cases tried (second-order
   low-pass and band-pass, Q 2 to 30, 10 to 100 points per decade). The margins take the smallest
-  over all crossings, so a conditionally stable loop reports its worst crossing.
+  over all crossings, so a conditionally stable loop reports its worst crossing. `modulus_margin`
+  looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at the points. It
+  is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
 - Waveforms are measured in Rust (`spice::measure`, `SweepResult::signal`) from the values read,
   not by writing `meas` into the deck: the results stay on the one path of `wrdata`, any probe
@@ -97,6 +99,14 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   between its points and the measurements are exact on those lines, so they do not depend on the
   steps ngspice took. A decreasing scale (a `Dc` sweep with a negative step) is refused rather
   than reversed, since a reversed sweep would swap rising and falling edges.
+- `Signal::phasor` integrates the lines in closed form (`fourier_of_line`, around the middle of each
+  line: the textbook form by parts loses its precision on the edges of 1 ns of a switching
+  waveform). It takes out the line between the values at the ends of the whole periods, which is exact
+  for a drift plus anything periodic in them. The averages of the first and the last period were
+  tried instead, since they do not depend on an edge at an end, but a component slower than the
+  frequency measured changes them: it gave an error of 0.6 % on a 3rd harmonic. The phase refers to
+  the cosine at 0 on the scale, not at the start of the window, so the ratio of two signals needs no
+  correction.
 - The result types are `OpResult` (`get -> f64`), `SweepResult` for `tran` and `dc` (`scale`,
   `get -> &[f64]`, `interpolate`) and `AcResult` (`frequency`, `get -> &[Complex]`). Asking for a
   probe the analysis does not record is a `SimulationError::Analysis`, so tests can use `?`.
@@ -465,8 +475,8 @@ the text of a `Value` field.
 ## 10. Result types with public fields
 
 The results of the verification modules are read through public fields, and those that may gain
-a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `Pair`, `StressItem`,
-`NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change. The
+a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `ModulusMargin`, `Pair`,
+`StressItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change. The
 value pairs that are complete by definition stay exhaustive, so that they can be destructured
 and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }` and
 `Threshold { level, edge }`. Users do not construct results; inputs are made by constructors and

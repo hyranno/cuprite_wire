@@ -209,20 +209,15 @@ mod tests {
         }
     }
 
-    /// The loop gain of a follower with an RC low-pass (1k, 159p: a pole at 1 MHz) in its
-    /// feedback, measured by a voltage source injected between the output and the RC (Middlebrook's
-    /// method): the phase margin of the single-pole model and the second pole.
-    #[test]
-    fn test_loop_gain_phase_margin() {
-        use crate::spice::{
-            analysis::{Ac, Complex},
-            measure::FrequencyResponse,
-        };
+    /// The deck of a follower with an RC low-pass (1k, 159p: a pole at 1 MHz) in its feedback and
+    /// `inject` between the output (`/OUT`) and the RC (`/X`), to measure the loop gain
+    /// (Middlebrook's method).
+    fn follower_loop(inject: IndependentSource) -> crate::spice::SpiceDeck {
         let mut circuit = CircuitBuilder::new();
         let amp = circuit.instantiate_part(OpAmpSot23::new("LMV321"));
         let r = circuit.instantiate_part(Resistor0603::new("1k"));
         let c = circuit.instantiate_part(Capacitor0603::new("159p"));
-        let inject = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+        let inject = circuit.instantiate_part(inject);
         let gnd = NetLabel::global("GND");
         for pin in ["in_p", "vcc", "vee"] {
             circuit.label(amp[pin], gnd.clone());
@@ -234,7 +229,53 @@ mod tests {
         circuit.connect(r["2"], c["1"]);
         circuit.connect(r["2"], amp[OpAmpSot23::IN_N]);
         circuit.label(c["2"], gnd);
-        let deck = deck_of(&circuit);
+        deck_of(&circuit)
+    }
+
+    /// The loop gain at each frequency from a transient analysis with a sine injected, by the
+    /// ratio of the phasors: the same as the AC analysis gives.
+    #[test]
+    fn test_loop_gain_in_a_transient_analysis() {
+        use crate::spice::{
+            Waveform,
+            analysis::{Ac, Tran},
+        };
+        for frequency in [200e3, 800e3, 2e6] {
+            let sine = Waveform::sin(0.0, 1e-3, frequency);
+            let inject = IndependentSource::voltage(0.0).with_waveform(sine);
+            let deck = follower_loop(inject.with_ac(1.0));
+            let (out, x) = (deck.voltage("/OUT").unwrap(), deck.voltage("/X").unwrap());
+            let probes = [out.clone(), x.clone()];
+            let step = 0.01 / frequency;
+            let tran = Tran::new(step, 5e-6 + 5.0 / frequency)
+                .with_max_step(step)
+                .probes(probes.clone());
+            let ac = Ac::linear(2, frequency, 2.0 * frequency).probes(probes);
+            let sim = deck.analysis(&tran).analysis(&ac).run().unwrap();
+            let result = sim.result(&tran).unwrap();
+            let phasor = |probe| {
+                let settled = result.signal(probe).unwrap().window(5e-6..).unwrap();
+                settled.phasor(frequency).unwrap()
+            };
+            let t = -(phasor(&out) / phasor(&x));
+            let result = sim.result(&ac).unwrap();
+            let expected = -(result.get(&out).unwrap()[0] / result.get(&x).unwrap()[0]);
+            assert!(
+                (t - expected).norm() < 0.01 * expected.norm(),
+                "{frequency}: {t:?} for {expected:?}"
+            );
+        }
+    }
+
+    /// The loop gain of [`follower_loop`]: the phase margin of the single-pole model and the
+    /// second pole.
+    #[test]
+    fn test_loop_gain_phase_margin() {
+        use crate::spice::{
+            analysis::{Ac, Complex},
+            measure::FrequencyResponse,
+        };
+        let deck = follower_loop(IndependentSource::voltage(0.0).with_ac(1.0));
         let (out, x) = (deck.voltage("/OUT").unwrap(), deck.voltage("/X").unwrap());
         let ac = Ac::decade(50, 1.0, 100e6).probes([out.clone(), x.clone()]);
         let sim = deck.analysis(&ac).run().unwrap();
@@ -244,36 +285,22 @@ mod tests {
 
         // The model: T = A H + Rout / (R + Zc), with the open-loop gain A (100k, a pole at
         // 10 Hz), the RC low-pass H and the output resistance of 50 ohm loaded by the RC.
-        let div = |a: Complex, b: Complex| {
-            let d = b.re * b.re + b.im * b.im;
-            Complex {
-                re: (a.re * b.re + a.im * b.im) / d,
-                im: (a.im * b.re - a.re * b.im) / d,
-            }
-        };
         let expected = t
             .frequency()
             .iter()
             .map(|&f| {
                 let w = std::f64::consts::TAU * f;
-                let gain = div(
-                    Complex { re: 1e5, im: 0.0 },
-                    Complex {
+                let gain = Complex { re: 1e5, im: 0.0 }
+                    / Complex {
                         re: 1.0,
                         im: w * 100e6 * 159e-12,
-                    },
-                );
+                    };
                 let zc = Complex {
                     re: 0.0,
                     im: -1.0 / (w * 159e-12),
                 };
                 let total = Complex { re: 1e3, im: zc.im };
-                let h = div(zc, total);
-                let loaded = div(Complex { re: 50.0, im: 0.0 }, total);
-                Complex {
-                    re: gain.re * h.re - gain.im * h.im + loaded.re,
-                    im: gain.re * h.im + gain.im * h.re + loaded.im,
-                }
+                gain * (zc / total) + Complex { re: 50.0, im: 0.0 } / total
             })
             .collect();
         let model = FrequencyResponse::new(t.frequency().to_vec(), expected).unwrap();
@@ -282,6 +309,11 @@ mod tests {
             (pm.degrees - expected.degrees).abs() < 0.1
                 && (pm.frequency / expected.frequency - 1.0).abs() < 1e-3,
             "{pm:?} for {expected:?}"
+        );
+        let margins = [&t, &model].map(FrequencyResponse::modulus_margin);
+        assert!(
+            (margins[0].distance - margins[1].distance).abs() < 1e-3,
+            "{margins:?}"
         );
         // 180 - 90 - atan(786 kHz / 1 MHz), with a little more from the output resistance.
         assert!((50.0..54.0).contains(&pm.degrees), "{pm:?}");
