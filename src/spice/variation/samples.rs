@@ -48,6 +48,15 @@ pub(super) enum End {
     High,
 }
 
+impl End {
+    pub(super) fn opposite(self) -> Self {
+        match self {
+            End::Low => End::High,
+            End::High => End::Low,
+        }
+    }
+}
+
 impl Sample {
     fn new(origin: Origin, variation: Variation) -> Self {
         Self::at(origin, variation, None)

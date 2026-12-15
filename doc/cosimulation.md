@@ -563,7 +563,9 @@ for lost_after_us in 0..500 {
 
 This fits a call of a driver: the test tells the save that ended from the one cut short, and ends each
 run itself. Stopping a `run`, as at the start of this section, fits a whole firmware that never
-ends, which is started again as it is. In both, a transfer cut short does not reach the chip.
+ends, which is started again as it is. In both, a transfer cut short does not reach the chip, unless
+the chip answers by changing the level of an output: the transfer then lasts until the end of that
+edge (2 ns with `cmos`), and the chip has already taken it if the power is lost during the edge.
 
 A mock of the bus (e.g. `embedded-hal-mock`) is simpler where only the bytes of the transactions
 matter.

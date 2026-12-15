@@ -624,8 +624,11 @@ the others are. Two cases are different:
 - Both ends of a tolerance move the metric the same way (`is_monotonic()` is false, and the
   `Display` says so), e.g. the mistuning of a filter or the distance from a target. Which end is
   worse depends on the other values, so `worst_corners` makes every combination of the ends of such
-  values, and the opposite corner has their nominal value. It panics if there would be more than
-  `MAX_CORNERS` in one direction at a temperature.
+  values, and the opposite corner has their nominal value. Such values may also reverse the effect
+  of the others (the sum of two resistors passes the target, and a third one at its low end is no
+  longer the worst), so each combination is made with the others at their bad ends and with all of
+  them at the opposite ones. It panics if there would be more than `MAX_CORNERS` in one direction at
+  a temperature.
 - The direction of a value depends on another one. This cannot be seen from one value at a time.
 
 Take the value itself as the metric, not its distance from a target: `|r| r.gain` with a check of
@@ -679,7 +682,7 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 | `SpicePartInfo::with_ratings(r)`, the `ratings` option of `kicad_part!` / `spice_part!` | ratings given by a part type to all its instances |
 | `StressCheck::new(netlist)` | the check of the parts with ratings; `unrated()` lists the others |
 | `StressCheck::for_parts(netlist, select)` | the check of only the parts whose instance path `select` accepts; `left_out()` is the number of the others |
-| `for_quantities(select)` | check only the quantities `select` accepts (7.2, 7.3); the report has the number of ratings left out (`left_out_quantities()`) |
+| `for_quantities(select)` | check only the quantities `select` accepts (7.2, 7.3); `left_out_quantities()` is the number of ratings left out of each of the others |
 | `derating(f)` | compare with `f` times the ratings (1 by default) |
 | `window(range)` | the part of a `Tran` (or a `Dc`) to check, e.g. `1e-3..` to leave out the start-up |
 | `probes()` | the probes to record in the `Tran`, `Dc` or `Op` |

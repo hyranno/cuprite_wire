@@ -494,9 +494,16 @@ the text of a `Value` field.
   `|V - target|` of a divider, the end of each resistor that moves the metric more is the lower one,
   and both at the lower end leave V as it is. Every combination of the ends of such values is taken;
   the value is nominal in the opposite corner, the best of the three points known. Values below
-  1/1000 of the largest span, or a millionth of the nominal metric, are not combined, because numerical errors alone make them look like
-  this, and each would double the samples. More than `MAX_CORNERS` combinations panic, as in
-  `Samples::corners`: leaving some out would pass a circuit that fails.
+  1/1000 of the largest span, or a millionth of the nominal metric, are not combined, because
+  numerical errors alone make them look like this, and each would double the samples. More than
+  `MAX_CORNERS` corners in one direction panic, as in `Samples::corners`: leaving some
+  out would pass a circuit that fails.
+- **The other values are taken at both ends with the combined ones**, all of them together. Their
+  worst ends are known on the nominal side only: for `|R1 + R2 + R3 - 3.03k|` with 1k each, R1 and R2
+  -20/+80 % and R3 ±5 %, R3 is the worst at its low end on its own, but at its high end once R1 and
+  R2 are at +80 %. One doubling is enough for a distance from a target, as all the effects reverse
+  at the same point. Without combined values it is not needed: the corner of the opposite direction
+  has every value at its other end.
 - **Whether a sample is nominal or has one value changed is recorded when it is made**, not
   inferred from its variation: the end of a one-sided tolerance is nominal, and a variation given
   by the caller may have one value for another reason. A temperature with only one of the two kinds

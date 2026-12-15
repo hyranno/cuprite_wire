@@ -468,6 +468,8 @@ fn test_for_quantities() {
         .for_quantities(|q| q != Quantity::RmsCurrent)
         .for_quantities(|q| q != Quantity::Power);
     assert_eq!(probes(&one), ["v(\"IN\")", "v(\"MID\")"]);
+    let left_out: Vec<_> = one.left_out_quantities().collect();
+    assert_eq!(left_out, [(Quantity::Power, 1), (Quantity::RmsCurrent, 1)]);
     let text = one.report(&result).unwrap().to_string();
     assert!(
         text.ends_with("\nnot checked (left out): 2 parts, power of 1 part, RMS current of 1 part"),
