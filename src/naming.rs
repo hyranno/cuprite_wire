@@ -102,6 +102,38 @@ impl fmt::Display for HierPath {
     }
 }
 
+/// Whether the instance path `path` (`/amp/stage/r1`,
+/// [`Component::instance_path`](crate::netlist::Component::instance_path)) is the part or
+/// subcircuit instance `ancestor` (`/amp`) or is in it.
+///
+/// The paths are compared by whole names, so `/amplifier/r1` is not in `/amp`, as
+/// `starts_with` would say. Everything is in `/`. A `/` at the end of `ancestor` is ignored, so the
+/// text of a [`HierPath`] works too.
+///
+/// ```
+/// use cuprite_wire::naming::is_within;
+///
+/// assert!(is_within("/amp/r1", "/amp"));
+/// assert!(is_within("/amp", "/amp"));
+/// assert!(!is_within("/amplifier/r1", "/amp"));
+/// ```
+///
+/// # Panics
+/// If one of them does not start with `/`: it is not an instance path (a reference such as
+/// `R1`, or a forgotten `/`), and nothing would match.
+#[track_caller]
+pub fn is_within(path: &str, ancestor: &str) -> bool {
+    for path in [path, ancestor] {
+        assert!(
+            path.starts_with('/'),
+            "{path:?} is not an instance path, which starts with `/`"
+        );
+    }
+    let ancestor = ancestor.strip_suffix('/').unwrap_or(ancestor);
+    path.strip_prefix(ancestor)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// The UUID of the unit `unit` (from 1) of a part with the UUID `part`: the part's own UUID for
 /// unit 1, so it does not change when the part gets more units, and one derived from it otherwise.
 pub(crate) fn unit_uuid(part: Uuid, unit: u32) -> Uuid {
@@ -313,6 +345,32 @@ mod tests {
         assert_eq!(HierPath::default().to_string(), "/");
         let path = HierPath(vec!["b/c".into()]).prepended("a");
         assert_eq!(path.to_string(), "/a/b{slash}c/");
+    }
+
+    #[test]
+    fn test_is_within() {
+        for (path, ancestor) in [
+            ("/amp/stage#1/r1", "/amp"),
+            ("/amp/stage#1/r1", "/amp/stage#1"),
+            ("/amp/r1", "/amp/"),
+            ("/amp", "/amp"),
+            ("/r1", "/"),
+        ] {
+            assert!(is_within(path, ancestor), "{path} {ancestor}");
+        }
+        for (path, ancestor) in [
+            ("/amplifier/r1", "/amp"),
+            ("/amp", "/amp/r1"),
+            ("/top/amp/r1", "/amp"),
+        ] {
+            assert!(!is_within(path, ancestor), "{path} {ancestor}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "\"amp\" is not an instance path")]
+    fn test_is_within_without_slash() {
+        is_within("/amp/r1", "amp");
     }
 
     #[test]

@@ -1255,6 +1255,29 @@ impl SpiceNetlist {
         self.tolerances.iter().map(|value| &value.item)
     }
 
+    /// The netlist with only the tolerances `keep` is true for; the other values stay nominal in
+    /// the [`Samples`](crate::spice::variation::Samples) made from it. This leaves out the parts of
+    /// a test bench, or looks at one block. The elements are unchanged.
+    ///
+    /// ```
+    /// # use cuprite_wire::spice::{SpiceNetlist, variation::Samples};
+    /// use cuprite_wire::naming::is_within;
+    ///
+    /// # fn f(netlist: SpiceNetlist) {
+    /// let amp = netlist.retain_tolerances(|t| is_within(&t.instance, "/amp"));
+    /// let corners = Samples::corners(&amp);
+    /// # }
+    /// ```
+    ///
+    /// If none is left, making samples panics; [`SpiceNetlist::vary`] panics for a value whose
+    /// tolerance was removed.
+    #[must_use]
+    pub fn retain_tolerances(&self, mut keep: impl FnMut(&Toleranced) -> bool) -> SpiceNetlist {
+        let mut netlist = self.clone();
+        netlist.tolerances.retain(|value| keep(&value.item));
+        netlist
+    }
+
     /// The netlist with each value with a tolerance changed by its
     /// [`Adjustment`] in `variation` (written as a number, e.g. `10.1k` becomes `10100`); the
     /// values without one keep their text. Every element of the part gets the same adjustment.

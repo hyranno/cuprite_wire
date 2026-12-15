@@ -399,8 +399,21 @@ the text of a `Value` field.
   the seed, the draw number, the instance path and the parameter (lower case): adding a part
   does not change the other draws, and no platform-dependent hash is involved.
 - **Corners are 2ⁿ, capped at 1024** (10 tolerances, a few minutes with the CLI); past that,
-  one at a time and Monte Carlo scale linearly. A "worst case from the signs of the sensitivities"
-  sample set was left out until a test needs it.
+  the worst corners and Monte Carlo scale linearly.
+- **The worst corners are made from results** (`SampleResults::worst_corners`), not by one function
+  that runs everything: the result type stays open, one run of the samples with one value changed
+  serves every metric and the list of sensitivities, and the corners are `Samples` like the others
+  (chained, run in parallel, described in a failure). Each temperature has its own corners, as the
+  direction of a value may depend on it. A value both ends of which move the metric the same way
+  is nominal in the opposite corner, the best of the three points known.
+- **Whether a sample is nominal or has one value changed is recorded when it is made**, not
+  inferred from its variation: the end of a one-sided tolerance is nominal, and a variation given
+  by the caller may have one value for another reason. A temperature with only one of the two kinds
+  is a panic, as its corners would be missing without a word.
+- **Tolerances are selected on the netlist** (`SpiceNetlist::retain_tolerances`), so that every way
+  of making samples takes the selection without another constructor. `naming::is_within` compares
+  paths by whole names, because `starts_with("/amp")` also takes `/amplifier`, and panics for a
+  path without its first `/`, which would match nothing.
 - **Statistics are small and plain**: min, max, mean, the standard deviation with n - 1 and
   quantiles linear between the sorted values. Yield and histograms are left to the test.
 

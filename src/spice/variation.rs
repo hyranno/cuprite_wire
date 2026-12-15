@@ -10,7 +10,8 @@
 //!
 //! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
-//! find the worst sample and the [`Stats`] of a result.
+//! find the worst sample and the [`Stats`] of a result. With too many tolerances for all the corners,
+//! [`SampleResults::worst_corners`] finds the ones to run from the samples with one value changed.
 //!
 //! See the guide [Verifying a Circuit in Tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 
@@ -20,9 +21,11 @@ use crate::spice::spice_number;
 
 mod run;
 mod samples;
+mod worst;
 
 pub use run::{SampleError, SampleResults, Stats};
 pub use samples::{MAX_CORNERS, Sample, Samples};
+pub use worst::Sensitivity;
 
 /// How far a value may be from its nominal value, in percent of it or as an absolute difference,
 /// and how it is distributed in that range.

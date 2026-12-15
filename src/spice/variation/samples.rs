@@ -24,23 +24,46 @@ pub struct Sample {
     temperature: Option<f64>,
 }
 
-/// How a sample was made, for its description.
+/// How a sample was made, for its description and for
+/// [`SampleResults::sensitivities`](crate::spice::variation::SampleResults::sensitivities).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
+pub(super) enum Origin {
     Nominal,
+    Given,
     Corner,
-    OneAtATime,
-    MonteCarlo { seed: u64, draw: usize },
+    /// One value at the end `End` of its tolerance, the only one in the variation.
+    OneAtATime(End),
+    /// The corner expected to give the lowest or the highest metric.
+    WorstCorner(End),
+    MonteCarlo {
+        seed: u64,
+        draw: usize,
+    },
+}
+
+/// An end of a range: of a tolerance, or of a metric.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
+    Low,
+    High,
 }
 
 impl Sample {
     fn new(origin: Origin, variation: Variation) -> Self {
+        Self::at(origin, variation, None)
+    }
+
+    pub(super) fn at(origin: Origin, variation: Variation, temperature: Option<f64>) -> Self {
         Sample {
             index: 0,
             origin,
             variation,
-            temperature: None,
+            temperature,
         }
+    }
+
+    pub(super) fn origin(&self) -> Origin {
+        self.origin
     }
 
     /// The position of the sample in its [`Samples`], from 0.
@@ -80,7 +103,10 @@ impl fmt::Display for Sample {
         match self.origin {
             Origin::Nominal => write!(f, "nominal")?,
             Origin::Corner => write!(f, "corner")?,
-            Origin::OneAtATime => write!(f, "one at a time")?,
+            Origin::Given => write!(f, "given")?,
+            Origin::OneAtATime(_) => write!(f, "one at a time")?,
+            Origin::WorstCorner(End::Low) => write!(f, "worst corner, lowest")?,
+            Origin::WorstCorner(End::High) => write!(f, "worst corner, highest")?,
             Origin::MonteCarlo { seed, draw } => {
                 write!(f, "Monte Carlo, seed {seed}, draw {draw}")?;
             }
@@ -141,7 +167,7 @@ pub struct Samples {
 }
 
 impl Samples {
-    fn from_samples(samples: Vec<Sample>) -> Self {
+    pub(super) fn from_samples(samples: Vec<Sample>) -> Self {
         let mut samples = Samples {
             samples,
             threads: None,
@@ -161,6 +187,38 @@ impl Samples {
         Self::from_samples(vec![Sample::new(Origin::Nominal, Variation::new())])
     }
 
+    /// One sample for each of the `variations`, in order: samples chosen by the caller, to run
+    /// with [`Samples::run`] like the others.
+    ///
+    /// ```
+    /// use cuprite_wire::spice::variation::{Parameter, Samples, Variation};
+    ///
+    /// // The worst case of a ratio: the two resistors at opposite ends.
+    /// let ends = [(0.99, 1.01), (1.01, 0.99)].map(|(top, bottom)| {
+    ///     Variation::new()
+    ///         .with("/top", Parameter::Value, top)
+    ///         .with("/bottom", Parameter::Value, bottom)
+    /// });
+    /// let samples = Samples::from_variations(ends);
+    /// assert_eq!(
+    ///     samples.get(0).unwrap().to_string(),
+    ///     "#0 (given): /top value ×0.99, /bottom value ×1.01"
+    /// );
+    /// ```
+    ///
+    /// # Panics
+    /// If there are no `variations`. A value the netlist has no tolerance on panics in
+    /// [`Samples::run`].
+    #[track_caller]
+    pub fn from_variations(variations: impl IntoIterator<Item = Variation>) -> Self {
+        let samples: Vec<_> = variations
+            .into_iter()
+            .map(|variation| Sample::new(Origin::Given, variation))
+            .collect();
+        assert!(!samples.is_empty(), "there are no variations to run");
+        Self::from_samples(samples)
+    }
+
     /// Every combination of the ends of the tolerances of `netlist`
     /// ([`SpiceNetlist::tolerances`]): 2ⁿ samples for n tolerances, the first one with every
     /// value at its low end, the last one with every value at its high end. A tolerance of ±0
@@ -172,14 +230,17 @@ impl Samples {
     ///
     /// # Panics
     /// If `netlist` has no tolerances, or the samples would be more than [`MAX_CORNERS`]
-    /// (use [`Samples::one_at_a_time`] or [`Samples::monte_carlo`] then).
+    /// (use [`SampleResults::worst_corners`](crate::spice::variation::SampleResults::worst_corners)
+    /// or [`Samples::monte_carlo`] then, or leave out tolerances with
+    /// [`SpiceNetlist::retain_tolerances`]).
     #[track_caller]
     pub fn corners(netlist: &SpiceNetlist) -> Self {
         let tolerances = varied_tolerances(netlist);
         assert!(
             tolerances.len() <= MAX_CORNERS.ilog2() as usize,
             "{} tolerances make 2^{} corners, more than {MAX_CORNERS}; take \
-             `Samples::one_at_a_time` or `Samples::monte_carlo` instead",
+             `SampleResults::worst_corners` or `Samples::monte_carlo` instead, or leave out \
+             tolerances with `SpiceNetlist::retain_tolerances`",
             tolerances.len(),
             tolerances.len()
         );
@@ -204,7 +265,8 @@ impl Samples {
     }
 
     /// Each tolerance of `netlist` at its low end, then at its high end, the other values
-    /// nominal: 2n samples for n tolerances, to see which values the result is sensitive to.
+    /// nominal: 2n samples for n tolerances, to see which values the result is sensitive to
+    /// ([`SampleResults::sensitivities`](crate::spice::variation::SampleResults::sensitivities)).
     /// A tolerance of ±0 is left out.
     ///
     /// # Panics
@@ -214,10 +276,14 @@ impl Samples {
         let samples = varied_tolerances(netlist)
             .into_iter()
             .flat_map(|t| {
-                [t.tolerance.low(), t.tolerance.high()].map(|end| {
+                let ends = [
+                    (End::Low, t.tolerance.low()),
+                    (End::High, t.tolerance.high()),
+                ];
+                ends.map(|(end, adjustment)| {
                     let variation =
-                        Variation::new().with(t.instance.clone(), t.parameter.clone(), end);
-                    Sample::new(Origin::OneAtATime, variation)
+                        Variation::new().with(t.instance.clone(), t.parameter.clone(), adjustment);
+                    Sample::new(Origin::OneAtATime(end), variation)
                 })
             })
             .collect();
@@ -338,7 +404,8 @@ fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<&Toleranced> {
         .collect();
     assert!(
         !tolerances.is_empty(),
-        "the netlist has no tolerances to vary (give them with `PartExt::with_tolerance`)"
+        "the netlist has no tolerances to vary (give them with `PartExt::with_tolerance`; \
+         `SpiceNetlist::retain_tolerances` may have left none)"
     );
     tolerances
 }
@@ -534,6 +601,55 @@ mod tests {
     #[should_panic(expected = "the netlist has no tolerances")]
     fn test_no_tolerances() {
         let _ = Samples::one_at_a_time(&chain(&[("a", Tolerance::percent(0.0))]));
+    }
+
+    #[test]
+    fn test_from_variations() {
+        let netlist = chain(&[("a", Tolerance::percent(1.0))]);
+        let high = Variation::new().with("/a", Parameter::Value, 1.02);
+        let samples = Samples::from_variations([Variation::new(), high]).with_temperatures([85.0]);
+        let described: Vec<String> = samples.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            described,
+            [
+                "#0 (given) at 85 °C: nominal values",
+                "#1 (given) at 85 °C: /a value ×1.02",
+            ]
+        );
+        let deck = samples.get(1).unwrap().deck(&netlist).to_string();
+        assert!(deck.contains("R1 0 0 1020\n"), "{deck}");
+    }
+
+    #[test]
+    #[should_panic(expected = "there are no variations to run")]
+    fn test_from_no_variations() {
+        let _ = Samples::from_variations([]);
+    }
+
+    #[test]
+    fn test_retain_tolerances() {
+        let one_percent = Tolerance::percent(1.0);
+        let netlist = chain(&[("a", one_percent), ("ab", one_percent), ("b", one_percent)]);
+        let retained = netlist.retain_tolerances(|t| crate::naming::is_within(&t.instance, "/a"));
+        let left: Vec<_> = retained.tolerances().map(|t| t.instance.as_str()).collect();
+        assert_eq!(left, ["/a"]);
+        assert_eq!(retained.to_string(), netlist.to_string());
+        let corners = Samples::corners(&retained);
+        assert_eq!(corners.len(), 2);
+        // The samples fit the netlist with all its tolerances too.
+        for sample in &corners {
+            assert_eq!(
+                sample.deck(&retained).to_string(),
+                sample.deck(&netlist).to_string()
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "`SpiceNetlist::retain_tolerances` may have left none")]
+    fn test_retain_no_tolerances() {
+        let netlist = chain(&[("a", Tolerance::percent(1.0))]);
+        let _ = Samples::corners(&netlist.retain_tolerances(|_| false));
     }
 
     #[test]
