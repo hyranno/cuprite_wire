@@ -43,6 +43,11 @@ The format is KiCad's S-expression netlist (the "KiCad" format of Eeschema, `ver
   the same lexer. So cuprite_wire writes control characters other than `\n \r \t` raw, rejects
   them in names and labels (`InvalidName`), and reports a NUL in any other text of a part
   (`KicadNulCharacter`).
+- Escapes in strings, as KiCad 10 reads them: besides `\"`, `\\`, `\n`, `\r` and `\t`, the C escapes
+  `\a \b \f \v`, a byte in hex (`\x41`) and in octal (`\101`). A backslash before another character is
+  kept (`\q` is read as `\q`), but `\x` without a hex digit is `x`. Checked with
+  `pcbnew.FootprintLoad` as above, on a `descr` of `a\qb \x41 \101 \x \/ c` (read as
+  `a\qb A A x \/ c`).
 - KiCad 9 quotes numeric-looking values (`code`, `pin`, etc.) as strings too.
   The reader accepts both quoted and unquoted forms, but we always quote to match KiCad.
 - Indentation and line breaks are insignificant.
@@ -260,6 +265,11 @@ Observed with KiCad 10.0 on the `ecc83` demo (a three-unit valve) and on a copy 
   10 libraries with pins repeated in some units have that). A stacked pin in KiCad 10's notation
   (`[2,13]`) is one library pin, so its pads do not share a name in KiCad, but they are separate
   pins here and do (the name gets `-Pad`).
+- Of several pins with one number in a symbol (duplicate pins), Eeschema writes the name and type of
+  the first: by unit, then by position in the unit (left to right, then top to bottom), then in file
+  order. Observed with kicad-cli 10.0.8 on symbols written for this, not read from the source. The
+  KiCad libraries do not test this rule: for each of the 54 pads with duplicate pins in those of
+  KiCad 10.0.8, the first pin by unit and file order alone is the same.
 - KiCad 10's own format adds `(units (unit (name "A") (pins (pin (num "1")) ...)) ...)` to each
   component; cuprite_wire writes the 9 format without it.
 

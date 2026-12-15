@@ -90,6 +90,10 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at the points. It
   is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
+- Both backends read the results from the files of `wrdata` and the log. The shared library could
+  give the vectors directly (`ngGet_Vec_Info`), but with a second way to make a table, the same deck
+  could give results of a different shape in each backend. So only the output paths differ
+  (`SharedNgspice` makes the relative ones absolute).
 - Waveforms are measured in Rust (`spice::measure`, `SweepResult::signal`) from the values read,
   not by writing `meas` into the deck: the results stay on the one path of `wrdata`, any probe
   can be measured (`meas ... WHEN` takes no expression such as a voltage between nodes), a result
@@ -290,6 +294,25 @@ Testing a driver in hundreds of cases needs the time, the edges and the bus, not
   firmware, which lives only in the call, to the models given to it.
 - It stays in the feature `shared-ngspice`, which only loads the library when a deck is run;
   `tests/device_bench.rs` checks that a bench does not load it.
+
+### 3.8 The model and its part
+
+- **`DeviceModel` has one method, `step`.** A method giving the outputs at a time
+  (`output(&self, time, pin)`) would also be called at the trial points ngspice may reject, so it
+  would be up to the user to keep it free of side effects. Here the library keeps the outputs as
+  piecewise linear waveforms and answers ngspice from them, so a rejected point cannot reach the
+  model.
+- **The start of an analysis is `DeviceIo::is_first_point()`**, not a second method (`begin`): a
+  model without state to reset does not have to know about it.
+- **`Part::cosim_device` is hidden** (`#[doc(hidden)]`, with the feature `shared-ngspice`). `to_spice`
+  needs the pins of the device from a `Box<dyn Part>`; it is not for users to implement.
+- **The `embedded-hal` adapter is a crate of its own**, so that the versions of `embedded-hal` do not
+  decide those of `cuprite_wire`.
+- **The pins of a `Board` hold no `DeviceIo`.** Values are copied between it and a shared
+  `Rc<RefCell<State>>` at each step, for the same reason as the peers are moved (section 3.1): keeping
+  the borrowed `DeviceIo` would need `unsafe` to erase its lifetime.
+- **The characteristics are not called `OutputPin` and `InputPin`** but `OutputCharacteristics` and
+  `InputCharacteristics`, since the first two are traits of `embedded-hal` used next to them.
 
 ## 4. Co-simulation in WebAssembly
 
@@ -636,6 +659,17 @@ and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }` and
 `Threshold { level, edge }`. Users do not construct results; inputs are made by constructors and
 builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).
 
+The same question for the other public types:
+
+- `#[non_exhaustive]`: types the library makes and users read, enums likely to gain a variant
+  (`Waveform`, `ModelSource`, `SpicePartInfo`, `ErcPin`), and types that have a constructor
+  (`SpiceElement`, `IndependentSource`, `InputCharacteristics`, `OutputCharacteristics`, `Ngspice`,
+  `SharedNgspice`).
+- Exhaustive: types that users or the macros write as literals (`KicadPartInfo`, `PartFlags`,
+  `KicadPinInfo`, `Pull`), and enums that are complete (`Severity`, `Level`, `SourceKind`, `NetLabel`,
+  `Adjustment`). `PinType` is KiCad's fixed set, and a `match` on it should name every type. Types with
+  private fields do not need the attribute.
+
 ## 11. Parts with several units
 
 A multi-unit symbol (a quad comparator, a quad gate) is one part with all its units: one
@@ -753,6 +787,8 @@ Not checked:
   property of the generator: the same generator can then be a board in one product and a part of a
   larger board in another. There is no `System` type around the boards, which would need the ERC,
   simulation and probe APIs of a circuit a second time.
+- **`circuit::Board` has the name of `cuprite_wire_embedded_hal::Board`.** Both are what their users call
+  a board, and the type names are seldom written together.
 - **Global labels stop at the board.** They used to connect across the whole circuit, so two boards
   with a `GND` label each stayed connected without a ground wire: ERC did not report the missing
   wire, and a resistor for the wire was shorted. `NodeLabel::board` records the board, and
@@ -814,3 +850,60 @@ Not checked:
   a node at two positions is not, as the ground of a board is often on several pins. A
   different number of nodes is a run-time error even for arrays, so that slices of a larger
   interface can be given to the same method.
+
+## 14. Pins and names of parts, and the macros
+
+- **The default pin ID is the pad number**, not the pin name. Names such as `~`, `+` and `-` make no
+  usable ID, and several pins often share a name. `pins` renames the ones worth a name.
+- **Duplicate pins are separate pins connected inside the part** (several pins of a KiCad 10 symbol
+  with one number, [`doc/kicad_part_macro.md`](../kicad_part_macro.md#3-pins-and-pads) section 3). A pin then
+  still has one name and one type (`KicadPinInfo`, `Part::extra_pin_types`), and ERC sees the type of
+  each. Rejected: taking only the first pin (ERC would not see the types of the others), and a list of
+  pins in `KicadPinInfo` (every user of it would have to handle the list for a rare case). The ID of
+  the second is `6#2`, because `6_2` may be a real pad number, and the names may be empty or equal.
+- **The macros are function-like** (`kicad_part! { ... }`), not attributes on a struct: the fields of
+  the struct depend on the options (`value: param` adds one), which an attribute would need more rules
+  for.
+- **`kicad_part!` has a `sim` block, rather than `spice_part!` a `kicad` block**, which would have to
+  repeat every option of `kicad_part!`.
+- **Only a mapping written in the macro has to be complete.** Pins missing from the `Sim.Pins` of a
+  symbol are unused, as in KiCad, so that existing symbols work. In a mapping written by hand, a
+  forgotten pin is the likeliest mistake, so it is an error unless the pin is in `unused`.
+- **`instantiate_part` takes an `impl Part` or a `Box<dyn Part>`**, through `IntoPart`. A `Box` of a
+  concrete part type is not accepted: an implementation for `Box<P>` overlaps with the one for every
+  `Part`, since another crate may implement `Part` for a `Box` of its own type. So constructors of
+  parts return `Self`, not `Box<Self>`.
+- **S-expressions are read and written by the project's own code.** Of the crates looked at,
+  `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
+  building a tree.
+
+## 15. ERC
+
+- **The rules are implemented here, not run by KiCad.** `kicad-cli sch erc` reads only a `.kicad_sch`,
+  not a netlist, and the Python API of pcbnew has no ERC. Using it would take a writer of schematics
+  (embedded symbols, placement, the coordinates of the pin ends, labels) and of `.kicad_pro`, a way
+  back from a violation to the line of Rust, and a filter for the violations caused by the generated
+  drawing. The rules that depend only on the netlist are small in comparison. They follow the
+  behavior of KiCad's source, without code from it (`CONTRIBUTING.md`, "Licenses").
+- **A pin without a type is `passive`.** Typing the pins of an `IndependentSource` as `power_out` was
+  the alternative, but the `n` pins of several sources are on one ground, where they would conflict
+  with each other. A test bench states a supply with `power_flag` or a virtual pin instead.
+
+## 16. Generated subcircuits and Verilator builds
+
+- **A part that needs nodes of its own is written as a subcircuit** (`DigitalDriver`, `CosimDevice`,
+  `DCosim`), because a part has only pins. The definition is in the deck, with a hash of its text in
+  its name (`hashed_subcircuit` in `src/spice/subcircuit.rs`): equal definitions are written once, and
+  different ones do not collide. A `CosimDevice` has the name of its model instead, by which the model
+  is bound and its sources are found.
+- **`DigitalLoad` needs no subcircuit.** A pull-up to a voltage is written as its Norton equivalent, a
+  resistor and a current source at the pin. This has no inner node, and the deck stays easy to read.
+- **`Verilator` repeats the steps of ngspice's `vlnggen` in Rust** instead of calling it. `vlnggen` is
+  a script for ngspice that does not tell the ports of the design. Running the steps here lets the pins
+  be made from the ports, and the build be cached.
+- **The cache checks the files listed in `Vlng__verFiles.dat`**, not in the make dependencies
+  `Vlng__ver.d`, which do not escape spaces in paths (Verilator 5.032).
+- **The cache is in the user's cache directory**, because the libraries in it are loaded into the
+  process: at a predictable place in `/tmp`, another user could put one there first. A place in `target`
+  is not known at run time. The owner of the directory is compared with that of `/proc/self`, which
+  needs no dependency on `libc` but works on Linux only. The directories above it are not checked.
