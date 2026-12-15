@@ -12,7 +12,7 @@ use crate::spice::{
     Ngspice, Simulation, SimulationError, Simulator, SpiceNetlist,
     analysis::{Analysis, AnalysisCommand},
     options::{Optran, SimOptions},
-    spice_number,
+    retry, spice_number,
     terminals::initial_voltages,
 };
 
@@ -205,6 +205,47 @@ impl SpiceDeck {
     #[track_caller]
     pub fn run_retrying(&self, options: &[SimOptions]) -> Result<Simulation, SimulationError> {
         Ngspice::default().run_retrying(self, options)
+    }
+
+    /// [`SpiceDeck::run_retrying`] with a closure that runs the deck it is given: for a run that
+    /// needs something new at each attempt, such as the models of a co-simulation.
+    ///
+    /// Make the models in the closure. Models made outside would start a retry in the state the
+    /// failed attempt left them in. To read a model after the run, move it out of the closure:
+    /// what is left there is the one of the last attempt.
+    ///
+    #[cfg_attr(feature = "shared-ngspice", doc = "```no_run")]
+    #[cfg_attr(not(feature = "shared-ngspice"), doc = "```ignore")]
+    /// # use cuprite_wire::spice::{SpiceDeck, options::{Method, SimOptions}};
+    /// # use cuprite_wire::spice::cosim::{DeviceIo, DeviceModel, DeviceModels};
+    /// # #[derive(Default)]
+    /// # struct Mcu { steps: usize }
+    /// # impl DeviceModel for Mcu { fn step(&mut self, _: &mut DeviceIo<'_>) { self.steps += 1; } }
+    /// # fn example(deck: SpiceDeck) -> Result<(), cuprite_wire::spice::SimulationError> {
+    /// let mut last = None;
+    /// let sim = deck.run_retrying_by(&[SimOptions::new().method(Method::Gear)], |deck| {
+    ///     let mut mcu = Mcu::default();
+    ///     let result = deck.run_with(DeviceModels::new().with("mcu", &mut mcu));
+    ///     last = Some(mcu);
+    ///     result
+    /// })?;
+    /// println!("{} steps, retried with {:?}", last.unwrap().steps, sim.retry_options());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// Those of `run`, retried as by [`Simulator::run_retrying`].
+    ///
+    /// # Panics
+    /// If one of `options` is empty.
+    #[track_caller]
+    pub fn run_retrying_by(
+        &self,
+        options: &[SimOptions],
+        run: impl FnMut(&SpiceDeck) -> Result<Simulation, SimulationError>,
+    ) -> Result<Simulation, SimulationError> {
+        retry::run_retrying(run, self, options)
     }
 }
 

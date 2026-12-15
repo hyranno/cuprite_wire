@@ -1,14 +1,14 @@
 //! Simulations with string commands, and their errors and warnings.
 
-use super::{PSPICE_WINDOW, rc_filter_bench};
+use super::{PSPICE_WINDOW, chattering_circuit, rc_filter_bench};
 use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        Ammeter, IndependentSource, ModelSource, SimOptions, Simulator, SpiceDeck, SpiceElement,
+        Ammeter, IndependentSource, ModelSource, SimOptions, Simulator, SpiceElement,
         SpicePartInfo, Waveform, analysis::Tran,
     },
-    test_parts::{self, CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
+    test_parts::{CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
 };
 
 on_each_simulator!(
@@ -203,34 +203,10 @@ fn simulation_error(simulator: &dyn Simulator) {
     assert!(error.contains("no such vector"), "{error}");
 }
 
-/// A deck whose source switches whenever the output crosses 0.5 V, which ngspice cannot step over
-/// with its default tolerances.
-fn chattering_deck() -> SpiceDeck {
-    let element = SpiceElement::new(
-        'B',
-        ["1", "2"],
-        "V = time < 0.2m ? 0.4 : (v(FB) > 0.5 ? 0 : 1)",
-    );
-    let mut circuit = CircuitBuilder::new();
-    let source = circuit.instantiate_part(CustomPart {
-        ref_prefix: "B",
-        spice: Some(SpicePartInfo::element(element)),
-        ..CustomPart::valid()
-    });
-    let r = circuit.instantiate_part(Resistor("1k"));
-    let c = circuit.instantiate_part(test_parts::Capacitor("1n"));
-    circuit.connect(source["1"], r["1"]);
-    circuit.connect(r["2"], c["1"]);
-    circuit.label(c["1"], NetLabel::global("FB"));
-    circuit.label(source["2"], NetLabel::global("GND"));
-    circuit.label(c["2"], NetLabel::global("GND"));
-    deck_of(&circuit)
-}
-
 /// A transient analysis that stops in the middle (`Timestep too small`) is an error, although
 /// ngspice prints no `Error` line and exits with 0.
 fn aborted_transient_error(simulator: &dyn Simulator) {
-    let deck = chattering_deck().control(["tran 1u 1m", "wrdata fb.txt v(FB)"]);
+    let deck = deck_of(&chattering_circuit()).control(["tran 1u 1m", "wrdata fb.txt v(FB)"]);
     let error = simulator.run(&deck).unwrap_err();
     assert!(error.is_convergence());
     let error = simulation_error_message(error);
@@ -239,7 +215,7 @@ fn aborted_transient_error(simulator: &dyn Simulator) {
 
 /// A deck that does not converge runs again with the options given until it does.
 fn retry_until_convergence(simulator: &dyn Simulator) {
-    let deck = chattering_deck();
+    let deck = deck_of(&chattering_circuit());
     let fb = deck.voltage("FB").unwrap();
     let tran = Tran::new(1e-6, 1e-3).probe(&fb);
     let deck = deck.analysis(&tran);

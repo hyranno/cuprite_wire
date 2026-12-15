@@ -6,10 +6,11 @@ use crate::spice::{
 };
 
 /// Runs `deck` with `run`, and then with each of `options` until it converges: see
-/// [`Simulator::run_retrying`](crate::spice::Simulator::run_retrying).
+/// [`Simulator::run_retrying`](crate::spice::Simulator::run_retrying) and
+/// [`SpiceDeck::run_retrying_by`].
 #[track_caller]
 pub(crate) fn run_retrying(
-    run: impl Fn(&SpiceDeck) -> Result<Simulation, SimulationError>,
+    mut run: impl FnMut(&SpiceDeck) -> Result<Simulation, SimulationError>,
     deck: &SpiceDeck,
     options: &[SimOptions],
 ) -> Result<Simulation, SimulationError> {

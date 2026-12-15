@@ -65,6 +65,10 @@ break the API).
   the window of a transient analysis (`Quantity::RmsCurrent`). `doc/verification.md` section 7.
 - `StressCheck::for_parts` checks only the parts selected by their instance path. The report says
   how many were left out (`StressReport::left_out`), and selecting no part panics.
+- `StressCheck::for_quantities` checks only the selected quantities, e.g. without the RMS current
+  over the short window of an inrush. The report says how many ratings were left out
+  (`StressReport::left_out_quantities`), and selecting none panics. `doc/verification.md`
+  sections 7.2 and 7.3.
 - Power, current and RMS current ratings work for transistors (`Q`, `M`, `J`, `Z`), switches (`S`)
   and subcircuit models (`X`), which were the error `InvalidRating`. The netlist of a part with
   such a rating has a 0 V source in series with each of its pins, which measures the current; other
@@ -73,6 +77,8 @@ break the API).
   when it does not converge. `Simulation::retry_options` gives the options that were needed, and
   `SimulationError::is_convergence` tells a failure to converge from a mistake in the deck.
   `doc/spice_netlist_usage.md` section 3.2.
+- `SpiceDeck::run_retrying_by` retries with a closure that runs the deck, for a co-simulation, whose
+  models are made anew at each attempt. `doc/cosimulation.md` section 5.
 - Co-simulation runs a `tran` with `uic` (`Tran::with_uic`), which was the error
   `SimulationError::Cosimulation`: the models start at the first point ngspice gives, one small time
   step after time 0. `doc/cosimulation.md` section 2.

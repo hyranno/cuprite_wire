@@ -5,8 +5,8 @@
 use crate::{
     circuit::{CircuitBuilder, Named},
     naming::NetLabel,
-    spice::IndependentSource,
-    test_parts::{self, rc_filter},
+    spice::{IndependentSource, SpiceElement, SpicePartInfo},
+    test_parts::{self, Capacitor, CustomPart, Resistor, rc_filter},
 };
 
 /// Defines a module per test function, with a test running it on each [`Simulator`]:
@@ -60,3 +60,27 @@ const PSPICE_WINDOW: &str = ".SUBCKT WINDOW IN OUT
 E1 OUT 0 VALUE = { IF(V(IN) > 1 & V(IN) < 2, 5, 0) }
 .ENDS WINDOW
 ";
+
+/// A circuit whose source switches whenever the output crosses 0.5 V, which ngspice cannot step over
+/// with its default tolerances.
+pub(super) fn chattering_circuit() -> CircuitBuilder {
+    let element = SpiceElement::new(
+        'B',
+        ["1", "2"],
+        "V = time < 0.2m ? 0.4 : (v(FB) > 0.5 ? 0 : 1)",
+    );
+    let mut circuit = CircuitBuilder::new();
+    let source = circuit.instantiate_part(CustomPart {
+        ref_prefix: "B",
+        spice: Some(SpicePartInfo::element(element)),
+        ..CustomPart::valid()
+    });
+    let r = circuit.instantiate_part(Resistor("1k"));
+    let c = circuit.instantiate_part(Capacitor("1n"));
+    circuit.connect(source["1"], r["1"]);
+    circuit.connect(r["2"], c["1"]);
+    circuit.label(c["1"], NetLabel::global("FB"));
+    circuit.label(source["2"], NetLabel::global("GND"));
+    circuit.label(c["2"], NetLabel::global("GND"));
+    circuit
+}

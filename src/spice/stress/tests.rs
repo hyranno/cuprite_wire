@@ -404,6 +404,89 @@ fn test_for_parts_without_a_part() {
     let _ = StressCheck::for_parts(&netlist, |part| part == "/r3");
 }
 
+/// Only the selected quantities are recorded and reported, with the number of the others.
+#[test]
+fn test_for_quantities() {
+    let ratings = Ratings::new().rms_current(0.02).power(1.0).voltage(10.0);
+    let mut c = CircuitBuilder::new();
+    let v = c.instantiate_part(Named("vin", IndependentSource::voltage(5.0)));
+    let r = c.instantiate_part(Named("r", Resistor("100").with_ratings(ratings)));
+    let d = c.instantiate_part(Named("d", DiodeSod123::new("1N4148").with_ratings(ratings)));
+    c.connect(v[IndependentSource::P], r["1"]);
+    c.connect(r["2"], d[DiodeSod123::A]);
+    c.label(r["1"], NetLabel::global("IN"));
+    c.label(r["2"], NetLabel::global("MID"));
+    for pin in [d[DiodeSod123::K], v[IndependentSource::N]] {
+        c.label(pin, NetLabel::global("GND"));
+    }
+    let netlist = spice_netlist(&c);
+    let check = || StressCheck::new(&netlist).unwrap();
+    let rms = check()
+        .for_quantities(|q| q == Quantity::RmsCurrent)
+        .derating(2.5);
+    let others = check().for_quantities(|q| q != Quantity::RmsCurrent);
+    // Only what the quantities left need is recorded.
+    let probes = |check: &StressCheck| -> Vec<String> {
+        (check.probes())
+            .map(|probe| probe.expression().to_string())
+            .collect()
+    };
+    assert_eq!(probes(&rms), ["@D1[id]", "@R1[i]"]);
+    assert!(!probes(&others).contains(&"@R1[i]".to_string()));
+
+    // Both in one run: the values are those of the whole check.
+    let all = check();
+    let tran = Tran::new(1e-6, 1e-4)
+        .probes(rms.probes())
+        .probes(others.probes())
+        .probes(all.probes());
+    let sim = netlist.clone().deck().analysis(&tran).run().unwrap();
+    let result = sim.result(&tran).unwrap();
+    let [rms, others, all] = [rms, others, all].map(|check| check.report(&result).unwrap());
+    assert_eq!(rms.items().len(), 2);
+    assert_eq!(rms.items().len() + others.items().len(), all.items().len());
+    for item in rms.items().iter().chain(others.items()) {
+        let whole = all.get(&item.instance, item.quantity).unwrap();
+        assert_eq!((item.value, item.peak), (whole.value, whole.peak), "{item}");
+    }
+    // 42 mA is over 20 mA, and within 2.5 times as much.
+    assert!(!all.passed());
+    assert!(rms.passed(), "{rms}");
+    assert!(others.passed(), "{others}");
+    assert_eq!(all.left_out_quantities().count(), 0);
+    let left_out: Vec<_> = others.left_out_quantities().collect();
+    assert_eq!(left_out, [(Quantity::RmsCurrent, 2)]);
+    let text = others.to_string();
+    assert!(
+        text.ends_with("\nnot checked (left out): RMS current of 2 parts"),
+        "{text}"
+    );
+
+    // With the parts left out, and quantities left out one after the other.
+    let one = StressCheck::for_parts(&netlist, |part| part == "/r")
+        .unwrap()
+        .for_quantities(|q| q != Quantity::RmsCurrent)
+        .for_quantities(|q| q != Quantity::Power);
+    assert_eq!(probes(&one), ["v(\"IN\")", "v(\"MID\")"]);
+    let text = one.report(&result).unwrap().to_string();
+    assert!(
+        text.ends_with("\nnot checked (left out): 2 parts, power of 1 part, RMS current of 1 part"),
+        "{text}"
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "no rating is selected for the stress check; the quantities with a rating are: \
+                power, voltage"
+)]
+fn test_for_quantities_without_a_rating() {
+    let netlist = divider(IndependentSource::voltage(10.0));
+    let _ = StressCheck::new(&netlist)
+        .unwrap()
+        .for_quantities(|quantity| quantity == Quantity::RmsCurrent);
+}
+
 /// The power of a diode is its current times its voltage; its current and voltage are checked.
 #[test]
 fn test_diode() {

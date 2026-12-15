@@ -9,13 +9,15 @@ use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        IndependentSource, SimulationError, SpiceDeck, Waveform,
+        IndependentSource, SimOptions, SimulationError, SpiceDeck, Waveform,
+        analysis::Tran,
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics, Pull,
         },
+        tests::chattering_circuit,
     },
-    test_parts::{Line, LineDeck, deck_of},
+    test_parts::{Line, LineDeck, Resistor, deck_of},
 };
 
 /// `device` with its pin `pin` on the line `/LINE`, loaded by `load`, in a [`LineDeck`] of `stop`
@@ -51,6 +53,69 @@ impl DeviceModel for Player {
             io.wake_at(next);
         }
     }
+}
+
+/// Counts its steps and the runs it was used in.
+#[derive(Default)]
+struct Counter {
+    steps: usize,
+    starts: usize,
+}
+
+impl DeviceModel for Counter {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        self.steps += 1;
+        self.starts += usize::from(io.is_first_point());
+        io.set("out", Level::High);
+    }
+}
+
+/// A co-simulation that does not converge runs again with new models.
+#[test]
+fn test_retry_with_new_models() {
+    let mut circuit = chattering_circuit();
+    let output = OutputCharacteristics::cmos(3.3);
+    let device = circuit.instantiate_part(CosimDevice::new("mcu").output("out", output));
+    let load = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(device["out"], load["1"]);
+    for node in [device[CosimDevice::GND], load["2"]] {
+        circuit.label(node, NetLabel::global("GND"));
+    }
+    let deck = deck_of(&circuit);
+    let tran = Tran::new(1e-6, 1e-3).probe(&deck.voltage("FB").unwrap());
+    let deck = deck.analysis(&tran);
+    let loose = SimOptions::new().vntol(1.0).abstol(1.0);
+    let mut models = Vec::new();
+    let sim = deck
+        .run_retrying_by(&[SimOptions::new().itl4(20), loose.clone()], |deck| {
+            let mut counter = Counter::default();
+            let result = deck.run_with(DeviceModels::new().with("mcu", &mut counter));
+            models.push(counter);
+            result
+        })
+        .unwrap();
+    assert_eq!(sim.retry_options(), Some(&loose));
+    let end = sim.result(&tran).unwrap().scale().last().copied().unwrap();
+    assert!((end - 1e-3).abs() < 1e-9, "{end}");
+    assert_eq!(models.len(), 3);
+    for model in &models {
+        assert!(model.steps > 0);
+        assert_eq!(model.starts, 1);
+    }
+
+    // A mistake in the models is not retried.
+    let mut runs = 0;
+    let error = deck
+        .run_retrying_by(&[loose], |deck| {
+            runs += 1;
+            deck.run_with(DeviceModels::new())
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, SimulationError::Cosimulation { .. }),
+        "{error}"
+    );
+    assert_eq!(runs, 1);
 }
 
 /// An output switched at 1 us through 1 kohm into 1 nF: the rise starts at the breakpoint, so the
