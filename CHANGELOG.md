@@ -98,6 +98,8 @@ break the API).
 - `DeviceModels::with` and `with_peers` take a model borrowed for a shorter time than those bound
   before.
 - `cosim::peripherals::Pwm::pin`, as `Adc` and `Dac` have.
+- `cosim::DeviceIo::levels_settle_at` tells when the edges of the levels set in a step end, for a model
+  that carries out something for another one. `doc/cosimulation.md` section 2.
 
 ### Changed
 
@@ -113,6 +115,9 @@ break the API).
 - **Breaking**: a run of `cuprite_wire_embedded_hal` panics if an output, a DAC or a PWM duty of its
   `Board` was set before the first run. `Firmware` drove it from time 0 and `AsyncFirmware` ignored
   it; set it in the closure making the task.
+- An async SPI or I2C transaction of `cuprite_wire_embedded_hal` in which the chip changes the level
+  of an output ends with the edge, 2 ns later with `OutputCharacteristics::cmos`. Others take the same
+  time as before. `doc/cosimulation.md` section 4.3.
 
 ### Fixed
 
@@ -120,6 +125,13 @@ break the API).
   before it had left. It starts from power-on, as `AsyncFirmware` does in each analysis.
 - `AsyncFirmware` drops the future of the analysis before ahead of the next power-on, so that its
   destructors do not undo what the new future sets.
+- In an `AsyncFirmware`, what a task signaled to another one polled before it arrived at the next time
+  point only, which in a `DeviceBench` may be the end of the run. It arrives at the same time. A task
+  in a busy loop is polled up to 1000 times a point, with a warning in the log.
+- The waits of an `AsyncFirmware` (`Delay`, `Wait`, transactions) did not wake their task, so they
+  never ended in a combinator that polls only the futures woken, such as `FuturesUnordered`.
+- A pin that a chip changes in an async transaction read as before it just after the transaction: a
+  driver waiting for a data-ready line, reading and waiting again read the same data twice.
 
 ## [0.6.0] - 2026-12-14
 

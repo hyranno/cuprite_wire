@@ -45,6 +45,8 @@ pub trait SpiChip {
     /// transaction (with the feature `async`) takes the time of its words at the clock of the
     /// device and of its `DelayNs` operations, and the chip sees it whole at its end (as chip
     /// select rises): a DAC's output changes then, and a conversion read is of that time.
+    /// If the chip sets an output to another level ([`DeviceIo::set`]), the transaction ends with
+    /// the edge, so the firmware reads the new level after it; a blocking one ends before it.
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]);
 }
 
@@ -91,17 +93,19 @@ pub struct SpiDeviceHandle {
 }
 
 impl SpiDeviceHandle {
-    /// Runs a transaction on the chip, now.
+    /// Runs a transaction on the chip, now; returns when the levels it changed settle
+    /// ([`DeviceIo::levels_settle_at`]).
     ///
     /// # Panics
     /// Outside the run.
     #[track_caller]
-    pub(crate) fn run(&self, operations: &mut [Operation<'_, u8>]) {
+    pub(crate) fn run(&self, operations: &mut [Operation<'_, u8>]) -> Option<f64> {
         let mut state = self.handle.state_mut();
         let (Model::Spi(chip), mut io) = state.chip(self.handle.index, "SPI") else {
             unreachable!("not an SPI chip");
         };
         chip.transaction(&mut io, operations);
+        io.levels_settle_at()
     }
 }
 

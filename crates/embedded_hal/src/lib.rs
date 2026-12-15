@@ -76,6 +76,9 @@ struct State {
     time: f64,
     /// The time points asked for during the step (by the async waits).
     wakes: Vec<f64>,
+    /// The wakers of the async waits, to wake at the next step.
+    #[cfg(feature = "async")]
+    waiting: Vec<std::task::Waker>,
 }
 
 /// A pin of the device, looked up by name once per transient analysis.

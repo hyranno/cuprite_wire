@@ -69,6 +69,7 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | `set_voltage(pin, volts)` | drives an output to a voltage between its `low` and `high` levels (a DAC), or sets a control (section 2.2) |
 | `set_bus(pins, value)` | drives the outputs to the bits of `value`, the first pin as bit 0 |
 | `wake_at(time)` | asks for an accepted point at `time` |
+| `levels_settle_at()` | when the edges of the levels set in this step end, from which the other models read them (`None` if no level changes) |
 
 A pin is given by its name (case-insensitive) or by a `PinIndex`. A name is looked up among the
 pins at every call; a model with many pins can look them up once, with `CosimDevice::pin_index(name)`
@@ -359,7 +360,7 @@ time 0. They differ in what the task is and when it runs:
 | | `Firmware::new(&board, period, make_task, step)` | `AsyncFirmware::new(&board, make_task)` (feature `async`) |
 |---|---|---|
 | The task | a value; `step(&mut task)` is one period's work | a future (an embassy task's body, or several joined) |
-| When it runs | `make_task` at time 0, then `step` every `period` from time 0 | polled at every accepted point until it completes; it goes on when a wait ends |
+| When it runs | `make_task` at time 0, then `step` every `period` from time 0 | polled at every accepted point, and again while a task of it wakes another, until it completes; it goes on when a wait ends |
 | Inputs read | at the times of the steps | at every accepted point |
 | Time taken by the code | none: a step, its transactions and their `DelayNs` operations take zero time | waits, `DelayNs` and transactions take simulated time (the transfer at the bus clock) |
 | Traits | `embedded-hal` | `embedded-hal` and `embedded-hal-async` (`Wait`, `DelayNs`, `SpiDevice`, `I2c`) |
@@ -390,7 +391,17 @@ loop whose state is to be checked after the run, or kept across the transient an
 
 Several tasks are joined into one future by the firmware (e.g. `embassy_futures::join`). Tasks
 sharing a bus serialize their transactions as on the target (e.g. with a mutex around the bus);
-the runner does not. A future cannot go back to time 0, so the closure is called once per
+the runner does not. What a task signals to another one (a signal, a channel, a mutex released)
+arrives at the same time, whatever their order in the `join`, as the future is polled again at the
+same point while it is woken. A signal given by the model of another device, called after the
+firmware, arrives at the next point.
+
+A loop that waits for a flag and yields (`while !done() { yield_now().await }`) looks again at every
+point. It would be polled without end, so after 1000 polls at one point the future goes on at the
+next, with a warning in the log (`log::warn!`), once per analysis. For such a loop nothing is late;
+tasks that hand over more than that at one time are, which the warning is for.
+
+A future cannot go back to time 0, so the closure is called once per
 transient analysis and hands the future clones of the pins:
 
 ```rust
@@ -421,6 +432,13 @@ deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut 
   an ADC is of the voltages at that point, whatever the order of the devices. With `Firmware` the
   transaction takes no time; with `AsyncFirmware` the chip sees it whole at its end (chip select
   rising, the stop condition), after the time of the transfer.
+- If the chip sets an output to another level in an async transaction (a data-ready line released by
+  the read), the transaction ends with the edge (2 ns with `OutputCharacteristics::cmos`), so that
+  the firmware reads the pin as the chip left it: a driver that waits for the line, reads, and waits
+  again does not read the same data twice. A voltage (`set_voltage`, a DAC) is not waited for, nor
+  is a line that the circuit slows down (an RC), which is late on the target too.
+- A blocking transaction takes no time, so the pins read after it in the same step are still those of
+  the start of the step, with either runner: look at such a line in a later step.
 - Several chips may share one device (e.g. a device for a whole analog front end).
 - An output of a chip's device starts as the device starts it (`Low`, or `HiZ` for a
   bidirectional pin), and what the chip sets at time 0 reaches the firmware's inputs only at the

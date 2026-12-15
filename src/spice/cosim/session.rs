@@ -15,7 +15,7 @@ use crate::spice::{
 
 /// The waveforms of the `EXTERNAL` sources of an output pin or a control.
 #[derive(Debug, Clone)]
-struct OutputWaves {
+pub(super) struct OutputWaves {
     drive: Pwl,
     /// `None` for a control.
     enable: Option<Pwl>,
@@ -24,7 +24,7 @@ struct OutputWaves {
 impl OutputWaves {
     /// Outputs start `Low`, bidirectional pins `HiZ`, controls at their initial voltage; `None`
     /// for an input.
-    fn initial(pin: &CosimPin) -> Option<Self> {
+    pub(super) fn initial(pin: &CosimPin) -> Option<Self> {
         if let Some(control) = &pin.control {
             return Some(OutputWaves {
                 drive: Pwl::new(control.initial),
@@ -63,6 +63,19 @@ impl OutputWaves {
         }
     }
 
+    /// When the edge of the output `pin` set to `level` at `time` ends; `None` if it is at the
+    /// level already.
+    pub(super) fn level_settles_at(&self, pin: &CosimPin, time: f64, level: Level) -> Option<f64> {
+        let mut waves = self.clone();
+        waves.apply(pin, time, Drive::Level(level), &mut |_| {});
+        // In `HiZ`, what the drive does behind the open switch does not matter.
+        let drive = (level != Level::HiZ).then_some(&waves.drive);
+        let ends = drive.into_iter().chain(&waves.enable);
+        ends.filter_map(|pwl| pwl.points.last().map(|&(end, _)| end))
+            .filter(|&end| end > time)
+            .reduce(f64::max)
+    }
+
     fn apply_output(
         drive_wave: &mut Pwl,
         enable_wave: &mut Pwl,
@@ -91,8 +104,6 @@ struct DeviceRun<'m> {
     /// The indices of the peers of the model.
     peers: Vec<usize>,
     pins: Vec<PinState>,
-    /// For each pin with output characteristics.
-    waves: Vec<Option<OutputWaves>>,
     /// The nodes of the pins followed by `gnd`, in lowercase as ngspice names the vectors.
     nodes: Vec<String>,
     /// The index of the vector of each node in the current plot (`None` for the ground).
@@ -103,11 +114,8 @@ struct DeviceRun<'m> {
 
 impl DeviceRun<'_> {
     fn reset(&mut self) {
-        for (pin, waves) in self.pins.iter_mut().zip(&mut self.waves) {
-            *waves = OutputWaves::initial(&pin.pin);
-            pin.voltage = 0.0;
-            pin.read = false;
-            pin.request = None;
+        for pin in &mut self.pins {
+            *pin = PinState::new(pin.pin.clone());
         }
         self.started = false;
     }
@@ -282,11 +290,10 @@ impl<'m> CosimSession<'m> {
                     );
                 }
             }
-            let mut device = DeviceRun {
+            devices.push(DeviceRun {
                 name: name.to_string(),
                 model,
                 peers: Vec::new(),
-                waves: vec![None; pins.len()],
                 pins,
                 nodes: instance
                     .nodes
@@ -295,9 +302,7 @@ impl<'m> CosimSession<'m> {
                     .collect(),
                 vectors: Vec::new(),
                 started: false,
-            };
-            device.reset();
-            devices.push(device);
+            });
         }
         if let Some((name, _)) = models.into_iter().flatten().next() {
             return Err(format!("the circuit has no device {name:?} for a model"));
@@ -344,7 +349,7 @@ impl CosimSession<'_> {
         pin: usize,
         time: f64,
     ) -> Option<(f64, Option<f64>)> {
-        let waves = self.devices[device].waves[pin].as_ref()?;
+        let waves = self.devices[device].pins[pin].waves.as_ref()?;
         let enable = waves.enable.as_ref().map(|enable| enable.value_at(time));
         Some((waves.drive.value_at(time), enable))
     }
@@ -398,9 +403,8 @@ impl CosimSession<'_> {
             );
         }
         for &d in std::iter::once(&index).chain(&peer_indices) {
-            let device = &mut self.devices[d];
-            for (pin, waves) in device.pins.iter_mut().zip(&mut device.waves) {
-                if let (Some(drive), Some(waves)) = (pin.request.take(), waves.as_mut()) {
+            for pin in &mut self.devices[d].pins {
+                if let (Some(drive), Some(waves)) = (pin.request.take(), &mut pin.waves) {
                     waves.apply(&pin.pin, time, drive, breakpoint);
                 }
             }
