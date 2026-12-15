@@ -349,7 +349,8 @@ Verified with libngspice 44.2 (`libngspice0`, `ngSpice_Init` and `ngSpice_Comman
   library (`dlclose`) and loading it again prints the banner again and runs the next deck normally.
 - `remcirc` and `destroy all` free the circuit and the plots after a run, but the front-end
   variables stay: `option interp` in one run made the next run send interpolated points. The
-  library is therefore loaded for each run and unloaded after it.
+  library is therefore loaded for each run and unloaded after it, which takes a few milliseconds.
+  Unsetting a list of variables instead would miss what `define` and `alias` leave.
 - With a `tstart` in `tran`, `SendData` starts at the first point after `tstart`; with
   `option interp`, it sends the interpolated points, the same time many times (and the breakpoints
   asked for print `breakpoint in the past`). Co-simulation rejects both.
@@ -422,6 +423,10 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
 Verified with ngspice 44.2:
 
 - In front-end commands, quote node names containing `/` or `-`: `v("/out")`, `vdb("Net-_U1-+_")`.
+- `\` in a front-end command escapes the next character and is dropped: `echo a\nb` prints `anb`, and
+  `wrdata a\b.txt v(1)` writes `ab.txt`. So paths are written with `/` on Windows too
+  (`spice_path`), in the commands and, for one way of writing them, in `.include` lines, the library of
+  `d_cosim` and the `Sim.Library` field.
 - `meas` and `wrdata` work on the **current plot** (the last analysis run).
   Running `op` and then `meas ac ...` fails (`measure limited to tran, dc, sp, or ac analysis`);
   measure right after each analysis, or switch with `setplot`.

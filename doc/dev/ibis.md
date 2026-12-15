@@ -83,6 +83,11 @@ compared with KiCad's in the tests.
 
 ## 3. Design notes
 
+- **`ibis_part!` is a macro of its own**, not a form of `spice_part!`: the types they generate have
+  little in common (a driver is given a sequence, a corner and a pin or a pair). Like an included SPICE
+  model, the `.ibs` file is not copied into the program, and neither is the generated subcircuit: the
+  part reads the file again at run time. The macro still generates the subcircuit at all three
+  corners, so that a model that cannot be simulated is a compile error.
 - **The ports `ku` and `kd`.** Unlike KIBIS, the weights of the pullup and pulldown are ports of the
   subcircuit, driven from outside (`IbisDriver` puts the PWL sources in its own subcircuit). One
   model serves any sequence and is not regenerated for each.
@@ -95,6 +100,10 @@ compared with KiCad's in the tests.
   weights from the `[Rising Waveform]` / `[Falling Waveform]` with the I-V tables as `pwl` evaluates them, quadratic
   within `input_domain` (`PWL_DOMAIN`, 0.05 of the shorter adjacent segment) around each row. With
   the plain linear interpolation, the simulated edge missed a hand-made waveform by about 2.5 %.
+- **Beyond a table, its end segments go on.** `pwl` extrapolates them, as in KIBIS. A `[GND Clamp]` table
+  that ends at 0 V with a slope therefore conducts at positive voltages too. In an IBIS file
+  written by hand, continue the tables over the voltages to simulate (those of the example's
+  `demo_io.ibs` go to twice the supply).
 - **`C_fixture`.** The current into the fixture is that of `R_fixture` to `V_fixture` plus
   `C_fixture * dV/dt`. Waveforms with `L_fixture`, `R_dut`, `L_dut` or `C_dut` other than 0 are not
   used and listed in `notes()`.
