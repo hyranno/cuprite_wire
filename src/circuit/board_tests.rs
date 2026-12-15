@@ -733,6 +733,53 @@ fn test_board_port_not_connected() {
     assert_eq!(board_violations(&c), []);
 }
 
+/// An interface value that is connected to nothing on its board is the end of a wire, not a
+/// connection.
+#[test]
+fn test_wire_to_a_board_port_without_pins() {
+    /// A board with a resistor pin, a virtual pin and nothing on the values of its interface.
+    #[derive(Debug, Clone)]
+    struct Partial;
+    impl SubcircuitGenerator for Partial {
+        type Options = ();
+        type Interface = [Node; 3];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 3]) {
+            let r = c.instantiate_part(Resistor0603::new("1k"));
+            c.connect(r["1"], ports[0]);
+            c.virtual_pin(ports[1], PinType::Input, "probe");
+            c.label(ports[2], NetLabel::global("NC"));
+        }
+    }
+    let wired_to = |port: usize| {
+        let mut c = CircuitBuilder::new();
+        let x = c.instantiate_board(Named("x", Ports::new([(0, NetLabel::global("SIG"))])));
+        let y = c.instantiate_board(Named("y", Partial));
+        c.no_connect(x[1]);
+        for other in (0..2).filter(|other| *other != port) {
+            c.no_connect(y[other]);
+        }
+        c.connect(x[0], y[port]);
+        (c, x, y)
+    };
+    let of_x = |c: &CircuitBuilder| -> Vec<ErcViolationKind> {
+        let mut kinds = board_violations(c);
+        kinds.retain(|kind| matches!(kind, ErcViolationKind::BoardPortNotConnected { .. }));
+        kinds
+    };
+    assert_eq!(of_x(&wired_to(0).0), []);
+    assert_eq!(of_x(&wired_to(1).0), []);
+    let (mut c, x, y) = wired_to(2);
+    assert_eq!(of_x(&c), [not_connected("x:SIG", "x", &["0"])]);
+    // Not used in this product.
+    let mut unused = c.clone();
+    unused.no_connect(x[0]);
+    assert_eq!(of_x(&unused), []);
+    // A third board with a pin is a connection.
+    let z = c.instantiate_board(Named("z", Partial));
+    c.connect(y[2], z[0]);
+    assert_eq!(of_x(&c), []);
+}
+
 /// Interface values connected on the board are reported together, and a wire between two nets of
 /// one board is a connection of both.
 #[test]

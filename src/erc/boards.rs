@@ -19,8 +19,9 @@ fn share_name(a: &[&NodeLabel], b: &[&NodeLabel]) -> bool {
 
 impl Netlist {
     /// The board that has every pin on `net`, if the net reaches the interface of the board and
-    /// is connected to nothing outside: no pin, virtual pin or other board, and no other net of the
-    /// board. Labels are not connections.
+    /// is connected to nothing outside: no pin or virtual pin, outside the boards or on another one,
+    /// and no other net of the board with pins. Labels and interface values without pins on their
+    /// board are not connections.
     pub(super) fn only_board<'a>(&self, net: &'a Net) -> Option<&'a HierPath> {
         let mut ports = net
             .interface_ports

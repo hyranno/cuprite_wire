@@ -454,8 +454,15 @@ the text of a `Value` field.
   that runs everything: the result type stays open, one run of the samples with one value changed
   serves every metric and the list of sensitivities, and the corners are `Samples` like the others
   (chained, run in parallel, described in a failure). Each temperature has its own corners, as the
-  direction of a value may depend on it. A value both ends of which move the metric the same way
-  is nominal in the opposite corner, the best of the three points known.
+  direction of a value may depend on it.
+- **Values that are not monotonic are combined in the worst corners.** When both ends of a value move
+  the metric the same way, which end is the worst depends on the others: with the metric
+  `|V - target|` of a divider, the end of each resistor that moves the metric more is the lower one,
+  and both at the lower end leave V as it is. Every combination of the ends of such values is taken;
+  the value is nominal in the opposite corner, the best of the three points known. Values below
+  1/1000 of the largest span, or a millionth of the nominal metric, are not combined, because numerical errors alone make them look like
+  this, and each would double the samples. More than `MAX_CORNERS` combinations panic, as in
+  `Samples::corners`: leaving some out would pass a circuit that fails.
 - **Whether a sample is nominal or has one value changed is recorded when it is made**, not
   inferred from its variation: the end of a one-sided tolerance is nominal, and a variation given
   by the caller may have one value for another reason. A temperature with only one of the two kinds
@@ -714,7 +721,8 @@ Not checked:
 - **`BoardPortNotConnected` needs the nets of the board alone**: a wire between two interface nodes
   of one board is a connection, but two nodes connected on the board are not, and the whole
   circuit has one net in both cases. `InterfacePort::board_net` records the difference when the
-  board is merged.
+  board is merged. It is `None` for a net without pins on the board: a wire to it ends at the
+  interface, which is the mistake the rule looks for.
 - **A `no_connect` outside a board is not taken for one on its net.** It says that nothing is
   connected to the interface, and the net on the board often has several pins (a connector and what
   drives it), which would be `NoConnectConnected`. With several pins, the rest of the net is checked

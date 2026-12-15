@@ -608,7 +608,7 @@ assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
 ```
 
 - `worst_corners(metric)` makes two samples for each temperature, towards the lowest and the highest
-  metric, which have their temperature already. At each temperature this is 2n + 1 samples for n
+  metric (more for a metric that is not monotonic, see below), which have their temperature already. At each temperature this is 2n + 1 samples for n
   tolerances, and 2 for each metric: 63 for 30 tolerances and one metric.
 - `sensitivities(metric)` lists the effect of each value (`Sensitivity`: `nominal`, `at_low`,
   `at_high`, `span()`), the largest first at each temperature: which parts are worth a tighter
@@ -620,11 +620,17 @@ The result is the same as that of all the corners when each value moves the metr
 the others are. Two cases are different:
 
 - Both ends of a tolerance move the metric the same way (`is_monotonic()` is false, and the
-  `Display` says so), e.g. the mistuning of a filter. The corner has the end that moves it more,
-  and the opposite corner the nominal value.
+  `Display` says so), e.g. the mistuning of a filter or the distance from a target. Which end is
+  worse depends on the other values, so `worst_corners` makes every combination of the ends of such
+  values, and the opposite corner has their nominal value. It panics if there would be more than
+  `MAX_CORNERS` in one direction at a temperature.
 - The direction of a value depends on another one. This cannot be seen from one value at a time.
 
-So run Monte Carlo samples as well, and check that none is outside the worst corners:
+Take the value itself as the metric, not its distance from a target: `|r| r.gain` with a check of
+the lowest and the highest, rather than `|r| (r.gain - 11.0).abs()`. It takes two corners instead
+of up to 2ⁿ, and tells on which side the circuit fails.
+
+Run Monte Carlo samples as well, and check that none is outside the worst corners:
 
 ```rust
 let random = Samples::monte_carlo(&netlist, 200, 1).run(&netlist, simulate)?;

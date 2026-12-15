@@ -132,8 +132,9 @@ more rules, which KiCad does not have, find mistakes in the wiring between
 [boards](boards.md#1-boards) (`instantiate_board`):
 
 - `BoardPortNotConnected` reports an interface node of a board that has pins on the board but is
-  connected to nothing outside: no pin, virtual pin, other board or other net of the same board. A
-  label is not a connection. Interface nodes that are connected to each other on the board are one
+  connected to nothing outside: no pin or virtual pin, outside the boards or on another board, and
+  no other net with pins of the same board. A label is not a connection, nor is a wire to an
+  interface node of another board that has no pin there. Interface nodes that are connected to each other on the board are one
   net, reported once, and only if none of them is connected outside.
 - `BoardNetNamesDiffer` compares the names that boards give the net between them by their labels,
   global or local, without the path (`supply:SDA` and `/mcu/i2c/SDA` are the same name). It reports

@@ -205,12 +205,15 @@ fn is_supply_name(name: &str) -> bool {
 }
 
 /// The supply a net is drawn as, if any: a net with a global label that has a power-like name,
-/// a power pin or a power flag.
+/// a power pin or a power flag. The kind is that of the name on its board (`GND`), and the name drawn
+/// tells the boards apart (`supply:GND`), as their supplies are different nets.
 fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
-    let name = net.labels.iter().find_map(|label| match &label.label {
-        NetLabel::Global(name) => Some(name.clone()),
+    let globals = net.labels.iter().filter_map(|label| match &label.label {
+        NetLabel::Global(name) => Some((name, label.board.is_some().then(|| label.net_name()))),
         NetLabel::Local(_) => None,
-    })?;
+    });
+    // The first label outside the boards, or the smallest name on a board, as the net is named.
+    let (name, name_with_board) = globals.min_by(|(_, a), (_, b)| a.cmp(b))?;
     let is_power = |pin_type: PinType| matches!(pin_type, PinType::PowerIn | PinType::PowerOut);
     let power_pin = net.nodes.iter().any(|node| {
         let component = &components[node.component];
@@ -223,7 +226,10 @@ fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
     let power_flag = net.marks.iter().any(
         |mark| matches!(&mark.mark, ErcMark::VirtualPin { pin_type, .. } if is_power(*pin_type)),
     );
-    (is_supply_name(&name) || power_pin || power_flag).then(|| (Supply::of_name(&name), name))
+    (is_supply_name(name) || power_pin || power_flag).then(|| {
+        let drawn = name_with_board.unwrap_or_else(|| name.clone());
+        (Supply::of_name(name), drawn)
+    })
 }
 
 /// The name of a pin of a box: `<pin ID>:<KiCad pin name>`, or the pin ID if the pin has no name
