@@ -91,6 +91,12 @@ break the API).
   `doc/cosimulation.md` section 2.3, and section 4.4 for the firmware and the chips of
   `cuprite_wire_embedded_hal`; the example `i2c_eeprom_firmware` loses the power at many moments of
   a save.
+- `DeviceBench::run_until` runs until a condition is true, and is an error if it is not by a time
+  limit, so that a test does not pass because its run stopped before its checks. `Board::block_on` of
+  `cuprite_wire_embedded_hal` (feature `async`) runs a test written as a future this way and returns
+  what it gives. `doc/cosimulation.md` sections 2.3 and 4.4.
+- `DeviceModels::with` and `with_peers` take a model borrowed for a shorter time than those bound
+  before.
 - `cosim::peripherals::Pwm::pin`, as `Adc` and `Dac` have.
 
 ### Changed

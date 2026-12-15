@@ -237,6 +237,12 @@ let out = result.signal("dac", "out");                  // a `measure::Signal`
   `with_max_points` (10 million by default), e.g. an output inverted back to its own input.
 - `run` borrows the models, so running them again is a power loss at the stop time and the next
   power-on, with what they keep (a memory). `is_first_point()` is true at the first point of each run.
+- **A check that the run does not reach passes unnoticed**: with a stop time too short, an `assert!` in a
+  model after some steps is never made. For a test with an end of its own use
+  `bench.run_until(limit, models, drive, || done.get())`: it ends at the first point where the
+  condition is true, asked after the models, and is an error if that is not so by `limit`. The
+  models are borrowed, so the condition reads what they share with it, such as a `Cell`. An output
+  changed at the last point is not seen in the result, which ends there.
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
 Section 4.4 is about testing a firmware this way.
@@ -480,11 +486,36 @@ for lost_at in moments {
 - `AsyncFirmware` makes its future again in each run. `Firmware` goes on with the same task, as in
   several transient analyses: for a power-on, make a new one on the same board, with clones of the
   pins.
-- **A firmware that waits forever does not hang the test**: the run ends at its stop time. Keep in a
-  `Cell` outside the future what it got, and check that it got something.
+- **A firmware that waits forever does not hang the test**: the run ends at its stop time, or fails at
+  its limit with `block_on` (below).
 - What depends on the circuit (a filter settling, a loop closed through an amplifier) still needs the
   simulation. Sharing the `CosimDevice`s and the models between both kinds of test, as the SPI
   examples do, keeps them the same.
+
+**A test written as a future** (feature `async`) calls the driver, checks what it did, makes a chip
+fail and goes on, with the waits in the simulated time. `Board::block_on` runs it as the firmware of a
+device, until it completes, and returns what it gives and the voltages:
+
+```rust
+let (mut i2c, mut delay) = (/* a bus with a chip sharing `absent`, a `Cell` */, board.delay());
+let test = async {
+    let mut driver = Driver::new(&mut i2c, &mut delay).await.unwrap();
+    assert_eq!(driver.read().await, Ok(42));
+    absent.set(true);                                   // the chip does not answer from here on
+    assert_eq!(driver.read().await, Err(Error::Timeout));
+    driver.retries()
+};
+let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, test)?;
+```
+
+- A future that does not complete by the limit (1 s here) is an error, so the checks at its end cannot
+  be missed. Make the limit generous: only a failing test takes it all.
+- The future is made once, so it can borrow the variables of the test. What the test changes in a chip
+  is shared with the chip (an `Rc<Cell<_>>`), as the board owns the chips.
+- Create the pins before the future and use them only in it. The models are those of the other
+  devices: the devices of the board's chips are given to the firmware by `block_on`.
+- Another `block_on` with the same board is the next power-on. For a power loss in the middle of a
+  future, stop a `run` of an `AsyncFirmware` there, as above.
 
 A mock of the bus (e.g. `embedded-hal-mock`) is simpler where only the bytes of the transactions
 matter.

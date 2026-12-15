@@ -1,5 +1,7 @@
 //! Runs without a circuit ([`DeviceBench`]), compared with ngspice where both can run the models.
 
+use std::cell::Cell;
+
 use super::{
     super::{
         BenchIo, BenchResult, DeviceBench,
@@ -378,6 +380,85 @@ fn test_wakes() {
         })
         .unwrap();
     assert_eq!(result.times(), [0.0, 1e-4, 2e-4, 3e-4, stop]);
+}
+
+/// Counts its points, one every microsecond.
+struct Counter<'a>(&'a Cell<u32>);
+
+impl DeviceModel for Counter<'_> {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        self.0.set(self.0.get() + 1);
+        io.wake_at(io.time() + 1e-6);
+    }
+}
+
+/// Runs a [`Counter`] until it has counted `points` or to 10 us.
+fn count_until(points: u32) -> Result<BenchResult, SimulationError> {
+    let count = Cell::new(0);
+    let mut counter = Counter(&count);
+    let models = DeviceModels::new().with("mcu", &mut counter);
+    let bench = DeviceBench::new([CosimDevice::new("mcu").output("out", output())]);
+    let result = bench.run_until(10e-6, models, |_| {}, || count.get() == points);
+    // Not called again after the end.
+    assert!(count.get() <= points);
+    result
+}
+
+/// A run ends at the point where its condition is true, the one at the limit included.
+#[test]
+fn test_run_until() {
+    let result = count_until(4).unwrap();
+    assert_eq!(result.times().len(), 4);
+    assert!((result.times()[3] - 3e-6).abs() < 1e-15);
+    assert_eq!(result.signal("mcu", "out").value_at(2e-6), Some(0.0));
+
+    let result = count_until(11).unwrap();
+    assert_eq!(result.times().last(), Some(&10e-6));
+    assert_eq!(count_until(1).unwrap().times(), [0.0]);
+}
+
+/// A condition that is not true by the limit is an error, not a run that passes.
+#[test]
+fn test_run_until_limit() {
+    let error = reason(count_until(12));
+    assert!(
+        error.starts_with("the run was not done by its limit of 1e-5 s"),
+        "{error}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "the run ended at its first point")]
+fn test_signal_of_one_point() {
+    let _ = count_until(1).unwrap().signal("mcu", "out");
+}
+
+#[test]
+#[should_panic(expected = "the time limit of a run must be finite and positive: inf")]
+fn test_time_limit() {
+    let _ = DeviceBench::new([]).run_until(f64::INFINITY, DeviceModels::new(), |_| {}, || true);
+}
+
+/// A function can add a model of its own to the models it is given.
+#[test]
+fn test_models_with_a_shorter_borrow() {
+    fn run_with_echo(models: DeviceModels<'_>) -> usize {
+        let mut echo = Echo::default();
+        let models = models.with("echo", &mut echo);
+        DeviceBench::new([
+            CosimDevice::new("clk").output("out", output()),
+            gate("echo"),
+        ])
+        .connect(("clk", "out"), ("echo", "in"))
+        .run(6e-6, models, |_| {})
+        .unwrap();
+        echo.edges.len()
+    }
+    let mut clock = Clock::new();
+    assert_eq!(
+        run_with_echo(DeviceModels::new().with("clk", &mut clock)),
+        5
+    );
 }
 
 #[test]

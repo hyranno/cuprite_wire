@@ -9,9 +9,9 @@ use cuprite_wire::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        SpiceDeck,
+        SimulationError, SpiceDeck,
         analysis::{Probe, Tran},
-        cosim::{CosimDevice, DeviceBench, DeviceIo, DeviceModels},
+        cosim::{BenchIo, CosimDevice, DeviceBench, DeviceIo, DeviceModel, DeviceModels},
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
             OutputCharacteristics,
@@ -23,7 +23,7 @@ use cuprite_wire_embedded_hal::{
 };
 use embassy_futures::select::{Either, select};
 use embedded_hal::{
-    digital::OutputPin,
+    digital::{OutputPin, StatefulOutputPin},
     i2c::{self, ErrorKind, NoAcknowledgeSource},
     spi::Operation,
 };
@@ -291,8 +291,7 @@ fn test_i2c_transaction_time() {
 }
 
 /// Without a circuit: a driver gives up waiting for the data-ready line after its timeout, for
-/// every delay of the line around it, also if the line never goes high. The firmware's future does
-/// not end then, and the run does.
+/// every delay of the line around it, also if the line never goes high.
 #[test]
 fn test_timeout_without_circuit() {
     const TIMEOUT_US: u32 = 50;
@@ -301,27 +300,134 @@ fn test_timeout_without_circuit() {
     let delays = (0..100).map(|k| 1.5e-6 * f64::from(k) + 0.1e-6);
     for ready_at in delays.chain([f64::INFINITY]) {
         let board = Board::new();
-        let (drdy, delay) = (board.input_pin("drdy"), board.delay());
-        let outcome = Cell::new(None);
-        let mut firmware = AsyncFirmware::new(&board, || {
-            let (mut drdy, mut delay, outcome) = (drdy.clone(), delay.clone(), &outcome);
-            async move {
-                let ready = select(drdy.wait_for_high(), delay.delay_us(TIMEOUT_US)).await;
-                outcome.set(Some(matches!(ready, Either::First(_))));
-                std::future::pending().await
-            }
-        });
-        let models = DeviceModels::new().with("mcu", &mut firmware);
-        bench
-            .run(200e-6, models, |io| {
-                io.wake_at(ready_at.min(1.0));
-                let volts = if io.time() >= ready_at { 3.3 } else { 0.0 };
-                io.set_voltage("mcu", "drdy", volts);
-            })
+        let (mut drdy, mut delay) = (board.input_pin("drdy"), board.delay());
+        let drive = |io: &mut BenchIo<'_>| {
+            io.wake_at(ready_at);
+            let volts = if io.time() >= ready_at { 3.3 } else { 0.0 };
+            io.set_voltage("mcu", "drdy", volts);
+        };
+        let wait = async { select(drdy.wait_for_high(), delay.delay_us(TIMEOUT_US)).await };
+        let (ready, _) = board
+            .block_on(&bench, "mcu", 1.0, DeviceModels::new(), drive, wait)
             .unwrap();
-        drop(firmware);
-        assert_eq!(outcome.get(), Some(ready_at < 50e-6), "{ready_at}");
+        let ready = matches!(ready, Either::First(_));
+        assert_eq!(ready, ready_at < 50e-6, "{ready_at}");
     }
+}
+
+/// An I2C register of one byte, which does not answer while `absent`.
+struct Register {
+    value: u8,
+    absent: Rc<Cell<bool>>,
+}
+
+impl I2cChip for Register {
+    fn transaction(
+        &mut self,
+        _io: &mut DeviceIo<'_>,
+        operations: &mut [i2c::Operation<'_>],
+    ) -> Result<(), ErrorKind> {
+        if self.absent.get() {
+            return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+        }
+        match operations {
+            [i2c::Operation::Write([value])] => self.value = *value,
+            [i2c::Operation::Read([value])] => *value = self.value,
+            _ => panic!("{operations:?}"),
+        }
+        Ok(())
+    }
+}
+
+/// A test as a future: it looks at what the driver did, makes the chip fail and goes on, and gives a
+/// value. The next call is the next power-on, with the chip as it was left.
+#[test]
+fn test_block_on() {
+    let bench = DeviceBench::new([
+        CosimDevice::new("mcu").output("out", OutputCharacteristics::cmos(3.3)),
+        CosimDevice::new("register"),
+        CosimDevice::new("other"),
+    ]);
+    let absent = Rc::new(Cell::new(false));
+    let board = Board::new();
+    let register = Register {
+        value: 0,
+        absent: absent.clone(),
+    };
+    let mut i2c = board.i2c_bus(400e3).with_chip("register", 0x20, register);
+    let (mut out, mut delay) = (board.output_pin("out"), board.delay());
+
+    struct Other(usize);
+    impl DeviceModel for Other {
+        fn step(&mut self, _io: &mut DeviceIo<'_>) {
+            self.0 += 1;
+        }
+    }
+    let mut other = Other(0);
+    let mut log = Vec::new();
+    for power_on in 0..2 {
+        let models = DeviceModels::new().with("other", &mut other);
+        let test = async {
+            assert!(!out.is_set_high().unwrap());
+            let mut value = [0];
+            i2c.read(0x20, &mut value).await.unwrap();
+            log.push(value[0]);
+            i2c.write(0x20, &[value[0] + 7]).await.unwrap();
+            absent.set(true);
+            i2c.read(0x20, &mut value).await.unwrap_err();
+            absent.set(false);
+            out.set_high().unwrap();
+            delay.delay_us(1).await;
+            value[0]
+        };
+        let (value, result) = board
+            .block_on(&bench, "mcu", 1.0, models, |_| {}, test)
+            .unwrap();
+        assert_eq!(value, 7 * power_on);
+        // Three transactions of an address and a byte, 9 bits each, and the delay.
+        let end = result.times()[result.times().len() - 1];
+        assert!((end - (6.0 * 9.0 / 400e3 + 1e-6)).abs() < 1e-12, "{end:e}");
+        assert_eq!(result.signal("mcu", "out").value_at(end), Some(3.3));
+    }
+    assert_eq!(log, [0, 7]);
+    assert!(other.0 >= 10, "{}", other.0);
+}
+
+/// Runs `future` as the firmware of a device without pins, for at most 1 ms.
+fn block_on_for_1ms<T>(
+    board: &Board,
+    future: impl Future<Output = T>,
+) -> Result<T, SimulationError> {
+    let bench = DeviceBench::new([CosimDevice::new("mcu")]);
+    board
+        .block_on(&bench, "mcu", 1e-3, DeviceModels::new(), |_| {}, future)
+        .map(|(value, _)| value)
+}
+
+/// A test that does not get to its end fails, as the checks after the last wait were not made.
+#[test]
+fn test_block_on_limit() {
+    let board = Board::new();
+    let mut delay = board.delay();
+    let error = block_on_for_1ms(&board, delay.delay_ms(2)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("the run was not done by its limit of 1e-3 s"),
+        "{error}"
+    );
+    block_on_for_1ms(&board, delay.delay_us(999)).unwrap();
+}
+
+#[test]
+#[should_panic(expected = "a failed check")]
+fn test_block_on_passes_a_panic_on() {
+    let board = Board::new();
+    let mut delay = board.delay();
+    let _ = block_on_for_1ms(&board, async {
+        delay.delay_us(1).await;
+        panic!("a failed check");
+    });
 }
 
 /// Sets its pin low when it is dropped, as a guard of a power stage.

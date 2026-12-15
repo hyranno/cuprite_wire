@@ -156,6 +156,9 @@ impl DeviceBench {
     /// point, before the models, to give the voltages that do not come from the devices
     /// ([`BenchIo`]).
     ///
+    /// A check in a model (an `assert!` after some steps) that the run does not reach before `stop`
+    /// passes unnoticed: use [`DeviceBench::run_until`] for a test with an end of its own.
+    ///
     /// The models are borrowed, so they can be run again: a run stopped early and another one is a
     /// power loss and the next power-on, with what the models keep (the contents of a memory).
     /// As in a co-simulation, the pins start over and [`DeviceIo::is_first_point`] is true at the
@@ -183,16 +186,87 @@ impl DeviceBench {
             is_positive(stop),
             "the stop time of a run must be finite and positive: {stop}"
         );
-        self.try_run(stop, models, drive)
+        self.try_run(stop, models, drive, || false)
+            .map(|(result, _)| result)
             .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })
     }
 
+    /// Runs `models` from power-on as [`DeviceBench::run`] does, until `done` is true. It is asked
+    /// at every time point, after the models, and the run ends at the first point where it is
+    /// true. A run where it is not true by `limit` seconds is an error, so a test that does not get
+    /// to its end fails, whatever the limit; make it generous, as only a failing run takes it all.
+    ///
+    /// As the models are borrowed, `done` reads what they share with it, such as a `Cell`:
+    ///
+    /// ```
+    /// use std::cell::Cell;
+    /// use cuprite_wire::spice::cosim::{
+    ///     CosimDevice, DeviceBench, DeviceIo, DeviceModel, DeviceModels,
+    /// };
+    ///
+    /// /// Does a step of its work every 10 us.
+    /// struct Worker<'a> {
+    ///     steps: &'a Cell<u32>,
+    /// }
+    /// impl DeviceModel for Worker<'_> {
+    ///     fn step(&mut self, io: &mut DeviceIo<'_>) {
+    ///         self.steps.set(self.steps.get() + 1);
+    ///         io.wake_at(io.time() + 10e-6);
+    ///     }
+    /// }
+    ///
+    /// let bench = DeviceBench::new([CosimDevice::new("mcu")]);
+    /// let steps = Cell::new(0);
+    /// let mut worker = Worker { steps: &steps };
+    /// let models = DeviceModels::new().with("mcu", &mut worker);
+    /// let result = bench.run_until(1.0, models, |_| {}, || steps.get() == 4)?;
+    /// assert_eq!(result.times().len(), 4); // at 0, 10, 20 and 30 us
+    /// # Ok::<(), cuprite_wire::spice::SimulationError>(())
+    /// ```
+    ///
+    /// An output changed at the last point is not seen in the result, whose signals end there
+    /// before its edge: to measure it, let `done` be true at a later point.
+    ///
+    /// # Errors
+    /// [`SimulationError::Cosimulation`] if `done` is not true by `limit`, and as
+    /// [`DeviceBench::run`].
+    ///
+    /// # Panics
+    /// If `limit` is not finite and positive. A panic of a model, of `drive` or of `done` is passed
+    /// on.
+    #[track_caller]
+    pub fn run_until(
+        &self,
+        limit: f64,
+        models: DeviceModels<'_>,
+        drive: impl FnMut(&mut BenchIo<'_>),
+        done: impl FnMut() -> bool,
+    ) -> Result<BenchResult, SimulationError> {
+        assert!(
+            is_positive(limit),
+            "the time limit of a run must be finite and positive: {limit}"
+        );
+        self.try_run(limit, models, drive, done)
+            .and_then(|(result, done)| {
+                done.then_some(result).ok_or_else(|| {
+                    format!(
+                        "the run was not done by its limit of {limit:e} s (the condition of \
+                         `run_until` was never true, or the future of `block_on` did not \
+                         complete): what it waits for does not happen, or the limit is too short"
+                    )
+                })
+            })
+            .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })
+    }
+
+    /// Runs until `done` is true or to `stop`; also returns whether `done` was.
     fn try_run(
         &self,
         stop: f64,
         models: DeviceModels<'_>,
         mut drive: impl FnMut(&mut BenchIo<'_>),
-    ) -> Result<BenchResult, String> {
+        mut done: impl FnMut() -> bool,
+    ) -> Result<(BenchResult, bool), String> {
         let transient = TransientCommand {
             stop: Some(stop),
             starts_after_zero: false,
@@ -232,8 +306,9 @@ impl DeviceBench {
             if let Some(reason) = session.take_error() {
                 return Err(reason);
             }
-            if time >= stop {
-                return Ok(result);
+            let done = done();
+            if done || time >= stop {
+                return Ok((result, done));
             }
             self.check_progress(&result.times)?;
             time = pending.next_after(time).unwrap_or(stop);
@@ -405,7 +480,8 @@ impl PendingTimes {
     }
 }
 
-/// The nets of a [`DeviceBench`] at a time point, for the closure of [`DeviceBench::run`].
+/// The nets of a [`DeviceBench`] at a time point, for the closure `drive` of
+/// [`DeviceBench::run`].
 ///
 /// The methods panic for a device or a pin the bench does not have.
 #[derive(Debug)]
@@ -475,7 +551,7 @@ pub struct BenchResult {
 }
 
 impl BenchResult {
-    /// The time points, from 0 to the stop time.
+    /// The time points, from 0 to the stop time, or to the end of a [`DeviceBench::run_until`].
     pub fn times(&self) -> &[f64] {
         &self.times
     }
@@ -484,10 +560,15 @@ impl BenchResult {
     /// voltage the closure changes from one point to the next is a ramp between them.
     ///
     /// # Panics
-    /// If the bench has no such device or pin.
+    /// If the bench has no such device or pin, or the run ended at its first point, time 0
+    /// ([`DeviceBench::run_until`]).
     #[track_caller]
     pub fn signal(&self, device: &str, pin: &str) -> Signal {
         let volts = self.volts[self.bench.net(device, pin)].clone();
+        assert!(
+            volts.len() > 1,
+            "the run ended at its first point, time 0: there is no signal to measure"
+        );
         Signal::new(self.times.clone(), volts).expect("finite values at increasing times")
     }
 }

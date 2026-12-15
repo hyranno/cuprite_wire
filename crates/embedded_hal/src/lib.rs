@@ -436,7 +436,8 @@ fn check_bits(bits: u32) {
 /// while the chips keep what their models keep (a memory).
 ///
 /// [`DeviceBench`](cuprite_wire::spice::cosim::DeviceBench) runs the firmware and the chips without a
-/// circuit, for tests of many cases.
+/// circuit, for tests of many cases; `Board::block_on` (feature `async`) runs a test written as a
+/// future on one.
 ///
 /// `AsyncFirmware` (feature `async`) runs a firmware written as a future instead: it runs whenever
 /// a wait of it ends, its waits and SPI and I2C transactions take simulated time, and it starts

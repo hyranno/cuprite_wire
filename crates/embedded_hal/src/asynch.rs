@@ -2,13 +2,20 @@
 //! [`Board`], in the simulated time.
 
 use std::{
+    cell::RefCell,
     convert::Infallible,
     future::{Future, poll_fn},
     pin::Pin,
     task::{Context, Poll, Waker},
 };
 
-use cuprite_wire::spice::cosim::{DeviceIo, DeviceModel, peripherals::reached};
+use cuprite_wire::spice::{
+    SimulationError,
+    cosim::{
+        BenchIo, BenchResult, DeviceBench, DeviceIo, DeviceModel, DeviceModels,
+        peripherals::reached,
+    },
+};
 use embedded_hal::{
     i2c::{ErrorKind, SevenBitAddress},
     spi::Operation,
@@ -88,6 +95,84 @@ impl Board {
     /// A delay (the async `DelayNs`) in the simulated time.
     pub fn delay(&self) -> Delay {
         Delay(self.clone())
+    }
+
+    /// Runs `future` without a circuit, as the firmware of the device named `device` of `bench`,
+    /// from power-on until it completes; returns what it gives, and the voltages. It is the body
+    /// of a test: it calls the driver, checks what it did, makes a chip fail and goes on, with the
+    /// waits in the simulated time.
+    ///
+    /// The future runs as that of an [`AsyncFirmware`], on [`DeviceBench::run_until`]. If it does not
+    /// complete by `limit` seconds, that is an error, so the checks in it cannot be missed.
+    /// `models` has the models of the other devices; the devices of the chips on the buses of the
+    /// board are given to the firmware here. `drive` gives the voltages that do not come from the
+    /// devices.
+    ///
+    /// ```
+    /// use cuprite_wire::spice::{
+    ///     cosim::{CosimDevice, DeviceBench, DeviceModels},
+    ///     digital::OutputCharacteristics,
+    /// };
+    /// use cuprite_wire_embedded_hal::Board;
+    /// use embedded_hal::digital::OutputPin;
+    /// use embedded_hal_async::delay::DelayNs;
+    ///
+    /// /// The firmware's code: a pulse of 10 us.
+    /// async fn pulse(led: &mut impl OutputPin, delay: &mut impl DelayNs) -> u32 {
+    ///     led.set_high().unwrap();
+    ///     delay.delay_us(10).await;
+    ///     led.set_low().unwrap();
+    ///     10
+    /// }
+    ///
+    /// let bench = DeviceBench::new([
+    ///     CosimDevice::new("mcu").output("led", OutputCharacteristics::cmos(3.3))
+    /// ]);
+    /// let board = Board::new();
+    /// let (mut led, mut delay) = (board.output_pin("led"), board.delay());
+    /// let (width, result) = board.block_on(&bench, "mcu", 1e-3, DeviceModels::new(), |_| {}, async {
+    ///     let width = pulse(&mut led, &mut delay).await;
+    ///     delay.delay_us(1).await; // for the edge at the end to be in the result
+    ///     width
+    /// })?;
+    /// assert_eq!(width, 10);
+    /// assert_eq!(result.signal("mcu", "led").value_at(5e-6), Some(3.3));
+    /// # Ok::<(), cuprite_wire::spice::SimulationError>(())
+    /// ```
+    ///
+    /// The future is made once, so it can borrow the variables of the test. Create the pins before
+    /// it, but use them only in it. Another call on the same board is the next power-on, with the
+    /// chips as they were left; to lose the power at a certain time, stop a
+    /// [`DeviceBench::run`] of an [`AsyncFirmware`] there.
+    ///
+    /// # Errors
+    /// [`SimulationError::Cosimulation`] if the future does not complete by `limit`, and as
+    /// [`DeviceBench::run`].
+    ///
+    /// # Panics
+    /// If `limit` is not finite and positive. A panic of the future (a failed check), of a chip, of
+    /// a model or of `drive` is passed on.
+    #[track_caller]
+    pub fn block_on<F: Future>(
+        &self,
+        bench: &DeviceBench,
+        device: &str,
+        limit: f64,
+        models: DeviceModels<'_>,
+        drive: impl FnMut(&mut BenchIo<'_>),
+        future: F,
+    ) -> Result<(F::Output, BenchResult), SimulationError> {
+        let output = RefCell::new(None);
+        let mut task = Some(async {
+            let value = future.await;
+            *output.borrow_mut() = Some(value);
+        });
+        let make_task = || task.take().expect("a run of a bench has one power-on");
+        let mut firmware = AsyncFirmware::new(self, make_task);
+        let models = models.with_peers(device, &self.peer_devices(), &mut firmware);
+        let result = bench.run_until(limit, models, drive, || output.borrow().is_some())?;
+        let value = output.take().expect("the run ends with the output");
+        Ok((value, result))
     }
 
     /// The time of the step.
