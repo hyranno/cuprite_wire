@@ -74,7 +74,7 @@ is connected to nothing outside it, and of a wire between nets that the boards n
 left out, and with the connector at one end of the cables turned round:
 
 ```text
-warning: net "lamp1:GND": the interface of the board "lamp1" is not connected to anything outside the board: [1], [2]; its pins on the board: lamp1/J1.2 (passive), lamp1/J1.3 (passive), lamp1/C1.2 (passive), lamp1/D1.k (passive), lamp1/D2.k (passive), lamp1/D3.k (passive) and 3 more
+warning: net "lamp1:GND": the interface of the board "lamp1" is not connected to anything outside the board: [1], [2]; its pins on the board: lamp1/J1: 2, 3; lamp1/C1: 2; lamp1/D1: k; lamp1/D2: k; lamp1/D3: k; lamp1/D4: k; and 2 other pins
   at examples/supply_and_lamps/main.rs:42:22
 ```
 
@@ -85,7 +85,7 @@ warning: net "supply:+5V" connects boards that name it differently: "/lamp1/MONI
 ```
 
 `[1]` and `[2]` are the indices of the nodes in the interface, an array, counted from 0. The pins of
-the connectors (`J1.2`, `J1.3`) come first among the pins of the net, and show where the wires are missing.
+the connectors (2 and 3 of `J1`) come first among the pins of the net, and show where the wires are missing.
 
 Both are warnings, so check in a test that there are none: `report.assert_clean()`.
 

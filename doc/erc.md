@@ -136,9 +136,9 @@ more rules, which KiCad does not have, find mistakes in the wiring between
   no other net with pins of the same board. A label is not a connection, nor is a wire to an
   interface node of another board that has no pin there. Interface nodes that are connected to each other on the board are one
   net, reported once, and only if none of them is connected outside. The message names the interface
-  nodes (by their index from 0, `[7]`, if the interface is an array) and the first few pins of the net
-  on the board, those of connectors (references starting with `J`) first; `pins` of the violation has
-  them all.
+  nodes (by their index from 0, `[7]`, if the interface is an array) and the pins of the net on the
+  board by part (`lamp1/J1: 2, 3`), those of connectors (references starting with `J`) first. It
+  shows the first few parts and pins of each; `pins` of the violation has them all.
 - `BoardNetNamesDiffer` compares the names that boards give the net between them by their labels,
   global or local, without the path (`supply:SDA` and `/mcu/i2c/SDA` are the same name). It reports
   the net if the boards have no name in common (with three boards or more, also through a board

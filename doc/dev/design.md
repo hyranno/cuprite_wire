@@ -771,7 +771,9 @@ Not checked:
   array are indices from 0, next to the numbers from 1 of `connect_pins`. Writing them from 1 would not
   help: a board with two connectors has one array for both, and `connect_pins` is given slices of it.
   `J1.8` is right in each case. The connectors come first, as a ground has many other pins and the
-  message shows only a few.
+  message shows only a few. It lists them by part, with a limit on the parts and on the pins of each,
+  so that one connector with many ground pins does not hide the others. It does not guess which
+  connector the missing wire belongs to: the net does not tell.
 - **Virtual pins on one net conflict with each other** like any pins. Leaving them out would allow
   `PowerOut` on every ground pin of a header in `check_subcircuit`, but the same conflict of two ports
   is how a supply shorted to the ground on the board is found, and the types do not tell the two
