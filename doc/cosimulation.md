@@ -5,7 +5,7 @@ drives it: a Rust model, such as the control logic of a microcontroller's firmwa
 or a digital model compiled into a shared library, such as an HDL design (section 6).
 Rust models need the `shared-ngspice` feature and the ngspice shared library (`libngspice0`); see
 [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running ngspice. A complete
-example is `examples/pwm_dac_feedback.rs`
+example is [`examples/pwm_dac_feedback.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/pwm_dac_feedback.rs)
 (`cargo run --example pwm_dac_feedback --features shared-ngspice`).
 
 ## 1. Overview
@@ -235,10 +235,10 @@ ones):
 
 | Example | Firmware |
 |---|---|
-| `pwm_dac_firmware` | the regulator of section 3 as a firmware module depending only on `core` and `embedded-hal` |
-| `spi_adc_dac_firmware` | a periodic task reading a delta-sigma ADC and writing a DAC on an SPI bus |
-| `async_adc_dac_firmware` | the same as async tasks: waits for the ADC's data-ready line, joined with a heartbeat LED |
-| `i2c_eeprom_firmware` | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses) |
+| [`pwm_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/pwm_dac_firmware.rs) | the regulator of section 3 as a firmware module depending only on `core` and `embedded-hal` |
+| [`spi_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/spi_adc_dac_firmware.rs) | a periodic task reading a delta-sigma ADC and writing a DAC on an SPI bus |
+| [`async_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/async_adc_dac_firmware.rs) | the same as async tasks: waits for the ADC's data-ready line, joined with a heartbeat LED |
+| [`i2c_eeprom_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/i2c_eeprom_firmware.rs) | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses) |
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};

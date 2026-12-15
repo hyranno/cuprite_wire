@@ -234,7 +234,7 @@ check_subcircuit(&Mcu, &(), &ports, &ErcSettings::default())?.assert_clean();
 ```
 
 `check_subcircuit` fails only if the subcircuit cannot be converted to a netlist.
-`examples/sensor_frontend/` checks each of its subcircuits this way, and the whole board before
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) checks each of its subcircuits this way, and the whole board before
 writing its netlist.
 
 A subcircuit that places units of a shared part of the circuit around it
@@ -259,4 +259,4 @@ check_subcircuit(&Channel { comparator, unit: 2 }, &(), &ports, &ErcSettings::de
 The units placed outside the subcircuit are left out, and `MissingUnit` and the rules after it are
 not reported. The pins common to every unit are checked if the subcircuit connects them, and left
 to the circuit around it if no placement connects them to anything.
-`examples/comparator_bank.rs` checks a channel of its board this way.
+[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs) checks a channel of its board this way.

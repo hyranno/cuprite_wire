@@ -5,7 +5,7 @@ low-pass filter. It describes the filter as a subcircuit, tests it with ERC and 
 simulation, checks the whole board, and imports it into pcbnew. Each step links to the document
 that covers its topic in full.
 
-The complete code is in [`examples/getting_started/`](../examples/getting_started/):
+The complete code is in [`examples/getting_started/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/getting_started):
 
 ```sh
 cargo run --example getting_started --features kicad-libraries > getting_started.net
@@ -352,4 +352,4 @@ format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#
 | look at the circuit as a drawing | [`schematic.md`](schematic.md) |
 | simulate digital I/O with IBIS models | [`ibis_part_macro.md`](ibis_part_macro.md), [`ibis.md`](ibis.md) |
 | run firmware models against the circuit | [`cosimulation.md`](cosimulation.md), [`web.md`](web.md) |
-| see a larger board with several subcircuits and their tests | [`examples/sensor_frontend/`](../examples/sensor_frontend/) |
+| see a larger board with several subcircuits and their tests | [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) |

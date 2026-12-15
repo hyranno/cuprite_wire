@@ -33,6 +33,10 @@ break the API).
   `UnknownPinNumber` or `DuplicatePinNumber`. `doc/boards.md` section 2.
 - `doc/boards.md`: a guide to circuits of several boards, with the example `supply_and_lamps`
   (feature `kicad-libraries`), a supply board and two lamp boards of the same design.
+- `KicadBom::display_row` writes a row with the labels of its columns (`Refs=R1,R2 Value=10k ...`),
+  for the message of an assertion.
+- The guides link to the examples on GitHub, as the packages on crates.io do not contain them, and
+  `doc/verification.md` section 1.5 shows how to check the warnings of ngspice in a test.
 
 ## [0.6.0] - 2026-12-14
 
@@ -310,6 +314,8 @@ break the API).
   needs no `GND` label.
 - A `Waveform::Pwl` leaves out of the netlist the points in the middle of a flat stretch (with the
   same value as both neighbors), which ngspice made breakpoints without changing the waveform.
+  ngspice then takes other time steps, so a circuit on the edge of convergence may now stop with
+  `Timestep too small`, or pass where it stopped; limit the step with `Tran::with_max_step`.
 - **Breaking** (`cuprite_wire_embedded_hal`): `Firmware::new(&board, period, make_task, step)`
   takes a closure making the task instead of the task. The run calls it once, at time 0 of the
   first transient analysis, so the firmware's initialization sees and drives the circuit; move the

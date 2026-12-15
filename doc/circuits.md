@@ -5,7 +5,7 @@ subcircuits, and how errors are reported. The same circuit is exported to KiCad
 ([`kicad_netlist_usage.md`](kicad_netlist_usage.md)), simulated
 ([`spice_netlist_usage.md`](spice_netlist_usage.md)), checked ([`erc.md`](erc.md)) and drawn
 ([`schematic.md`](schematic.md)). The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-`examples/sensor_frontend/` shows a whole board with subcircuits, parts from its own libraries, and tests.
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) shows a whole board with subcircuits, parts from its own libraries, and tests.
 
 ## 1. Pipeline
 
@@ -167,7 +167,7 @@ for unit in 1..=4 {
   ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5) by giving it a `SharedPart` of its own,
   made by another builder: `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
 
-`examples/comparator_bank.rs` places the four comparators of an LM339 in four channels.
+[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs) places the four comparators of an LM339 in four channels.
 
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as

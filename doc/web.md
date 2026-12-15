@@ -6,7 +6,7 @@ a speed relative to real time while the page changes values of the circuit and s
 of its nodes. It is meant for a circuit whose design is done: develop and test it on the desktop
 as usual, then put it on a web page (e.g. on GitHub Pages) for others to try.
 
-The example `examples/web_backup_supply/` in the repository is a complete page: a supply backed
+The example [`examples/web_backup_supply/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/web_backup_supply) in the repository is a complete page: a supply backed
 up by a battery, where the page sets the supply, the battery, the load and a compensation jumper.
 
 ## 1. The program

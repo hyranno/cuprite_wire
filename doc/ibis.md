@@ -12,7 +12,7 @@ The files are read by the crate `cuprite_wire_ibis`, re-exported as `cuprite_wir
 (section 8). See [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running
 ngspice; its section 3.5 compares IBIS buffers with the linear pin models of
 `cuprite_wire::spice::digital`, which are simpler when only the logic levels matter. A complete
-example is `examples/ibis_signal_integrity/` (section 7):
+example is [`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity) (section 7):
 
 ```sh
 cargo run --example ibis_signal_integrity --features ibis
@@ -192,7 +192,7 @@ the circuit under test.
 
 ## 7. The example
 
-`examples/ibis_signal_integrity/` links two chips of a made-up IBIS file (`demo_io.ibs`, written
+[`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity) links two chips of a made-up IBIS file (`demo_io.ibs`, written
 for the example; vendors' files are larger but read the same way) by traces of 1 ns:
 
 - a 50 MHz clock from a 3.3 V LVCMOS output (about 16 ohms) on a 50 ohm trace to an LVCMOS input,

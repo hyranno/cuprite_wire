@@ -34,6 +34,12 @@ pub trait SpiChip {
     /// the pins of the chip's device at the time of the firmware's step. The chip fills the words
     /// read (`Read`, the read buffer of `Transfer`, `TransferInPlace`).
     ///
+    /// embedded-hal leaves to the implementation of the bus which words are sent during a `Read`
+    /// and after the end of a write buffer shorter than the read buffer of its `Transfer`. A model
+    /// takes them as 0x00. If they matter to the chip (it decodes a command while it sends data),
+    /// its driver should choose them with `Transfer` or `TransferInPlace`, as another
+    /// implementation may send others, such as 0xFF.
+    ///
     /// A blocking transaction takes no simulated time, `DelayNs` operations included: they are
     /// in `operations` for a chip that checks its timing, but do not advance the time. An async
     /// transaction (with the feature `async`) takes the time of its words at the clock of the

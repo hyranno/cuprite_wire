@@ -84,6 +84,14 @@ impl SpiceDeck {
     }
 
     /// Adds a line after the elements, e.g. `.options reltol=1e-4`, `.ic v(/out)=0` or `.tran 1u 1m`.
+    ///
+    /// The line is written as it is, and ngspice ignores some lines about a node that does not
+    /// exist. Take the name of a node from [`SpiceNetlist::node`] of [`SpiceDeck::netlist`], which
+    /// also knows the aliases of [`CircuitBuilder::sim_alias`]: the node has the name of the net,
+    /// not of the alias. [`SpiceDeck::initial_condition`] and [`SpiceDeck::nodeset`] write `.ic` and
+    /// `.nodeset` from the name of a net or an alias, and check it.
+    ///
+    /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
     pub fn directive(mut self, line: impl Into<String>) -> Self {
         self.directives.push(line.into());
         self
@@ -125,6 +133,7 @@ impl SpiceDeck {
     ///
     /// The block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
     /// and ends with `quit`. Quote node names containing `/` or `-` in expressions: `v("/out")`.
+    /// Take the names of nodes from [`SpiceNetlist::node`], as for [`SpiceDeck::directive`].
     pub fn control<S: Into<String>>(mut self, commands: impl IntoIterator<Item = S>) -> Self {
         self.control.extend(commands.into_iter().map(Into::into));
         self

@@ -22,7 +22,7 @@ preamp.write(&mut std::fs::File::create("preamp.json")?)?;              // one s
 ```
 
 `Schematic` is written with `Display` or `Schematic::write`. The output is deterministic.
-`examples/sensor_frontend/` writes its drawings:
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) writes its drawings:
 
 ```sh
 cargo run --example sensor_frontend -- --schematic > board.json
@@ -140,7 +140,7 @@ The renderer places the flags around the drawing as the layout goes, not on fixe
 ## 6. Checking the renderers
 
 `cargo xtask schematic` draws the golden files of the tests (`tests/golden/*_schematic.json`) and
-the drawings of `examples/sensor_frontend/` (the board and each subcircuit) with both renderers
+the drawings of [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) (the board and each subcircuit) with both renderers
 into `target/schematic/`. Both validate the JSON against their schema, and the task fails if a
 drawing cannot be made (only a warning for the known error of netlist2svg above). CI runs it on
 Linux.

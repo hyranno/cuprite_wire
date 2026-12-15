@@ -6,7 +6,7 @@ drawing of its own. This document explains how to describe, check, simulate and 
 circuit. The parts, nodes and subcircuits that the boards are made of are in
 [`circuits.md`](circuits.md).
 
-`examples/supply_and_lamps/` uses each section below: a supply board and two lamp boards of the same
+[`examples/supply_and_lamps/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/supply_and_lamps) uses each section below: a supply board and two lamp boards of the same
 design, connected by cables.
 
 ```sh
