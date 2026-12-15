@@ -333,8 +333,10 @@ pub trait PartExt: Sized {
     /// The part with the maximum ratings of `ratings`, each replacing the rating of the same
     /// quantity of its type (e.g. the typical ratings of the [`basic`](crate::basic) parts), for
     /// the [stress check](crate::spice::stress). A power rating needs a part simulated by `R` or
-    /// `D` elements, and a current or RMS current rating by `R`, `C`, `L` or `D` elements, which
-    /// is checked when the SPICE netlist is made. It does not change what is simulated.
+    /// `D` elements or by transistors, switches or subcircuits (`Q`, `M`, `J`, `Z`, `S`, `X`), and
+    /// a current or RMS current rating by these or `C` or `L`, which is checked when the SPICE
+    /// netlist is made. The netlist then has a 0 V source in series with each terminal of the
+    /// latter, which measures its current and does not change the simulation.
     ///
     /// ```
     /// use cuprite_wire::{

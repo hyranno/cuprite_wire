@@ -63,6 +63,10 @@ break the API).
   the window of a transient analysis (`Quantity::RmsCurrent`). `doc/verification.md` section 7.
 - `StressCheck::for_parts` checks only the parts selected by their instance path. The report says
   how many were left out (`StressReport::left_out`), and selecting no part panics.
+- Power, current and RMS current ratings work for transistors (`Q`, `M`, `J`, `Z`), switches (`S`)
+  and subcircuit models (`X`), which were the error `InvalidRating`. The netlist of a part with
+  such a rating has a 0 V source in series with each of its pins, which measures the current; other
+  netlists are unchanged. `doc/verification.md` section 7.
 
 ### Changed
 

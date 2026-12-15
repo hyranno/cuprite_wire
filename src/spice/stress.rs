@@ -35,6 +35,7 @@ use crate::{
         analysis::{OpResult, Probe, ProbeError, SweepResult, SweepScale},
         measure::Signal,
         netlist::SimulatedPart,
+        terminals::{DEVICES, Terminal},
     },
     trace::Trace,
 };
@@ -44,18 +45,21 @@ use crate::{
 #[non_exhaustive]
 pub enum Quantity {
     /// The power the part dissipates, in watts: of its resistors (`R` elements) and diodes (`D`),
-    /// compared on average over the window of a transient analysis, and at its peak over a DC
-    /// sweep, where each point is a steady state.
+    /// and the power into the terminals of its transistors (`Q`, `M`, `J`, `Z`), switches (`S`)
+    /// and subcircuits (`X`). It is compared on average over the window of a transient analysis,
+    /// and at its peak over a DC sweep, where each point is a steady state. The peak at the
+    /// terminals includes the power that charges the capacitances of the element.
     Power,
     /// The voltage across the part, in volts: the highest voltage of the nodes of its elements
     /// minus the lowest (the voltage between the pins of a two-pin part, the supply span of an
     /// IC), compared at its peak.
     Voltage,
     /// The current through the part, in amperes: the largest magnitude of the current of its
-    /// elements (`R`, `C`, `L` or `D`), compared at its peak.
+    /// elements (`R`, `C`, `L` or `D`) and of the terminals of its transistors (`Q`, `M`, `J`,
+    /// `Z`), switches (`S`) and subcircuits (`X`), compared at its peak.
     Current,
-    /// The RMS current through the part, in amperes: the largest RMS current of its elements (`R`,
-    /// `C`, `L` or `D`) over the window of a transient analysis, for a rating that is a matter of
+    /// The RMS current through the part, in amperes: the largest RMS current of its elements or
+    /// their terminals, as for [`Quantity::Current`], over the window of a transient analysis, for a rating that is a matter of
     /// heat, such as the ripple current of a capacitor or the continuous current of an inductor.
     /// Over a DC sweep, where each point is a steady state, it is compared at its peak.
     RmsCurrent,
@@ -208,6 +212,14 @@ impl Ratings {
         }
     }
 
+    /// Whether a rating needs the currents of the elements.
+    pub(crate) fn needs_current(&self) -> bool {
+        self.iter().any(|(quantity, _)| match quantity {
+            Quantity::Power | Quantity::Current | Quantity::RmsCurrent => true,
+            Quantity::Voltage => false,
+        })
+    }
+
     /// The ratings given, in order.
     fn iter(&self) -> impl Iterator<Item = (Quantity, f64)> + '_ {
         Quantity::ALL
@@ -238,7 +250,7 @@ pub(crate) fn check_ratings(
     ratings: &Ratings,
     devices: impl Iterator<Item = char> + Clone,
 ) -> Result<(), String> {
-    let check = |quantity: Quantity, accepted: &[char], which: &str| {
+    let check = |quantity: Quantity, accepted: &[char]| {
         let article = match quantity {
             Quantity::RmsCurrent => "an",
             _ => "a",
@@ -246,17 +258,24 @@ pub(crate) fn check_ratings(
         if ratings.get(quantity).is_none() {
             return Ok(());
         }
-        match devices.clone().find(|d| !accepted.contains(d)) {
-            Some(device) => Err(format!(
-                "{article} {quantity} rating needs {which} elements, not {device} (measure the \
-                 {quantity} with `SpiceDeck::device_parameter` instead)"
-            )),
+        let accepts = |d: &char| accepted.contains(d) || DEVICES.contains(d);
+        match devices.clone().find(|d| !accepts(d)) {
+            Some(device) => {
+                let names: Vec<String> = (accepted.iter().chain(&DEVICES))
+                    .map(char::to_string)
+                    .collect();
+                let (last, others) = names.split_last().expect("there are devices");
+                Err(format!(
+                    "{article} {quantity} rating needs {} or {last} elements, not {device}",
+                    others.join(", ")
+                ))
+            }
             None => Ok(()),
         }
     };
-    check(Quantity::Power, &['R', 'D'], "R or D")?;
+    check(Quantity::Power, &['R', 'D'])?;
     for quantity in [Quantity::Current, Quantity::RmsCurrent] {
-        check(quantity, &['R', 'C', 'L', 'D'], "R, C, L or D")?;
+        check(quantity, &['R', 'C', 'L', 'D'])?;
     }
     Ok(())
 }
@@ -274,6 +293,8 @@ enum PowerTerm {
         current: usize,
         nodes: [NodeProbe; 2],
     },
+    /// The current into a terminal times its voltage.
+    Terminal { current: usize, node: usize },
 }
 
 /// What is recorded for a part with ratings.
@@ -286,7 +307,7 @@ struct CheckedPart {
     /// The nodes of the elements, for the voltage.
     nodes: Vec<NodeProbe>,
     power: Vec<PowerTerm>,
-    /// The currents of the elements.
+    /// The currents of the elements, or of their terminals.
     currents: Vec<usize>,
 }
 
@@ -415,7 +436,7 @@ impl StressCheck {
                     Ok(Some(set.add(Probe::node_voltage(node))))
                 }
             };
-            let elements: Vec<(&str, &[String])> = part
+            let elements: Vec<(&str, &[String], &[Terminal])> = part
                 .elements
                 .clone()
                 .map(|i| netlist.element_at(i))
@@ -433,7 +454,7 @@ impl StressCheck {
             if part.ratings.get(Quantity::Voltage).is_some() {
                 let mut names: Vec<&str> = elements
                     .iter()
-                    .flat_map(|(_, nodes)| nodes.iter().map(String::as_str))
+                    .flat_map(|(_, nodes, _)| nodes.iter().map(String::as_str))
                     .collect();
                 names.sort_unstable();
                 names.dedup();
@@ -442,7 +463,17 @@ impl StressCheck {
                 }
             }
             if part.ratings.get(Quantity::Power).is_some() {
-                for (name, nodes) in &elements {
+                for (name, nodes, terminals) in &elements {
+                    if !terminals.is_empty() {
+                        for terminal in *terminals {
+                            // A current into the ground carries no power.
+                            if let Some(node) = node(&mut set, &terminal.net)? {
+                                let current = set.add(Probe::source_current(&terminal.source));
+                                checked.power.push(PowerTerm::Terminal { current, node });
+                            }
+                        }
+                        continue;
+                    }
                     let term = if device(name) == Some('D') {
                         PowerTerm::Diode {
                             current: set.add(Probe::device_parameter(name, "id")),
@@ -457,7 +488,14 @@ impl StressCheck {
             if part.ratings.get(Quantity::Current).is_some()
                 || part.ratings.get(Quantity::RmsCurrent).is_some()
             {
-                for (name, _) in &elements {
+                for (name, _, terminals) in &elements {
+                    if !terminals.is_empty() {
+                        let currents = terminals
+                            .iter()
+                            .map(|terminal| set.add(Probe::source_current(&terminal.source)));
+                        checked.currents.extend(currents);
+                        continue;
+                    }
                     let parameter = if device(name) == Some('D') { "id" } else { "i" };
                     checked
                         .currents
@@ -502,8 +540,10 @@ impl StressCheck {
     }
 
     /// The probes to record in the analysis: the voltages of the nodes of the parts, and the
-    /// power and the current of their elements (device parameters; see
-    /// [`SpiceDeck::device_parameter`](crate::spice::SpiceDeck::device_parameter)).
+    /// power and the current of their elements (device parameters, see
+    /// [`SpiceDeck::device_parameter`](crate::spice::SpiceDeck::device_parameter), or the currents
+    /// of the 0 V sources that the netlist has at the terminals of transistors, switches and
+    /// subcircuits with such a rating).
     pub fn probes(&self) -> impl Iterator<Item = Probe> + '_ {
         self.probes.iter().cloned()
     }
@@ -643,6 +683,9 @@ impl CheckedPart {
                         PowerTerm::Resistor(p) => value(p, point),
                         PowerTerm::Diode { current, nodes } => {
                             value(current, point) * (node(nodes[0], point) - node(nodes[1], point))
+                        }
+                        PowerTerm::Terminal { current, node } => {
+                            value(current, point) * value(node, point)
                         }
                     })
                     .sum(),
@@ -850,3 +893,6 @@ impl fmt::Display for StressReport {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod terminal_tests;

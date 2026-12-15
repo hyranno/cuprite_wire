@@ -450,8 +450,21 @@ the text of a `Value` field.
   section 6.7). A probe therefore carries whether it must be saved, and an analysis with such probes
   writes `save all ...` before its command; `all` keeps the node voltages and currents the other
   probes read. The power of a diode is its current times its voltage, as `@d1[p]` is `inf` in
-  ngspice 44.2. Power and current are limited to the elements whose parameters are known (`R`, `D`;
-  `R`, `C`, `L`, `D`), and `to_spice` reports other ratings rather than the check skipping them.
+  ngspice 44.2. A rating of an element that has neither these nor terminals to measure is reported
+  by `to_spice` rather than skipped by the check.
+- **Transistors, switches and subcircuits are measured at their terminals**, by a 0 V source in
+  series with each pin. A subcircuit has no parameters, and `@m1[p]` of a `VDMOS` is several times
+  too high while it switches (the same section 6.7), which is when its losses matter. Diodes keep
+  their parameter, which agrees with the terminals, so that the netlists of the parts of `basic`
+  have no sources.
+  - The sources are written only for a part with a power or a current rating: other netlists do not
+    change, and the rating is given where the netlist is made, before any check.
+  - They are no elements of the netlist (`SpiceLine::terminals`), so they are not found by
+    `SpiceDeck::current("/q1")`, not listed in its errors, and have no part.
+  - There is one for each pin, not for each node: the source and the bulk of a MOSFET on the same
+    pin share it, as the current of the pin is their sum.
+  - A `.ic` is repeated for the nodes behind the sources, including one given as a directive: with
+    `uic` the simulation would differ otherwise, without a message.
 - **Power is compared on average over the window, voltage and current at their peaks**: a
   resistor's power rating is for a continuous load, while a voltage over the rating breaks a part
   at once. The peak power is in the report for parts rated for pulses. Over a DC sweep the power

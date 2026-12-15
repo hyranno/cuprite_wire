@@ -519,6 +519,33 @@ Verified with ngspice 44.2:
   resistor (`@r1[p]`) and of a bipolar transistor (`@q1[p]`) are right, and those of a capacitor
   and an inductor are the signed power of the stored energy. Reproduce with `V1 in 0 1`,
   `R1 in b 100`, `D1 b 0 dmod`, `.model dmod d`, then `op` and `show d1`.
+- The power of a `VDMOS` (`@m1[p]`) is right at DC, but wrong while it switches, and so is its
+  current (`@m1[id]`) at the edges. In the deck below, the sum over the terminals of their voltage
+  times their current is 42 mW on average and 3.9 W at its peak, while `@m1[p]` is 200 mW and
+  14.6 W. In the same circuit, `@q1[p]` of a bipolar transistor is within 1 % of the terminals on
+  average (it leaves out the power into the capacitances), and `@d1[id]` of a diode has the
+  current of its capacitance: within 0.1 % on average, with single points at an edge 5 % off.
+
+  ```text
+  Vdd vdd 0 10
+  Vg g0 0 PULSE(0 10 0 10n 10n 490n 1u)
+  Rg g0 g 10
+  Rl vdd d 10
+  Vd d di 0
+  Vgs g gi 0
+  Vs 0 si 0
+  M1 di gi si mmod
+  .model mmod VDMOS(Vto=2 Kp=20 Rd=20m Rs=5m Cgdmax=500p Cgdmin=50p Cgs=800p Cjo=300p Is=1p Rb=10m)
+  .control
+  save all @m1[p]
+  tran 1n 10u 0 1n
+  wrdata m.txt v(d) v(g) i(vd) i(vgs) @m1[p]
+  .endc
+  ```
+- A 0 V source in series with a terminal does not change the waveforms, also with `rshunt`, except
+  for a `tran` with `uic`: it starts the capacitances of a device from the `.ic` of its own nodes,
+  so those behind the source start from 0 V. With an `.ic` on both nodes the result is the same to
+  the last digit. Without `uic`, the operating point gives both nodes the voltage.
 
 ### 6.8 Errors and warnings
 
