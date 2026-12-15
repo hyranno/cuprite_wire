@@ -1,11 +1,14 @@
 //! Chips on SPI buses, reached by the firmware through `SpiDevice`.
 
-use std::convert::Infallible;
+use std::{cell::RefCell, convert::Infallible, rc::Rc};
 
 use cuprite_wire::spice::cosim::DeviceIo;
 use embedded_hal::spi::{self, Operation};
 
-use crate::{Board, Handle, chip::Model};
+use crate::{
+    Board, Handle,
+    chip::{Model, borrow_shared},
+};
 
 /// The model of a chip on an SPI bus (an ADC, a DAC, a sensor), driving the pins of a
 /// [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) of its own, as a firmware would see
@@ -48,6 +51,22 @@ pub trait SpiChip {
     /// If the chip sets an output to another level ([`DeviceIo::set`]), the transaction ends with
     /// the edge, so the firmware reads the new level after it; a blocking one ends before it.
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]);
+}
+
+/// A chip shared with the test, which keeps a clone to look at the chip or change it (make it fail)
+/// during the run and after it.
+///
+/// # Panics
+/// A step or a transaction panics if the chip is borrowed then: a borrow held across an `.await`
+/// of a test, where the run goes on.
+impl<T: SpiChip + ?Sized> SpiChip for Rc<RefCell<T>> {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        borrow_shared(self, io).step(io);
+    }
+
+    fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
+        borrow_shared(self, io).transaction(io, operations);
+    }
 }
 
 impl Board {

@@ -1,9 +1,6 @@
 //! The async runner: waits, delays and SPI transactions in the simulated time.
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use cuprite_wire::{
     circuit::CircuitBuilder,
@@ -316,9 +313,10 @@ fn test_timeout_without_circuit() {
 }
 
 /// An I2C register of one byte, which does not answer while `absent`.
+#[derive(Default)]
 struct Register {
     value: u8,
-    absent: Rc<Cell<bool>>,
+    absent: bool,
 }
 
 impl I2cChip for Register {
@@ -327,7 +325,7 @@ impl I2cChip for Register {
         _io: &mut DeviceIo<'_>,
         operations: &mut [i2c::Operation<'_>],
     ) -> Result<(), ErrorKind> {
-        if self.absent.get() {
+        if self.absent {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
         }
         match operations {
@@ -339,8 +337,8 @@ impl I2cChip for Register {
     }
 }
 
-/// A test as a future: it looks at what the driver did, makes the chip fail and goes on, and gives a
-/// value. The next call is the next power-on, with the chip as it was left.
+/// A test as a future: it looks at what the driver did, makes the chip (shared with it) fail and goes
+/// on, and gives a value. The next call is the next power-on, with the chip as it was left.
 #[test]
 fn test_block_on() {
     let bench = DeviceBench::new([
@@ -348,13 +346,11 @@ fn test_block_on() {
         CosimDevice::new("register"),
         CosimDevice::new("other"),
     ]);
-    let absent = Rc::new(Cell::new(false));
     let board = Board::new();
-    let register = Register {
-        value: 0,
-        absent: absent.clone(),
-    };
-    let mut i2c = board.i2c_bus(400e3).with_chip("register", 0x20, register);
+    let register = Rc::new(RefCell::new(Register::default()));
+    let mut i2c = board
+        .i2c_bus(400e3)
+        .with_chip("register", 0x20, register.clone());
     let (mut out, mut delay) = (board.output_pin("out"), board.delay());
 
     struct Other(usize);
@@ -373,23 +369,25 @@ fn test_block_on() {
             i2c.read(0x20, &mut value).await.unwrap();
             log.push(value[0]);
             i2c.write(0x20, &[value[0] + 7]).await.unwrap();
-            absent.set(true);
+            register.borrow_mut().absent = true;
             i2c.read(0x20, &mut value).await.unwrap_err();
-            absent.set(false);
+            register.borrow_mut().absent = false;
             out.set_high().unwrap();
             delay.delay_us(1).await;
+            // Three transactions of an address and a byte, 9 bits each, and the delay.
+            assert!((board.time() - (6.0 * 9.0 / 400e3 + 1e-6)).abs() < 1e-12);
             value[0]
         };
         let (value, result) = board
             .block_on(&bench, "mcu", 1.0, models, |_| {}, test)
             .unwrap();
         assert_eq!(value, 7 * power_on);
-        // Three transactions of an address and a byte, 9 bits each, and the delay.
         let end = result.times()[result.times().len() - 1];
-        assert!((end - (6.0 * 9.0 / 400e3 + 1e-6)).abs() < 1e-12, "{end:e}");
+        assert_eq!(board.time(), end);
         assert_eq!(result.signal("mcu", "out").value_at(end), Some(3.3));
     }
     assert_eq!(log, [0, 7]);
+    assert_eq!(register.borrow().value, 14);
     assert!(other.0 >= 10, "{}", other.0);
 }
 
@@ -428,6 +426,27 @@ fn test_block_on_passes_a_panic_on() {
         delay.delay_us(1).await;
         panic!("a failed check");
     });
+}
+
+/// A borrow of a shared chip held across an `.await` is a panic of the run, which tells to end it.
+#[test]
+#[should_panic(expected = "s: end the borrow before the next `.await`")]
+#[allow(clippy::await_holding_refcell_ref, reason = "the mistake under test")]
+fn test_shared_chip_borrowed_across_an_await() {
+    let bench = DeviceBench::new([CosimDevice::new("mcu"), CosimDevice::new("register")]);
+    let board = Board::new();
+    let register = Rc::new(RefCell::new(Register::default()));
+    let mut i2c = board
+        .i2c_bus(400e3)
+        .with_chip("register", 0x20, register.clone());
+    let mut delay = board.delay();
+    let test = async {
+        delay.delay_us(1).await;
+        let held = register.borrow();
+        delay.delay_us(1).await;
+        i2c.write(0x20, &[held.value]).await.unwrap();
+    };
+    let _ = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, test);
 }
 
 /// Sets its pin low when it is dropped, as a guard of a power stage.

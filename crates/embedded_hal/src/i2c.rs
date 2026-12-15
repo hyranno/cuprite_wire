@@ -1,9 +1,14 @@
 //! Chips on I2C buses, reached by the firmware through `I2c` at their addresses.
 
+use std::{cell::RefCell, rc::Rc};
+
 use cuprite_wire::spice::cosim::DeviceIo;
 use embedded_hal::i2c::{self, ErrorKind, NoAcknowledgeSource, Operation, SevenBitAddress};
 
-use crate::{Board, Handle, chip::Model};
+use crate::{
+    Board, Handle,
+    chip::{Model, borrow_shared},
+};
 
 /// The model of a chip on an I2C bus (an EEPROM, a sensor, a port expander), driving the pins of
 /// a [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) of its own, as a firmware would see
@@ -45,6 +50,25 @@ pub trait I2cChip {
         io: &mut DeviceIo<'_>,
         operations: &mut [Operation<'_>],
     ) -> Result<(), ErrorKind>;
+}
+
+/// A chip shared with the test, as for an [`SpiChip`](crate::SpiChip).
+///
+/// # Panics
+/// A step or a transaction panics if the chip is borrowed then: a borrow held across an `.await`
+/// of a test, where the run goes on.
+impl<T: I2cChip + ?Sized> I2cChip for Rc<RefCell<T>> {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        borrow_shared(self, io).step(io);
+    }
+
+    fn transaction(
+        &mut self,
+        io: &mut DeviceIo<'_>,
+        operations: &mut [Operation<'_>],
+    ) -> Result<(), ErrorKind> {
+        borrow_shared(self, io).transaction(io, operations)
+    }
 }
 
 /// An I2C bus of a [`Board`].

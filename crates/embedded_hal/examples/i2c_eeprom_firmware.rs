@@ -100,15 +100,12 @@ mod firmware {
     }
 }
 
-/// The memory of an EEPROM, shared with the test to look at it.
-type Memory = Rc<RefCell<[u8; 256]>>;
-
 /// A 2-kbit EEPROM (as a 24C02): 256 bytes, erased to 0xff, written in pages of 8 bytes with a
 /// write cycle of 5 ms, during which it does not acknowledge its address. A write sets the word
 /// address with its first byte; a read goes on from the word address. If the power is lost during
 /// the write cycle, the bytes are left half programmed.
 struct Eeprom {
-    memory: Memory,
+    memory: [u8; 256],
     /// The word address.
     pointer: u8,
     /// The write cycle going on: its end, and the addresses of the bytes written.
@@ -119,7 +116,7 @@ impl Eeprom {
     const PAGE: u8 = 8;
     const WRITE_CYCLE: f64 = 5e-3;
 
-    fn new(memory: Memory) -> Self {
+    fn new(memory: [u8; 256]) -> Self {
         Eeprom {
             memory,
             pointer: 0,
@@ -134,7 +131,7 @@ impl I2cChip for Eeprom {
             // Power-on. A write cycle was cut short if it is still going on: programming clears
             // the bits of an erased byte, and here it had not reached the lower ones.
             for address in self.cycle.take().into_iter().flat_map(|(_, bytes)| bytes) {
-                self.memory.borrow_mut()[usize::from(address)] |= 0x0f;
+                self.memory[usize::from(address)] |= 0x0f;
             }
         }
         self.cycle.take_if(|(end, _)| reached(io.time(), *end));
@@ -148,7 +145,6 @@ impl I2cChip for Eeprom {
         if self.cycle.is_some() {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
         }
-        let mut memory = self.memory.borrow_mut();
         let (mut addressed, mut written) = (false, Vec::new());
         for operation in operations {
             match operation {
@@ -158,7 +154,7 @@ impl I2cChip for Eeprom {
                             self.pointer = byte;
                             addressed = true;
                         } else {
-                            memory[usize::from(self.pointer)] = byte;
+                            self.memory[usize::from(self.pointer)] = byte;
                             written.push(self.pointer);
                             // Within the page.
                             let page = self.pointer & !(Self::PAGE - 1);
@@ -168,7 +164,7 @@ impl I2cChip for Eeprom {
                 }
                 Operation::Read(bytes) => {
                     for byte in bytes.iter_mut() {
-                        *byte = memory[usize::from(self.pointer)];
+                        *byte = self.memory[usize::from(self.pointer)];
                         self.pointer = self.pointer.wrapping_add(1);
                     }
                 }
@@ -191,18 +187,18 @@ fn devices() -> [CosimDevice; 2] {
     ]
 }
 
-/// Calls `run` with the firmware (the model of `mcu`) and its board, with the EEPROM of `memory`
-/// on the bus; returns what `run` does, and the acknowledge polls of the last save.
+/// Calls `run` with the firmware (the model of `mcu`) and its board, with `eeprom` on the bus (shared
+/// with the caller, to look at it); returns what `run` does, and the acknowledge polls of the last
+/// save.
 fn with_firmware<R>(
-    memory: &Memory,
+    eeprom: &Rc<RefCell<Eeprom>>,
     run: impl FnOnce(&Board, &mut dyn DeviceModel) -> R,
 ) -> (R, u32) {
     let board = Board::new();
     // 400 kHz (fast mode).
-    let i2c =
-        board
-            .i2c_bus(400e3)
-            .with_chip("eeprom", firmware::EEPROM, Eeprom::new(memory.clone()));
+    let i2c = board
+        .i2c_bus(400e3)
+        .with_chip("eeprom", firmware::EEPROM, eeprom.clone());
     let (pwm, button, delay) = (
         board.pwm("pwm", 10e-6, 256),
         board.input_pin("button"),
@@ -261,8 +257,8 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
     let [first, second] = [(); 2].map(|()| Tran::new(1e-6, stop).probe(&out));
     let deck = deck.analysis(&first).analysis(&second);
 
-    let memory: Memory = Rc::new(RefCell::new([0xff; 256]));
-    let (simulation, polls) = with_firmware(&memory, |board, mcu| {
+    let eeprom = Rc::new(RefCell::new(Eeprom::new([0xff; 256])));
+    let (simulation, polls) = with_firmware(&eeprom, |board, mcu| {
         deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), mcu))
     });
     let simulation = simulation?;
@@ -278,7 +274,7 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
             .collect()
     });
     let [first, second] = out;
-    let memory = *memory.borrow();
+    let memory = eeprom.borrow().memory;
     Ok(Run {
         out: [first?, second?],
         polls,
@@ -343,9 +339,10 @@ mod tests {
         let mut seen = BTreeSet::new();
         for k in 0..160 {
             let lost_at = 0.9e-3 + f64::from(k) * 37e-6;
-            let memory: Memory = Rc::new(RefCell::new([0xff; 256]));
-            memory.borrow_mut()[0x10..0x12].copy_from_slice(&[OLD, !OLD]);
-            let (restarted, _) = with_firmware(&memory, |board, mcu| {
+            let mut memory = [0xff; 256];
+            memory[0x10..0x12].copy_from_slice(&[OLD, !OLD]);
+            let eeprom = Rc::new(RefCell::new(Eeprom::new(memory)));
+            let (restarted, _) = with_firmware(&eeprom, |board, mcu| {
                 let [_, restarted] = [lost_at, 0.5e-3].map(|stop| {
                     let models =
                         DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut *mcu);

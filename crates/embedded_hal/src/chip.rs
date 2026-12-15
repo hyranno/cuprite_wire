@@ -1,6 +1,8 @@
 //! The chips of a [`Board`] on its buses (SPI, I2C): models of their own, driving the pins of
 //! their devices, which are peers of the firmware's device.
 
+use std::cell::{RefCell, RefMut};
+
 use cuprite_wire::spice::cosim::{DeviceIo, Peer};
 
 use crate::{Board, State, i2c::I2cChip, spi::SpiChip};
@@ -111,4 +113,23 @@ impl Board {
             io.return_peer(slot.peer.take().expect("lent"));
         }
     }
+}
+
+/// The chip shared with the test (`Rc<RefCell<_>>`), for a step or a transaction at the time of
+/// `io`.
+///
+/// # Panics
+/// If the test holds a borrow of it, across an `.await` where the run goes on.
+pub(crate) fn borrow_shared<'a, T: ?Sized>(
+    chip: &'a RefCell<T>,
+    io: &DeviceIo<'_>,
+) -> RefMut<'a, T> {
+    let Ok(chip) = chip.try_borrow_mut() else {
+        panic!(
+            "a shared chip (`Rc<RefCell<_>>`) is borrowed while the run calls it at {:e} s: end \
+             the borrow before the next `.await`, as the run goes on there",
+            io.time()
+        );
+    };
+    chip
 }

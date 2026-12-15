@@ -1,6 +1,6 @@
 //! Chips on SPI buses through a periodic task.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use cuprite_wire::{
     circuit::CircuitBuilder,
@@ -18,12 +18,18 @@ use embedded_hal::spi::{Operation, SpiDevice};
 /// A DAC writing the byte it receives, in tenths of a volt, to its pin; counts its steps.
 struct Dac {
     pin: &'static str,
-    steps: Rc<Cell<usize>>,
+    steps: usize,
+}
+
+impl Dac {
+    fn new(pin: &'static str) -> Self {
+        Dac { pin, steps: 0 }
+    }
 }
 
 impl SpiChip for Dac {
     fn step(&mut self, _io: &mut DeviceIo<'_>) {
-        self.steps.set(self.steps.get() + 1);
+        self.steps += 1;
     }
 
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
@@ -66,24 +72,10 @@ fn bench() -> (SpiceDeck, Tran, Probe, Probe) {
 /// the chips run at every accepted point, also between the firmware's steps.
 #[test]
 fn test_chips_sharing_a_device() {
-    let steps = Rc::new(Cell::new(0));
     let board = Board::new();
-    let mut a = board.spi_device(
-        "afe",
-        1e6,
-        Dac {
-            pin: "a",
-            steps: steps.clone(),
-        },
-    );
-    let mut b = board.spi_device(
-        "afe",
-        1e6,
-        Dac {
-            pin: "b",
-            steps: Rc::new(Cell::new(0)),
-        },
-    );
+    let dac_a = Rc::new(RefCell::new(Dac::new("a")));
+    let mut a = board.spi_device("afe", 1e6, dac_a.clone());
+    let mut b = board.spi_device("afe", 1e6, Dac::new("b"));
     assert_eq!(board.peer_devices(), ["afe"]);
     // 1 V and 2 V from time 0, then 3 V on `b` at the step at 5 us.
     let mut mcu = Firmware::new(
@@ -112,7 +104,8 @@ fn test_chips_sharing_a_device() {
     assert!((at(&probe_b, 6e-6) - 3.0).abs() < 1e-3);
     assert!((at(&probe_a, 9e-6) - 1.0).abs() < 1e-3);
     assert_eq!(mcu.task().unwrap().1, 3);
-    assert!(steps.get() > 10, "{}", steps.get());
+    let steps = dac_a.borrow().steps;
+    assert!(steps > 10, "{steps}");
 }
 
 /// A transaction before the run has no pins to drive.
@@ -120,13 +113,6 @@ fn test_chips_sharing_a_device() {
 #[should_panic(expected = "an SPI transaction runs only while the firmware runs")]
 fn test_transaction_before_the_run() {
     let board = Board::new();
-    let mut dac = board.spi_device(
-        "afe",
-        1e6,
-        Dac {
-            pin: "a",
-            steps: Rc::new(Cell::new(0)),
-        },
-    );
+    let mut dac = board.spi_device("afe", 1e6, Dac::new("a"));
     dac.write(&[10]).unwrap();
 }

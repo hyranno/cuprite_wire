@@ -242,8 +242,9 @@ let out = result.signal("dac", "out");                  // a `measure::Signal`
   model after some steps is never made. For a test with an end of its own use
   `bench.run_until(limit, models, drive, || done.get())`: it ends at the first point where the
   condition is true, asked after the models, and is an error if that is not so by `limit`. The
-  models are borrowed, so the condition reads what they share with it, such as a `Cell`. An output
-  changed at the last point is not seen in the result, which ends there.
+  models are borrowed, so the condition reads what they share with it: a `Cell`, or the model itself
+  as an `Rc<RefCell<_>>`, which is a model too (give a clone to `with`). An output changed at the
+  last point is not seen in the result, which ends there.
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
 Section 4.4 is about testing a firmware this way.
@@ -515,12 +516,16 @@ fail and goes on, with the waits in the simulated time. `Board::block_on` runs i
 device, until it completes, and returns what it gives and the voltages:
 
 ```rust
-let (mut i2c, mut delay) = (/* a bus with a chip sharing `absent`, a `Cell` */, board.delay());
+let sensor = Rc::new(RefCell::new(Sensor::new()));     // an `I2cChip`, shared with the test
+let mut i2c = board.i2c_bus(400e3).with_chip("sensor", 0x48, sensor.clone());
+let mut delay = board.delay();
 let test = async {
     let mut driver = Driver::new(&mut i2c, &mut delay).await.unwrap();
     assert_eq!(driver.read().await, Ok(42));
-    absent.set(true);                                   // the chip does not answer from here on
+    sensor.borrow_mut().absent = true;                  // the chip does not answer from here on
+    let start = board.time();
     assert_eq!(driver.read().await, Err(Error::Timeout));
+    assert!(board.time() - start >= 10e-3);             // the driver's timeout
     driver.retries()
 };
 let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, test)?;
@@ -528,8 +533,13 @@ let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), 
 
 - A future that does not complete by the limit (1 s here) is an error, so the checks at its end cannot
   be missed. Make the limit generous: only a failing test takes it all.
-- The future is made once, so it can borrow the variables of the test. What the test changes in a chip
-  is shared with the chip (an `Rc<Cell<_>>`), as the board owns the chips.
+- The future is made once, so it can borrow the variables of the test. The board owns the chips, so
+  the test keeps a clone of a chip made an `Rc<RefCell<_>>`, which is a chip too (`SpiChip`,
+  `I2cChip`), to look at it or change it. End each borrow before the next `.await`: the run goes on
+  there and calls the chip, which panics if it is still borrowed (Clippy's
+  `await_holding_refcell_ref` warns of such a borrow).
+- `board.time()` is the simulated time, to tell how long something took. To wait until a time, use a
+  delay: a loop that yields until then asks for no time point there, so it ends later.
 - Create the pins before the future and use them only in it. The models are those of the other
   devices: the devices of the board's chips are given to the firmware by `block_on`.
 - Another `block_on` with the same board is the next power-on. For a power loss in the middle of a

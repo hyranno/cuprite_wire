@@ -97,6 +97,12 @@ break the API).
   what it gives. `doc/cosimulation.md` sections 2.3 and 4.4.
 - `DeviceModels::with` and `with_peers` take a model borrowed for a shorter time than those bound
   before.
+- `Board::time` of `cuprite_wire_embedded_hal` is the simulated time, for a test that checks how long
+  something took (a timeout, a write cycle).
+- A model shared as an `Rc<RefCell<_>>` is a `DeviceModel`, and a chip shared so is an `SpiChip` or
+  an `I2cChip`, so that a test keeps a clone to look at it or change it during the run. A borrow held
+  when the run calls it is a panic that says to end it before the next `.await`.
+  `doc/cosimulation.md` section 4.4.
 - `cosim::peripherals::Pwm::pin`, as `Adc` and `Dac` have.
 - `cosim::DeviceIo::levels_settle_at` tells when the edges of the levels set in a step end, for a model
   that carries out something for another one. `doc/cosimulation.md` section 2.

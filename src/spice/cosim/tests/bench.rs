@@ -1,6 +1,6 @@
 //! Runs without a circuit ([`DeviceBench`]), compared with ngspice where both can run the models.
 
-use std::cell::Cell;
+use std::{cell::RefCell, rc::Rc};
 
 use super::{
     super::{
@@ -383,24 +383,24 @@ fn test_wakes() {
 }
 
 /// Counts its points, one every microsecond.
-struct Counter<'a>(&'a Cell<u32>);
+struct Counter(u32);
 
-impl DeviceModel for Counter<'_> {
+impl DeviceModel for Counter {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
-        self.0.set(self.0.get() + 1);
+        self.0 += 1;
         io.wake_at(io.time() + 1e-6);
     }
 }
 
-/// Runs a [`Counter`] until it has counted `points` or to 10 us.
+/// Runs a [`Counter`], shared with the condition, until it has counted `points` or to 10 us.
 fn count_until(points: u32) -> Result<BenchResult, SimulationError> {
-    let count = Cell::new(0);
-    let mut counter = Counter(&count);
-    let models = DeviceModels::new().with("mcu", &mut counter);
+    let counter = Rc::new(RefCell::new(Counter(0)));
+    let mut model = counter.clone();
+    let models = DeviceModels::new().with("mcu", &mut model);
     let bench = DeviceBench::new([CosimDevice::new("mcu").output("out", output())]);
-    let result = bench.run_until(10e-6, models, |_| {}, || count.get() == points);
+    let result = bench.run_until(10e-6, models, |_| {}, || counter.borrow().0 == points);
     // Not called again after the end.
-    assert!(count.get() <= points);
+    assert!(counter.borrow().0 <= points);
     result
 }
 
@@ -437,6 +437,20 @@ fn test_signal_of_one_point() {
 #[should_panic(expected = "the time limit of a run must be finite and positive: inf")]
 fn test_time_limit() {
     let _ = DeviceBench::new([]).run_until(f64::INFINITY, DeviceModels::new(), |_| {}, || true);
+}
+
+/// A shared model borrowed when the run calls it is a panic, which tells to end the borrow.
+#[test]
+#[should_panic(
+    expected = "a shared model (`Rc<RefCell<_>>`) is borrowed while the run calls it at \
+                           0e0 s: end the borrow before the next `.await`"
+)]
+fn test_shared_model_borrowed() {
+    let counter = Rc::new(RefCell::new(Counter(0)));
+    let mut model = counter.clone();
+    let models = DeviceModels::new().with("mcu", &mut model);
+    let _held = counter.borrow();
+    let _ = DeviceBench::new([CosimDevice::new("mcu")]).run(1e-6, models, |_| {});
 }
 
 /// A function can add a model of its own to the models it is given.
