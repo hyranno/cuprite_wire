@@ -3,7 +3,7 @@
 //! See the guide [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Debug,
     panic::Location,
     sync::atomic::{AtomicU64, Ordering},
@@ -998,14 +998,12 @@ impl ExpandedCircuit {
         let location = instance.location;
         let name = instance.name.as_str();
         let instance_path = HierPath::default().prepended(name);
-        // The net on the board of each of its nodes.
+        // The net on the board of each of its nodes, if it has pins.
         let mut board_nets = HashMap::<NodeIndex, usize>::new();
         if instance.is_board {
             other.check_board(name);
             let circuit = BuiltCircuit::from(other.clone());
-            for (net, nodes) in circuit.connected_nodes().into_iter().enumerate() {
-                board_nets.extend(nodes.into_iter().map(|node| (node, net)));
-            }
+            board_nets = circuit.nets_with_pins();
             self.boards.push(Board {
                 path: instance_path.clone(),
                 circuit,
@@ -1216,6 +1214,22 @@ impl BuiltCircuit {
     /// ```
     pub fn boards(&self) -> &[Board] {
         &self.boards
+    }
+
+    /// The net of each node on a net with a part pin or a virtual pin, as an index in
+    /// [`BuiltCircuit::connected_nodes`].
+    fn nets_with_pins(&self) -> HashMap<NodeIndex, usize> {
+        let pins: HashSet<NodeIndex> = (self.parts.iter())
+            .flat_map(|part| part.pin_mapping.values().copied())
+            .collect();
+        let has_pin = |node: &NodeIndex| {
+            let mut marks = self.nets[*node].marks.iter();
+            pins.contains(node) || marks.any(|mark| matches!(mark.mark, ErcMark::VirtualPin { .. }))
+        };
+        (self.connected_nodes().into_iter().enumerate())
+            .filter(|(_, nodes)| nodes.iter().any(has_pin))
+            .flat_map(|(net, nodes)| nodes.into_iter().map(move |node| (node, net)))
+            .collect()
     }
 
     /// Groups nodes into nets: nodes connected by edges, by the same global label,

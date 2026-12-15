@@ -184,7 +184,8 @@ pub enum ErcRule {
     MissingBidiPin,
     /// An interface value of a board
     /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board))
-    /// is connected to nothing outside the board. Not a rule of KiCad.
+    /// is connected to nothing outside the board: no pin or virtual pin, also not through the
+    /// interface of another board. Not a rule of KiCad.
     BoardPortNotConnected,
     /// Boards connected by a net have no name for it in common: a wire between different signals.
     /// Not a rule of KiCad.

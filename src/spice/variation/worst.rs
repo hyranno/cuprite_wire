@@ -7,9 +7,18 @@ use crate::spice::{
     variation::{
         Adjustment, Parameter, Sample, SampleResults, Samples, Variation,
         run::checked,
-        samples::{End, Origin},
+        samples::{End, MAX_CORNERS, Origin},
     },
 };
+
+/// Values that are not monotonic and change the metric by less than this part of the largest span are
+/// not combined in the worst corners: they may look like this from numerical errors alone, and have
+/// hardly any effect.
+const NEGLIGIBLE_SPAN: f64 = 1e-3;
+
+/// The same for a part of the nominal metric, for a metric that no value has an effect on: all the
+/// spans are numerical errors.
+const NEGLIGIBLE_CHANGE: f64 = 1e-6;
 
 /// How a metric changes when one value goes to the ends of its tolerance and the others stay
 /// nominal, from [`SampleResults::sensitivities`].
@@ -55,8 +64,8 @@ impl Sensitivity {
 
     /// Whether the nominal metric is between the ones at the two ends. If not, both ends move it
     /// to the same side: the metric has an extreme inside the range, such as the mistuning of a
-    /// resonance, and may be more extreme between the points tried. Add Monte Carlo samples
-    /// for it.
+    /// resonance or the distance from a target, and may be more extreme between the points tried.
+    /// Add Monte Carlo samples for it.
     ///
     /// A value with hardly any effect may look like this from the numerical errors of the simulation
     /// alone; compare its [`span`](Sensitivity::span) with that of the others.
@@ -162,6 +171,14 @@ impl<T> SampleResults<T> {
     /// way on its own. Run them to get the extremes of the metric with many tolerances:
     /// 2n + 1 samples and 2 for each metric, instead of the 2ⁿ of [`Samples::corners`].
     ///
+    /// If both ends of a tolerance move the metric the same way ([`Sensitivity::is_monotonic`]),
+    /// which of them is worse depends on the other values. There is then a corner for every
+    /// combination of the ends of such values in that direction, and they are nominal in the opposite
+    /// one. This is how the distance from a target behaves: take the value itself as the metric
+    /// (`|r| r.gain`, not `|r| (r.gain - 11.0).abs()`) and check the lowest and the highest.
+    /// Such a value is not combined if its [`span`](Sensitivity::span) is less than 1/1000 of the
+    /// largest one or a millionth of the nominal metric.
+    ///
     /// The results must have the nominal sample and the ones of [`Samples::one_at_a_time`] at each
     /// temperature; other samples are ignored.
     ///
@@ -183,30 +200,56 @@ impl<T> SampleResults<T> {
     /// ```
     ///
     /// These are the extremes if the metric moves one way with each value, whatever the other
-    /// values are. If both ends of a tolerance move it the same way
-    /// ([`Sensitivity::is_monotonic`]), that corner has the end that moves it more, and the
-    /// opposite corner the nominal value. A value whose effect changes direction with another
-    /// value is not seen: check with [`Samples::monte_carlo`] that no sample is outside.
+    /// values are. A value that is monotonic with the others nominal, but whose effect changes
+    /// direction with another value, is not seen: check with [`Samples::monte_carlo`] that no
+    /// sample is outside.
     ///
     /// # Panics
-    /// As [`SampleResults::sensitivities`].
+    /// As [`SampleResults::sensitivities`], and if the combinations of the values that are not
+    /// monotonic would be more than [`MAX_CORNERS`] in one direction at a temperature.
     #[track_caller]
     pub fn worst_corners(&self, metric: impl Fn(&T) -> f64) -> Samples {
-        let samples = self
-            .sensitivities_by_temperature(&metric)
-            .into_iter()
-            .flat_map(|(temperature, sensitivities)| {
-                [End::Low, End::High].map(|end| {
-                    let mut variation = Variation::new();
-                    for s in &sensitivities {
-                        if let Some(adjustment) = s.towards(end) {
-                            variation.set(s.instance.clone(), s.parameter.clone(), adjustment);
-                        }
-                    }
-                    Sample::at(Origin::WorstCorner(end), variation, temperature)
-                })
-            })
-            .collect();
+        let mut samples = Vec::new();
+        // Loops rather than closures, so that the panic is at the caller.
+        for (temperature, sensitivities) in self.sensitivities_by_temperature(&metric) {
+            // An infinite span is never negligible, and does not make the others so.
+            let spans = sensitivities.iter().map(Sensitivity::span);
+            let negligible = spans.filter(|s| s.is_finite()).fold(0.0, f64::max) * NEGLIGIBLE_SPAN;
+            for end in [End::Low, End::High] {
+                let is_combined = |s: &&Sensitivity| {
+                    let is_negligible =
+                        s.span() < negligible || s.span() < s.nominal.abs() * NEGLIGIBLE_CHANGE;
+                    !s.is_monotonic() && s.towards(end).is_some() && !is_negligible
+                };
+                let combined = sensitivities.iter().filter(is_combined).count();
+                assert!(
+                    combined <= MAX_CORNERS.ilog2() as usize,
+                    "both ends of {combined} tolerances move the metric the same way, which makes \
+                     2^{combined} worst corners, more than {MAX_CORNERS}; take the value itself as \
+                     the metric instead of its distance from a target, take \
+                     `Samples::monte_carlo` instead, or leave out tolerances with \
+                     `SpiceNetlist::retain_tolerances`"
+                );
+                let mut variations = vec![Variation::new()];
+                for s in &sensitivities {
+                    let ends = match s.towards(end) {
+                        None => continue, // Nominal.
+                        Some(_) if is_combined(&s) => vec![s.low, s.high],
+                        Some(worst) => vec![worst],
+                    };
+                    let with = |v: &Variation, end| {
+                        v.clone().with(s.instance.clone(), s.parameter.clone(), end)
+                    };
+                    variations = (variations.iter())
+                        .flat_map(|v| ends.iter().map(|&end| with(v, end)).collect::<Vec<_>>())
+                        .collect();
+                }
+                samples.extend(
+                    (variations.into_iter())
+                        .map(|v| Sample::at(Origin::WorstCorner(end), v, temperature)),
+                );
+            }
+        }
         Samples::from_samples(samples)
     }
 
@@ -418,17 +461,56 @@ mod tests {
         assert!(!sensitivities[0].is_monotonic());
         assert!(sensitivities[0].to_string().ends_with("(not monotonic)"));
         assert!((sensitivities[0].span() - 0.02).abs() < 1e-9);
-        let corners = one.worst_corners(mistuning);
-        // Nominal for the lowest, and for the highest the end that moves it more.
-        let r = |i: usize, path: &str| {
-            let sample = corners.get(i).unwrap();
-            sample.variation().get(path, &Parameter::Value)
-        };
-        assert_eq!((r(0, "/r0"), r(0, "/r1")), (None, None));
-        assert_eq!(r(0, "/r2"), Some(Adjustment::Factor(0.99)));
-        assert_eq!(r(1, "/r0"), Some(Adjustment::Factor(1.02)));
-        assert!(r(1, "/r1").is_some());
-        assert_eq!(r(1, "/r2"), Some(Adjustment::Factor(1.01)));
+        // Nominal for the lowest, and every combination of the ends for the highest.
+        assert_eq!(
+            described(&one.worst_corners(mistuning)),
+            [
+                "#0 (worst corner, lowest): /r2 value ×0.99",
+                "#1 (worst corner, highest): /r0 value ×0.99, /r1 value ×0.99, /r2 value ×1.01",
+                "#2 (worst corner, highest): /r0 value ×0.99, /r1 value ×1.01, /r2 value ×1.01",
+                "#3 (worst corner, highest): /r0 value ×1.02, /r1 value ×0.99, /r2 value ×1.01",
+                "#4 (worst corner, highest): /r0 value ×1.02, /r1 value ×1.01, /r2 value ×1.01",
+            ]
+        );
+        // The other way round.
+        let corners = one.worst_corners(|r| -mistuning(r));
+        assert_eq!(corners.len(), 5);
+        assert_eq!(
+            corners.get(4).unwrap().to_string(),
+            "#4 (worst corner, highest): /r2 value ×0.99"
+        );
+    }
+
+    /// The end of each resistor that moves the distance from the target more is the lower one, and
+    /// both at the lower end leave the divider as it is.
+    #[test]
+    fn test_distance_from_a_target() {
+        let distance = |(r, _): &Read| (r[1] / (r[0] + r[1]) - 0.5).abs();
+        let netlist = resistors(&[Tolerance::percent(10.0), Tolerance::percent(10.0)]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let worst = one.worst_corners(distance).run(&netlist, read).unwrap();
+        let all = Samples::corners(&netlist).run(&netlist, read).unwrap();
+        assert!((worst.stats(distance).max() - 0.05).abs() < 1e-9);
+        assert_eq!(worst.stats(distance).max(), all.stats(distance).max());
+    }
+
+    /// Numerical errors make a value without an effect look not monotonic.
+    #[test]
+    fn test_negligible_values_are_not_combined() {
+        let netlist = resistors(&[Tolerance::percent(1.0); 12]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let noise = |(r, _): &Read| r[1..].iter().map(|r| (r - 1.0).abs()).sum::<f64>();
+        assert_eq!(one.worst_corners(|r| r.0[0] + 1e-5 * noise(r)).len(), 2);
+        // Also if no value has an effect.
+        assert_eq!(one.worst_corners(|r| 1.0 + 1e-6 * noise(r)).len(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "both ends of 11 tolerances move the metric the same way")]
+    fn test_too_many_values_to_combine() {
+        let netlist = resistors(&[Tolerance::percent(1.0); 11]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let _ = one.worst_corners(|(r, _)| (r.iter().sum::<f64>() - 11.0).abs());
     }
 
     /// The direction of a value may depend on the temperature.

@@ -112,7 +112,8 @@ pub struct InterfacePort {
     pub instance: HierPath,
     /// The name of the value in the interface ([`Interface::names`]).
     pub name: String,
-    /// For the interface of a board, which net of the board alone the value is on.
+    /// For the interface of a board, which net of the board alone the value is on. `None` if that
+    /// net has no pin or virtual pin: a wire to the value ends there.
     pub(crate) board_net: Option<usize>,
 }
 

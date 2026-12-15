@@ -24,7 +24,7 @@ break the API).
   (`supply/R1`, the SPICE element `Rsupply:R1`), and `netlist::Component::board` is the board of a
   component. `to_kicad` on a circuit with boards is the error `KicadNetlistOfBoards`.
 - ERC rules for circuits of several boards, both warnings: `ErcRule::BoardPortNotConnected` (an
-  interface node of a board is connected to nothing outside it; silenced by `no_connect`) and
+  interface node of a board is connected to no pin outside it; silenced by `no_connect`) and
   `ErcRule::BoardNetNamesDiffer` (the boards connected by a net have no name for it in common).
   `erc::NodeMark::board` is the board a mark was attached on. `doc/erc.md` section 3.2.
 - `CircuitBuilder::connect_pins` connects two rows of nodes by their numbers, such as the pins of
@@ -51,7 +51,8 @@ break the API).
   `OpAmpSot23`, `vos1` and `vos2` of `DualOpAmpSoic8`, 0 by default.
 - `SampleResults::worst_corners` makes the corners expected to give the lowest and the highest value
   of a metric from the results of `Samples::nominal` and `Samples::one_at_a_time`: the worst case of
-  a circuit with more tolerances than `Samples::corners` takes. `SampleResults::sensitivities` lists
+  a circuit with more tolerances than `Samples::corners` takes. Values both ends of which move the
+  metric the same way are taken in every combination. `SampleResults::sensitivities` lists
   how much each value changes the metric (`Sensitivity`), the largest first.
   `doc/verification.md` section 6.1.
 - `Samples::from_variations` makes samples from `Variation`s of your own, to run in parallel like the

@@ -689,3 +689,70 @@ fn test_interface_ports() {
         .unwrap();
     assert!(flags(&schematic).contains(&("input", Direction::Input)));
 }
+
+/// The supplies of boards are different nets, so the symbols in the whole circuit tell them apart.
+#[test]
+fn test_supplies_of_boards() {
+    #[derive(Debug, Clone)]
+    struct Powered;
+    impl SubcircuitGenerator for Powered {
+        type Options = ();
+        type Interface = [Node; 1];
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
+            let r = c.instantiate_part(Named("r", Resistor("1k")));
+            c.label(r["1"], NetLabel::global("+5V"));
+            c.label(gnd, NetLabel::global("GND"));
+            c.connect(r["2"], gnd);
+        }
+    }
+    let mut c = CircuitBuilder::new();
+    let [a] = c.instantiate_board(Named("a", Powered));
+    let [b] = c.instantiate_board(Named("b", Powered));
+    let sorted = |c: &CircuitBuilder| {
+        let schematic = schematic(c);
+        let mut supplies: Vec<(String, String)> = (supplies(&schematic).into_iter())
+            .map(|(cell_type, name)| (cell_type.to_string(), name.to_string()))
+            .collect();
+        supplies.sort();
+        supplies
+    };
+    let expected = |names: [(&str, &str); 4]| names.map(|(t, n)| (t.to_string(), n.to_string()));
+    assert_eq!(
+        sorted(&c),
+        expected([
+            ("gnd", "a:GND"),
+            ("gnd", "b:GND"),
+            ("vcc", "a:+5V"),
+            ("vcc", "b:+5V")
+        ])
+    );
+    // Connected, they are one net with one name; a name outside the boards comes first.
+    c.connect(b, a);
+    assert_eq!(
+        sorted(&c),
+        expected([
+            ("gnd", "a:GND"),
+            ("gnd", "a:GND"),
+            ("vcc", "a:+5V"),
+            ("vcc", "b:+5V")
+        ])
+    );
+    c.label(b, NetLabel::global("GND"));
+    assert_eq!(
+        sorted(&c),
+        expected([
+            ("gnd", "GND"),
+            ("gnd", "GND"),
+            ("vcc", "a:+5V"),
+            ("vcc", "b:+5V")
+        ])
+    );
+    // The drawing of a board alone has the names on the board.
+    let built = c.build(&());
+    let board = built.boards()[0]
+        .circuit()
+        .to_netlist()
+        .unwrap()
+        .to_schematic();
+    assert_eq!(supplies(&board), [("vcc", "+5V"), ("gnd", "GND")]);
+}
