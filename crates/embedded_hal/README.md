@@ -32,8 +32,8 @@ fn test(deck: &cuprite_wire::spice::SpiceDeck) {
 The firmware runs as a periodic task: `Firmware` makes the task with its closure at time 0 of the
 simulation (as the firmware initializes before its loop), then calls its step function every
 period (as a timer interrupt or the body of a super loop would), and the pins handed to it read the
-circuit at that time and drive it from then on. Digital input, output and open-drain pins, PWM and a minimal
-ADC channel trait are provided, and `SpiDevice`s and `I2c` buses reaching models of the chips on
+circuit at that time and drive it from then on. Digital input, output and open-drain pins, PWM and minimal
+ADC and DAC channel traits are provided, and `SpiDevice`s and `I2c` buses reaching models of the chips on
 them (`SpiChip`, `I2cChip`), each with the pins of a co-simulated device of its own.
 
 Blocking waits (`DelayNs`) cannot advance the simulated time from inside a step, so they are not

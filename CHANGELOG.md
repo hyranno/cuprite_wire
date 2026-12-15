@@ -71,6 +71,12 @@ break the API).
   when it does not converge. `Simulation::retry_options` gives the options that were needed, and
   `SimulationError::is_convergence` tells a failure to converge from a mistake in the deck.
   `doc/spice_netlist_usage.md` section 3.2.
+- Co-simulation runs a `tran` with `uic` (`Tran::with_uic`), which was the error
+  `SimulationError::Cosimulation`: the models start at the first point ngspice gives, one small time
+  step after time 0. `doc/cosimulation.md` section 2.
+- `cosim::peripherals::Dac` drives an output pin to the voltage of a code, and `Board::dac` of
+  `cuprite_wire_embedded_hal` gives the firmware a DAC channel (`DacPin`, `DacChannel`). A code that
+  does not fit and a reference the pin cannot reach panic.
 
 ### Changed
 

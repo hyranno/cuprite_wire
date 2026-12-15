@@ -208,6 +208,41 @@ impl SpiceDeck {
     }
 }
 
+/// What a `tran` command says about the time points of its analysis.
+#[cfg(feature = "shared-ngspice")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TransientCommand {
+    /// The stop time; `None` if it is not a number (a variable).
+    pub(crate) stop: Option<f64>,
+    /// Whether the analysis starts without an operating point (`uic`), and has no start time of
+    /// the recording (`tstart`) other than 0: ngspice gives its first point one time step after
+    /// 0, rather than at 0.
+    pub(crate) starts_after_zero: bool,
+}
+
+#[cfg(feature = "shared-ngspice")]
+impl TransientCommand {
+    /// The analysis of `line`, if it is a `command` (`tran` or `.tran`):
+    /// `tran <step> <stop> [<start> [<max step>]] [uic]`.
+    fn parse(line: &str, command: &str) -> Option<Self> {
+        let is_uic = |word: &str| word.eq_ignore_ascii_case("uic");
+        let mut words = line.split_whitespace();
+        if !words.next()?.eq_ignore_ascii_case(command) {
+            return None;
+        }
+        let uic = words.clone().any(is_uic);
+        let mut times = words.take_while(|word| !is_uic(word)).skip(1);
+        let stop = times.next().and_then(parse_spice_number);
+        let from_zero = times
+            .next()
+            .is_none_or(|start| parse_spice_number(start) == Some(0.0));
+        Some(TransientCommand {
+            stop,
+            starts_after_zero: uic && from_zero,
+        })
+    }
+}
+
 #[cfg(feature = "shared-ngspice")]
 /// Front-end commands whose first argument is an output file.
 const OUTPUT_COMMANDS: [&str; 3] = ["wrdata", "write", "wrs2p"];
@@ -233,40 +268,32 @@ impl SpiceDeck {
             })
     }
 
-    /// The stop times of the transient analyses in the order they run: the `tran` commands of the
-    /// control block and the `.tran` directives where they run (without control commands, or at
-    /// a `run` command). `None` for a stop time that is not a number (a variable).
+    /// The transient analyses in the order they run: the `tran` commands of the control block and
+    /// the `.tran` directives where they run (without control commands, or at a `run` command).
     #[cfg(feature = "shared-ngspice")]
-    pub(crate) fn transient_stops(&self) -> Vec<Option<f64>> {
-        let stop = |line: &str, command: &str| {
-            let mut words = line.split_whitespace();
-            words
-                .next()
-                .is_some_and(|word| word.eq_ignore_ascii_case(command))
-                .then(|| words.nth(1).and_then(parse_spice_number))
-        };
-        let directives: Vec<Option<f64>> = self
+    pub(crate) fn transients(&self) -> Vec<TransientCommand> {
+        let directives: Vec<TransientCommand> = self
             .directives
             .iter()
             .flat_map(|directives| directives.lines())
-            .filter_map(|line| stop(line, ".tran"))
+            .filter_map(|line| TransientCommand::parse(line, ".tran"))
             .collect();
         if self.control.is_empty() {
             return directives;
         }
-        let mut stops = Vec::new();
+        let mut transients = Vec::new();
         for line in self.control.iter().flat_map(|commands| commands.lines()) {
-            if let Some(tran) = stop(line, "tran") {
-                stops.push(tran);
+            if let Some(tran) = TransientCommand::parse(line, "tran") {
+                transients.push(tran);
             } else if line
                 .split_whitespace()
                 .next()
                 .is_some_and(|word| word.eq_ignore_ascii_case("run"))
             {
-                stops.extend(&directives);
+                transients.extend(&directives);
             }
         }
-        stops
+        transients
     }
 
     #[cfg(feature = "shared-ngspice")]

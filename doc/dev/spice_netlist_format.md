@@ -450,6 +450,12 @@ Verified with ngspice 44.2:
   three RC stages).
 - `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no initial conditions, the first point of an RC low-pass driven by
   1 V DC through 10 kΩ is 1e-4 V at the capacitor, not exactly 0.
+- The first point of a `tran` with `uic` is one small time step after time 0, for the callbacks of the
+  shared library too: 1e-11 s for `tran 10n 1u uic` with an RC low-pass, 1e-10 s for
+  `tran 10n 1.1u uic` with the devices of `test_uic_starts_at_first_point`. No point at time 0 is given, unlike without `uic`. With a `tstart`, the
+  first point is at about the `tstart`, with or without `uic` (`tran 10n 1u 0.5u uic`). So the time
+  of the first point does not tell the two apart, and the co-simulation reads them from the `tran`
+  command.
 
 ### 6.5 Temperature and the operating point
 

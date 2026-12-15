@@ -16,7 +16,7 @@ use std::{
 use cuprite_wire::spice::{
     cosim::{
         DeviceIo, DeviceModel, PinIndex,
-        peripherals::{Adc, Periodic, Pwm},
+        peripherals::{Adc, Dac, Periodic, Pwm},
     },
     digital::Level,
 };
@@ -43,6 +43,18 @@ pub trait AdcChannel {
     fn read(&mut self) -> u16;
 }
 
+/// A DAC channel. As with [`AdcChannel`], `embedded-hal` 1.0 has no DAC trait: the firmware defines
+/// an equivalent trait of its own and the test implements it for [`DacPin`] with this one.
+pub trait DacChannel {
+    /// The resolution of the codes.
+    fn bits(&self) -> u32;
+    /// Drives the pin to the voltage of `code` (`code * reference / 2^bits`).
+    ///
+    /// # Panics
+    /// If `code` does not fit in the resolution.
+    fn write(&mut self, code: u16);
+}
+
 /// What the pins of a [`Board`] read and set during a step.
 #[derive(Debug, Default)]
 struct State {
@@ -51,6 +63,7 @@ struct State {
     adcs: Vec<(Adc, u16)>,
     outputs: Vec<Output>,
     pwms: Vec<Pwm>,
+    dacs: Vec<AnalogOutput>,
     /// The chips on SPI and I2C buses.
     chips: Vec<chip::Chip>,
     /// The devices of the chips (the peers of the firmware's device), and their pins while lent.
@@ -106,6 +119,16 @@ struct Output {
     /// The level before it is set, at power-on.
     initial: Option<Level>,
     /// Whether it was set during the step.
+    changed: bool,
+}
+
+/// A DAC of a [`Board`].
+#[derive(Debug)]
+struct AnalogOutput {
+    dac: Dac,
+    /// The code written last; `None` until one is written.
+    code: Option<u16>,
+    /// Whether it was written during the step.
     changed: bool,
 }
 
@@ -216,13 +239,33 @@ impl Board {
     /// running with the board.
     #[track_caller]
     pub fn adc(&self, pin: &str, bits: u32, reference: f64) -> AdcPin {
-        assert!(
-            (1..=16).contains(&bits),
-            "the resolution must be 1 to 16 bits: {bits}"
-        );
+        check_bits(bits);
         let mut state = self.new_pin();
         state.adcs.push((Adc::new(pin, bits, reference), 0));
         AdcPin(self.handle(state.adcs.len()))
+    }
+
+    /// A DAC channel ([`DacChannel`]) on an output pin, of `bits` bits with full scale at
+    /// `reference` volts. The voltage changes at the rate of the edges of the pin, behind its output
+    /// resistance. Until a code is written, the pin stays as the device starts it (`Low` for an
+    /// output, `HiZ` for a bidirectional pin).
+    ///
+    /// The run panics at its first point if the pin cannot be driven to the voltage of every code
+    /// ([`Dac::check`]), whether or not the firmware writes one.
+    ///
+    /// # Panics
+    /// If `bits` is not in 1..=16 or `reference` is not positive, or a firmware has started
+    /// running with the board.
+    #[track_caller]
+    pub fn dac(&self, pin: &str, bits: u32, reference: f64) -> DacPin {
+        check_bits(bits);
+        let mut state = self.new_pin();
+        state.dacs.push(AnalogOutput {
+            dac: Dac::new(pin, bits, reference),
+            code: None,
+            changed: false,
+        });
+        DacPin(self.handle(state.dacs.len()))
     }
 
     /// The state, to add a pin to.
@@ -257,7 +300,7 @@ impl Board {
     /// the chips.
     fn begin(&self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
-            self.restart();
+            self.restart(io);
         }
         self.update_pwms(io);
         self.state.borrow_mut().time = io.time();
@@ -294,8 +337,8 @@ impl Board {
 
     /// At the first point of a transient analysis, the pins of the device start over (`Low` or
     /// `HiZ`): drives the outputs that have been set to their levels again. The pins are looked up
-    /// again in the device of the analysis.
-    fn restart(&self) {
+    /// again in the device of the analysis, and the ranges of the DACs are checked against them.
+    fn restart(&self, io: &DeviceIo<'_>) {
         let mut state = self.state.borrow_mut();
         for input in &mut state.inputs {
             input.pin.index = None;
@@ -303,6 +346,10 @@ impl Board {
         for output in &mut state.outputs {
             output.pin.index = None;
             output.changed |= output.level.is_some();
+        }
+        for output in &mut state.dacs {
+            output.dac.check(io);
+            output.changed |= output.code.is_some();
         }
     }
 
@@ -313,6 +360,10 @@ impl Board {
         let mut state = self.state.borrow_mut();
         for output in &mut state.outputs {
             output.level = output.initial;
+            output.changed = false;
+        }
+        for output in &mut state.dacs {
+            output.code = None;
             output.changed = false;
         }
         for pwm in &mut state.pwms {
@@ -329,7 +380,13 @@ impl Board {
 
     /// Drives the outputs set during the step.
     fn apply(&self, io: &mut DeviceIo<'_>) {
-        for output in &mut self.state.borrow_mut().outputs {
+        let mut state = self.state.borrow_mut();
+        for output in &mut state.dacs {
+            if let (true, Some(code)) = (std::mem::take(&mut output.changed), output.code) {
+                output.dac.write(io, code.into());
+            }
+        }
+        for output in &mut state.outputs {
             if let (true, Some(level)) = (std::mem::take(&mut output.changed), output.level) {
                 let pin = output.pin.index(io);
                 io.set(pin, level);
@@ -338,13 +395,22 @@ impl Board {
     }
 }
 
+/// Checks the resolution of a converter, whose codes are `u16`.
+#[track_caller]
+fn check_bits(bits: u32) {
+    assert!(
+        (1..=16).contains(&bits),
+        "the resolution must be 1 to 16 bits: {bits}"
+    );
+}
+
 /// A firmware running as a periodic task: a [`DeviceModel`] that makes the task with `make_task`
 /// at time 0 of the first transient analysis, then calls `step(&mut task)` every `period` seconds
 /// from time 0, with the pins of `board`.
 ///
 /// The task is made inside the simulation, as the firmware's initialization runs before its loop:
 /// what `make_task` reads from the pins is the circuit at time 0, and what it sets drives them from
-/// time 0. The pins only read and drive the circuit while the firmware runs, so code touching the
+/// time 0 (with `uic`, from the first point of the analysis, just after time 0). The pins only read and drive the circuit while the firmware runs, so code touching the
 /// hardware belongs in `make_task` or `step`, not before the run.
 ///
 /// The chips on the board's SPI and I2C buses ([`SpiChip`], [`I2cChip`]) run at every accepted
@@ -399,7 +465,7 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
         if due || self.make_task.is_some() {
             self.board.capture(io);
         }
-        // The first step is at time 0 of the first transient analysis.
+        // The first step is at the first point of the first transient analysis.
         if let Some(make_task) = self.make_task.take() {
             self.board.start();
             self.task = Some(make_task());
@@ -593,5 +659,29 @@ impl AdcChannel for AdcPin {
 
     fn read(&mut self) -> u16 {
         self.0.state().adcs[self.0.index].1
+    }
+}
+
+/// A DAC channel of a [`Board`].
+#[derive(Debug, Clone)]
+pub struct DacPin(Handle);
+
+impl DacChannel for DacPin {
+    fn bits(&self) -> u32 {
+        self.0.state().dacs[self.0.index].dac.bits()
+    }
+
+    #[track_caller]
+    fn write(&mut self, code: u16) {
+        let mut state = self.0.state_mut();
+        let output = &mut state.dacs[self.0.index];
+        assert!(
+            u32::from(code) <= output.dac.max_code(),
+            "the code {code} does not fit in the {} bits of the DAC on the pin {:?}",
+            output.dac.bits(),
+            output.dac.pin()
+        );
+        output.code = Some(code);
+        output.changed = true;
     }
 }

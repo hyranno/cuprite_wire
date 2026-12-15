@@ -18,7 +18,8 @@ use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c, spi};
 use crate::{Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle};
 
 /// A firmware written as a future (an async task, or several joined): a [`DeviceModel`] that
-/// makes the future with `make_task` at time 0 of each transient analysis, then polls it at every
+/// makes the future with `make_task` at time 0 of each transient analysis (with `uic`, at its first
+/// point, just after time 0), then polls it at every
 /// accepted point, with the pins of `board`, until it completes.
 ///
 /// The waits of the future are in the simulated time: [`Delay`] (`DelayNs`) and an async SPI or
