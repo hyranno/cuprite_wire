@@ -45,7 +45,8 @@ transaction takes the time of its transfer at the bus clock.
 
 The same firmware and chips also run without a circuit and without ngspice, on a `DeviceBench` of
 cuprite_wire: fast enough to test the errors and timeouts of a driver, or a power loss at every
-moment, in hundreds of cases.
+moment, in hundreds of cases. With the feature `async`, `Board::block_on` runs a test written as a
+future there, until it completes.
 
 ## Requirements
 

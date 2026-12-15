@@ -254,6 +254,16 @@ Testing a driver in hundreds of cases needs the time, the edges and the bus, not
   time are a model asking for the next instant. A loop of outputs and inputs does go on, by an edge at
   each point, so it is only stopped by the number of points. An endless loop inside one
   `step` is not detected, as in a co-simulation.
+- **`run_until` fails at its limit.** With `run` alone, a stop time too short for the steps of a test
+  leaves out the checks after it, and the test passes. `run` itself cannot report this: stopping in
+  the middle is how a power loss is tested.
+- **A test of several steps is one future (`Board::block_on`), not several calls.** A session that keeps
+  the time and the models between calls (`session.block_on(a)`, look at the models, then
+  `session.block_on(b)`) would hold the `&mut` of the models all along, so looking at them between
+  the calls needs an `Rc` or a `Cell` anyway, and with those one async block does the same. It would
+  also have to define what the devices do between two calls.
+- **`DeviceModels::with` may shorten the borrow** of the models bound before. `block_on` adds its own
+  firmware, which lives only in the call, to the models given to it.
 - It stays in the feature `shared-ngspice`, which only loads the library when a deck is run;
   `tests/device_bench.rs` checks that a bench does not load it.
 

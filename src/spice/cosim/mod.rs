@@ -12,7 +12,7 @@
 //!   ([`DeviceModels`]), in the ngspice shared library ([`SharedNgspice`]). A model can also drive
 //!   other devices, its peers ([`DeviceModels::with_peers`], [`Peer`]), to change them at once.
 //! - [`DeviceBench`] runs the same models without a circuit and without ngspice, to test their logic
-//!   in many cases.
+//!   in many cases, for a time or until a condition is true.
 //!
 //! [`peripherals`] has models of common peripherals (ADC, PWM, periodic tasks) to build models with.
 //!
@@ -431,8 +431,16 @@ impl<'a> DeviceModels<'a> {
         Self::default()
     }
 
-    /// Binds `model` to the device named `name`.
-    pub fn with(self, name: impl Into<String>, model: &'a mut dyn DeviceModel) -> Self {
+    /// Binds `model` to the device named `name`. It may be borrowed for a shorter time than the
+    /// models bound before, so a function given `DeviceModels` can add a model of its own.
+    pub fn with<'b>(
+        self,
+        name: impl Into<String>,
+        model: &'b mut dyn DeviceModel,
+    ) -> DeviceModels<'b>
+    where
+        'a: 'b,
+    {
         self.with_peers(name, &[] as &[&str], model)
     }
 
@@ -445,18 +453,29 @@ impl<'a> DeviceModels<'a> {
     /// model of a microcontroller that reads an ADC chip and writes a DAC chip on a bus sees the
     /// input of the ADC at this point and changes the output of the DAC from this point on,
     /// whatever the order of the devices.
-    pub fn with_peers<S: AsRef<str>>(
-        mut self,
+    pub fn with_peers<'b, S: AsRef<str>>(
+        self,
         name: impl Into<String>,
         peers: &[S],
-        model: &'a mut dyn DeviceModel,
-    ) -> Self {
-        self.models.push(ModelBinding {
+        model: &'b mut dyn DeviceModel,
+    ) -> DeviceModels<'b>
+    where
+        'a: 'b,
+    {
+        // A `&'a mut dyn` in a `Vec` is not shortened to `'b` by itself, only one by one.
+        let shortened = self.models.into_iter().map(|binding| ModelBinding {
+            device: binding.device,
+            peers: binding.peers,
+            model: binding.model,
+        });
+        let added = ModelBinding {
             device: name.into(),
             peers: peers.iter().map(|peer| peer.as_ref().to_string()).collect(),
             model,
-        });
-        self
+        };
+        DeviceModels {
+            models: shortened.chain([added]).collect(),
+        }
     }
 }
 
