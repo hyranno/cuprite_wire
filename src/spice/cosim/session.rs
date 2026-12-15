@@ -189,7 +189,7 @@ const STOP_MARGIN: f64 = 1e-9;
 
 /// Whether a breakpoint at `time` is left out in an analysis stopping at `stop`: at the stop
 /// time, after it or too close before it ([`STOP_MARGIN`]).
-fn near_stop(time: f64, stop: f64) -> bool {
+pub(super) fn near_stop(time: f64, stop: f64) -> bool {
     time >= stop - stop * STOP_MARGIN
 }
 
@@ -336,6 +336,19 @@ impl<'m> CosimSession<'m> {
 }
 
 impl CosimSession<'_> {
+    /// The voltages of the drive and the enable source of a pin at `time`; `None` for an input.
+    /// The enable is `None` for a control.
+    pub(super) fn output(
+        &self,
+        device: usize,
+        pin: usize,
+        time: f64,
+    ) -> Option<(f64, Option<f64>)> {
+        let waves = self.devices[device].waves[pin].as_ref()?;
+        let enable = waves.enable.as_ref().map(|enable| enable.value_at(time));
+        Some((waves.drive.value_at(time), enable))
+    }
+
     /// Calls the model of the device `index` at `time`, lending it the pins of its peers.
     fn step(&mut self, index: usize, time: f64, breakpoint: &mut dyn FnMut(f64)) {
         let peer_indices = std::mem::take(&mut self.devices[index].peers);
@@ -496,14 +509,12 @@ impl Session for CosimSession<'_> {
         let Some(&(device, pin, source)) = self.sources.get(name) else {
             return 0.0;
         };
-        let device = &self.devices[device];
-        let Some(waves) = &device.waves[pin] else {
+        let Some((drive, enable)) = self.output(device, pin, time) else {
             return 0.0;
         };
-        match (source, &waves.enable) {
-            (StageSource::Drive, _) => waves.drive.value_at(time),
-            (StageSource::Enable, Some(enable)) => enable.value_at(time),
-            (StageSource::Enable, None) => 0.0,
+        match source {
+            StageSource::Drive => drive,
+            StageSource::Enable => enable.unwrap_or(0.0),
         }
     }
 }

@@ -11,6 +11,8 @@
 //! - [`SpiceDeck::run_with`] runs a deck with the models bound to the devices by name
 //!   ([`DeviceModels`]), in the ngspice shared library ([`SharedNgspice`]). A model can also drive
 //!   other devices, its peers ([`DeviceModels::with_peers`], [`Peer`]), to change them at once.
+//! - [`DeviceBench`] runs the same models without a circuit and without ngspice, to test their logic
+//!   in many cases.
 //!
 //! [`peripherals`] has models of common peripherals (ADC, PWM, periodic tasks) to build models with.
 //!
@@ -18,10 +20,12 @@
 //! [`InputCharacteristics`]: crate::spice::digital::InputCharacteristics
 //! [`SharedNgspice`]: crate::spice::SharedNgspice
 
+mod bench;
 mod device;
 pub mod peripherals;
 mod session;
 
+pub use bench::{BenchIo, BenchResult, DeviceBench};
 pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
 pub(crate) use session::CosimSession;
 
