@@ -886,34 +886,7 @@ impl Netlist {
     /// pin not declared unused, colliding node or element names, conflicting models, no ground,
     /// ...). All errors are collected, each with the trace of the
     /// component or the net.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "panics only if the netlist breaks its invariant that every pin is on a net"
-    )]
     pub fn to_spice_with(&self, options: &SpiceOptions) -> Result<SpiceNetlist, CircuitErrors> {
-        let net_of_pin: HashMap<(usize, &str), usize> = self
-            .nets
-            .iter()
-            .enumerate()
-            .flat_map(|(net, n)| {
-                n.nodes
-                    .iter()
-                    .map(move |node| ((node.component, node.pin_id.as_str()), net))
-            })
-            .collect();
-        let mut conversion = Conversion {
-            warnings: self.unknown_ground_nets(options),
-            ..Conversion::default()
-        };
-        for (index, component) in self.components.iter().enumerate() {
-            let net = |pin_id: &str| {
-                *net_of_pin
-                    .get(&(index, pin_id))
-                    .expect("every pin of a component belongs to a net")
-            };
-            let alone = |pin_id: &str| self.nets[net(pin_id)].nodes.len() == 1;
-            conversion.add_component(component, net, alone);
-        }
         let Conversion {
             lines,
             instances,
@@ -922,7 +895,7 @@ impl Netlist {
             models,
             mut errors,
             mut warnings,
-        } = conversion;
+        } = self.convert_components(options);
 
         warnings.extend(models.misread_limits(&lines));
 
@@ -936,38 +909,7 @@ impl Netlist {
             &mut errors,
         );
 
-        #[cfg(feature = "shared-ngspice")]
-        let mut cosim_devices = Vec::new();
-        let mut elements = Vec::new();
-        let mut element_names = Names::new(lines.iter().map(|line| line.name.as_str()));
-        let mut node_names = Names::new(nodes.values().map(String::as_str));
-        for line in lines {
-            let line_nodes: Vec<String> = line.nets.iter().map(|net| nodes[net].clone()).collect();
-            let terminals = line.measured_pins.map_or_else(Vec::new, |pins| {
-                terminals::terminals(
-                    &line.name,
-                    &pins,
-                    &line_nodes,
-                    &mut element_names,
-                    &mut node_names,
-                )
-            });
-            let element = SpiceLine {
-                name: line.name,
-                nodes: line_nodes,
-                args: line.args,
-                terminals,
-            };
-            #[cfg(feature = "shared-ngspice")]
-            if let Some(device) = line.cosim_device {
-                cosim_devices.push(crate::spice::cosim::CosimInstance {
-                    element: element.name.clone(),
-                    nodes: element.nodes.clone(),
-                    device,
-                });
-            }
-            elements.push(element);
-        }
+        let elements = Elements::new(lines, &nodes);
         let mut nodes: BTreeMap<String, String> = nodes
             .into_iter()
             .map(|(net, node)| (self.nets[net].name.clone(), node))
@@ -991,16 +933,44 @@ impl Netlist {
                     .into_values()
                     .map(|model| model.text)
                     .collect(),
-                elements,
+                elements: elements.lines,
                 nodes,
                 instances,
                 tolerances,
                 parts,
                 warnings,
                 #[cfg(feature = "shared-ngspice")]
-                cosim_devices,
+                cosim_devices: elements.cosim_devices,
             },
         )
+    }
+
+    /// Checks the components and collects what they add to the SPICE netlist.
+    fn convert_components(&self, options: &SpiceOptions) -> Conversion<'_> {
+        let net_of_pin: HashMap<(usize, &str), usize> = self
+            .nets
+            .iter()
+            .enumerate()
+            .flat_map(|(net, n)| {
+                n.nodes
+                    .iter()
+                    .map(move |node| ((node.component, node.pin_id.as_str()), net))
+            })
+            .collect();
+        let mut conversion = Conversion {
+            warnings: self.unknown_ground_nets(options),
+            ..Conversion::default()
+        };
+        for (index, component) in self.components.iter().enumerate() {
+            let net = |pin_id: &str| {
+                *net_of_pin
+                    .get(&(index, pin_id))
+                    .expect("every pin of a component belongs to a net")
+            };
+            let alone = |pin_id: &str| self.nets[net(pin_id)].nodes.len() == 1;
+            conversion.add_component(component, net, alone);
+        }
+        conversion
     }
 
     /// SPICE node names of the nets used by elements, after checking them.
@@ -1107,6 +1077,56 @@ impl Netlist {
                     .with_note("the other net is named here", other.trace.clone()),
                 );
             }
+        }
+    }
+}
+
+/// The element lines of a [`SpiceNetlist`].
+struct Elements {
+    lines: Vec<SpiceLine>,
+    #[cfg(feature = "shared-ngspice")]
+    cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
+}
+
+impl Elements {
+    /// The elements of `lines`, with the node names `nodes` of their nets.
+    fn new(lines: Vec<PendingLine<'_>>, nodes: &BTreeMap<usize, String>) -> Self {
+        #[cfg(feature = "shared-ngspice")]
+        let mut cosim_devices = Vec::new();
+        let mut elements = Vec::new();
+        let mut element_names = Names::new(lines.iter().map(|line| line.name.as_str()));
+        let mut node_names = Names::new(nodes.values().map(String::as_str));
+        for line in lines {
+            let line_nodes: Vec<String> = line.nets.iter().map(|net| nodes[net].clone()).collect();
+            let terminals = line.measured_pins.map_or_else(Vec::new, |pins| {
+                terminals::terminals(
+                    &line.name,
+                    &pins,
+                    &line_nodes,
+                    &mut element_names,
+                    &mut node_names,
+                )
+            });
+            let element = SpiceLine {
+                name: line.name,
+                nodes: line_nodes,
+                args: line.args,
+                terminals,
+            };
+            #[cfg(feature = "shared-ngspice")]
+            if let Some(device) = line.cosim_device {
+                cosim_devices.push(crate::spice::cosim::CosimInstance {
+                    element: element.name.clone(),
+                    nodes: element.nodes.clone(),
+                    device,
+                });
+            }
+            elements.push(element);
+        }
+        Elements {
+            lines: elements,
+            #[cfg(feature = "shared-ngspice")]
+            cosim_devices,
         }
     }
 }

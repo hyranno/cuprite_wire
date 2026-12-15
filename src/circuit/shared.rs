@@ -11,7 +11,7 @@ use std::{
 use petgraph::graph::NodeIndex;
 
 use super::{
-    CircuitBuilder, ExpandedCircuit, IntoPart, KeyedNodes, UnitNodes, add_pin_nodes, unit_or_panic,
+    CircuitBuilder, ExpandedCircuit, IntoPart, UnitNodes, add_pin_nodes, nodes::unit_or_panic,
 };
 use crate::{
     error::{CircuitError, CircuitErrorKind},
@@ -234,7 +234,7 @@ impl<B> CircuitBuilder<B> {
         SharedPart {
             id,
             name,
-            units: nodes.units,
+            units: nodes.units().to_vec(),
             source,
         }
     }
@@ -275,10 +275,7 @@ impl<B> CircuitBuilder<B> {
             location,
             trace: Trace::new(location),
         });
-        UnitNodes {
-            unit,
-            pins: KeyedNodes::new(keyed),
-        }
+        UnitNodes::new(unit, keyed)
     }
 }
 
