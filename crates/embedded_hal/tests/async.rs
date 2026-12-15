@@ -15,7 +15,7 @@ use cuprite_wire::{
         },
     },
 };
-use cuprite_wire_embedded_hal::{AsyncFirmware, Board, I2cChip, SpiChip};
+use cuprite_wire_embedded_hal::{AsyncFirmware, Board, DacChannel, I2cChip, SpiChip};
 use embedded_hal::{
     digital::OutputPin,
     i2c::{self, ErrorKind, NoAcknowledgeSource},
@@ -172,6 +172,35 @@ fn test_two_transient_analyses() {
         let after = result.interpolate(&out, 1.5e-6).unwrap().unwrap();
         assert!(before.abs() < 1e-3, "{before}");
         assert!((after - 3.3).abs() < 1e-3, "{after}");
+    }
+}
+
+/// With `uic`, the future is made at the first point ngspice gives, just after time 0; a DAC is
+/// back to the level before it is written in each analysis, as from power-on.
+#[test]
+fn test_uic_and_dac() {
+    let (deck, out) = deck();
+    let [first, second] = [(); 2].map(|()| Tran::new(10e-9, 2e-6).with_uic().probe(&out));
+    let deck = deck.analysis(&first).analysis(&second);
+    let board = Board::new();
+    let (dac, delay) = (board.dac("out", 8, 3.3), board.delay());
+    let _logger = board.spi_device("log", 8e6, Logger(Rc::default()));
+    let mut firmware = AsyncFirmware::new(&board, || {
+        let (mut dac, mut delay) = (dac.clone(), delay.clone());
+        async move {
+            delay.delay_us(1).await;
+            dac.write(64);
+        }
+    });
+    let sim = deck
+        .run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut firmware))
+        .unwrap();
+    for tran in [&first, &second] {
+        let result = sim.result(tran).unwrap();
+        for (time, expected) in [(0.9e-6, 0.0), (1.1e-6, 0.825)] {
+            let volts = result.interpolate(&out, time).unwrap().unwrap();
+            assert!((volts - expected).abs() < 1e-3, "{time}: {volts}");
+        }
     }
 }
 

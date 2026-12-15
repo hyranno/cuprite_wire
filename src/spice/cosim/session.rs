@@ -8,6 +8,7 @@ use super::{
 };
 use crate::spice::{
     GROUND,
+    deck::TransientCommand,
     digital::{Level, OutputCharacteristics, Pwl, StageSource},
     shared::Session,
 };
@@ -130,12 +131,14 @@ impl DeviceRun<'_> {
 }
 
 /// Why the models cannot be called at the accepted point `time` after the one at `last`: the
-/// models run from time 0 and are called once per time point.
-fn time_error(last: Option<f64>, time: f64) -> Option<String> {
+/// models run from the start of the analysis and are called once per time point. The first point
+/// is at time 0 unless `starts_after_zero` ([`TransientCommand::starts_after_zero`]).
+fn time_error(last: Option<f64>, time: f64, starts_after_zero: bool) -> Option<String> {
     match last {
-        None if time != 0.0 => Some(format!(
+        None if time != 0.0 && !starts_after_zero => Some(format!(
             "the first point of the transient analysis is at {time:e} s, not 0 \
-             (`tran` with a `tstart` is not supported: the models run from time 0)"
+             (`tran` with a `tstart` is not supported: the models run from the start of the \
+             analysis)"
         )),
         Some(last) if time <= last => Some(format!(
             "the transient analysis gave the point at {time:e} s after the one at {last:e} s \
@@ -199,11 +202,13 @@ pub(crate) struct CosimSession<'m> {
     time: Option<usize>,
     /// The time of the last accepted point of the transient analysis.
     last_time: Option<f64>,
-    /// The stop times of the transient analyses of the deck in the order they run
-    /// ([`SpiceDeck::transient_stops`](crate::spice::SpiceDeck::transient_stops)).
-    stops: Vec<Option<f64>>,
+    /// The transient analyses of the deck in the order they run
+    /// ([`SpiceDeck::transients`](crate::spice::SpiceDeck::transients)).
+    transients: Vec<TransientCommand>,
     /// The number of transient analyses begun.
-    transients: usize,
+    begun: usize,
+    /// Whether the first point of the current transient analysis may be after time 0.
+    starts_after_zero: bool,
     /// The stop time of the current transient analysis, if known.
     stop: Option<f64>,
     wakes: Vec<f64>,
@@ -218,12 +223,13 @@ impl<'m> CosimSession<'m> {
         self.error.take()
     }
 
-    /// Binds the models to the devices of a netlist by name. `stops` are the stop times of the
-    /// transient analyses in the order they run, to keep breakpoints off them.
+    /// Binds the models to the devices of a netlist by name. `transients` are the
+    /// transient analyses in the order they run, to keep breakpoints off their stop times and to
+    /// know where they start.
     pub(crate) fn new(
         instances: &[CosimInstance],
         models: Vec<ModelBinding<'m>>,
-        stops: Vec<Option<f64>>,
+        transients: Vec<TransientCommand>,
     ) -> Result<Self, String> {
         let owners = peer_owners(&models)?;
         let peer_names: Vec<(String, Vec<String>)> = models
@@ -319,8 +325,9 @@ impl<'m> CosimSession<'m> {
             sources,
             time: None,
             last_time: None,
-            stops,
-            transients: 0,
+            transients,
+            begun: 0,
+            starts_after_zero: false,
             stop: None,
             wakes: Vec::new(),
             error: None,
@@ -403,8 +410,18 @@ impl Session for CosimSession<'_> {
         self.time = index.get("time").copied().filter(|_| transient);
         self.last_time = None;
         if self.time.is_some() {
-            self.stop = self.stops.get(self.transients).copied().flatten();
-            self.transients += 1;
+            let transient = self.transients.get(self.begun);
+            self.stop = transient.and_then(|transient| transient.stop);
+            // More analyses than commands (a `tran` in a loop of the control block): which one
+            // this is is only known if they are all alike.
+            self.starts_after_zero = match transient {
+                Some(transient) => transient.starts_after_zero,
+                None => {
+                    let mut all = self.transients.iter();
+                    !self.transients.is_empty() && all.all(|t| t.starts_after_zero)
+                }
+            };
+            self.begun += 1;
         }
         for device in &mut self.devices {
             device.vectors = device
@@ -432,7 +449,7 @@ impl Session for CosimSession<'_> {
         if self.error.is_some() {
             return;
         }
-        if let Some(error) = time_error(self.last_time, time) {
+        if let Some(error) = time_error(self.last_time, time, self.starts_after_zero) {
             self.error = Some(error);
             return;
         }

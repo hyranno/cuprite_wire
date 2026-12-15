@@ -524,6 +524,92 @@ fn test_tstart_rejected() {
     assert!(times.is_empty(), "{times:?}");
 }
 
+/// A `tstart` is rejected with `uic` too, where the first point is not at time 0 either.
+#[test]
+fn test_tstart_with_uic_rejected() {
+    let (error, times) = analysis_error(&["tran 10n 1u 0.5u uic"]);
+    let SimulationError::Cosimulation { reason, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert!(reason.contains("tstart"), "{reason}");
+    assert!(times.is_empty(), "{times:?}");
+}
+
+/// With `uic`, ngspice gives no point at time 0: the models start at the first point it gives, one
+/// small step later, and the timers keep the times counted from 0. Also for a `tran` in a loop,
+/// which runs more analyses than the deck has commands.
+#[test]
+fn test_uic_starts_at_first_point() {
+    use super::peripherals::{Periodic, Pwm};
+    struct Timers {
+        timer: Periodic,
+        pwm: Pwm,
+        /// The time and the voltage of the line at each first point.
+        firsts: Vec<(f64, f64)>,
+        runs: Vec<f64>,
+        /// The times the PWM output reads changed.
+        edges: Vec<f64>,
+    }
+    impl DeviceModel for Timers {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            if io.is_first_point() {
+                self.firsts.push((io.time(), io.voltage("held")));
+                self.pwm.set_duty(0.25);
+            }
+            self.pwm.update(io);
+            if self.timer.due(io) {
+                self.runs.push(io.time());
+            }
+            if io.rose("pwm") || io.fell("pwm") {
+                self.edges.push(io.time());
+            }
+        }
+    }
+    let cmos = || InputCharacteristics::cmos(3.3);
+    let device = CosimDevice::new("mcu")
+        .bidirectional("pwm", OutputCharacteristics::cmos(3.3), cmos())
+        .input("held", cmos());
+    // A capacitor keeping its initial voltage: `uic` leaves out the operating point of 0 V.
+    let load = DigitalLoad::new(cmos().with_capacitance(1e-6));
+    let mut circuit = CircuitBuilder::new();
+    let device = circuit.instantiate_part(device);
+    let load = circuit.instantiate_part(load);
+    circuit.connect(device["held"], load[DigitalLoad::IN]);
+    circuit.label(device["held"], NetLabel::local("HELD"));
+    circuit.label(device[CosimDevice::GND], NetLabel::global("GND"));
+    circuit.label(load[DigitalLoad::GND], NetLabel::global("GND"));
+    let deck = deck_of(&circuit).directive(".ic v(/HELD)=2").control([
+        "repeat 2",
+        "tran 10n 1.1u uic",
+        "end",
+    ]);
+    let mut timers = Timers {
+        timer: Periodic::new(0.4e-6, 0.0),
+        pwm: Pwm::new("pwm", 0.4e-6, 0.0),
+        firsts: Vec::new(),
+        runs: Vec::new(),
+        edges: Vec::new(),
+    };
+    deck.run_with(DeviceModels::new().with("mcu", &mut timers))
+        .unwrap();
+    assert_eq!(timers.firsts.len(), 2, "{:?}", timers.firsts);
+    for &(time, held) in &timers.firsts {
+        assert!(time > 0.0 && time < 1e-9, "{time}");
+        assert!((held - 2.0).abs() < 1e-3, "{held}");
+    }
+    let assert_times = |times: &[f64], expected: [f64; 3], within: f64| {
+        assert_eq!(times.len(), 6, "{times:?}");
+        for (time, expected) in times.iter().zip(expected.iter().cycle()) {
+            assert!((time - expected).abs() < within, "{times:?}");
+        }
+    };
+    assert_times(&timers.runs, [0.0, 0.4e-6, 0.8e-6], 1e-9);
+    // Within the edges of the output, which the input reads through its thresholds.
+    let (rises, falls): (Vec<_>, Vec<_>) = timers.edges.chunks(2).map(|e| (e[0], e[1])).unzip();
+    assert_times(&rises, [0.0, 0.4e-6, 0.8e-6], 5e-9);
+    assert_times(&falls, [0.1e-6, 0.5e-6, 0.9e-6], 5e-9);
+}
+
 /// An error of the session is reported even if ngspice also fails after it.
 #[test]
 fn test_session_error_comes_before_ngspice_error() {

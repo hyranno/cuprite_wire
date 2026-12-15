@@ -33,8 +33,8 @@ use crate::spice::{
 
 /// The model of a device: the behavior behind the pins of a [`CosimDevice`].
 pub trait DeviceModel {
-    /// Called at every accepted time point of a transient analysis, from time 0 on, after the
-    /// voltages of the pins have been read. Changes made through `io` take effect from this time
+    /// Called at every accepted time point of a transient analysis, from its first point on
+    /// ([`DeviceIo::is_first_point`]), after the voltages of the pins have been read. Changes made through `io` take effect from this time
     /// point on; the state of the model should only change here.
     ///
     /// Between two calls the outputs keep what was set, so a change between accepted points
@@ -214,8 +214,10 @@ impl DeviceIo<'_> {
         self.time
     }
 
-    /// Whether this is the first accepted point of the transient analysis (at time 0). A run
-    /// with several analyses starts over at each: reset the state of the model here.
+    /// Whether this is the first accepted point of the transient analysis: at time 0, or one time
+    /// step of ngspice after it in an analysis with `uic`
+    /// ([`Tran::with_uic`](crate::spice::analysis::Tran::with_uic)), which has no point at time 0.
+    /// A run with several analyses starts over at each: reset the state of the model here.
     pub fn is_first_point(&self) -> bool {
         self.first
     }
@@ -354,21 +356,35 @@ impl DeviceIo<'_> {
         }
     }
 
+    /// The voltages the pin can be driven to: between the levels of an output, any (`None`) for a
+    /// control.
+    ///
+    /// # Panics
+    /// If the pin is neither an output nor a control.
+    #[track_caller]
+    fn drive_range(&self, pin: impl PinRef) -> Option<(f64, f64)> {
+        let pin = &self.state(pin).pin;
+        if pin.control.is_some() {
+            return None;
+        }
+        let Some(output) = &pin.output else {
+            panic!("the pin {:?} is not an output", pin.name);
+        };
+        Some((output.low.min(output.high), output.low.max(output.high)))
+    }
+
     #[track_caller]
     fn request(&mut self, pin: impl PinRef, drive: Drive) {
         let index = pin.index_in(self);
+        let range = self.drive_range(PinIndex(index));
         let state = &mut self.pins[index];
-        let Some(output) = &state.pin.output else {
-            if state.pin.control.is_some() {
-                panic!(
-                    "the pin {:?} is a control: set its voltage with `set_voltage`",
-                    state.pin.name
-                );
-            }
-            panic!("the pin {:?} is not an output", state.pin.name);
+        let Some((low, high)) = range else {
+            panic!(
+                "the pin {:?} is a control: set its voltage with `set_voltage`",
+                state.pin.name
+            );
         };
         if let Drive::Voltage(voltage) = drive {
-            let (low, high) = (output.low.min(output.high), output.low.max(output.high));
             assert!(
                 (low..=high).contains(&voltage),
                 "the voltage of the pin {:?} must be between {low} V and {high} V: {voltage}",
@@ -460,7 +476,7 @@ impl SharedNgspice {
         let mut session = CosimSession::new(
             deck.netlist().cosim_devices(),
             models.models,
-            deck.transient_stops(),
+            deck.transients(),
         )
         .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })?;
         let result = self.run_session(deck, Some(&mut session));

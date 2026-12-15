@@ -110,14 +110,7 @@ impl Adc {
     /// If `bits` is not in 1..=31 or `reference` is not positive.
     #[track_caller]
     pub fn new(pin: impl Into<String>, bits: u32, reference: f64) -> Self {
-        assert!(
-            (1..=31).contains(&bits),
-            "the resolution must be 1 to 31 bits: {bits}"
-        );
-        assert!(
-            reference.is_finite() && reference > 0.0,
-            "the reference voltage must be positive: {reference}"
-        );
+        check_converter(bits, reference);
         Adc {
             pin: pin.into(),
             bits,
@@ -142,7 +135,7 @@ impl Adc {
 
     /// The largest code.
     pub fn max_code(&self) -> u32 {
-        (1 << self.bits) - 1
+        max_code(self.bits)
     }
 
     /// Converts the voltage of the pin now.
@@ -154,8 +147,122 @@ impl Adc {
 
     /// The voltage a code stands for (the bottom of its step).
     pub fn voltage_of(&self, code: u32) -> f64 {
-        f64::from(code) * self.reference / f64::from(1u32 << self.bits)
+        code_voltage(code, self.bits, self.reference)
     }
+}
+
+/// A DAC driving an output pin with the voltage of a code of `bits` bits, full scale at
+/// `reference` volts (`voltage = code * reference / 2^bits`): the counterpart of [`Adc`].
+///
+/// The voltage changes as [`DeviceIo::set_voltage`] changes it, at the rate of the edges of the
+/// pin, behind its output resistance: give the pin
+/// [`OutputCharacteristics`](crate::spice::digital::OutputCharacteristics) for the settling and the
+/// output buffer of the DAC. The pin stays as the device starts it until a code is written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dac {
+    pin: String,
+    bits: u32,
+    reference: f64,
+}
+
+impl Dac {
+    /// # Panics
+    /// If `bits` is not in 1..=31 or `reference` is not positive.
+    #[track_caller]
+    pub fn new(pin: impl Into<String>, bits: u32, reference: f64) -> Self {
+        check_converter(bits, reference);
+        Dac {
+            pin: pin.into(),
+            bits,
+            reference,
+        }
+    }
+
+    /// The name of the pin driven.
+    pub fn pin(&self) -> &str {
+        &self.pin
+    }
+
+    /// The resolution of the codes.
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// The full-scale voltage in volts (one step above the voltage of the largest code).
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
+
+    /// The largest code.
+    pub fn max_code(&self) -> u32 {
+        max_code(self.bits)
+    }
+
+    /// The voltage of a code.
+    pub fn voltage_of(&self, code: u32) -> f64 {
+        code_voltage(code, self.bits, self.reference)
+    }
+
+    /// Checks that the pin can be driven to the voltage of every code. [`Dac::write`] checks it
+    /// too; call it at the first point of the analysis to find the mistake before a code is
+    /// written.
+    ///
+    /// # Panics
+    /// If the device has no such pin, the pin is neither an output nor a control, or the voltages
+    /// of the codes are not all between the levels of the output.
+    #[track_caller]
+    pub fn check(&self, io: &DeviceIo<'_>) {
+        let Some((low, high)) = io.drive_range(&self.pin) else {
+            return;
+        };
+        let top = self.voltage_of(self.max_code());
+        assert!(
+            low <= 0.0 && top <= high,
+            "the DAC on the pin {:?} gives 0 V to {top} V (the reference is {} V), but the pin \
+             is driven between {low} V and {high} V",
+            self.pin,
+            self.reference
+        );
+    }
+
+    /// Drives the pin to the voltage of `code` from now on.
+    ///
+    /// # Panics
+    /// If `code` is larger than [`Dac::max_code`], or as [`Dac::check`].
+    #[track_caller]
+    pub fn write(&self, io: &mut DeviceIo<'_>, code: u32) {
+        assert!(
+            code <= self.max_code(),
+            "the code {code} does not fit in the {} bits of the DAC on the pin {:?}",
+            self.bits,
+            self.pin
+        );
+        self.check(io);
+        io.set_voltage(&self.pin, self.voltage_of(code));
+    }
+}
+
+/// Checks the parameters of a converter.
+#[track_caller]
+fn check_converter(bits: u32, reference: f64) {
+    assert!(
+        (1..=31).contains(&bits),
+        "the resolution must be 1 to 31 bits: {bits}"
+    );
+    assert!(
+        reference.is_finite() && reference > 0.0,
+        "the reference voltage must be positive: {reference}"
+    );
+}
+
+/// The largest code of `bits` bits.
+fn max_code(bits: u32) -> u32 {
+    (1 << bits) - 1
+}
+
+/// The voltage of a code of a converter.
+fn code_voltage(code: u32, bits: u32, reference: f64) -> f64 {
+    f64::from(code) * reference / f64::from(1u32 << bits)
 }
 
 /// A PWM output: `High` for `duty * period` at the start of each period, then `Low`.
@@ -277,6 +384,55 @@ mod tests {
             assert_eq!(adc.read(&io), code, "{voltage} V");
         }
         assert_eq!(adc.voltage_of(500), 1.0);
+    }
+
+    /// Runs `step` with the pins of a device (`pwm` is an output of 0 V to 3.3 V); what it asked of
+    /// `pwm`.
+    fn step_with(step: impl FnOnce(&mut DeviceIo<'_>)) -> Option<super::super::Drive> {
+        let mut pins = pins();
+        step(&mut DeviceIo {
+            time: 0.0,
+            first: true,
+            pins: &mut pins,
+            wakes: &mut Vec::new(),
+            peers: &mut [],
+        });
+        pins[1].request
+    }
+
+    #[test]
+    fn test_dac() {
+        use super::super::Drive::Voltage;
+        let dac = Dac::new("pwm", 12, 2.048);
+        assert_eq!(dac.max_code(), 4095);
+        for (code, voltage) in [(0, 0.0), (2000, 1.0), (4095, 2.0475)] {
+            assert_eq!(
+                step_with(|io| dac.write(io, code)),
+                Some(Voltage(voltage)),
+                "{code}"
+            );
+        }
+        // The largest code is a step below the reference, which may be the high level.
+        step_with(|io| Dac::new("pwm", 12, 3.3).check(io));
+    }
+
+    #[test]
+    #[should_panic(expected = "the code 4096 does not fit in the 12 bits of the DAC")]
+    fn test_dac_rejects_large_code() {
+        step_with(|io| Dac::new("pwm", 12, 2.048).write(io, 4096));
+    }
+
+    /// The range is checked whatever the code written first.
+    #[test]
+    #[should_panic(expected = "the pin is driven between 0 V and 3.3 V")]
+    fn test_dac_rejects_reference_above_pin() {
+        step_with(|io| Dac::new("pwm", 12, 5.0).write(io, 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "the pin \"adc\" is not an output")]
+    fn test_dac_on_input() {
+        step_with(|io| Dac::new("adc", 12, 2.048).check(io));
     }
 
     #[test]

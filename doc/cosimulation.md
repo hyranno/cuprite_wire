@@ -41,9 +41,9 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
   plus `gnd` (`CosimDevice::GND`), the reference of the pin voltages. Names are ASCII letters, digits and `_`; pin names are unique case-insensitively and
   cannot be `gnd`, `ref` or `0` (nodes of the generated subcircuit).
 - A `DeviceModel` is the behavior: `step(&mut self, io)` is called at every accepted time point of
-  the transient analysis, from time 0 on. The models need the points ngspice computes, from time 0:
-  `tran` with a `tstart` and `option interp` are `SimulationError::Cosimulation`. The commands of
-  the background thread (`bg_run`, ...) are not supported (`SimulationError::SharedLibrary`).
+  the transient analysis, from its first point on: time 0, or one small time step after it with
+  `uic` (section 2). The models need all the points ngspice computes: `tran` with a `tstart` and
+  `option interp` are `SimulationError::Cosimulation`. The commands of the background thread (`bg_run`, ...) are not supported (`SimulationError::SharedLibrary`).
 - `deck.run_with(DeviceModels::new().with(name, &mut model))` runs the deck in the shared library
   (`SharedNgspice::new(path).run_with(...)` for another library file) and returns the same
   `Simulation` as `run()`. Models are bound to devices by name. Every device needs a model and every
@@ -59,7 +59,7 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | Method | |
 |---|---|
 | `time()` | the time of the point, in seconds |
-| `is_first_point()` | whether this is the first point of the transient analysis (time 0) |
+| `is_first_point()` | whether this is the first point of the transient analysis (time 0, or just after it with `uic`) |
 | `voltage(pin)` | the voltage of the pin relative to `gnd` (an analog input) |
 | `read(pin)` | the level an input reads, with its thresholds and hysteresis |
 | `rose(pin)` / `fell(pin)` | whether the input changed to high / low since the accepted point before |
@@ -112,6 +112,12 @@ impl DeviceModel for Sram {
 - Outputs start `Low` and bidirectional pins `HiZ` until the model sets them. The operating point
   before the transient analysis is computed with these levels. Other analyses (`op`, `ac`, `dc`) see
   the outputs as they are and do not call the models.
+- With `uic` (`Tran::with_uic`, for a circuit whose operating point does not converge), ngspice
+  gives no point at time 0: the first point is one small time step after it (0.1 ns for
+  `tran 10n 1.1u uic`), where the voltages have moved from the initial ones by this step. The models
+  start there, with `is_first_point()` true, and the outputs are as they start until then. Test for
+  the start with `is_first_point()`, not with `time() == 0.0`. `Periodic`, `Pwm` and the firmware
+  runners of section 4 do what is due at time 0 at this point, and keep the times counted from 0.
 - A run with several transient analyses starts each from time 0 with the pins as above. The model
   is not reset: reset its state when `io.is_first_point()` is true. `Periodic` and `Pwm` start
   over by themselves, and `Firmware` of `cuprite_wire_embedded_hal` drives the outputs the firmware
@@ -205,6 +211,10 @@ impl DeviceModel for Panel {
   Use it for timer interrupts and control loops.
 - `Adc::new(pin, bits, reference)`: `read(io)` converts the pin voltage
   (`floor(v / reference * 2^bits)`, clamped); `voltage_of(code)` converts back.
+- `Dac::new(pin, bits, reference)`: `write(io, code)` drives the output pin to
+  `code * reference / 2^bits`, at the rate of its edges and behind its output resistance. A code
+  that does not fit in `bits` panics, and so does a `reference` the pin cannot reach; `check(io)` at
+  the first point finds the latter before a code is written.
 - `Pwm::new(pin, period, start)`: `set_duty(duty)` takes effect at the next period;
   call `update(io)` at every step. `update` takes the duty when it starts a period, so call it
   before the code setting the duty: otherwise a duty set at the time a period starts (a control
@@ -265,6 +275,7 @@ buses are models of the test (4.3).
 | `open_drain_pin(pin)` | `InputPin`, `OutputPin`, `StatefulOutputPin` (and async `Wait`) on a bidirectional pin |
 | `pwm(pin, period, max_duty)` | `SetDutyCycle` |
 | `adc(pin, bits, reference)` | `AdcChannel` of the crate (below) |
+| `dac(pin, bits, reference)` | `DacChannel` of the crate (below) |
 | `spi_device(device, clock, chip)` | `SpiDevice` (blocking and async), 4.3 |
 | `i2c_bus(clock)` | `I2c` (blocking and async), 4.3 |
 | `delay()` | async `DelayNs` (feature `async`) |
@@ -288,6 +299,11 @@ buses are models of the test (4.3).
   (`read() -> u16`), but a firmware built for the target cannot depend on the crate: it defines
   its own trait, implemented by its HAL on the target and, in the test, for `AdcPin` in one line
   (`impl AnalogInput for AdcPin { fn read(&mut self) -> u16 { AdcChannel::read(self) } }`).
+- **DAC.** There is no DAC trait either: `DacChannel` (`write(code: u16)`) is for `DacPin` what
+  `AdcChannel` is for `AdcPin`. The pin is an output of the `CosimDevice` and stays as the device
+  starts it until a code is written. A code that does not fit in `bits` panics, and a `reference`
+  above the high level of the pin panics at the first point of the run, also if the firmware never
+  writes.
 
 ### 4.2 Running the firmware: `Firmware` and `AsyncFirmware`
 

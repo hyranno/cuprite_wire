@@ -4,32 +4,55 @@ use super::rc_filter_bench;
 use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
-    spice::{IndependentSource, SpiceElement, SpicePartInfo},
+    spice::{IndependentSource, SpiceElement, SpicePartInfo, deck::TransientCommand},
     test_parts::{CustomPart, Resistor, deck_of, simulation_error_message},
 };
 
-/// The stop times of the transient analyses, in the order they run.
+/// The transient analyses, in the order they run.
 #[test]
-fn test_transient_stops() {
+fn test_transients() {
+    let tran = |stop, starts_after_zero| TransientCommand {
+        stop,
+        starts_after_zero,
+    };
     let deck = || deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
-    assert_eq!(deck().transient_stops(), []);
+    assert_eq!(deck().transients(), []);
     assert_eq!(
-        deck().directive(".tran 1u 2m").transient_stops(),
-        [Some(2e-3)]
+        deck().directive(".tran 1u 2m").transients(),
+        [tran(Some(2e-3), false)]
     );
     let with_control = deck()
-        .directive(".TRAN 1u 2m 0 1u uic")
+        .directive(".TRAN 1u 2m 0 1u UIC")
         .control(["op", "tran 10n 5u\nTran 1n $stop", "run"])
         .analysis(&crate::spice::analysis::Tran::new(1e-3, 1.5));
     assert_eq!(
-        with_control.transient_stops(),
-        [Some(5e-6), None, Some(2e-3), Some(1.5)]
+        with_control.transients(),
+        [
+            tran(Some(5e-6), false),
+            tran(None, false),
+            tran(Some(2e-3), true),
+            tran(Some(1.5), false)
+        ]
+    );
+    // A start of the recording, or one that is not known, is not the start of the analysis.
+    let with_start = deck().control([
+        "tran 1u 2m uic",
+        "tran 1u 2m 1m uic",
+        "tran 1u 2m $start uic",
+    ]);
+    assert_eq!(
+        with_start.transients(),
+        [
+            tran(Some(2e-3), true),
+            tran(Some(2e-3), false),
+            tran(Some(2e-3), false)
+        ]
     );
     // Without control commands, `optran` is followed by `run`.
     let with_optran = deck()
         .directive(".tran 1u 3m")
         .optran(crate::spice::options::Optran::new(1e-6, 1e-5));
-    assert_eq!(with_optran.transient_stops(), [Some(3e-3)]);
+    assert_eq!(with_optran.transients(), [tran(Some(3e-3), false)]);
 }
 
 /// The shared library gives the same table and printed values as the CLI, and its run directory

@@ -207,6 +207,26 @@ no models of particular chips, as it has none of particular microcontrollers.
 - **Tasks sharing a bus** are serialized by the firmware (a mutex around the bus, as on the
   target), not by the runner: the transactions of different devices may overlap in simulated time.
 
+### 3.5 The start of an analysis with `uic`
+
+ngspice gives no point at time 0 with `uic` ([SPICE netlist format](spice_netlist_format.md) 6.4), so the models start
+at the first point it gives. Calling them at a made-up point at time 0 before it was rejected: the
+voltages there are not known to the library, and a model would read 0 V, or the initial conditions
+of some of the nodes, as if it were the circuit.
+
+A first point after time 0 also comes from a `tstart`, which stays an error since the models would
+miss the time before it. `SpiceDeck::transients` tells them apart from the `tran` commands of the
+deck; an unknown `tstart` (a variable) is taken as one. A `tran` in a loop of the control block runs
+more analyses than the deck has commands: those past the last command are accepted only if all the
+commands start with `uic`.
+
+### 3.6 The range of a DAC
+
+`set_voltage` panics for a voltage the pin cannot reach, so a `Dac` whose reference is above the
+high level of its pin would fail only once the firmware writes a large code, perhaps in no test.
+`Dac::write` therefore checks the whole range whatever the code, and `Board` checks it at the
+first point of each analysis (`Dac::check`).
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with

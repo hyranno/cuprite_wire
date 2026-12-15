@@ -13,7 +13,7 @@ use cuprite_wire::{
         },
     },
 };
-use cuprite_wire_embedded_hal::{Board, Firmware};
+use cuprite_wire_embedded_hal::{Board, DacChannel, Firmware};
 use embedded_hal::{
     digital::{InputPin, OutputPin, StatefulOutputPin},
     pwm::SetDutyCycle,
@@ -184,6 +184,67 @@ fn test_make_task_at_time_zero() {
         let at = result.interpolate(&out, 0.5e-6).unwrap().unwrap();
         assert!((at - 3.3).abs() < 1e-3, "{at}");
     }
+}
+
+/// A DAC drives its output to the voltage of the code written last, from the step on, and again in
+/// the second analysis, where the firmware goes on.
+#[test]
+fn test_dac() {
+    let (deck, out) = output_deck();
+    let [first, second] = [(); 2].map(|()| Tran::new(10e-9, 3e-6).probe(&out));
+    let deck = deck.analysis(&first).analysis(&second);
+    let board = Board::new();
+    let dac = board.dac("out", 12, 3.3);
+    assert_eq!(dac.bits(), 12);
+    // Written at 1 us and 2 us of the first analysis only.
+    let mut codes = [None, Some(1024), Some(4095)].into_iter();
+    let mut firmware = Firmware::new(
+        &board,
+        1e-6,
+        move || dac,
+        move |dac| {
+            if let Some(code) = codes.next().flatten() {
+                dac.write(code);
+            }
+        },
+    );
+    let sim = deck
+        .run_with(DeviceModels::new().with("mcu", &mut firmware))
+        .unwrap();
+    let at = |tran: &Tran, time| {
+        let result = sim.result(tran).unwrap();
+        result.interpolate(&out, time).unwrap().unwrap()
+    };
+    let top = 3.3 * 4095.0 / 4096.0;
+    for (tran, time, expected) in [
+        (&first, 0.5e-6, 0.0),
+        (&first, 1.5e-6, 0.825),
+        (&first, 2.5e-6, top),
+        (&second, 0.5e-6, top),
+    ] {
+        let volts = at(tran, time);
+        assert!((volts - expected).abs() < 1e-4, "{time}: {volts}");
+    }
+}
+
+/// A DAC whose reference is above the high level of its pin is found at the start of the run,
+/// though the firmware never writes to it.
+#[test]
+#[should_panic(expected = "the DAC on the pin \"out\" gives 0 V to")]
+fn test_dac_reference_above_pin() {
+    let (deck, out) = output_deck();
+    let deck = deck.analysis(&Tran::new(10e-9, 1e-6).probe(&out));
+    let board = Board::new();
+    let dac = board.dac("out", 12, 5.0);
+    let mut firmware = Firmware::new(&board, 1e-6, move || dac, |_| {});
+    let _ = deck.run_with(DeviceModels::new().with("mcu", &mut firmware));
+}
+
+/// A code that does not fit in the resolution is a mistake of the firmware, not clamped.
+#[test]
+#[should_panic(expected = "the code 4096 does not fit in the 12 bits")]
+fn test_dac_code_too_large() {
+    Board::new().dac("out", 12, 3.3).write(4096);
 }
 
 /// A pin created once the firmware runs panics: the pins of a step are read before it.
