@@ -653,18 +653,20 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 | `Power` (W) | the average over the window (the peak for a `Dc` sweep) of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode | `R`, `D` |
 | `Voltage` (V) | the peak of the highest node voltage of the elements minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
 | `Current` (A) | the peak of the largest magnitude of the current of the elements | `R`, `C`, `L`, `D` |
+| `RmsCurrent` (A) | the RMS over the window (the peak for a `Dc` sweep) of the current of the element where it is the largest | `R`, `C`, `L`, `D` |
 
 | Item | Meaning |
 |---|---|
-| `Ratings::new().power(w).voltage(v).current(a)` | the maximum ratings, each optional |
+| `Ratings::new().power(w).voltage(v).current(a).rms_current(a)` | the maximum ratings, each optional |
 | `PartExt::with_ratings(r)` | ratings of an instance, each replacing the rating of the same quantity of its type |
 | `SpicePartInfo::with_ratings(r)`, the `ratings` option of `kicad_part!` / `spice_part!` | ratings given by a part type to all its instances |
 | `StressCheck::new(netlist)` | the check of the parts with ratings; `unrated()` lists the others |
+| `StressCheck::for_parts(netlist, select)` | the check of only the parts whose instance path `select` accepts; `left_out()` is the number of the others |
 | `derating(f)` | compare with `f` times the ratings (1 by default) |
 | `window(range)` | the part of a `Tran` (or a `Dc`) to check, e.g. `1e-3..` to leave out the start-up |
 | `probes()` | the probes to record in the `Tran`, `Dc` or `Op` |
 | `report(&sweep)`, `report_op(&op)` | the `StressReport` of the result |
-| `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
+| `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`, `left_out()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
 | `StressItem` | `instance`, `ref_name`, `quantity`, `value` (compared), `peak`, `peak_at`, `rating`, `limit` (rating × derating), `trace`, `passed()`, `ratio()` |
 
 The parts of `cuprite_wire::basic` have **typical** ratings, which a real part may not have:
@@ -673,8 +675,8 @@ The parts of `cuprite_wire::basic` have **typical** ratings, which a real part m
 32 V for `DualOpAmpSoic8`. Override them with the ratings of the part you use
 (`with_ratings`). The other parts have none until they are given some.
 
-A power rating on a part without `R` or `D` elements, or a current rating on one without `R`, `C`,
-`L` or `D` elements, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
+A power rating on a part without `R` or `D` elements, or a current or RMS current rating on one
+without `R`, `C`, `L` or `D` elements, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
 voltage works for any part, including subcircuit models (`X` elements), from the nodes of its
 elements; a pin the model leaves out (`with_unused_pins`) is not part of it. The power and the
 current are read from the elements of the netlist, not from inside a `.subckt`.
@@ -682,11 +684,28 @@ current are read from the elements of the netlist, not from inside a `.subckt`.
 A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
 so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
 
+`StressCheck::for_parts` checks some of the parts: without those of the test bench, with fewer
+vectors recorded, or with a derating or a window for each group of parts. Select a subcircuit with
+`naming::is_within`, as `starts_with("/amp")` would also accept `/amplifier/r1`. The report says
+how many parts were left out (`not checked (left out): 12 parts`), and a selection without any part
+panics, as the check of a misspelled path would always pass:
+
+```rust
+let in_output = |part: &str| is_within(part, "/buck/output");
+let output = StressCheck::for_parts(deck.netlist(), in_output)?.derating(0.8);
+let others = StressCheck::for_parts(deck.netlist(), |part| !in_output(part))?.derating(0.5);
+let tran = Tran::new(1e-7, 2e-3).probes(output.probes()).probes(others.probes());
+```
+
 Power is compared on average, as the power rating of a resistor is for a continuous load; the
 peak is in the report (`peak`, `peak_at`), and a part rated for pulses can be checked against it
-in the test. Voltage and current are compared at their peaks. The report of an operating point
+in the test. Voltage and current are compared at their peaks. A current rating that is a matter of
+heat is an RMS value: give the ripple current of an electrolytic capacitor, or the continuous
+current of an inductor or a shunt, as `rms_current`, and the current that breaks or saturates the
+part at once as `current`; a part can have both. The average and the RMS are those of the window,
+so let it start after the start-up and cover whole periods. The report of an operating point
 compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
-stay at, so its power is compared at the peak too, and `peak_at` is the swept value.
+stay at, so its power and its RMS current are compared at the peak too, and `peak_at` is the swept value.
 
 The power and the current are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
 only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis

@@ -41,7 +41,7 @@ spice_part! {
     struct Clamp {
         library: "crates/kicad_lib/tests/fixtures/models/clamp.lib",
         name: "clamp",
-        ratings: { power: 0.5, voltage: 30, current: 0.2 },
+        ratings: { power: 0.5, voltage: 30, current: 0.2, rms_current: 0.1 },
     }
 }
 
@@ -143,7 +143,13 @@ fn test_spice_part() {
                 SpiceElement::new('D', ["A", "K"], "clamp")
                     .with_model(ModelSource::include(format!("{MODELS}/clamp.lib")))
             )
-            .with_ratings(Ratings::new().power(0.5).voltage(30.0).current(0.2))
+            .with_ratings(
+                Ratings::new()
+                    .power(0.5)
+                    .voltage(30.0)
+                    .current(0.2)
+                    .rms_current(0.1)
+            )
         )
     );
 }

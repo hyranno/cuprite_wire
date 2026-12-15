@@ -63,7 +63,7 @@ use quote::{format_ident, quote};
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }` | the `Sim.*` fields |
 /// | `sim_model` | `include` or `inline` (copy model definitions into the code) | `include` |
 /// | `fields` | `{ "MPN" => "..." }`: fields of the footprint | none |
-/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings for the stress check (`cuprite_wire::spice::stress`) | none |
+/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5, rms_current: 0.2 }`: maximum ratings for the stress check (`cuprite_wire::spice::stress`) | none |
 /// | `symbol_dir`, `footprint_dir` | library directories, relative to the crate | `$KICAD10_SYMBOL_DIR`, `$KICAD9_SYMBOL_DIR` (and `FOOTPRINT`), else `/usr/share/kicad/...` |
 /// | `sim_library_dir` | base of relative `Sim.Library` / `sim.library` / `ibis.library` paths, relative to the crate | the crate |
 ///
@@ -118,7 +118,7 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | `ref_prefix` | reference prefix | `U` for a `.subckt`; `D` or `Q` for a `.model` |
 /// | `dialect` | `auto`, `ngspice`, `pspice` or `ltspice` | `auto` (detected from the library) |
 /// | `sim_model` | `include` or `inline` | `include` |
-/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5 }`: maximum ratings for the stress check | none |
+/// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5, rms_current: 0.2 }`: maximum ratings for the stress check | none |
 ///
 /// See the guide [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) for details.
 #[proc_macro]

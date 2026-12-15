@@ -4,9 +4,9 @@ use crate::{
     circuit::{CircuitBuilder, Named, Node},
     error::CircuitErrorKind,
     naming::NetLabel,
-    parts::PartExt,
+    parts::{Part, PartExt},
     spice::{
-        IndependentSource, SpicePartInfo, Waveform,
+        IndependentSource, SpiceElement, SpicePartInfo, Waveform,
         analysis::{Dc, Op, Tran},
     },
     subcircuit::SubcircuitGenerator,
@@ -45,6 +45,10 @@ fn test_ratings() {
         merged,
         Ratings::new().power(0.25).voltage(75.0).current(1.0)
     );
+    assert_eq!(
+        Ratings::new().current(0.5).rms_current(0.2).to_string(),
+        "0.5 A, 0.2 A RMS"
+    );
     let panics = |f: fn()| std::panic::catch_unwind(f).is_err();
     assert!(panics(|| {
         let _ = Ratings::new().power(0.0);
@@ -76,6 +80,29 @@ fn test_ratings_of_parts() {
         Ratings::new().power(0.25).voltage(75.0).current(0.5)
     );
     assert_eq!(ratings(&Resistor("1k")), Ratings::new());
+}
+
+/// A resistor array, which is two resistors with the pins `1`-`4` and `2`-`3`, the second with ten
+/// times the resistance of the first.
+#[derive(Debug, Clone)]
+struct Array;
+
+impl Part for Array {
+    fn ref_prefix(&self) -> String {
+        "RN".into()
+    }
+    fn pin_ids(&self) -> Vec<String> {
+        ["1", "2", "3", "4"].map(String::from).into()
+    }
+    fn value(&self) -> String {
+        "100".into()
+    }
+    fn spice(&self) -> Option<SpicePartInfo> {
+        Some(SpicePartInfo::elements([
+            SpiceElement::new('R', ["1", "4"], "100").with_suffix("a"),
+            SpiceElement::new('R', ["2", "3"], "1k").with_suffix("b"),
+        ]))
+    }
 }
 
 /// A power rating of a part without R or D elements, and a current rating of one without R, C, L
@@ -111,6 +138,12 @@ fn test_invalid_ratings() {
     assert!(
         reasons[0].starts_with("C1: a power rating needs R or D elements, not C"),
         "{reasons:?}"
+    );
+    let reason = check_ratings(&Ratings::new().rms_current(1.0), ['R', 'Q'].into_iter());
+    assert!(
+        reason
+            .unwrap_err()
+            .starts_with("an RMS current rating needs R, C, L or D elements, not Q")
     );
 }
 
@@ -240,6 +273,131 @@ fn test_dc_sweep() {
          limit 0.05 W"
     );
     assert!(check.derating(0.7).report(&result).unwrap().passed());
+}
+
+/// The RMS current is measured over the window: 10 mA of amplitude give 7.07 mA, and the peak is in
+/// the report.
+#[test]
+fn test_rms_current() {
+    let mut c = CircuitBuilder::new();
+    let sine = IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 1.0, 1e3));
+    let v = c.instantiate_part(Named("vin", sine));
+    let ratings = Ratings::new().current(0.02).rms_current(0.005);
+    let array = c.instantiate_part(Named("rn", Array.with_ratings(ratings)));
+    let cap = c.instantiate_part(Named("c", Capacitor("1u").with_ratings(ratings)));
+    for pin in [array["1"], array["2"], cap["1"]] {
+        c.connect(v[IndependentSource::P], pin);
+    }
+    for pin in [v[IndependentSource::N], array["3"], array["4"], cap["2"]] {
+        c.label(pin, NetLabel::global("GND"));
+    }
+    let netlist = spice_netlist(&c);
+    let check = StressCheck::new(&netlist).unwrap().window(1e-3..3e-3);
+    let tran = Tran::new(1e-5, 3e-3)
+        .with_max_step(1e-5)
+        .probes(check.probes());
+    let sim = netlist.deck().analysis(&tran).run().unwrap();
+    let report = check.report(&sim.result(&tran).unwrap()).unwrap();
+
+    // The largest of the two resistors, 10 mA and 1 mA.
+    let rms = report.get("/rn", Quantity::RmsCurrent).unwrap();
+    assert!(close(rms.value, 0.01 / 2f64.sqrt(), 2e-3), "{rms}");
+    assert!(close(rms.peak, 0.01, 2e-3), "{rms}");
+    assert!(!rms.passed());
+    let text = rms.to_string();
+    assert!(text.starts_with("RN1 (/rn): RMS current 0.007"), "{text}");
+    assert!(
+        text.contains(" A is 141 % of the rating 0.005 A (peak 0.0"),
+        "{text}"
+    );
+    // The peak current is within its own rating.
+    assert!(report.get("/rn", Quantity::Current).unwrap().passed());
+    // The ripple current of the capacitor: 2π · 1 kHz · 1 µF · 1 V = 6.28 mA of amplitude.
+    let ripple = report.get("/c", Quantity::RmsCurrent).unwrap();
+    let expected = std::f64::consts::TAU * 1e-3 / 2f64.sqrt();
+    assert!(close(ripple.value, expected, 5e-3), "{ripple}");
+    assert!(ripple.passed());
+}
+
+/// At an operating point the RMS current is the magnitude of the current, and over a DC sweep its
+/// peak.
+#[test]
+fn test_rms_current_of_steady_states() {
+    let mut c = CircuitBuilder::new();
+    let v = c.instantiate_part(Named("vin", IndependentSource::voltage(-1.0)));
+    let ratings = Ratings::new().rms_current(0.015);
+    let r = c.instantiate_part(Named("r", Resistor("100").with_ratings(ratings)));
+    c.connect(v[IndependentSource::P], r["1"]);
+    c.label(r["2"], NetLabel::global("GND"));
+    c.label(v[IndependentSource::N], NetLabel::global("GND"));
+    let netlist = spice_netlist(&c);
+    let deck = netlist.deck();
+    let check = StressCheck::new(deck.netlist()).unwrap();
+    let op = Op::new().probes(check.probes());
+    let dc = Dc::new(&deck.source("/vin").unwrap(), 0.0, 2.0, 0.5).probes(check.probes());
+    let sim = deck.analysis(&op).analysis(&dc).run().unwrap();
+    let report = check.report_op(&sim.result(&op).unwrap()).unwrap();
+    let current = report.get("/r", Quantity::RmsCurrent).unwrap();
+    assert!(close(current.value, 0.01, 1e-6), "{current}");
+    let report = check.report(&sim.result(&dc).unwrap()).unwrap();
+    let current = report.get("/r", Quantity::RmsCurrent).unwrap();
+    assert!(close(current.value, 0.02, 1e-6), "{current}");
+    assert!(!current.passed());
+}
+
+/// Only the selected parts are recorded and reported, with the number of the others.
+#[test]
+fn test_for_parts() {
+    let netlist = divider(IndependentSource::voltage(10.0));
+    let check = StressCheck::for_parts(&netlist, |part| part == "/r2").unwrap();
+    assert_eq!(check.left_out(), 2);
+    assert!(check.unrated().is_empty());
+    let probes: Vec<String> = check
+        .probes()
+        .map(|probe| probe.expression().to_string())
+        .collect();
+    assert_eq!(probes, ["v(\"MID\")", "@R2[p]"]);
+    let op = Op::new().probes(check.probes());
+    let sim = netlist.clone().deck().analysis(&op).run().unwrap();
+    let report = check.report_op(&sim.result(&op).unwrap()).unwrap();
+    assert_eq!(report.left_out(), 2);
+    assert_eq!(report.items().len(), 2);
+    assert!(report.get("/r1", Quantity::Power).is_none());
+    let text = report.to_string();
+    assert!(
+        text.ends_with("\nnot checked (left out): 2 parts"),
+        "{text}"
+    );
+
+    // A part without ratings is listed only when it is selected.
+    let check = StressCheck::for_parts(&netlist, |part| part != "/r1").unwrap();
+    assert_eq!((check.unrated().len(), check.left_out()), (1, 1));
+    let report = check.report_op(&{
+        let op = Op::new().probes(check.probes());
+        netlist
+            .clone()
+            .deck()
+            .analysis(&op)
+            .run()
+            .unwrap()
+            .result(&op)
+            .unwrap()
+    });
+    let text = report.unwrap().to_string();
+    assert!(
+        text.ends_with("\nnot checked (no ratings): V1 (/vin)\nnot checked (left out): 1 part"),
+        "{text}"
+    );
+    assert_eq!(StressCheck::new(&netlist).unwrap().left_out(), 0);
+}
+
+#[test]
+#[should_panic(
+    expected = "no part is selected for the stress check; the simulated parts are /r1, /r2, /vin"
+)]
+fn test_for_parts_without_a_part() {
+    let netlist = divider(IndependentSource::voltage(10.0));
+    let _ = StressCheck::for_parts(&netlist, |part| part == "/r3");
 }
 
 /// The power of a diode is its current times its voltage; its current and voltage are checked.
