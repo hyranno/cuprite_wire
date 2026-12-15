@@ -23,7 +23,7 @@ use crate::{
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
         value::parse_spice_number,
-        variation::{Parameter, Tolerance, Toleranced, Variation},
+        variation::{Adjustment, Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
     values::{parse_value, same},
@@ -115,18 +115,52 @@ struct ValuePlace {
     prefix: String,
     /// The nominal value.
     nominal: f64,
+    /// Whether it is the value of an `R`, `C` or `L` element, whose sign must stay.
+    keeps_sign: bool,
+}
+
+impl ValuePlace {
+    /// The value changed by `adjustment`, or why it must not be: a factor has no effect on 0, and
+    /// the value of a passive element must not become 0 or change its sign.
+    fn adjusted(&self, adjustment: Adjustment) -> Result<f64, String> {
+        let nominal = self.nominal;
+        if nominal == 0.0 && matches!(adjustment, Adjustment::Factor(_)) {
+            return Err(
+                "0, which stays 0 when multiplied by a factor, so the tolerance has no effect \
+                 (give the range of the value with `Tolerance::absolute`)"
+                    .to_string(),
+            );
+        }
+        let value = adjustment.apply(nominal);
+        let sign_changes = if nominal == 0.0 {
+            value < 0.0
+        } else {
+            value == 0.0 || value.is_sign_negative() != nominal.is_sign_negative()
+        };
+        if self.keeps_sign && sign_changes {
+            return Err(format!(
+                "{} and would become {} with {adjustment}: the value of an R, C or L element \
+                 must not reach 0 or change its sign",
+                spice_number(nominal),
+                spice_number(value),
+            ));
+        }
+        Ok(value)
+    }
 }
 
 // The nominal value is a finite number read from the arguments.
 impl Eq for ValuePlace {}
 
-/// Finds `parameter` in the arguments `args` of an element of `device`: its token index, the text
-/// before the number and the number.
+/// Finds `parameter` in the arguments `args` of the element `element` of `device`, and checks that
+/// `tolerance` can vary it.
 fn find_value(
+    element: usize,
     device: char,
     args: &str,
     parameter: &Parameter,
-) -> Result<(usize, String, f64), String> {
+    tolerance: &Tolerance,
+) -> Result<ValuePlace, String> {
     let tokens: Vec<&str> = args.split_whitespace().collect();
     let (token, prefix, text) = match parameter {
         Parameter::Value => {
@@ -167,16 +201,30 @@ fn find_value(
                 )
             })?,
     };
-    match parse_spice_number(text) {
-        Some(0.0) => Err(format!(
-            "the {parameter} is 0, which stays 0 when multiplied by a factor, so the tolerance has \
-             no effect"
-        )),
-        Some(nominal) if nominal.is_finite() => Ok((token, prefix, nominal)),
-        _ => Err(format!(
-            "the {parameter} {text:?} is not a number, so it cannot be varied"
-        )),
+    let nominal = parse_spice_number(text)
+        .filter(|nominal| nominal.is_finite())
+        .ok_or_else(|| {
+            format!("the {parameter} {text:?} is not a number, so it cannot be varied")
+        })?;
+    let gives_value = match parameter {
+        Parameter::Value => true,
+        Parameter::Named(name) => {
+            value_parameter(device, &tokens).is_some_and(|n| n.eq_ignore_ascii_case(name))
+        }
+    };
+    let place = ValuePlace {
+        element,
+        token,
+        prefix,
+        nominal,
+        keeps_sign: gives_value && matches!(device, 'R' | 'C' | 'L'),
+    };
+    for end in [tolerance.low(), tolerance.high()] {
+        place
+            .adjusted(end)
+            .map_err(|reason| format!("the {parameter} is {reason}"))?;
     }
+    Ok(place)
 }
 
 /// The name of the parameter in the arguments `tokens` of an element of `device` (`r=2k` or
@@ -711,14 +759,8 @@ impl<'a> Conversion<'a> {
                 .iter()
                 .zip(self.lines.len()..)
                 .map(|(element, index)| {
-                    let (token, prefix, nominal) =
-                        find_value(element.device, element.args.trim(), &parameter)?;
-                    Ok(ValuePlace {
-                        element: index,
-                        token,
-                        prefix,
-                        nominal,
-                    })
+                    let args = element.args.trim();
+                    find_value(index, element.device, args, &parameter, &tolerance)
                 })
                 .collect::<Result<Vec<_>, String>>();
             match places {
@@ -1213,9 +1255,9 @@ impl SpiceNetlist {
         self.tolerances.iter().map(|value| &value.item)
     }
 
-    /// The netlist with each value with a tolerance multiplied by its factor in `variation`
-    /// (written as a number, e.g. `10.1k` becomes `10100`); the values without a factor keep
-    /// their text. Every element of the part gets the same factor.
+    /// The netlist with each value with a tolerance changed by its
+    /// [`Adjustment`] in `variation` (written as a number, e.g. `10.1k` becomes `10100`); the
+    /// values without one keep their text. Every element of the part gets the same adjustment.
     ///
     /// ```
     /// use cuprite_wire::{
@@ -1237,8 +1279,10 @@ impl SpiceNetlist {
     /// ```
     ///
     /// # Panics
-    /// If `variation` has a factor for a value without a tolerance (e.g. a wrong instance path),
-    /// listing the values with one.
+    /// - If `variation` has an adjustment for a value without a tolerance (e.g. a wrong instance
+    ///   path), listing the values with one.
+    /// - If an adjustment is a factor on a value of 0, which has no effect, or would make the value
+    ///   of an `R`, `C` or `L` element 0 or change its sign.
     #[track_caller]
     #[must_use]
     pub fn vary(&self, variation: &Variation) -> SpiceNetlist {
@@ -1259,16 +1303,23 @@ impl SpiceNetlist {
         }
         let mut netlist = self.clone();
         for value in &self.tolerances {
-            let factor = variation.factor(&value.item.instance, &value.item.parameter);
-            if factor == 1.0 {
+            let Toleranced {
+                instance,
+                parameter,
+                ..
+            } = &value.item;
+            let Some(adjustment) = (variation.get(instance, parameter)).filter(|a| !a.is_nominal())
+            else {
                 continue;
-            }
+            };
             for place in &value.places {
+                let varied = place
+                    .adjusted(adjustment)
+                    .unwrap_or_else(|reason| panic!("the {parameter} of {instance} is {reason}"));
                 let element = &mut netlist.elements[place.element];
                 let mut tokens: Vec<String> =
                     element.args.split_whitespace().map(String::from).collect();
-                tokens[place.token] =
-                    format!("{}{}", place.prefix, spice_number(place.nominal * factor));
+                tokens[place.token] = format!("{}{}", place.prefix, spice_number(varied));
                 element.args = tokens.join(" ");
             }
         }

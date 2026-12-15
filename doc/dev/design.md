@@ -334,15 +334,27 @@ the text of a `Value` field.
   only, and `Overridden::spice` applies it the way it applies `with_spice_params`, so a
   description replaced by `with_spice` gets the tolerances of the instance too.
 - **A tolerance is one random variable per part instance**: every element of the part gets the
-  same factor. A `Variation` is keyed by the instance path and the `Parameter`, not by the
+  same adjustment. A `Variation` is keyed by the instance path and the `Parameter`, not by the
   reference designator, which shifts when a part is added.
 - **The values are found and read when the SPICE netlist is made** (`to_spice`), so a value that
   is not a number is reported with the trace of the part, like the other errors of the
   description, rather than when a sample is made. The places of the values (element, token,
   nominal value) are kept in `SpiceNetlist`, and `vary` only rewrites those tokens.
-- **A tolerance that could never have an effect is an error** (section 12): on a value of 0, or on
-  the first argument when a parameter gives the value (observed in ngspice 44.2: `1k r=2k`,
-  `1k r 2k` and `DC 5 dc=6` simulate the parameter, but `5 dc=6` the 5).
+- **A tolerance is in percent or absolute, and an `Adjustment` a factor or an offset.** A
+  percentage cannot vary a quantity that is 0 nominally (an offset voltage, a temperature
+  coefficient). `Tolerance::low` and `high` return the `Adjustment` rather than a number whose
+  meaning depends on the kind. There is no API of its own for temperature coefficients: ngspice
+  applies `tc1` itself, and the tolerance is on that parameter.
+- **An offset must keep the sign of the value of an `R`, `C` or `L` element**, and not make it 0: a
+  factor cannot do either, and ngspice would simulate a negative resistance without a word. A
+  nominal 0 may only grow (a stray capacitance from 0 up). Other parameters and sources take any
+  value.
+- **The op-amps of `basic` have the offset as a parameter** (`vos`; `vos1` and `vos2` of the dual
+  one), made by a current source next to the input stage, which adds no node and leaves the results
+  at `vos=0` as they were.
+- **A tolerance that could never have an effect is an error** (section 12): in percent on a
+  value of 0, or on the first argument when a parameter gives the value (observed in ngspice 44.2:
+  `1k r=2k`, `1k r 2k` and `DC 5 dc=6` simulate the parameter, but `5 dc=6` the 5).
 - **The waveform of a source is not varied.** A tolerance on the value of a source is on its DC
   value; a factor on the waveform too would need to know whether the offset, the amplitude or both
   have the tolerance. It is a warning (`ToleranceNotInTransient`), not an error, as the tolerance
@@ -351,11 +363,11 @@ the text of a `Value` field.
   (`agauss` / `unif` in `.param`, a control loop with `reset` / `alter`): every run then reads
   its results through the one `wrdata` path (section 2), the samples are made and chosen in Rust
   (corners, seeds), and the deck of a failing sample runs again as is with `ngspice -b`.
-  A factor of 1 leaves the text of the value as it was, so `vary` with no factors gives an equal
-  netlist.
-- **A factor for a value without a tolerance panics** instead of returning an error: it is a
+  A factor of 1 or an offset of 0 leaves the text of the value as it was, so `vary` with
+  no adjustments gives an equal netlist.
+- **An adjustment for a value without a tolerance panics** instead of returning an error: it is a
   mistake in the test (most often the instance path), and the message lists the values that
-  have one. A factor outside the tolerance is allowed, to try a margin.
+  have one. One outside the tolerance is allowed, to try a margin.
 - **KiCad's `Tolerance` field is not read**: the official libraries' resistors and capacitors
   have none, and in other libraries its format varies (`1%`, `±1 %`, `-20%/+80%`).
 - `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]`, since features add fields

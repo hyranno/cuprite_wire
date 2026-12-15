@@ -80,6 +80,10 @@ kicad_part! {
     /// A single op-amp in SOT-23-5 with a single-pole model (gain 100k, gain-bandwidth 1 MHz,
     /// no supply rails); the value is the part number.
     ///
+    /// The SPICE parameter `vos` is the input offset voltage, 0 by default:
+    /// `.with_spice_params([("vos", "0")]).with_param_tolerance("vos", Tolerance::absolute(-5e-3, 5e-3))`
+    /// varies it in the [corner and Monte Carlo analyses](crate::spice::variation).
+    ///
     /// Typical rating of a low-voltage op-amp (LMV321): 5.5 V across its pins.
     pub struct OpAmpSot23 {
         symbol: "cuprite_basic:OPAMP",
@@ -94,6 +98,7 @@ kicad_part! {
 
 kicad_part! {
     /// A dual op-amp in SOIC-8 with two of the [`OpAmpSot23`] models; the value is the part number.
+    /// The SPICE parameters `vos1` and `vos2` are the input offset voltages of the two amplifiers.
     ///
     /// Typical rating of a general-purpose dual op-amp (LM358): 32 V across its pins.
     pub struct DualOpAmpSoic8 {
@@ -318,6 +323,77 @@ mod tests {
         // 180 - 90 - atan(786 kHz / 1 MHz), with a little more from the output resistance.
         assert!((50.0..54.0).contains(&pm.degrees), "{pm:?}");
         assert!((0.7e6..0.85e6).contains(&pm.frequency), "{pm:?}");
+    }
+
+    /// The offset voltages of the op-amps, varied one at a time: they add to the input, and those
+    /// of a dual op-amp are independent.
+    #[test]
+    fn test_op_amp_offset() {
+        use crate::{
+            parts::PartExt,
+            spice::{
+                analysis::Op,
+                variation::{Samples, Tolerance},
+            },
+        };
+        let offset = Tolerance::absolute(-5e-3, 5e-3);
+        let mut c = CircuitBuilder::new();
+        let single = OpAmpSot23::new("LMV321")
+            .with_spice_params([("vos", "0")])
+            .with_param_tolerance("vos", offset);
+        let dual = DualOpAmpSoic8::new("LM358")
+            .with_spice_params([("vos1", "0"), ("vos2", "0")])
+            .with_param_tolerance("vos1", offset)
+            .with_param_tolerance("vos2", offset);
+        let single = c.instantiate_part(Named("single", single));
+        let dual = c.instantiate_part(Named("dual", dual));
+        let gnd = NetLabel::global("GND");
+        for pin in [
+            single["in_p"],
+            single["vcc"],
+            single["vee"],
+            dual["in_p_a"],
+            dual["in_p_b"],
+            dual["vcc"],
+            dual["vee"],
+        ] {
+            c.label(pin, gnd.clone());
+        }
+        for (out, in_n, name) in [
+            (single["out"], single["in_n"], "S"),
+            (dual["out_a"], dual["in_n_a"], "A"),
+            (dual["out_b"], dual["in_n_b"], "B"),
+        ] {
+            c.connect(out, in_n);
+            c.label(out, NetLabel::global(name));
+        }
+        let netlist = test_parts::spice_netlist(&c);
+        let samples = Samples::nominal().chain(Samples::one_at_a_time(&netlist));
+        let results = samples
+            .run(&netlist, |deck| {
+                let outs = ["A", "B", "S"].map(|name| deck.voltage(name).unwrap());
+                let op = Op::new().probes(outs.clone());
+                let sim = deck.analysis(&op).run()?;
+                let result = sim.result(&op)?;
+                let [a, b, s] = outs.map(|out| result.get(&out).unwrap());
+                Ok::<_, crate::spice::SimulationError>([a, b, s])
+            })
+            .unwrap();
+        // In the order of the instance paths: /dual vos1, /dual vos2, /single vos.
+        let expected = [
+            [0.0, 0.0, 0.0],
+            [-5e-3, 0.0, 0.0],
+            [5e-3, 0.0, 0.0],
+            [0.0, -5e-3, 0.0],
+            [0.0, 5e-3, 0.0],
+            [0.0, 0.0, -5e-3],
+            [0.0, 0.0, 5e-3],
+        ];
+        for ((sample, outs), expected) in results.iter().zip(expected) {
+            for (out, expected) in outs.iter().zip(expected) {
+                assert!((out - expected).abs() < 1e-6, "{sample}: {outs:?}");
+            }
+        }
     }
 
     /// A circuit with every basic part; its netlists are compared with KiCad's export by

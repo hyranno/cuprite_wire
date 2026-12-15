@@ -71,8 +71,8 @@ impl SpicePartInfo {
 
     /// Gives the value of the elements (the first argument of `R`, `C` and `L`, the DC value of
     /// `V` and `I`) the tolerance `tolerance`, replacing one given before. Every element must be
-    /// of one of these devices, with a number other than 0 as the value, not given by a parameter
-    /// instead (`r=2k`); this is checked when the SPICE netlist is made. The waveform of a source
+    /// of one of these devices, with a number as the value (other than 0 for a tolerance in
+    /// percent), not given by a parameter instead (`r=2k`); this is checked when the SPICE netlist is made. The waveform of a source
     /// is not varied
     /// ([`CircuitWarningKind::ToleranceNotInTransient`](crate::error::CircuitWarningKind::ToleranceNotInTransient)).
     /// Has no effect on [`SpicePartInfo::Excluded`]. Per part instance, it is
@@ -84,7 +84,7 @@ impl SpicePartInfo {
 
     /// Gives the parameter `name` (`name=value` in the arguments) of the elements the tolerance
     /// `tolerance`, replacing one given before. Every element must have the parameter, with a
-    /// number other than 0 as the value; this is checked when the SPICE netlist is made. Has no effect on
+    /// number as the value (other than 0 for a tolerance in percent); this is checked when the SPICE netlist is made. Has no effect on
     /// [`SpicePartInfo::Excluded`]. Per part instance, it is
     /// [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance).
     #[must_use]

@@ -5,7 +5,7 @@
 //! [`PartExt::with_param_tolerance`](crate::parts::PartExt::with_param_tolerance) (a named
 //! parameter). [`SpiceNetlist::tolerances`](crate::spice::SpiceNetlist::tolerances) lists them,
 //! and [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary) makes the netlist with the values
-//! multiplied by the factors of a [`Variation`]: each sample of a corner or Monte Carlo analysis is
+//! changed by the [`Adjustment`]s of a [`Variation`]: each sample of a corner or Monte Carlo analysis is
 //! a plain netlist, which can be run, and written and run again with `ngspice -b`.
 //!
 //! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
@@ -16,28 +16,35 @@
 
 use std::fmt;
 
+use crate::spice::spice_number;
+
 mod run;
 mod samples;
 
 pub use run::{SampleError, SampleResults, Stats};
 pub use samples::{MAX_CORNERS, Sample, Samples};
 
-/// How far a value may be from its nominal value, in percent, and how it is distributed in that
-/// range.
+/// How far a value may be from its nominal value, in percent of it or as an absolute difference,
+/// and how it is distributed in that range.
 ///
 /// ```
-/// use cuprite_wire::spice::variation::{Distribution, Tolerance};
+/// use cuprite_wire::spice::variation::{Adjustment, Distribution, Tolerance};
 ///
 /// let resistor = Tolerance::percent(1.0); // ±1 %
-/// assert_eq!((resistor.low_factor(), resistor.high_factor()), (0.99, 1.01));
+/// assert_eq!((resistor.low(), resistor.high()), (Adjustment::Factor(0.99), Adjustment::Factor(1.01)));
 /// // An electrolytic capacitor, -20 % / +80 %, normally distributed with the range 3 σ wide on each side.
 /// let electrolytic = Tolerance::range(-20.0, 80.0).with_distribution(Distribution::gaussian(3.0));
 /// assert_eq!(electrolytic.to_string(), "-20 % / +80 % (gaussian, 3 σ)");
+/// // The offset voltage of an op-amp, 0 V nominally: ±5 mV.
+/// let offset = Tolerance::absolute(-5e-3, 5e-3);
+/// assert_eq!(offset.high(), Adjustment::Offset(5e-3));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tolerance {
+    /// In percent, or in the unit of the value if `absolute`.
     low: f64,
     high: f64,
+    absolute: bool,
     distribution: Distribution,
 }
 
@@ -68,6 +75,31 @@ impl Tolerance {
         Tolerance {
             low,
             high,
+            absolute: false,
+            distribution: Distribution::Uniform,
+        }
+    }
+
+    /// A tolerance from `low` to `high` added to the nominal value, in its unit, uniformly
+    /// distributed: for a value that is 0 nominally, such as an offset voltage (`-5e-3`, `5e-3`)
+    /// or a temperature coefficient (`-100e-6`, `100e-6`), where a percentage has no effect.
+    ///
+    /// On the value of an `R`, `C` or `L` element, the range must not reach 0 or a value of the
+    /// other sign, which is checked when the SPICE netlist is made.
+    ///
+    /// # Panics
+    /// If the range does not contain 0 or is not finite.
+    #[track_caller]
+    pub fn absolute(low: f64, high: f64) -> Self {
+        assert!(
+            low.is_finite() && high.is_finite() && low <= 0.0 && high >= 0.0,
+            "an absolute tolerance is the difference from the nominal value and must contain 0: \
+             {low} to {high}"
+        );
+        Tolerance {
+            low,
+            high,
+            absolute: true,
             distribution: Distribution::Uniform,
         }
     }
@@ -79,24 +111,24 @@ impl Tolerance {
         self
     }
 
-    /// The lower end of the range, in percent (negative or zero).
-    pub fn low(&self) -> f64 {
-        self.low
+    /// The change of the value to the lower end of the range: the factor `1 + low / 100` of a
+    /// tolerance in percent, the offset `low` of an absolute one.
+    pub fn low(&self) -> Adjustment {
+        self.end(self.low)
     }
 
-    /// The upper end of the range, in percent (positive or zero).
-    pub fn high(&self) -> f64 {
-        self.high
+    /// The change of the value to the upper end of the range: the factor `1 + high / 100` of a
+    /// tolerance in percent, the offset `high` of an absolute one.
+    pub fn high(&self) -> Adjustment {
+        self.end(self.high)
     }
 
-    /// The factor of the lower end of the range, `1 + low / 100`.
-    pub fn low_factor(&self) -> f64 {
-        1.0 + self.low / 100.0
-    }
-
-    /// The factor of the upper end of the range, `1 + high / 100`.
-    pub fn high_factor(&self) -> f64 {
-        1.0 + self.high / 100.0
+    fn end(&self, end: f64) -> Adjustment {
+        if self.absolute {
+            Adjustment::Offset(end)
+        } else {
+            Adjustment::Factor(1.0 + end / 100.0)
+        }
     }
 
     /// How the values are distributed in the range.
@@ -107,10 +139,17 @@ impl Tolerance {
 
 impl fmt::Display for Tolerance {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let number = |n: f64| {
+            if self.absolute {
+                spice_number(n)
+            } else {
+                format!("{n} %")
+            }
+        };
         if self.low == -self.high {
-            write!(f, "±{} %", self.high)?;
+            write!(f, "±{}", number(self.high))?;
         } else {
-            write!(f, "{} % / +{} %", self.low, self.high)?;
+            write!(f, "{} / +{}", number(self.low), number(self.high))?;
         }
         match self.distribution {
             Distribution::Uniform => Ok(()),
@@ -212,81 +251,160 @@ pub struct Toleranced {
     pub tolerance: Tolerance,
 }
 
-/// Factors the values with a tolerance are multiplied by in
+/// How a value differs from its nominal value in a [`Variation`]. A number converts to a factor.
+///
+/// Its [`Display`](fmt::Display) is `×1.01` for a factor and `+0.005` for an offset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Adjustment {
+    /// The nominal value is multiplied by the number, which is positive.
+    Factor(f64),
+    /// The number, in the unit of the value, is added to the nominal value.
+    Offset(f64),
+}
+
+impl Adjustment {
+    /// The value `nominal` becomes.
+    pub fn apply(self, nominal: f64) -> f64 {
+        match self {
+            Adjustment::Factor(factor) => nominal * factor,
+            Adjustment::Offset(offset) => nominal + offset,
+        }
+    }
+
+    /// Whether it changes no value: a factor of 1 or an offset of 0.
+    pub fn is_nominal(self) -> bool {
+        matches!(self, Adjustment::Factor(1.0) | Adjustment::Offset(0.0))
+    }
+
+    /// The adjustment of the same kind at `fraction` of the way from `self` to `other`.
+    fn towards(self, other: Self, fraction: f64) -> Self {
+        let between = |low: f64, high: f64| low + (high - low) * fraction;
+        match (self, other) {
+            (Adjustment::Offset(low), Adjustment::Offset(high)) => {
+                Adjustment::Offset(between(low, high))
+            }
+            (Adjustment::Factor(low), Adjustment::Factor(high)) => {
+                Adjustment::Factor(between(low, high))
+            }
+            _ => unreachable!("both ends of a tolerance are of the same kind"),
+        }
+    }
+}
+
+impl From<f64> for Adjustment {
+    fn from(factor: f64) -> Self {
+        Adjustment::Factor(factor)
+    }
+}
+
+impl fmt::Display for Adjustment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Adjustment::Factor(factor) => write!(f, "×{factor}"),
+            Adjustment::Offset(offset) => {
+                let sign = if offset.is_sign_negative() { "-" } else { "+" };
+                let magnitude = offset.abs();
+                if magnitude.is_finite() {
+                    write!(f, "{sign}{}", spice_number(magnitude))
+                } else {
+                    write!(f, "{sign}{magnitude}")
+                }
+            }
+        }
+    }
+}
+
+/// The [`Adjustment`]s of the values with a tolerance in
 /// [`SpiceNetlist::vary`](crate::spice::SpiceNetlist::vary), keyed by the instance path of the part and the
-/// [`Parameter`]. A value without a factor keeps its nominal value.
+/// [`Parameter`]. A value without one keeps its nominal value.
 ///
 /// ```
-/// use cuprite_wire::spice::variation::{Parameter, Variation};
+/// use cuprite_wire::spice::variation::{Adjustment, Parameter, Variation};
 ///
+/// let vos = Parameter::Named("vos".into());
 /// let corner = Variation::new()
-///     .with("/r1", Parameter::Value, 1.01)
-///     .with("/r2", Parameter::Value, 0.99);
-/// assert_eq!(corner.factor("/r1", &Parameter::Value), 1.01);
-/// assert_eq!(corner.factor("/r3", &Parameter::Value), 1.0);
+///     .with("/r1", Parameter::Value, 1.01) // a factor
+///     .with("/amp", vos.clone(), Adjustment::Offset(5e-3));
+/// assert_eq!(corner.get("/r1", &Parameter::Value), Some(Adjustment::Factor(1.01)));
+/// assert_eq!(corner.get("/amp", &vos), Some(Adjustment::Offset(5e-3)));
+/// assert_eq!(corner.get("/r3", &Parameter::Value), None);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Variation {
-    factors: Vec<(String, Parameter, f64)>,
+    adjustments: Vec<(String, Parameter, Adjustment)>,
 }
 
 impl Variation {
-    /// No factors: every value nominal.
+    /// No adjustments: every value nominal.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Sets the factor of `parameter` of the part at the instance path `instance`, replacing
-    /// a factor set before. A factor outside the tolerance is allowed.
+    /// Sets the adjustment of `parameter` of the part at the instance path `instance`, replacing
+    /// one set before: a factor (a number) or an [`Adjustment::Offset`]. One outside the
+    /// tolerance is allowed.
     ///
     /// # Panics
-    /// If `factor` is not positive and finite.
+    /// If a factor is not positive and finite, or an offset not finite.
     #[track_caller]
     #[must_use]
-    pub fn with(mut self, instance: impl Into<String>, parameter: Parameter, factor: f64) -> Self {
-        self.set(instance, parameter, factor);
+    pub fn with(
+        mut self,
+        instance: impl Into<String>,
+        parameter: Parameter,
+        adjustment: impl Into<Adjustment>,
+    ) -> Self {
+        self.set(instance, parameter, adjustment);
         self
     }
 
-    /// Sets the factor of `parameter` of the part at the instance path `instance`, replacing
-    /// a factor set before. A factor outside the tolerance is allowed.
+    /// Sets the adjustment of `parameter` of the part at the instance path `instance`, as
+    /// [`Variation::with`] does.
     ///
     /// # Panics
-    /// If `factor` is not positive and finite.
+    /// If a factor is not positive and finite, or an offset not finite.
     #[track_caller]
-    pub fn set(&mut self, instance: impl Into<String>, parameter: Parameter, factor: f64) {
-        assert!(
-            factor.is_finite() && factor > 0.0,
-            "a factor must be positive and finite: {factor}"
-        );
+    pub fn set(
+        &mut self,
+        instance: impl Into<String>,
+        parameter: Parameter,
+        adjustment: impl Into<Adjustment>,
+    ) {
+        let adjustment = adjustment.into();
+        match adjustment {
+            Adjustment::Factor(factor) => assert!(
+                factor.is_finite() && factor > 0.0,
+                "a factor must be positive and finite: {factor}"
+            ),
+            Adjustment::Offset(offset) => {
+                assert!(offset.is_finite(), "an offset must be finite: {offset}");
+            }
+        }
         let instance = instance.into();
         match self
-            .factors
+            .adjustments
             .iter_mut()
             .find(|(i, p, _)| *i == instance && p.matches(&parameter))
         {
-            Some(entry) => entry.2 = factor,
-            None => self.factors.push((instance, parameter, factor)),
+            Some(entry) => entry.2 = adjustment,
+            None => self.adjustments.push((instance, parameter, adjustment)),
         }
     }
 
-    /// The factor of `parameter` of the part at `instance`, 1 if none is set.
-    pub fn factor(&self, instance: &str, parameter: &Parameter) -> f64 {
-        self.find(instance, parameter).unwrap_or(1.0)
-    }
-
-    fn find(&self, instance: &str, parameter: &Parameter) -> Option<f64> {
-        self.factors
+    /// The adjustment of `parameter` of the part at `instance`, `None` if none is set (the value
+    /// is nominal).
+    pub fn get(&self, instance: &str, parameter: &Parameter) -> Option<Adjustment> {
+        self.adjustments
             .iter()
             .find(|(i, p, _)| i == instance && p.matches(parameter))
-            .map(|&(_, _, factor)| factor)
+            .map(|&(_, _, adjustment)| adjustment)
     }
 
-    /// The factors set, in the order they were first set.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &Parameter, f64)> {
-        self.factors
+    /// The adjustments set, in the order they were first set.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Parameter, Adjustment)> {
+        self.adjustments
             .iter()
-            .map(|(instance, parameter, factor)| (instance.as_str(), parameter, *factor))
+            .map(|(instance, parameter, adjustment)| (instance.as_str(), parameter, *adjustment))
     }
 }
 
@@ -414,6 +532,12 @@ mod tests {
             Resistor("1k")
                 .with_spice_params([("tc1", "0")])
                 .with_param_tolerance("tc1", Tolerance::percent(1.0)),
+            // A resistance of 0 or less.
+            Resistor("1k").with_tolerance(Tolerance::absolute(-1e3, 1e3)),
+            Resistor("1k")
+                .with_spice_params([("r", "2k")])
+                .with_param_tolerance("r", Tolerance::absolute(-3e3, 0.0)),
+            Resistor("0").with_tolerance(Tolerance::absolute(-1.0, 1.0)),
         ];
         for part in parts {
             let r = circuit.instantiate_part(part);
@@ -439,7 +563,13 @@ mod tests {
                 "R5: the parameter \"R\" gives the value that ngspice uses, so a tolerance on the \
                  first value has no effect (use `with_param_tolerance(\"R\", ...)`)",
                 "R6: the tc1 is 0, which stays 0 when multiplied by a factor, so the tolerance has \
-                 no effect",
+                 no effect (give the range of the value with `Tolerance::absolute`)",
+                "R7: the value is 1000 and would become 0 with -1000: the value of an R, C or L \
+                 element must not reach 0 or change its sign",
+                "R8: the r is 2000 and would become -1000 with -3000: the value of an R, C or L \
+                 element must not reach 0 or change its sign",
+                "R9: the value is 0 and would become -1 with -1: the value of an R, C or L element \
+                 must not reach 0 or change its sign",
             ]
         );
         assert!(
@@ -490,12 +620,27 @@ mod tests {
     #[test]
     fn test_tolerance() {
         let t = Tolerance::range(-20.0, 80.0);
-        assert_eq!((t.low(), t.high()), (-20.0, 80.0));
-        assert_eq!((t.low_factor(), t.high_factor()), (0.8, 1.8));
+        assert_eq!(
+            (t.low(), t.high()),
+            (Adjustment::Factor(0.8), Adjustment::Factor(1.8))
+        );
         assert_eq!(t.distribution(), Distribution::Uniform);
         assert_eq!(t.to_string(), "-20 % / +80 %");
         assert_eq!(Tolerance::percent(0.5).to_string(), "±0.5 %");
         assert_eq!(Tolerance::percent(0.0).to_string(), "±0 %");
+        let t = Tolerance::absolute(-5e-3, 5e-3);
+        assert_eq!(
+            (t.low(), t.high()),
+            (Adjustment::Offset(-5e-3), Adjustment::Offset(5e-3))
+        );
+        assert_eq!(t.to_string(), "±0.005");
+        assert_eq!(Tolerance::absolute(0.0, 1e-12).to_string(), "0 / +1e-12");
+    }
+
+    #[test]
+    #[should_panic(expected = "must contain 0: 0.001 to 0.002")]
+    fn test_absolute_not_around_nominal() {
+        let _ = Tolerance::absolute(1e-3, 2e-3);
     }
 
     #[test]
@@ -521,9 +666,15 @@ mod tests {
         let mut v = Variation::new().with("/r1", Parameter::Named("TC1".into()), 2.0);
         v.set("/r1", Parameter::Named("tc1".into()), 3.0);
         v.set("/r1", Parameter::Value, 0.5);
-        assert_eq!(v.factor("/r1", &Parameter::Named("Tc1".into())), 3.0);
-        assert_eq!(v.factor("/r1", &Parameter::Value), 0.5);
-        assert_eq!(v.factor("/r2", &Parameter::Value), 1.0);
+        assert_eq!(
+            v.get("/r1", &Parameter::Named("Tc1".into())),
+            Some(Adjustment::Factor(3.0))
+        );
+        assert_eq!(
+            v.get("/r1", &Parameter::Value),
+            Some(Adjustment::Factor(0.5))
+        );
+        assert_eq!(v.get("/r2", &Parameter::Value), None);
         assert_eq!(v.iter().count(), 2);
     }
 
@@ -531,6 +682,85 @@ mod tests {
     #[should_panic(expected = "a factor must be positive and finite: 0")]
     fn test_variation_zero() {
         let _ = Variation::new().with("/r1", Parameter::Value, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "an offset must be finite: inf")]
+    fn test_variation_infinite_offset() {
+        let _ = Variation::new().with("/r1", Parameter::Value, Adjustment::Offset(f64::INFINITY));
+    }
+
+    /// A divider with a temperature coefficient of 0 ± 100 ppm/K on `/bottom`.
+    fn divider_with_drift() -> CircuitBuilder {
+        let bottom = Resistor("1k")
+            .with_spice_params([("tc1", "0")])
+            .with_param_tolerance("tc1", Tolerance::absolute(-100e-6, 100e-6));
+        divider(Resistor("1k"), bottom)
+    }
+
+    #[test]
+    fn test_vary_offset_simulated() {
+        let netlist = spice_netlist(&divider_with_drift());
+        let tc1 = Parameter::Named("tc1".into());
+        let corner = Variation::new()
+            .with("/bottom", tc1, Adjustment::Offset(100e-6))
+            .with("/top", Parameter::Value, Adjustment::Offset(5.0));
+        let deck = netlist.vary(&corner).deck().temperature(127.0);
+        let mid = deck.voltage("/MID").unwrap();
+        let op = Op::new().probe(&mid);
+        let sim = Ngspice::default().run(&deck.analysis(&op)).unwrap();
+        let v = sim.result(&op).unwrap().get(&mid).unwrap();
+        // 100 K above the nominal temperature of 27 °C.
+        let expected = 10.0 * 1010.0 / (1005.0 + 1010.0);
+        assert!((v - expected).abs() < 1e-6, "{v} vs {expected}");
+    }
+
+    #[test]
+    #[should_panic(expected = "the tc1 of /bottom is 0, which stays 0 when multiplied by a factor")]
+    fn test_vary_factor_on_zero() {
+        let tc1 = Parameter::Named("tc1".into());
+        let _ =
+            spice_netlist(&divider_with_drift()).vary(&Variation::new().with("/bottom", tc1, 1.1));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "the value of /top is 1000 and would become -1000 with -2000: the value of an R"
+    )]
+    fn test_vary_to_negative_resistance() {
+        let offset = Adjustment::Offset(-2e3);
+        let _ = spice_netlist(&divider_with_drift()).vary(&Variation::new().with(
+            "/top",
+            Parameter::Value,
+            offset,
+        ));
+    }
+
+    /// A value of 0 takes an absolute tolerance: a source, and a capacitance from 0 up.
+    #[test]
+    fn test_vary_zero_value() {
+        let mut circuit = CircuitBuilder::new();
+        let source = IndependentSource::voltage(0.0);
+        let v = circuit.instantiate_part(Named(
+            "v",
+            source.with_tolerance(Tolerance::absolute(-5e-3, 5e-3)),
+        ));
+        let c = circuit.instantiate_part(Named(
+            "c",
+            Capacitor("0").with_tolerance(Tolerance::absolute(0.0, 10e-12)),
+        ));
+        circuit.connect(v[IndependentSource::P], c["1"]);
+        circuit.label(c["1"], NetLabel::global("A"));
+        circuit.label(c["2"], NetLabel::global("GND"));
+        circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+        let varied = spice_netlist(&circuit).vary(
+            &Variation::new()
+                .with("/v", Parameter::Value, Adjustment::Offset(-5e-3))
+                .with("/c", Parameter::Value, Adjustment::Offset(10e-12)),
+        );
+        let text = varied.to_string();
+        assert_eq!(element_line(&text, "V1"), "V1 A 0 DC -0.005");
+        assert_eq!(element_line(&text, "C1"), "C1 A 0 1e-11");
     }
 
     /// The tolerance on the parameter that gives the value varies what is simulated.
