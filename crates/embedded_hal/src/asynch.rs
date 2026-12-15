@@ -203,8 +203,8 @@ impl Board {
     ///
     /// The future is made once, so it can borrow the variables of the test. Create the pins before
     /// it, but use them only in it. Another call on the same board is the next power-on, with the
-    /// chips as they were left; to lose the power at a certain time, stop a
-    /// [`DeviceBench::run`] of an [`AsyncFirmware`] there.
+    /// chips as they were left; to lose the power at a certain time, give a `select`
+    /// of the future and a delay, or stop a [`DeviceBench::run`] of an [`AsyncFirmware`] there.
     ///
     /// # Errors
     /// [`SimulationError::Cosimulation`] if the future does not complete by `limit`, and as

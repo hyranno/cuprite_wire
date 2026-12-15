@@ -403,7 +403,7 @@ pub enum ErcViolationKind {
         /// indices from 0 (`[0]` in the message), not the pin numbers of a connector.
         ports: Vec<String>,
         /// The pins on the net, all of them on the board: those of connectors (references starting
-        /// with `J`) first. The message shows only the first few.
+        /// with `J`) first. The message lists them by part, the first few parts and pins of each.
         pins: Vec<ErcPin>,
     },
     /// [`ErcRule::BoardNetNamesDiffer`]. Traced to the label giving the first of `names`, with a
@@ -496,7 +496,7 @@ impl fmt::Display for ErcViolationKind {
                     "net {net:?}: the interface of the board {board:?} is not connected to anything outside the board: {}; its pins on the board: ",
                     ports.join(", ")
                 )?;
-                write_first_pins(f, pins)
+                write_pins_by_part(f, pins)
             }
             ErcViolationKind::BoardNetNamesDiffer { net, names } => {
                 let names: Vec<_> = names.iter().map(|name| format!("{name:?}")).collect();
@@ -521,14 +521,41 @@ fn port_name(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// Writes the first of `pins`, and how many more there are: a ground may have a hundred.
-fn write_first_pins(f: &mut fmt::Formatter<'_>, pins: &[ErcPin]) -> fmt::Result {
-    const SHOWN: usize = 6;
-    let shown: Vec<_> = pins.iter().take(SHOWN).map(ToString::to_string).collect();
-    f.write_str(&shown.join(", "))?;
-    match pins.len().saturating_sub(SHOWN) {
+/// Writes `pins` by part (`J1: 1, 2; C1: 2`), in the order the parts come first, and how many more
+/// there are: a ground may have a hundred. A part with many pins does not push out the others.
+fn write_pins_by_part(f: &mut fmt::Formatter<'_>, pins: &[ErcPin]) -> fmt::Result {
+    const PARTS: usize = 6;
+    const PINS_OF_PART: usize = 6;
+    // Without pin IDs for a virtual pin, which is on no part.
+    let mut parts = Vec::<(Cow<'_, str>, Vec<&str>)>::new();
+    for pin in pins {
+        match pin {
+            ErcPin::Part {
+                ref_name, pin_id, ..
+            } => match parts.iter_mut().find(|(name, _)| name == ref_name) {
+                Some((_, ids)) => ids.push(pin_id),
+                None => parts.push((Cow::Borrowed(ref_name), vec![pin_id])),
+            },
+            ErcPin::Virtual { .. } => parts.push((Cow::Owned(pin.to_string()), Vec::new())),
+        }
+    }
+    let (shown, hidden) = parts.split_at(parts.len().min(PARTS));
+    for (k, (name, ids)) in shown.iter().enumerate() {
+        let separator = if k == 0 { "" } else { "; " };
+        write!(f, "{separator}{name}")?;
+        if ids.is_empty() {
+            continue;
+        }
+        let (first, rest) = ids.split_at(ids.len().min(PINS_OF_PART));
+        write!(f, ": {}", first.join(", "))?;
+        if !rest.is_empty() {
+            write!(f, " and {} more", rest.len())?;
+        }
+    }
+    match hidden.iter().map(|(_, ids)| ids.len().max(1)).sum() {
         0 => Ok(()),
-        more => write!(f, " and {more} more"),
+        1 => f.write_str("; and 1 other pin"),
+        more => write!(f, "; and {more} other pins"),
     }
 }
 

@@ -729,7 +729,7 @@ fn test_board_port_not_connected() {
     assert_eq!(
         violation.kind().to_string(),
         "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: [1]; \
-         its pins on the board: x/R1.2 (passive), x/R2.2 (passive)"
+         its pins on the board: x/R1: 2; x/R2: 2"
     );
 
     // A label is not a connection, and a pin of the test bench is.
@@ -749,8 +749,8 @@ fn test_board_port_not_connected() {
     assert_eq!(board_violations(&c), []);
 }
 
-/// The message names the pins of connectors first and only a few others, and writes a field name as
-/// it is.
+/// The message names the pins by part, those of connectors first and only a few others, and writes a
+/// field name as it is.
 #[test]
 fn test_pins_of_a_board_port_not_connected() {
     #[derive(Debug, Clone, Interface)]
@@ -790,13 +790,22 @@ fn test_pins_of_a_board_port_not_connected() {
     };
     assert_eq!(
         message(&violation(1)),
-        "gnd; its pins on the board: x/J1.2 (passive), x/R1.1 (passive), virtual pin \"probe\" (input)"
+        "gnd; its pins on the board: x/J1: 2; x/R1: 1; virtual pin \"probe\" (input)"
     );
     let many = violation(10);
     assert_eq!(
         message(&many),
-        "gnd; its pins on the board: x/J1.2 (passive), x/R1.1 (passive), x/R2.1 (passive), \
-         x/R3.1 (passive), x/R4.1 (passive), x/R5.1 (passive) and 6 more"
+        "gnd; its pins on the board: x/J1: 2; x/R1: 1; x/R2: 1; x/R3: 1; x/R4: 1; x/R5: 1; \
+         and 6 other pins"
+    );
+    // A connector with many pins leaves room for the next one.
+    let pins =
+        |part: &'static str, count: usize| (1..=count).map(move |pin| format!("{part}.{pin}"));
+    let pins: Vec<_> = pins("x/J3", 8).chain(pins("x/J4", 6)).collect();
+    let pins: Vec<_> = pins.iter().map(String::as_str).collect();
+    assert_eq!(
+        message(&not_connected("x:GND", "x", &["gnd"], &pins)),
+        "gnd; its pins on the board: x/J3: 1, 2, 3, 4, 5, 6 and 2 more; x/J4: 1, 2, 3, 4, 5, 6"
     );
     // The field has them all.
     assert!(

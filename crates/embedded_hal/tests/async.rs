@@ -391,6 +391,52 @@ fn test_block_on() {
     assert!(other.0 >= 10, "{}", other.0);
 }
 
+/// A power loss at any moment of a driver's call, as a `select` with a delay: the call is dropped
+/// with the transfer going on, and the next `block_on` is the next power-on.
+#[test]
+fn test_power_loss_in_the_middle_of_a_call() {
+    const OLD: u8 = 1;
+    const INVALID: u8 = 0xff;
+    const NEW: u8 = 2;
+    /// Marks the value invalid, then writes the new one: 45 us each.
+    async fn save(bus: &mut impl I2c) {
+        for value in [INVALID, NEW] {
+            bus.write(0x20, &[value]).await.unwrap();
+        }
+    }
+    let bench = DeviceBench::new([CosimDevice::new("mcu"), CosimDevice::new("register")]);
+    for lost_after_us in 0..100 {
+        let board = Board::new();
+        let register = Rc::new(RefCell::new(Register {
+            value: OLD,
+            absent: false,
+        }));
+        let mut i2c = board
+            .i2c_bus(400e3)
+            .with_chip("register", 0x20, register.clone());
+        let mut delay = board.delay();
+        let save = async { select(save(&mut i2c), delay.delay_us(lost_after_us)).await };
+        let (ended, _) = board
+            .block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, save)
+            .unwrap();
+        let load = async {
+            let mut value = [0];
+            i2c.read(0x20, &mut value).await.unwrap();
+            value[0]
+        };
+        let (value, _) = board
+            .block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, load)
+            .unwrap();
+        let expected = match lost_after_us {
+            0..45 => OLD,
+            45..90 => INVALID,
+            _ => NEW,
+        };
+        assert_eq!(value, expected, "the power lost after {lost_after_us} us");
+        assert_eq!(matches!(ended, Either::First(_)), expected == NEW);
+    }
+}
+
 /// Runs `future` as the firmware of a device without pins, for at most 1 ms.
 fn block_on_for_1ms<T>(
     board: &Board,

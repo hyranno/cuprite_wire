@@ -542,8 +542,28 @@ let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), 
   delay: a loop that yields until then asks for no time point there, so it ends later.
 - Create the pins before the future and use them only in it. The models are those of the other
   devices: the devices of the board's chips are given to the firmware by `block_on`.
-- Another `block_on` with the same board is the next power-on. For a power loss in the middle of a
-  future, stop a `run` of an `AsyncFirmware` there, as above.
+- Another `block_on` with the same board is the next power-on.
+
+**A power loss in the middle of a call** is a `select` of the call and a delay (here of
+`embassy-futures`; any will do): the one that ends first drops the other, and the next `block_on`
+is the next power-on:
+
+```rust
+for lost_after_us in 0..500 {
+    // ... a new board and chip, `i2c` and `delay` ...
+    let save = async { select(save(&mut i2c, 42), delay.delay_us(lost_after_us)).await };
+    let (ended, _) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, save)?;
+    let saved = matches!(ended, Either::First(_));      // whether the save ended before
+    let (value, _) = board.block_on(
+        &bench, "mcu", 1.0, DeviceModels::new(), |_| {}, load(&mut i2c),
+    )?;
+    assert!(value == 42 || (!saved && value == OLD));
+}
+```
+
+This fits a call of a driver: the test tells the save that ended from the one cut short, and ends each
+run itself. Stopping a `run`, as at the start of this section, fits a whole firmware that never
+ends, which is started again as it is. In both, a transfer cut short does not reach the chip.
 
 A mock of the bus (e.g. `embedded-hal-mock`) is simpler where only the bytes of the transactions
 matter.
