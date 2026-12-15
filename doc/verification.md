@@ -530,18 +530,33 @@ assert!(*low > 20.6, "{low} dB at {sample}");
 | `Samples::one_at_a_time(&netlist)` | each tolerance at its low end, then its high end, the others nominal: 2n samples, to see what the result is sensitive to |
 | `Samples::monte_carlo(&netlist, count, seed)` | `count` samples, each value drawn from its tolerance and `Distribution` |
 | `Samples::nominal()` | one sample with the nominal values |
+| `Samples::from_variations(list)` | one sample for each `Variation` of your own |
 | `chain(other)` | the samples followed by those of `other` (`Samples::nominal().chain(...)` to have the nominal one too) |
 | `with_temperatures(list)` | every sample at each temperature (°C, `.temp`) |
 | `threads(n)` | the number of threads, `available_parallelism` by default |
 | `run(&netlist, closure)` | the closure on each `SpiceDeck`, returning `SampleResults` or the first `SampleError` |
 | `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its adjustments |
-| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)` |
+| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)`, and `sensitivities(metric)`, `worst_corners(metric)` (section 6.1) |
 | `Stats` | `min`, `max`, `mean`, `std_dev` (n - 1), `quantile(q)` (linear between the sorted values), `count` |
 
 The corners are the extremes when the result moves one way with each value, as it does for most
 passive networks; a result with a maximum inside the ranges, such as a resonance tuned by two
 values, needs Monte Carlo samples as well. Corners use the ends of the ranges whatever the
 distributions; Monte Carlo samples use the distributions. A tolerance of ±0 is left out of both.
+
+The parts of the test bench may have tolerances too, such as a load made by the same function as the
+parts of the product. `retain_tolerances` gives the netlist with only some of them, to make the
+samples from:
+
+```rust
+use cuprite_wire::naming::is_within;
+
+let preamp = netlist.retain_tolerances(|t| is_within(&t.instance, "/preamp"));
+let samples = Samples::corners(&preamp);
+```
+
+`is_within` compares whole names: `/preamp2/r1` is not in `/preamp`, as it would be with
+`starts_with`.
 
 The same seed gives the same Monte Carlo samples with the same version of the crate, so that a
 failing sample can be run again; the samples may change between versions. A check that passes
@@ -558,6 +573,54 @@ panic in the closure is raised again with the sample in its message. To look at 
 take its deck with `sample.deck(&netlist)`: the varied netlist with its `.temp`, which can be
 written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN metric in
 `lowest_by`, `highest_by` or `stats` panics, naming the sample.
+
+### 6.1 The worst corners with many tolerances
+
+With more than 10 tolerances, `corners` would take too many samples. Change one value at a time
+first, then run only the corners where every value is at its bad end:
+
+```rust
+struct Response { gain: f64, cutoff: f64 }
+let simulate = |deck: SpiceDeck| -> Result<Response, Box<dyn std::error::Error + Send + Sync>> { ... };
+
+let one = Samples::nominal()
+    .chain(Samples::one_at_a_time(&netlist))
+    .with_temperatures([-40.0, 25.0, 85.0])
+    .run(&netlist, simulate)?;
+for sensitivity in one.sensitivities(|r| r.gain) {
+    println!("{sensitivity}"); // /r1 value ×0.99 / ×1.01 at -40 °C: 10.9 / 11.1, nominal 11
+}
+let worst = one
+    .worst_corners(|r| r.gain)
+    .chain(one.worst_corners(|r| r.cutoff))
+    .run(&netlist, simulate)?;
+let (sample, lowest) = worst.lowest_by(|r| r.gain);
+assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
+```
+
+- `worst_corners(metric)` makes two samples for each temperature, towards the lowest and the highest
+  metric, which have their temperature already. At each temperature this is 2n + 1 samples for n
+  tolerances, and 2 for each metric: 63 for 30 tolerances and one metric.
+- `sensitivities(metric)` lists the effect of each value (`Sensitivity`: `nominal`, `at_low`,
+  `at_high`, `span()`), the largest first at each temperature: which parts are worth a tighter
+  tolerance.
+- Both need the nominal sample and those of `one_at_a_time` at the same temperatures, and panic
+  without them. `nominal()` is chained before `with_temperatures`.
+
+The result is the same as that of all the corners when each value moves the metric one way, whatever
+the others are. Two cases are different:
+
+- Both ends of a tolerance move the metric the same way (`is_monotonic()` is false, and the
+  `Display` says so), e.g. the mistuning of a filter. The corner has the end that moves it more,
+  and the opposite corner the nominal value.
+- The direction of a value depends on another one. This cannot be seen from one value at a time.
+
+So run Monte Carlo samples as well, and check that none is outside the worst corners:
+
+```rust
+let random = Samples::monte_carlo(&netlist, 200, 1).run(&netlist, simulate)?;
+assert!(random.stats(|r| r.gain).min() >= lowest.gain);
+```
 
 ## 7. Ratings and stress
 

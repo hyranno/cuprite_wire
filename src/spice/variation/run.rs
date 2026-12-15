@@ -222,7 +222,7 @@ impl<T> SampleResults<T> {
 }
 
 /// `metric` of the result of `sample`, which must not be NaN.
-fn checked(metric: f64, sample: &Sample, caller: &panic::Location<'_>) -> f64 {
+pub(super) fn checked(metric: f64, sample: &Sample, caller: &panic::Location<'_>) -> f64 {
     assert!(
         !metric.is_nan(),
         "the metric is NaN for sample {sample} (checked at {caller})"
@@ -404,6 +404,25 @@ mod tests {
         assert_eq!(highest.index(), 0);
         let stats = results.stats(|f| *f);
         assert_eq!(stats.min(), *results.values().nth(3).unwrap());
+    }
+
+    #[test]
+    fn test_worst_corners_of_a_low_pass() {
+        let netlist = low_pass();
+        let one = Samples::nominal()
+            .chain(Samples::one_at_a_time(&netlist))
+            .run(&netlist, cutoff)
+            .unwrap();
+        let first = &one.sensitivities(|f| *f)[0];
+        assert_eq!(first.instance, "/c");
+        assert!(first.is_monotonic() && first.at_low > first.at_high);
+        let worst = (one.worst_corners(|f| *f).run(&netlist, cutoff)).unwrap();
+        let corners = Samples::corners(&netlist).run(&netlist, cutoff).unwrap();
+        let ends = |results: &SampleResults<f64>| {
+            let stats = results.stats(|f| *f);
+            (stats.min(), stats.max())
+        };
+        assert_eq!(ends(&worst), ends(&corners));
     }
 
     #[test]

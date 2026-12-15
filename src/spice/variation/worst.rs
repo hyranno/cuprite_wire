@@ -1,0 +1,507 @@
+//! Finding the worst corners from the results with one value changed at a time.
+
+use std::{cmp::Ordering, fmt, panic};
+
+use crate::spice::{
+    spice_number,
+    variation::{
+        Adjustment, Parameter, Sample, SampleResults, Samples, Variation,
+        run::checked,
+        samples::{End, Origin},
+    },
+};
+
+/// How a metric changes when one value goes to the ends of its tolerance and the others stay
+/// nominal, from [`SampleResults::sensitivities`].
+///
+/// Its [`Display`](fmt::Display) is e.g.
+/// `/r1 value ×0.99 / ×1.01 at 85 °C: 10.9 / 11.1, nominal 11`, followed by `(not monotonic)` if
+/// so.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Sensitivity {
+    /// The instance path of the part.
+    pub instance: String,
+    /// The value that changes.
+    pub parameter: Parameter,
+    /// The temperature of the samples in °C, or `None` for the default of the deck.
+    pub temperature: Option<f64>,
+    /// The low end of the tolerance.
+    pub low: Adjustment,
+    /// The high end of the tolerance.
+    pub high: Adjustment,
+    /// The metric with every value nominal.
+    pub nominal: f64,
+    /// The metric with the value at the low end of its tolerance.
+    pub at_low: f64,
+    /// The metric with the value at the high end of its tolerance.
+    pub at_high: f64,
+}
+
+impl Sensitivity {
+    /// How far the metric moves: the difference between the highest and the lowest of the
+    /// nominal one and the ones at the two ends.
+    pub fn span(&self) -> f64 {
+        let values = [self.at_low, self.at_high];
+        let highest = values.iter().copied().fold(self.nominal, f64::max);
+        let lowest = values.iter().copied().fold(self.nominal, f64::min);
+        // Also when all are the same infinity.
+        if highest == lowest {
+            0.0
+        } else {
+            highest - lowest
+        }
+    }
+
+    /// Whether the nominal metric is between the ones at the two ends. If not, both ends move it
+    /// to the same side: the metric has an extreme inside the range, such as the mistuning of a
+    /// resonance, and may be more extreme between the points tried. Add Monte Carlo samples
+    /// for it.
+    ///
+    /// A value with hardly any effect may look like this from the numerical errors of the simulation
+    /// alone; compare its [`span`](Sensitivity::span) with that of the others.
+    pub fn is_monotonic(&self) -> bool {
+        !(self.at_low < self.nominal && self.at_high < self.nominal
+            || self.at_low > self.nominal && self.at_high > self.nominal)
+    }
+
+    /// The adjustment that moves the metric the furthest towards `end`, `None` if neither end of
+    /// the tolerance moves it there.
+    fn towards(&self, end: End) -> Option<Adjustment> {
+        let beyond = |a: f64, b: f64| match end {
+            End::Low => a < b,
+            End::High => a > b,
+        };
+        let (adjustment, value) = if beyond(self.at_high, self.at_low) {
+            (self.high, self.at_high)
+        } else {
+            (self.low, self.at_low)
+        };
+        beyond(value, self.nominal).then_some(adjustment)
+    }
+}
+
+impl fmt::Display for Sensitivity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let number = |n: f64| {
+            if n.is_finite() {
+                spice_number(n)
+            } else {
+                n.to_string()
+            }
+        };
+        write!(
+            f,
+            "{} {} {} / {}",
+            self.instance, self.parameter, self.low, self.high
+        )?;
+        if let Some(celsius) = self.temperature {
+            write!(f, " at {celsius} °C")?;
+        }
+        write!(
+            f,
+            ": {} / {}, nominal {}",
+            number(self.at_low),
+            number(self.at_high),
+            number(self.nominal)
+        )?;
+        if !self.is_monotonic() {
+            write!(f, " (not monotonic)")?;
+        }
+        Ok(())
+    }
+}
+
+/// The results at one temperature that the sensitivities are made from.
+struct AtTemperature<'a, T> {
+    temperature: Option<f64>,
+    nominal: Option<(&'a Sample, &'a T)>,
+    one_at_a_time: Vec<(End, &'a Sample, &'a T)>,
+}
+
+impl<T> SampleResults<T> {
+    /// How much each value with a tolerance changes `metric` on its own: those of the first
+    /// temperature first, and at each temperature the one that changes it the most first.
+    ///
+    /// The results must have the nominal sample and the ones of [`Samples::one_at_a_time`] at each
+    /// temperature; other samples are ignored.
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceDeck, SpiceNetlist, variation::Samples};
+    /// # struct Response { gain: f64, cutoff: f64 }
+    /// # fn simulate(deck: SpiceDeck) -> Result<Response, std::io::Error> { unimplemented!() }
+    /// # fn f(netlist: SpiceNetlist) -> Result<(), Box<dyn std::error::Error>> {
+    /// let one = Samples::nominal()
+    ///     .chain(Samples::one_at_a_time(&netlist))
+    ///     .with_temperatures([-40.0, 25.0, 85.0])
+    ///     .run(&netlist, simulate)?;
+    /// for sensitivity in one.sensitivities(|r| r.gain) {
+    ///     println!("{sensitivity}");
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Panics
+    /// If the results have no samples of [`Samples::one_at_a_time`], or at some temperature those
+    /// without the nominal one or the nominal one without those, or `metric` is NaN for one of
+    /// them.
+    #[track_caller]
+    pub fn sensitivities(&self, metric: impl Fn(&T) -> f64) -> Vec<Sensitivity> {
+        self.sensitivities_by_temperature(&metric)
+            .into_iter()
+            .flat_map(|(_, mut sensitivities)| {
+                sensitivities
+                    .sort_by(|a, b| b.span().partial_cmp(&a.span()).unwrap_or(Ordering::Equal));
+                sensitivities
+            })
+            .collect()
+    }
+
+    /// The corners expected to give the lowest and the highest `metric`, in this order for each
+    /// temperature: each value at the end of its tolerance that moves the metric the furthest that
+    /// way on its own. Run them to get the extremes of the metric with many tolerances:
+    /// 2n + 1 samples and 2 for each metric, instead of the 2ⁿ of [`Samples::corners`].
+    ///
+    /// The results must have the nominal sample and the ones of [`Samples::one_at_a_time`] at each
+    /// temperature; other samples are ignored.
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceDeck, SpiceNetlist, variation::Samples};
+    /// # struct Response { gain: f64, cutoff: f64 }
+    /// # fn simulate(deck: SpiceDeck) -> Result<Response, std::io::Error> { unimplemented!() }
+    /// # fn f(netlist: SpiceNetlist) -> Result<(), Box<dyn std::error::Error>> {
+    /// let one = Samples::nominal()
+    ///     .chain(Samples::one_at_a_time(&netlist))
+    ///     .run(&netlist, simulate)?;
+    /// let worst = one
+    ///     .worst_corners(|r| r.gain)
+    ///     .chain(one.worst_corners(|r| r.cutoff))
+    ///     .run(&netlist, simulate)?;
+    /// let (sample, lowest) = worst.lowest_by(|r| r.gain);
+    /// assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// These are the extremes if the metric moves one way with each value, whatever the other
+    /// values are. If both ends of a tolerance move it the same way
+    /// ([`Sensitivity::is_monotonic`]), that corner has the end that moves it more, and the
+    /// opposite corner the nominal value. A value whose effect changes direction with another
+    /// value is not seen: check with [`Samples::monte_carlo`] that no sample is outside.
+    ///
+    /// # Panics
+    /// As [`SampleResults::sensitivities`].
+    #[track_caller]
+    pub fn worst_corners(&self, metric: impl Fn(&T) -> f64) -> Samples {
+        let samples = self
+            .sensitivities_by_temperature(&metric)
+            .into_iter()
+            .flat_map(|(temperature, sensitivities)| {
+                [End::Low, End::High].map(|end| {
+                    let mut variation = Variation::new();
+                    for s in &sensitivities {
+                        if let Some(adjustment) = s.towards(end) {
+                            variation.set(s.instance.clone(), s.parameter.clone(), adjustment);
+                        }
+                    }
+                    Sample::at(Origin::WorstCorner(end), variation, temperature)
+                })
+            })
+            .collect();
+        Samples::from_samples(samples)
+    }
+
+    /// The sensitivities at each temperature, in the order of the samples.
+    #[track_caller]
+    fn sensitivities_by_temperature(
+        &self,
+        metric: &dyn Fn(&T) -> f64,
+    ) -> Vec<(Option<f64>, Vec<Sensitivity>)> {
+        let caller = panic::Location::caller();
+        let groups = self.one_at_a_time_by_temperature();
+        assert!(
+            !groups.is_empty(),
+            "the results have no samples with one value changed (run \
+             `Samples::nominal().chain(Samples::one_at_a_time(&netlist))`)"
+        );
+        // Loops rather than closures, so that the panics are at the caller.
+        let mut by_temperature = Vec::new();
+        for group in groups {
+            let at = group
+                .temperature
+                .map_or(String::new(), |celsius| format!(" at {celsius} °C"));
+            let Some((sample, value)) = group.nominal else {
+                panic!(
+                    "the results have no nominal sample{at} to compare with (chain \
+                     `Samples::nominal()` before `with_temperatures`)"
+                );
+            };
+            assert!(
+                !group.one_at_a_time.is_empty(),
+                "the results have a nominal sample{at} but none with one value changed (chain \
+                 `Samples::one_at_a_time` before `with_temperatures`)"
+            );
+            let nominal = checked(metric(value), sample, caller);
+            let mut sensitivities: Vec<Sensitivity> = Vec::new();
+            let of_end = |wanted: End| {
+                (group.one_at_a_time.iter())
+                    .filter(move |(end, ..)| *end == wanted)
+                    .map(|&(_, sample, value)| (changed(sample), sample, value))
+            };
+            for ((instance, parameter, low), low_sample, low_value) in of_end(End::Low) {
+                let same = |i: &str, p: &Parameter| i == instance && p.matches(parameter);
+                if (sensitivities.iter()).any(|s| same(&s.instance, &s.parameter)) {
+                    continue; // Chained twice.
+                }
+                let ((_, _, high), high_sample, high_value) = of_end(End::High)
+                    .find(|((i, p, _), ..)| same(i, p))
+                    .expect("the samples of both ends are made together");
+                sensitivities.push(Sensitivity {
+                    instance: instance.to_string(),
+                    parameter: parameter.clone(),
+                    temperature: group.temperature,
+                    low,
+                    high,
+                    nominal,
+                    at_low: checked(metric(low_value), low_sample, caller),
+                    at_high: checked(metric(high_value), high_sample, caller),
+                });
+            }
+            by_temperature.push((group.temperature, sensitivities));
+        }
+        by_temperature
+    }
+
+    /// The nominal sample and the ones with one value changed, by temperature in the order of the
+    /// samples. A temperature with neither is left out.
+    fn one_at_a_time_by_temperature(&self) -> Vec<AtTemperature<'_, T>> {
+        let mut groups: Vec<AtTemperature<'_, T>> = Vec::new();
+        for (sample, value) in self.iter() {
+            let origin = sample.origin();
+            if !matches!(origin, Origin::Nominal | Origin::OneAtATime(_)) {
+                continue;
+            }
+            let temperature = sample.temperature();
+            let i = groups
+                .iter()
+                .position(|group| group.temperature == temperature)
+                .unwrap_or_else(|| {
+                    groups.push(AtTemperature {
+                        temperature,
+                        nominal: None,
+                        one_at_a_time: Vec::new(),
+                    });
+                    groups.len() - 1
+                });
+            match origin {
+                Origin::OneAtATime(end) => groups[i].one_at_a_time.push((end, sample, value)),
+                _ => {
+                    groups[i].nominal.get_or_insert((sample, value));
+                }
+            }
+        }
+        groups
+    }
+}
+
+/// The only value changed in a sample of [`Samples::one_at_a_time`].
+fn changed(sample: &Sample) -> (&str, &Parameter, Adjustment) {
+    let mut adjustments = sample.variation().iter();
+    adjustments.next().expect("one value is changed")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+
+    use super::*;
+    use crate::{
+        circuit::{CircuitBuilder, Named},
+        naming::NetLabel,
+        parts::PartExt,
+        spice::{SpiceDeck, SpiceNetlist, variation::Tolerance},
+        test_parts::{Resistor, spice_netlist},
+    };
+
+    /// Resistors of 1k between `A` and `GND`, named `r0`, `r1`, ..., with the tolerances.
+    fn resistors(tolerances: &[Tolerance]) -> SpiceNetlist {
+        let mut circuit = CircuitBuilder::new();
+        for (i, tolerance) in tolerances.iter().enumerate() {
+            let part = Resistor("1k").with_tolerance(*tolerance);
+            let r = circuit.instantiate_part(Named(&format!("r{i}"), part));
+            circuit.label(r["1"], NetLabel::local("A"));
+            circuit.label(r["2"], NetLabel::global("GND"));
+        }
+        spice_netlist(&circuit)
+    }
+
+    /// The resistances of the deck in kΩ, and its temperature (25 °C by default).
+    fn read(deck: SpiceDeck) -> Result<(Vec<f64>, f64), Infallible> {
+        let text = deck.to_string();
+        let values = (text.lines().filter(|line| line.starts_with('R')))
+            .map(|line| {
+                // `1k` if nominal, a number in Ω if varied.
+                let value = line.split_whitespace().last().unwrap();
+                match value.strip_suffix('k') {
+                    Some(kilo) => kilo.parse().unwrap(),
+                    None => value.parse::<f64>().unwrap() / 1e3,
+                }
+            })
+            .collect();
+        let temperature = (text.lines())
+            .find_map(|line| line.strip_prefix(".temp "))
+            .map_or(25.0, |celsius| celsius.parse().unwrap());
+        Ok((values, temperature))
+    }
+
+    fn one_at_a_time(netlist: &SpiceNetlist) -> Samples {
+        Samples::nominal().chain(Samples::one_at_a_time(netlist))
+    }
+
+    fn described(samples: &Samples) -> Vec<String> {
+        samples.iter().map(ToString::to_string).collect()
+    }
+
+    type Read = (Vec<f64>, f64);
+
+    /// Two stages of gain, each the ratio of two resistors with its own tolerance.
+    fn gain((r, _): &Read) -> f64 {
+        r[0] / r[1] * (1.0 + r[2] / r[3])
+    }
+
+    #[test]
+    fn test_worst_corners_are_those_of_all_the_corners() {
+        let netlist = resistors(&[
+            Tolerance::percent(1.0),
+            Tolerance::range(-20.0, 80.0),
+            Tolerance::percent(5.0),
+            Tolerance::absolute(-100.0, 20.0),
+            // Without an effect on the gain.
+            Tolerance::percent(10.0),
+        ]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let corners = one.worst_corners(gain);
+        assert_eq!(
+            described(&corners),
+            [
+                "#0 (worst corner, lowest): \
+                 /r0 value ×0.99, /r1 value ×1.8, /r2 value ×0.95, /r3 value +20",
+                "#1 (worst corner, highest): \
+                 /r0 value ×1.01, /r1 value ×0.8, /r2 value ×1.05, /r3 value -100",
+            ]
+        );
+        let worst = corners.run(&netlist, read).unwrap().stats(gain);
+        let all = (Samples::corners(&netlist).run(&netlist, read))
+            .unwrap()
+            .stats(gain);
+        assert_eq!((worst.min(), worst.max()), (all.min(), all.max()));
+
+        let sensitivities = one.sensitivities(gain);
+        let order: Vec<_> = sensitivities.iter().map(|s| s.instance.as_str()).collect();
+        assert_eq!(order, ["/r1", "/r3", "/r2", "/r0", "/r4"]);
+        assert!(sensitivities.iter().all(Sensitivity::is_monotonic));
+        assert_eq!(sensitivities[4].span(), 0.0);
+        assert_eq!(
+            sensitivities[3].to_string(),
+            "/r0 value ×0.99 / ×1.01: 1.98 / 2.02, nominal 2"
+        );
+    }
+
+    #[test]
+    fn test_not_monotonic() {
+        // The mistuning of r0 and r1, 0 at the nominal values, and r2 in proportion.
+        let mistuning = |(r, _): &Read| (r[0] - r[1]).abs() + r[2];
+        let one_percent = Tolerance::percent(1.0);
+        let netlist = resistors(&[Tolerance::range(-1.0, 2.0), one_percent, one_percent]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let sensitivities = one.sensitivities(mistuning);
+        assert_eq!(sensitivities[0].instance, "/r0");
+        assert!(!sensitivities[0].is_monotonic());
+        assert!(sensitivities[0].to_string().ends_with("(not monotonic)"));
+        assert!((sensitivities[0].span() - 0.02).abs() < 1e-9);
+        let corners = one.worst_corners(mistuning);
+        // Nominal for the lowest, and for the highest the end that moves it more.
+        let r = |i: usize, path: &str| {
+            let sample = corners.get(i).unwrap();
+            sample.variation().get(path, &Parameter::Value)
+        };
+        assert_eq!((r(0, "/r0"), r(0, "/r1")), (None, None));
+        assert_eq!(r(0, "/r2"), Some(Adjustment::Factor(0.99)));
+        assert_eq!(r(1, "/r0"), Some(Adjustment::Factor(1.02)));
+        assert!(r(1, "/r1").is_some());
+        assert_eq!(r(1, "/r2"), Some(Adjustment::Factor(1.01)));
+    }
+
+    /// The direction of a value may depend on the temperature.
+    #[test]
+    fn test_worst_corners_by_temperature() {
+        let metric = |(r, celsius): &Read| r[0] * (celsius - 25.0);
+        let netlist = resistors(&[Tolerance::percent(1.0)]);
+        let one = one_at_a_time(&netlist)
+            .with_temperatures([-40.0, 85.0])
+            // Ignored.
+            .chain(Samples::monte_carlo(&netlist, 3, 1).with_temperatures([0.0]))
+            .run(&netlist, read)
+            .unwrap();
+        assert_eq!(
+            described(&one.worst_corners(metric)),
+            [
+                "#0 (worst corner, lowest) at -40 °C: /r0 value ×1.01",
+                "#1 (worst corner, highest) at -40 °C: /r0 value ×0.99",
+                "#2 (worst corner, lowest) at 85 °C: /r0 value ×0.99",
+                "#3 (worst corner, highest) at 85 °C: /r0 value ×1.01",
+            ]
+        );
+        let temperatures: Vec<_> = (one.sensitivities(metric).iter())
+            .map(|s| s.temperature)
+            .collect();
+        assert_eq!(temperatures, [Some(-40.0), Some(85.0)]);
+    }
+
+    /// An infinite metric (e.g. a margin without a crossing) is a value like the others.
+    #[test]
+    fn test_infinite_metric() {
+        let netlist = resistors(&[Tolerance::percent(1.0)]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let constant = &one.sensitivities(|_| f64::INFINITY)[0];
+        assert_eq!(constant.span(), 0.0);
+        let crossing = |(r, _): &Read| if r[0] > 1.005 { f64::INFINITY } else { r[0] };
+        let crossing = one.sensitivities(crossing);
+        assert_eq!(crossing[0].span(), f64::INFINITY);
+        assert!(crossing[0].to_string().contains("0.99 / inf, nominal 1"));
+    }
+
+    fn sensitivities_of(samples: impl Fn(&SpiceNetlist) -> Samples) {
+        let netlist = resistors(&[Tolerance::percent(1.0)]);
+        let results = samples(&netlist).run(&netlist, read).unwrap();
+        let _ = results.sensitivities(|(r, _)| r[0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the results have no samples with one value changed")]
+    fn test_only_corners() {
+        sensitivities_of(Samples::corners);
+    }
+
+    #[test]
+    #[should_panic(expected = "the results have a nominal sample but none with one value changed")]
+    fn test_only_nominal() {
+        sensitivities_of(|_| Samples::nominal());
+    }
+
+    #[test]
+    #[should_panic(expected = "the results have no nominal sample at 85 °C")]
+    fn test_nominal_at_another_temperature() {
+        sensitivities_of(|netlist| {
+            let one = Samples::one_at_a_time(netlist);
+            one.with_temperatures([85.0]).chain(Samples::nominal())
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "the metric is NaN for sample #0 (nominal)")]
+    fn test_nan() {
+        let netlist = resistors(&[Tolerance::percent(1.0)]);
+        let results = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        let _ = results.worst_corners(|_| f64::NAN);
+    }
+}

@@ -49,6 +49,15 @@ break the API).
   section 5.
 - The op-amps of `basic` have their input offset voltage as a SPICE parameter: `vos` of
   `OpAmpSot23`, `vos1` and `vos2` of `DualOpAmpSoic8`, 0 by default.
+- `SampleResults::worst_corners` makes the corners expected to give the lowest and the highest value
+  of a metric from the results of `Samples::nominal` and `Samples::one_at_a_time`: the worst case of
+  a circuit with more tolerances than `Samples::corners` takes. `SampleResults::sensitivities` lists
+  how much each value changes the metric (`Sensitivity`), the largest first.
+  `doc/verification.md` section 6.1.
+- `Samples::from_variations` makes samples from `Variation`s of your own, to run in parallel like the
+  others.
+- `SpiceNetlist::retain_tolerances` leaves out tolerances, e.g. those of the test bench, from the
+  samples. `naming::is_within` tells whether an instance path is in a subcircuit.
 
 ### Changed
 
