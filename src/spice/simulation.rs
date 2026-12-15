@@ -495,6 +495,7 @@ pub enum SimulationError {
     /// ngspice failed or printed an error. The run directory is kept. The message starts with
     /// the lines of the log that tell why (errors, `Timestep too small`, `trouble with node`,
     /// `singular matrix`, ...), followed by the whole log.
+    #[non_exhaustive]
     Ngspice {
         /// The output of ngspice.
         log: String,

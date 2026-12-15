@@ -86,7 +86,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::bench::{Bench, assert_near, assert_no_warnings, check_stage, run};
+    use crate::bench::{Bench, SampleFailure, assert_near, assert_no_warnings, check_stage, run};
 
     #[test]
     fn erc() {
@@ -148,7 +148,7 @@ mod tests {
                 let gain = response
                     .gain_at(1e3)
                     .ok_or("1 kHz is outside the analysis")?;
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(10f64.powf(gain.db / 20.0))
+                Ok::<_, SampleFailure>(10f64.powf(gain.db / 20.0))
             })
             .unwrap_or_else(|error| panic!("{error}"));
         let (sample, low) = results.lowest_by(|gain| *gain);

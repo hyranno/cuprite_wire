@@ -3,13 +3,16 @@
 use cuprite_wire::{
     basic::{Capacitor0603, Resistor0603},
     circuit::{CircuitBuilder, Named},
+    parts::PartExt,
+    spice::variation::Tolerance,
     subcircuit::SubcircuitGenerator,
 };
 
 use crate::{parts::RrioOpAmp, stage::StagePorts};
 
 /// Unity-gain Sallen-Key second-order low-pass filter: 10k, 10k, 22n (feedback) and 10n (to
-/// `vref`), a natural frequency of 1.07 kHz and a Q of 0.74 (about Butterworth).
+/// `vref`), a natural frequency of 1.07 kHz and a Q of 0.74 (about Butterworth). The resistors are
+/// 1 %, the capacitors of the filter 5 % (C0G).
 #[derive(Debug, Clone)]
 pub struct LowPass;
 
@@ -30,10 +33,12 @@ impl SubcircuitGenerator for LowPass {
             gnd,
             output,
         } = interface;
-        let r1 = c.instantiate_part(Named("r1", Resistor0603::new("10k")));
-        let r2 = c.instantiate_part(Named("r2", Resistor0603::new("10k")));
-        let c_feedback = c.instantiate_part(Named("c_feedback", Capacitor0603::new("22n")));
-        let c_ground = c.instantiate_part(Named("c_ground", Capacitor0603::new("10n")));
+        let resistor = || Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0));
+        let capacitor = |value| Capacitor0603::new(value).with_tolerance(Tolerance::percent(5.0));
+        let r1 = c.instantiate_part(Named("r1", resistor()));
+        let r2 = c.instantiate_part(Named("r2", resistor()));
+        let c_feedback = c.instantiate_part(Named("c_feedback", capacitor("22n")));
+        let c_ground = c.instantiate_part(Named("c_ground", capacitor("10n")));
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         let amp = c.instantiate_part(Named("amp", RrioOpAmp::new()));
         c.connect(input, r1["1"]);
@@ -56,13 +61,14 @@ impl SubcircuitGenerator for LowPass {
 #[cfg(test)]
 mod tests {
     use cuprite_wire::spice::{
-        IndependentSource, Waveform,
+        IndependentSource, SpiceDeck, Waveform,
         analysis::{Ac, Op, Tran},
         measure::Reference,
+        variation::Samples,
     };
 
     use super::*;
-    use crate::bench::{Bench, assert_near, check_stage, run};
+    use crate::bench::{Bench, SampleFailure, assert_near, assert_no_warnings, check_stage, run};
 
     #[test]
     fn erc() {
@@ -93,6 +99,44 @@ mod tests {
         // -40 dB/decade: about -40 dB one decade above the corner.
         let stop = response.gain_at(10e3).unwrap().db;
         assert!(stop < -38.0, "stop = {stop} dB");
+    }
+
+    /// The -3 dB corner stays within 1 kHz to 1.25 kHz over the tolerances.
+    ///
+    /// The worst corners are found from one value changed at a time, which also works for a
+    /// circuit with too many tolerances for `Samples::corners`. Random samples check that no
+    /// combination of the values is worse.
+    #[test]
+    fn cutoff_over_tolerances() {
+        let netlist = bench(IndependentSource::voltage(2.5).with_ac(1.0)).netlist();
+        let cutoff = |deck: SpiceDeck| -> Result<f64, SampleFailure> {
+            let out = deck.voltage("/OUT")?;
+            let ac = Ac::decade(50, 10.0, 10e3).probe(&out);
+            let sim = deck.analysis(&ac).run()?;
+            assert_no_warnings(&sim);
+            let response = sim.result(&ac)?.response(&out)?;
+            let band = response.band(Reference::Lowest, 3.0);
+            Ok(band.and_then(|band| band.high).ok_or("no -3 dB corner")?)
+        };
+        let run = |samples: Samples| {
+            let results = samples.run(&netlist, cutoff);
+            results.unwrap_or_else(|error| panic!("{error}"))
+        };
+        let one = run(Samples::nominal().chain(Samples::one_at_a_time(&netlist)));
+        // The capacitor to the reference matters the most: it lowers both the natural frequency
+        // and the Q.
+        let sensitivities = one.sensitivities(|f| *f);
+        assert_eq!(sensitivities[0].instance, "/filter/c_ground");
+        assert!(sensitivities.iter().all(|s| s.is_monotonic()));
+
+        let worst = run(one.worst_corners(|f| *f));
+        let (sample, low) = worst.lowest_by(|f| *f);
+        assert!(*low > 1000.0, "{low} Hz at {sample}");
+        let (sample, high) = worst.highest_by(|f| *f);
+        assert!(*high < 1250.0, "{high} Hz at {sample}");
+
+        let random = run(Samples::monte_carlo(&netlist, 50, 1)).stats(|f| *f);
+        assert!(random.min() >= *low && random.max() <= *high, "{random:?}");
     }
 
     /// A 100 mV step settles with a small overshoot (5.7 % for Q = 0.74).

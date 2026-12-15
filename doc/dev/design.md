@@ -576,7 +576,8 @@ the text of a `Value` field.
 
 The results of the verification modules are read through public fields, and those that may gain
 a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `ModulusMargin`, `Pair`,
-`StressItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change. The
+`StressItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change.
+The variant `SimulationError::Ngspice` is `#[non_exhaustive]` too, as only the library makes one. The
 value pairs that are complete by definition stay exhaustive, so that they can be destructured
 and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }` and
 `Threshold { level, edge }`. Users do not construct results; inputs are made by constructors and
