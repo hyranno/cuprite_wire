@@ -67,6 +67,10 @@ break the API).
   and subcircuit models (`X`), which were the error `InvalidRating`. The netlist of a part with
   such a rating has a 0 V source in series with each of its pins, which measures the current; other
   netlists are unchanged. `doc/verification.md` section 7.
+- `SpiceDeck::run_retrying` and `Simulator::run_retrying` run a deck again with other `SimOptions`
+  when it does not converge. `Simulation::retry_options` gives the options that were needed, and
+  `SimulationError::is_convergence` tells a failure to converge from a mistake in the deck.
+  `doc/spice_netlist_usage.md` section 3.2.
 
 ### Changed
 
@@ -77,6 +81,8 @@ break the API).
   `low_factor` and `high_factor`.
 - **Breaking**: `stress::Quantity::ALL` is a slice instead of an array, and has
   `Quantity::RmsCurrent`.
+- **Breaking**: `SimulationError::Ngspice` has the field `retries`, the options `run_retrying` tried
+  without success.
 
 ## [0.6.0] - 2026-12-14
 

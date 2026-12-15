@@ -257,6 +257,32 @@ simulated successfully`, `op simulation(s) aborted`) or end with a wrong point a
 3. `Tran::with_uic` with `initial_condition` on the nodes that matter (integrators of a closed
    loop), skipping the operating point.
 
+**When only some of the runs do not converge.** `Timestep too small` may appear at a few corners of
+the tolerances or values of a sweep and not at the others. `run_retrying` runs the deck as it is,
+and then with each set of options until it converges:
+
+```rust
+let sim = deck.run_retrying(&[
+    SimOptions::new().method(Method::Gear),
+    SimOptions::new().method(Method::Gear).itl4(100).reltol(3e-3),
+])?;
+if let Some(options) = sim.retry_options() {
+    println!("converged only with {options}");
+}
+```
+
+- Each set is added to the deck alone, not to the set before it, and wins over the `.options` of
+  the deck. Put those that do not cost accuracy (`method`, `itl1`, `itl4`) first.
+- **Looser tolerances (`reltol`, `abstol`, `vntol`) and `rshunt` change the results.**
+  `retry_options()` gives the options that were needed (`None` if none were), and they are logged as
+  a warning. To see whether they matter, run a deck that converges both ways. There are no default
+  sets for this reason: which ones are harmless depends on the circuit.
+- Only an analysis that did not converge is retried (`SimulationError::is_convergence()`); a mistake
+  in the deck is returned at once. If no set helps, the error is the one of the deck as it is,
+  followed by the sets tried.
+- With another simulator, call `simulator.run_retrying(&deck, ...)` of the `Simulator` trait.
+  Co-simulation (`run_with`) has no retries, since the state of the models cannot be taken back.
+
 **When the operating point converges to a wrong solution.** A vendor's macro model may converge
 without a warning to an operating point the circuit never reaches: an offset of a millivolt
 between the inputs of a precision amplifier, or an output stuck at a rail. A transient analysis

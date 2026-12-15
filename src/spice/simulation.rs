@@ -7,7 +7,9 @@ use std::{
     process::Command,
 };
 
-use crate::spice::{SpiceDeck, analysis::Analysis, deck::AnalysisFiles, temp_dir::TempDir};
+use crate::spice::{
+    SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, retry, temp_dir::TempDir,
+};
 
 /// The ngspice program, run in batch mode (`ngspice -b deck.cir`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +85,34 @@ pub trait Simulator {
     /// # Errors
     /// The variants of [`SimulationError`] the backend can fail with; see the implementations.
     fn run(&self, deck: &SpiceDeck) -> Result<Simulation, SimulationError>;
+
+    /// Runs `deck`, and if it does not converge ([`SimulationError::is_convergence`]), runs it
+    /// again with each of `options` in turn until it does. For a circuit that fails now and then,
+    /// e.g. at some of the [`Samples`](crate::spice::variation::Samples) of its tolerances.
+    ///
+    /// Each of `options` is added to the deck as it is, not to the previous retry, and wins over
+    /// the same option of the deck. Looser tolerances make a run converge to less accurate values:
+    /// [`Simulation::retry_options`] tells whether a retry was needed and with what, and it is
+    /// logged with [`log::warn!`].
+    ///
+    /// Only the run directory of the returned result is kept as [`Simulator::run`] does; those of
+    /// the other attempts are removed.
+    ///
+    /// # Errors
+    /// Those of [`Simulator::run`]. An error other than convergence, of any of the attempts, is
+    /// returned at once. If no attempt converges, the error is the one of `deck` as it is, with
+    /// the options tried (`retries` of [`SimulationError::Ngspice`]).
+    ///
+    /// # Panics
+    /// If one of `options` is empty: it would run the same deck again.
+    #[track_caller]
+    fn run_retrying(
+        &self,
+        deck: &SpiceDeck,
+        options: &[SimOptions],
+    ) -> Result<Simulation, SimulationError> {
+        retry::run_retrying(|deck| self.run(deck), deck, options)
+    }
 }
 
 /// The deck in the run directory, as the CLI runs it: `ngspice -b deck.cir` there reproduces
@@ -133,6 +163,7 @@ pub(crate) fn finish_run(
         return Err(SimulationError::Ngspice {
             log,
             dir: dir.keep(),
+            retries: Vec::new(),
         });
     }
     let mut dir = dir;
@@ -149,6 +180,7 @@ pub(crate) fn finish_run(
         log,
         warnings,
         analyses: analyses.clone(),
+        retry_options: None,
     })
 }
 
@@ -157,7 +189,7 @@ pub(crate) fn finish_run(
 pub(crate) const KEEP_RUNS_VAR: &str = "CUPRITE_WIRE_KEEP_RUNS";
 
 /// Whether [`KEEP_RUNS_VAR`] asks to keep the run directories.
-fn keep_runs() -> bool {
+pub(crate) fn keep_runs() -> bool {
     std::env::var_os(KEEP_RUNS_VAR).is_some_and(|value| !value.is_empty() && value != "0")
 }
 
@@ -175,6 +207,20 @@ fn is_error_line(line: &str) -> bool {
         .unwrap_or(line.len());
     let (word, rest) = line.split_at(end);
     word.eq_ignore_ascii_case("error") && !rest.trim_start().starts_with('=')
+}
+
+/// Whether ngspice reports with `line` that an analysis did not converge, which ends the analysis:
+/// `doAnalyses: TRAN:  Timestep too small; ...` or `doAnalyses: Too many iterations without
+/// convergence`. The warnings before it (`singular matrix`, `... stepping failed`) also precede an
+/// operating point found by the next method, so they do not tell.
+fn is_convergence_line(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("doAnalyses:")
+        .is_some_and(|reason| {
+            ["Timestep too small", "Too many iterations"]
+                .iter()
+                .any(|text| reason.contains(text))
+        })
 }
 
 /// The lines of `log` that tell why a run failed: errors, aborted analyses and what ngspice
@@ -251,6 +297,8 @@ pub struct Simulation {
     warnings: Vec<String>,
     /// The typed analyses of the deck.
     analyses: AnalysisFiles,
+    /// The options of the retry that converged.
+    retry_options: Option<SimOptions>,
 }
 
 impl Simulation {
@@ -269,6 +317,16 @@ impl Simulation {
     /// ngspice and differ between its versions, so do not compare them with whole lines.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The options that made the deck converge in [`Simulator::run_retrying`]; `None` if it
+    /// converged as it is, or was run without retries.
+    pub fn retry_options(&self) -> Option<&SimOptions> {
+        self.retry_options.as_ref()
+    }
+
+    pub(crate) fn set_retry_options(&mut self, options: SimOptions) {
+        self.retry_options = Some(options);
     }
 
     /// The directory the deck ran in.
@@ -442,6 +500,9 @@ pub enum SimulationError {
         log: String,
         /// The run directory, with the deck (`deck.cir`) to reproduce the run.
         dir: PathBuf,
+        /// The options [`Simulator::run_retrying`] tried after this run, none of which made it
+        /// converge. Empty for a run without retries.
+        retries: Vec<SimOptions>,
     },
     /// A `wrdata` file cannot be read, or not as a table: the file of [`Simulation::table`], or the
     /// output of a typed analysis ([`Simulation::result`]) that has the wrong columns or no rows.
@@ -470,20 +531,38 @@ pub enum SimulationError {
     },
 }
 
+impl SimulationError {
+    /// Whether ngspice failed because an analysis did not converge (`Timestep too small`,
+    /// `Too many iterations without convergence`), which other [`SimOptions`] may solve, rather than
+    /// because of a mistake in the deck. [`Simulator::run_retrying`] retries these errors.
+    ///
+    /// Some mistakes in a circuit, such as two voltage sources in parallel, also show up as an
+    /// operating point that does not converge.
+    pub fn is_convergence(&self) -> bool {
+        matches!(self, SimulationError::Ngspice { log, .. } if log.lines().any(is_convergence_line))
+    }
+}
+
 impl fmt::Display for SimulationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SimulationError::Io(e) => write!(f, "cannot run ngspice: {e}"),
-            SimulationError::Ngspice { log, dir } => {
+            SimulationError::Ngspice { log, dir, retries } => {
                 writeln!(
                     f,
                     "ngspice reported an error (run directory: {})",
                     dir.display()
                 )?;
                 let summary = log_summary(log);
-                if !summary.is_empty() {
+                if !summary.is_empty() || !retries.is_empty() {
                     for line in summary {
                         writeln!(f, "  {line}")?;
+                    }
+                    if !retries.is_empty() {
+                        writeln!(f, "  did not converge either with:")?;
+                        for options in retries {
+                            writeln!(f, "    {options}")?;
+                        }
                     }
                     writeln!(f, "log:")?;
                 }
@@ -525,6 +604,7 @@ mod tests {
             log: log.to_string(),
             warnings: log_warnings(log),
             analyses: AnalysisFiles::default(),
+            retry_options: None,
         }
     }
 
@@ -609,7 +689,9 @@ mod tests {
         let error = SimulationError::Ngspice {
             log: log.into(),
             dir: "/run".into(),
+            retries: Vec::new(),
         };
+        assert!(error.is_convergence());
         assert!(
             error.to_string().starts_with(
                 "ngspice reported an error (run directory: /run)\n  \
@@ -621,6 +703,40 @@ mod tests {
             error.to_string().contains("\nlog:\nWarning: singular"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn test_is_convergence() {
+        let is_convergence = |log: &str| {
+            SimulationError::Ngspice {
+                log: log.into(),
+                dir: "/run".into(),
+                retries: Vec::new(),
+            }
+            .is_convergence()
+        };
+        // As ngspice 44.2 prints them.
+        for line in [
+            "doAnalyses: TRAN:  Timestep too small; initial timepoint: trouble with node \"a\"",
+            "doAnalyses: OP:  Timestep too small; cause unrecorded.",
+            "doAnalyses: AC:  Timestep too small; frequency = 0: trouble with node \"a\"",
+            "doAnalyses: DC:  Timestep too small;  v1 = 0.6: trouble with node \"a\"",
+            "doAnalyses: Too many iterations without convergence",
+        ] {
+            assert!(is_convergence(&format!("Note: ...\n{line}\n")), "{line}");
+        }
+        // An operating point found by the last method, and then a mistake.
+        assert!(!is_convergence(
+            "Warning: singular matrix:  check node mid\n\
+             Warning: source stepping failed\n\
+             Note: Transient op started\n\
+             Note: Transient op finished successfully\n\
+             Error: no such vector nosuch\n"
+        ));
+        assert!(!is_convergence(
+            "doAnalyses: ac input not found\nnoise simulation(s) aborted\n"
+        ));
+        assert!(!SimulationError::Analysis("Timestep too small".into()).is_convergence());
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod measure;
 pub mod netlist;
 pub mod options;
 pub mod part;
+mod retry;
 #[cfg(feature = "shared-ngspice")]
 pub mod shared;
 pub mod simulation;

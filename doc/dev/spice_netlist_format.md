@@ -562,6 +562,16 @@ Verified with ngspice 44.2:
   aborted`; `Warning: singular matrix:  check node c` (repeated at each stepping);
   `doAnalyses: Too many iterations without convergence` with `op simulation(s) aborted`; and
   `DC solution failed -` before the table of the last node voltages.
+- An analysis that does not converge ends with one of two `doAnalyses:` lines, whatever the analysis:
+  `doAnalyses: <OP|AC|DC|TRAN>:  Timestep too small; ...` (also for an operating point, whose last
+  method is a transient analysis), or `doAnalyses: Too many iterations without convergence` with that
+  method disabled (`optran 1 1 1 0 0 0`). `SimulationError::is_convergence` looks for them. Other
+  failures have other texts (`doAnalyses: ac input not found`, `doAnalyses: no such device`). The
+  warnings before the line (`singular matrix`, `... stepping failed`) do not tell: they also
+  precede an operating point that is found. Two voltage sources in parallel give
+  `Timestep too small; cause unrecorded.`, like a convergence problem. To reproduce:
+  `B1 a 0 V = v(a) > 0.5 ? 0 : 1` with `R1 a 0 1k` and `op`, `ac` or `tran`.
+- Of an option in several `.options` lines, the last one wins, so a retry only adds a line.
 - Warnings of runs that succeed (exit status 0, with values), which `Simulation::warnings` collects:
   a node without a DC path to ground (`V1 in 0 1`, `C1 in mid 1n`, `C2 mid 0 1n` and `op`; or a
   current source into a capacitor) prints `Warning: singular matrix:  check node mid` several

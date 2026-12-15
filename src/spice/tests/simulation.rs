@@ -5,7 +5,8 @@ use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        Ammeter, IndependentSource, ModelSource, Simulator, SpiceElement, SpicePartInfo, Waveform,
+        Ammeter, IndependentSource, ModelSource, SimOptions, Simulator, SpiceDeck, SpiceElement,
+        SpicePartInfo, Waveform, analysis::Tran,
     },
     test_parts::{self, CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
 };
@@ -18,6 +19,7 @@ on_each_simulator!(
     simulate_pspice_model,
     simulation_error,
     aborted_transient_error,
+    retry_until_convergence,
     warnings_of_floating_nodes,
     warnings_of_unknown_initial_condition,
 );
@@ -201,10 +203,9 @@ fn simulation_error(simulator: &dyn Simulator) {
     assert!(error.contains("no such vector"), "{error}");
 }
 
-/// A transient analysis that stops in the middle (`Timestep too small`) is an error, although
-/// ngspice prints no `Error` line and exits with 0.
-fn aborted_transient_error(simulator: &dyn Simulator) {
-    // The source switches whenever the output crosses 0.5 V, which ngspice cannot step over.
+/// A deck whose source switches whenever the output crosses 0.5 V, which ngspice cannot step over
+/// with its default tolerances.
+fn chattering_deck() -> SpiceDeck {
     let element = SpiceElement::new(
         'B',
         ["1", "2"],
@@ -223,9 +224,45 @@ fn aborted_transient_error(simulator: &dyn Simulator) {
     circuit.label(c["1"], NetLabel::global("FB"));
     circuit.label(source["2"], NetLabel::global("GND"));
     circuit.label(c["2"], NetLabel::global("GND"));
-    let deck = deck_of(&circuit).control(["tran 1u 1m", "wrdata fb.txt v(FB)"]);
-    let error = simulation_error_message(simulator.run(&deck).unwrap_err());
+    deck_of(&circuit)
+}
+
+/// A transient analysis that stops in the middle (`Timestep too small`) is an error, although
+/// ngspice prints no `Error` line and exits with 0.
+fn aborted_transient_error(simulator: &dyn Simulator) {
+    let deck = chattering_deck().control(["tran 1u 1m", "wrdata fb.txt v(FB)"]);
+    let error = simulator.run(&deck).unwrap_err();
+    assert!(error.is_convergence());
+    let error = simulation_error_message(error);
     assert!(error.contains("simulation(s) aborted"), "{error}");
+}
+
+/// A deck that does not converge runs again with the options given until it does.
+fn retry_until_convergence(simulator: &dyn Simulator) {
+    let deck = chattering_deck();
+    let fb = deck.voltage("FB").unwrap();
+    let tran = Tran::new(1e-6, 1e-3).probe(&fb);
+    let deck = deck.analysis(&tran);
+    let more_iterations = SimOptions::new().itl4(20);
+    let loose = SimOptions::new().vntol(1.0).abstol(1.0);
+    let sim = simulator
+        .run_retrying(&deck, &[more_iterations.clone(), loose.clone()])
+        .unwrap();
+    assert_eq!(sim.retry_options(), Some(&loose));
+    let time = sim.result(&tran).unwrap().scale().last().copied().unwrap();
+    assert!((time - 1e-3).abs() < 1e-9, "{time}");
+
+    let error = simulator
+        .run_retrying(&deck, std::slice::from_ref(&more_iterations))
+        .unwrap_err();
+    assert!(error.is_convergence());
+    let error = simulation_error_message(error);
+    assert!(error.contains(&more_iterations.to_string()), "{error}");
+
+    // A deck that converges is run once, as it is.
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0))).control(["op"]);
+    let sim = simulator.run_retrying(&deck, &[loose]).unwrap();
+    assert_eq!(sim.retry_options(), None);
 }
 
 /// A file no command wrote is reported with its name.

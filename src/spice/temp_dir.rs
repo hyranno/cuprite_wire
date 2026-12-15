@@ -55,6 +55,19 @@ impl TempDir {
     }
 }
 
+/// Removes a directory [`TempDir::new`] made and [`TempDir::keep`] kept. Any other path is left
+/// alone.
+pub(crate) fn remove_kept(path: &Path) {
+    let made_here = path.parent() == Some(&std::env::temp_dir())
+        && path.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .starts_with(concat!(env!("CARGO_PKG_NAME"), "-"))
+        });
+    if made_here {
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
 impl std::ops::Deref for TempDir {
     type Target = Path;
 
@@ -87,7 +100,11 @@ mod tests {
 
         let path = other.keep();
         assert!(path.is_dir());
-        fs::remove_dir(&path).unwrap();
+        fs::create_dir(path.join("other")).unwrap();
+        remove_kept(&path.join("other"));
+        assert!(path.join("other").is_dir());
+        remove_kept(&path);
+        assert!(!path.exists());
 
         let mut dir = TempDir::new("test").unwrap();
         dir.keep_in_place();
