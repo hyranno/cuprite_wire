@@ -457,6 +457,18 @@ the text of a `Value` field.
   at once. The peak power is in the report for parts rated for pulses. Over a DC sweep the power
   is compared at its peak: its scale is not time, and the circuit can stay at any point of it.
   `SweepResult` therefore knows which analysis it is from.
+- **The RMS current is a quantity of its own** (`Quantity::RmsCurrent`), not an option of the
+  current: an inductor has both a saturation current (peak) and a heating current (RMS). It is the
+  largest RMS of the elements, not the RMS of the largest magnitude at each point, which would be
+  higher for a resistor array than for any of its resistors; and it is computed from the signed
+  current, as the magnitude is not linear between two points of different signs. The parts of
+  `basic` have no RMS rating: a resistor is limited by its power, the ripple current of an MLCC
+  depends on its value and frequency, and the one rated current of a chip inductor is compared at
+  the peak, on the safe side. `Quantity::ALL` is a slice, so that a new quantity does not change
+  its type.
+- **`StressCheck::for_parts` selects when the check is made**, not in the report, so that the
+  vectors of the other parts are not recorded. What is left out is counted in the report, for the
+  same reason as the parts without ratings are listed, but not by name: the test chose them.
 - **The check gives probes and reads a result** instead of running the deck itself: it is used
   with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
   analyses and probes of the test in the same run, and the report of a window or an operating

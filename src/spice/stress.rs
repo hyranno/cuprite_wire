@@ -1,6 +1,6 @@
 //! Ratings of parts and the check of their stress in a simulation (derating).
 //!
-//! A part is given [`Ratings`] (its maximum power, voltage and current) by its type (the parts of
+//! A part is given [`Ratings`] (its maximum power, voltage, current and RMS current) by its type (the parts of
 //! [`basic`](crate::basic) have typical ones) or with
 //! [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings). A [`StressCheck`] gives the
 //! probes to record in a [`Tran`] or an [`Op`], and compares what they recorded with the ratings,
@@ -34,6 +34,7 @@ use crate::{
         GROUND, SimulationError, SpiceNetlist,
         analysis::{OpResult, Probe, ProbeError, SweepResult, SweepScale},
         measure::Signal,
+        netlist::SimulatedPart,
     },
     trace::Trace,
 };
@@ -53,18 +54,28 @@ pub enum Quantity {
     /// The current through the part, in amperes: the largest magnitude of the current of its
     /// elements (`R`, `C`, `L` or `D`), compared at its peak.
     Current,
+    /// The RMS current through the part, in amperes: the largest RMS current of its elements (`R`,
+    /// `C`, `L` or `D`) over the window of a transient analysis, for a rating that is a matter of
+    /// heat, such as the ripple current of a capacitor or the continuous current of an inductor.
+    /// Over a DC sweep, where each point is a steady state, it is compared at its peak.
+    RmsCurrent,
 }
 
 impl Quantity {
     /// The quantities, in order.
-    pub const ALL: [Quantity; 3] = [Quantity::Power, Quantity::Voltage, Quantity::Current];
+    pub const ALL: &'static [Quantity] = &[
+        Quantity::Power,
+        Quantity::Voltage,
+        Quantity::Current,
+        Quantity::RmsCurrent,
+    ];
 
     /// The unit: `W`, `V` or `A`.
     pub fn unit(self) -> &'static str {
         match self {
             Quantity::Power => "W",
             Quantity::Voltage => "V",
-            Quantity::Current => "A",
+            Quantity::Current | Quantity::RmsCurrent => "A",
         }
     }
 }
@@ -75,11 +86,12 @@ impl fmt::Display for Quantity {
             Quantity::Power => "power",
             Quantity::Voltage => "voltage",
             Quantity::Current => "current",
+            Quantity::RmsCurrent => "RMS current",
         })
     }
 }
 
-/// The maximum ratings of a part: power, voltage and current, each optional.
+/// The maximum ratings of a part: power, voltage, current and RMS current, each optional.
 ///
 /// ```
 /// use cuprite_wire::spice::stress::{Quantity, Ratings};
@@ -94,6 +106,7 @@ pub struct Ratings {
     power: Option<f64>,
     voltage: Option<f64>,
     current: Option<f64>,
+    rms_current: Option<f64>,
 }
 
 // The numbers are checked to be finite.
@@ -125,7 +138,7 @@ impl Ratings {
         self.with(Quantity::Voltage, volts)
     }
 
-    /// With the maximum current `amperes` ([`Quantity::Current`]).
+    /// With the maximum current `amperes`, at its peak ([`Quantity::Current`]).
     ///
     /// # Panics
     /// If `amperes` is not finite and positive.
@@ -133,6 +146,16 @@ impl Ratings {
     #[must_use]
     pub fn current(self, amperes: f64) -> Self {
         self.with(Quantity::Current, amperes)
+    }
+
+    /// With the maximum RMS current `amperes` ([`Quantity::RmsCurrent`]).
+    ///
+    /// # Panics
+    /// If `amperes` is not finite and positive.
+    #[track_caller]
+    #[must_use]
+    pub fn rms_current(self, amperes: f64) -> Self {
+        self.with(Quantity::RmsCurrent, amperes)
     }
 
     /// With the rating `value` of `quantity`.
@@ -156,6 +179,7 @@ impl Ratings {
             Quantity::Power => self.power,
             Quantity::Voltage => self.voltage,
             Quantity::Current => self.current,
+            Quantity::RmsCurrent => self.rms_current,
         }
     }
 
@@ -167,7 +191,7 @@ impl Ratings {
     /// These ratings with those of `other` replacing them.
     #[must_use]
     pub fn merged(mut self, other: Ratings) -> Self {
-        for quantity in Quantity::ALL {
+        for &quantity in Quantity::ALL {
             if let Some(value) = other.get(quantity) {
                 *self.slot(quantity) = Some(value);
             }
@@ -180,14 +204,15 @@ impl Ratings {
             Quantity::Power => &mut self.power,
             Quantity::Voltage => &mut self.voltage,
             Quantity::Current => &mut self.current,
+            Quantity::RmsCurrent => &mut self.rms_current,
         }
     }
 
     /// The ratings given, in order.
     fn iter(&self) -> impl Iterator<Item = (Quantity, f64)> + '_ {
         Quantity::ALL
-            .into_iter()
-            .filter_map(|q| self.get(q).map(|value| (q, value)))
+            .iter()
+            .filter_map(|&q| self.get(q).map(|value| (q, value)))
     }
 }
 
@@ -199,6 +224,9 @@ impl fmt::Display for Ratings {
         for (i, (quantity, value)) in self.iter().enumerate() {
             let separator = if i == 0 { "" } else { ", " };
             write!(f, "{separator}{value} {}", quantity.unit())?;
+            if quantity == Quantity::RmsCurrent {
+                f.write_str(" RMS")?;
+            }
         }
         Ok(())
     }
@@ -211,19 +239,26 @@ pub(crate) fn check_ratings(
     devices: impl Iterator<Item = char> + Clone,
 ) -> Result<(), String> {
     let check = |quantity: Quantity, accepted: &[char], which: &str| {
+        let article = match quantity {
+            Quantity::RmsCurrent => "an",
+            _ => "a",
+        };
         if ratings.get(quantity).is_none() {
             return Ok(());
         }
         match devices.clone().find(|d| !accepted.contains(d)) {
             Some(device) => Err(format!(
-                "a {quantity} rating needs {which} elements, not {device} (measure the \
+                "{article} {quantity} rating needs {which} elements, not {device} (measure the \
                  {quantity} with `SpiceDeck::device_parameter` instead)"
             )),
             None => Ok(()),
         }
     };
     check(Quantity::Power, &['R', 'D'], "R or D")?;
-    check(Quantity::Current, &['R', 'C', 'L', 'D'], "R, C, L or D")
+    for quantity in [Quantity::Current, Quantity::RmsCurrent] {
+        check(quantity, &['R', 'C', 'L', 'D'], "R, C, L or D")?;
+    }
+    Ok(())
 }
 
 /// The records of a node voltage: the index of its probe, or `None` for the ground.
@@ -274,6 +309,7 @@ pub struct StressCheck {
     probes: Vec<Probe>,
     parts: Vec<CheckedPart>,
     unrated: Vec<UnratedPart>,
+    left_out: usize,
     derating: f64,
     window: (Bound<f64>, Bound<f64>),
 }
@@ -306,10 +342,59 @@ impl StressCheck {
     /// [`ProbeError::UnsupportedNode`] if a part with ratings has a node ngspice cannot refer to
     /// in a command (a node with `$`).
     pub fn new(netlist: &SpiceNetlist) -> Result<Self, ProbeError> {
+        Self::of_parts(netlist, netlist.simulated_parts().iter(), 0)
+    }
+
+    /// The check of only the parts whose instance path `select` accepts, otherwise as
+    /// [`Self::new`]: to leave out the parts of the test bench, to record less, or to give groups
+    /// of parts a [`derating`](Self::derating) or a [`window`](Self::window) of their own. The
+    /// report says how many parts were left out ([`StressReport::left_out`]).
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceNetlist, stress::StressCheck};
+    /// use cuprite_wire::naming::is_within;
+    ///
+    /// # fn f(netlist: SpiceNetlist) -> Result<(), Box<dyn std::error::Error>> {
+    /// let check = StressCheck::for_parts(&netlist, |part| is_within(part, "/amp"))?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// [`ProbeError::UnsupportedNode`] as [`Self::new`], for the selected parts.
+    ///
+    /// # Panics
+    /// If `select` accepts none of the simulated parts, as a misspelled path would make a check
+    /// that always passes.
+    #[track_caller]
+    pub fn for_parts(
+        netlist: &SpiceNetlist,
+        mut select: impl FnMut(&str) -> bool,
+    ) -> Result<Self, ProbeError> {
+        let all = netlist.simulated_parts();
+        let selected: Vec<&SimulatedPart> =
+            all.iter().filter(|part| select(&part.instance)).collect();
+        assert!(
+            !selected.is_empty(),
+            "no part is selected for the stress check; the simulated parts are {}",
+            all.iter()
+                .map(|part| part.instance.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let left_out = all.len() - selected.len();
+        Self::of_parts(netlist, selected.into_iter(), left_out)
+    }
+
+    /// The check of `selected`, the parts of `netlist` without `left_out` of them.
+    fn of_parts<'a>(
+        netlist: &SpiceNetlist,
+        selected: impl Iterator<Item = &'a SimulatedPart>,
+        left_out: usize,
+    ) -> Result<Self, ProbeError> {
         let mut set = ProbeSet::default();
         let mut parts = Vec::new();
         let mut unrated = Vec::new();
-        for part in netlist.simulated_parts() {
+        for part in selected {
             if part.ratings.is_empty() {
                 unrated.push(UnratedPart {
                     instance: part.instance.clone(),
@@ -369,7 +454,9 @@ impl StressCheck {
                     checked.power.push(term);
                 }
             }
-            if part.ratings.get(Quantity::Current).is_some() {
+            if part.ratings.get(Quantity::Current).is_some()
+                || part.ratings.get(Quantity::RmsCurrent).is_some()
+            {
                 for (name, _) in &elements {
                     let parameter = if device(name) == Some('D') { "id" } else { "i" };
                     checked
@@ -383,6 +470,7 @@ impl StressCheck {
             probes: set.probes,
             parts,
             unrated,
+            left_out,
             derating: 1.0,
             window: (Bound::Unbounded, Bound::Unbounded),
         })
@@ -420,14 +508,20 @@ impl StressCheck {
         self.probes.iter().cloned()
     }
 
-    /// The parts without ratings, which are not checked, sorted by the instance path.
+    /// The parts without ratings, which are not checked, sorted by the instance path. Those left
+    /// out by [`Self::for_parts`] are not among them.
     pub fn unrated(&self) -> &[UnratedPart] {
         &self.unrated
     }
 
+    /// The number of simulated parts, with or without ratings, left out by [`Self::for_parts`].
+    pub fn left_out(&self) -> usize {
+        self.left_out
+    }
+
     /// The report of a transient analysis or a DC sweep that recorded [`Self::probes`]: the peak
-    /// voltage and current in the window, and the average power of a transient analysis or the
-    /// peak power of a DC sweep.
+    /// voltage and current in the window, and the average power and the RMS current of a transient
+    /// analysis or their peaks over a DC sweep.
     ///
     /// # Errors
     /// [`SimulationError::Analysis`] if the result lacks a probe, cannot be measured (see
@@ -446,12 +540,21 @@ impl StressCheck {
         for part in &self.parts {
             for (quantity, rating) in part.ratings.iter() {
                 let series = part.series(quantity, scale.len(), |i, point| columns[i][point]);
-                let signal = signal(series)?;
-                let peak = signal.max();
+                let series = signal(series)?;
+                let peak = series.max();
                 let value = match (quantity, result.scale_kind()) {
-                    (Quantity::Power, SweepScale::Time) => signal.average(),
+                    (Quantity::Power, SweepScale::Time) => series.average(),
+                    // Of each element with its sign: between two points, the magnitude of a
+                    // current that changes its sign is not linear.
+                    (Quantity::RmsCurrent, SweepScale::Time) => {
+                        let mut largest = 0.0_f64;
+                        for &i in &part.currents {
+                            largest = largest.max(signal(columns[i].to_vec())?.rms());
+                        }
+                        largest
+                    }
                     // Each point of a DC sweep is a steady state that can last.
-                    (Quantity::Power, SweepScale::SourceValue)
+                    (Quantity::Power | Quantity::RmsCurrent, SweepScale::SourceValue)
                     | (Quantity::Voltage | Quantity::Current, _) => peak.value,
                 };
                 let at = Some((peak.at, result.scale_kind()));
@@ -508,6 +611,7 @@ impl StressCheck {
         StressReport {
             items,
             unrated: self.unrated.clone(),
+            left_out: self.left_out,
             derating: self.derating,
         }
     }
@@ -542,7 +646,8 @@ impl CheckedPart {
                         }
                     })
                     .sum(),
-                Quantity::Current => self
+                // The report takes the RMS over the points.
+                Quantity::Current | Quantity::RmsCurrent => self
                     .currents
                     .iter()
                     .map(|&i| value(i, point).abs())
@@ -562,10 +667,10 @@ pub struct StressItem {
     pub ref_name: String,
     /// The quantity.
     pub quantity: Quantity,
-    /// The value compared with the limit: the average of the power over a transient analysis, the
-    /// peak otherwise.
+    /// The value compared with the limit: the average of the power and the RMS of
+    /// [`Quantity::RmsCurrent`] over a transient analysis, the peak otherwise.
     pub value: f64,
-    /// The highest value.
+    /// The highest value (of an RMS current, the highest magnitude of the current).
     pub peak: f64,
     /// Where the highest value is on the scale (the time, or the swept value of a DC sweep),
     /// `None` for an operating point.
@@ -654,11 +759,12 @@ impl fmt::Display for Sig {
 
 /// The result of a [`StressCheck`]: each rated quantity of each part, and the parts without
 /// ratings. Its `Display` lists the quantities over the limit with where the parts were
-/// instantiated, and the parts not checked.
+/// instantiated, the parts without ratings, and the number of parts left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StressReport {
     items: Vec<StressItem>,
     unrated: Vec<UnratedPart>,
+    left_out: usize,
     derating: f64,
 }
 
@@ -688,6 +794,11 @@ impl StressReport {
     /// The parts without ratings, which were not checked.
     pub fn unrated(&self) -> &[UnratedPart] {
         &self.unrated
+    }
+
+    /// The number of parts not checked because [`StressCheck::for_parts`] left them out.
+    pub fn left_out(&self) -> usize {
+        self.left_out
     }
 
     /// The derating factor.
@@ -728,6 +839,10 @@ impl fmt::Display for StressReport {
                 .map(|part| format!("{} ({})", part.ref_name, part.instance))
                 .collect();
             write!(f, "\nnot checked (no ratings): {}", parts.join(", "))?;
+        }
+        if self.left_out > 0 {
+            let parts = if self.left_out == 1 { "part" } else { "parts" };
+            write!(f, "\nnot checked (left out): {} {parts}", self.left_out)?;
         }
         Ok(())
     }

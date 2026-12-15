@@ -58,6 +58,11 @@ break the API).
   others.
 - `SpiceNetlist::retain_tolerances` leaves out tolerances, e.g. those of the test bench, from the
   samples. `naming::is_within` tells whether an instance path is in a subcircuit.
+- `Ratings::rms_current` (`rms_current` in the `ratings` option of the macros) is a maximum RMS
+  current, such as the ripple current of a capacitor; the stress check compares it with the RMS over
+  the window of a transient analysis (`Quantity::RmsCurrent`). `doc/verification.md` section 7.
+- `StressCheck::for_parts` checks only the parts selected by their instance path. The report says
+  how many were left out (`StressReport::left_out`), and selecting no part panics.
 
 ### Changed
 
@@ -66,6 +71,8 @@ break the API).
   `get`, which returns `Option<Adjustment>`, and `iter` gives `Adjustment`s. `Tolerance::low` and
   `high` return the `Adjustment` to the end of the range instead of the percentage, and replace
   `low_factor` and `high_factor`.
+- **Breaking**: `stress::Quantity::ALL` is a slice instead of an array, and has
+  `Quantity::RmsCurrent`.
 
 ## [0.6.0] - 2026-12-14
 

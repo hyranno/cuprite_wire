@@ -58,7 +58,7 @@ error: pin ID "pins" would make the constant PINS, which the part already has
 79 |         pins: { "1" => "pins" },
    |                 ^^^^^^^^^^^^^
 
-error: unknown key `temperature`; expected one of: power, voltage, current
+error: unknown key `temperature`; expected one of: power, voltage, current, rms_current
   --> tests/ui/options.rs:90:32
    |
 90 |         ratings: { power: 0.1, temperature: 125 },

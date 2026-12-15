@@ -141,6 +141,7 @@ const RATING_KEYS: &[(&str, &str)] = &[
     ("power", "power"),
     ("voltage", "voltage"),
     ("current", "current"),
+    ("rms_current", "rms_current"),
 ];
 
 /// `{ power: 0.1, ... }` with numbers that are finite and positive.
