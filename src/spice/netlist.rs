@@ -22,6 +22,7 @@ use crate::{
         ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
+        terminals::{self, Names, Terminal},
         value::parse_spice_number,
         variation::{Adjustment, Parameter, Tolerance, Toleranced, Variation},
     },
@@ -298,6 +299,23 @@ struct SpiceLine {
     name: String,
     nodes: Vec<String>,
     args: String,
+    /// The terminals with a source that measures the current, for the stress check.
+    terminals: Vec<Terminal>,
+}
+
+impl SpiceLine {
+    /// Writes the line of the element, after those of the sources at its terminals.
+    fn write(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        let mut nodes = self.nodes.clone();
+        for terminal in &self.terminals {
+            let source = [terminal.net.clone(), terminal.inner.clone()];
+            write_element_line(f, &terminal.source, &source, "0")?;
+            for &place in &terminal.places {
+                nodes[place].clone_from(&terminal.inner);
+            }
+        }
+        write_element_line(f, &self.name, &nodes, &self.args)
+    }
 }
 
 /// An element line whose nodes are still net indices.
@@ -305,6 +323,8 @@ struct PendingLine<'a> {
     name: String,
     nets: Vec<usize>,
     args: String,
+    /// The pins of the nodes, if the currents of the terminals are measured.
+    measured_pins: Option<Vec<String>>,
     /// The trace of the component.
     trace: &'a Trace,
     #[cfg(feature = "shared-ngspice")]
@@ -721,7 +741,7 @@ impl<'a> Conversion<'a> {
         ));
         self.add_part(component, &elements, ratings);
         self.add_tolerances(component, &elements, tolerances);
-        self.add_lines(component, &elements, net);
+        self.add_lines(component, &elements, ratings.needs_current(), net);
     }
 
     /// Adds `component` with its `ratings` for the stress check, before the lines of its
@@ -783,11 +803,13 @@ impl<'a> Conversion<'a> {
         }
     }
 
-    /// Adds the lines of the `elements` of `component` and their models.
+    /// Adds the lines of the `elements` of `component` and their models. With `measured`, the
+    /// stress check needs the currents of the elements.
     fn add_lines(
         &mut self,
         component: &'a Component,
         elements: &[SpiceElement],
+        measured: bool,
         net: impl Fn(&str) -> usize,
     ) {
         let names: Vec<String> = elements
@@ -802,6 +824,8 @@ impl<'a> Conversion<'a> {
                 name: name.clone(),
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
+                measured_pins: (measured && terminals::DEVICES.contains(&element.device))
+                    .then(|| element.nodes.clone()),
                 trace: &component.trace,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_device: component.part.cosim_device().cloned(),
@@ -915,11 +939,24 @@ impl Netlist {
         #[cfg(feature = "shared-ngspice")]
         let mut cosim_devices = Vec::new();
         let mut elements = Vec::new();
+        let mut element_names = Names::new(lines.iter().map(|line| line.name.as_str()));
+        let mut node_names = Names::new(nodes.values().map(String::as_str));
         for line in lines {
+            let line_nodes: Vec<String> = line.nets.iter().map(|net| nodes[net].clone()).collect();
+            let terminals = line.measured_pins.map_or_else(Vec::new, |pins| {
+                terminals::terminals(
+                    &line.name,
+                    &pins,
+                    &line_nodes,
+                    &mut element_names,
+                    &mut node_names,
+                )
+            });
             let element = SpiceLine {
                 name: line.name,
-                nodes: line.nets.iter().map(|net| nodes[net].clone()).collect(),
+                nodes: line_nodes,
                 args: line.args,
+                terminals,
             };
             #[cfg(feature = "shared-ngspice")]
             if let Some(device) = line.cosim_device {
@@ -1207,10 +1244,16 @@ impl SpiceNetlist {
         &self.parts
     }
 
-    /// The name and the nodes of the element at `index` (see [`SimulatedPart::elements`]).
-    pub(crate) fn element_at(&self, index: usize) -> (&str, &[String]) {
+    /// The name, the nodes and the measured terminals of the element at `index` (see
+    /// [`SimulatedPart::elements`]).
+    pub(crate) fn element_at(&self, index: usize) -> (&str, &[String], &[Terminal]) {
         let element = &self.elements[index];
-        (&element.name, &element.nodes)
+        (&element.name, &element.nodes, &element.terminals)
+    }
+
+    /// The measured terminals of all the elements.
+    pub(crate) fn terminals(&self) -> impl Iterator<Item = &Terminal> + Clone {
+        self.elements.iter().flat_map(|element| &element.terminals)
     }
 
     /// A net (or simulation alias) of `node`.
@@ -1367,7 +1410,7 @@ impl SpiceNetlist {
             writeln!(f, "{model}")?;
         }
         for element in &self.elements {
-            write_element_line(f, &element.name, &element.nodes, &element.args)?;
+            element.write(f)?;
         }
         Ok(())
     }

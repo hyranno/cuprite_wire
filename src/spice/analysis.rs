@@ -79,6 +79,15 @@ impl Probe {
         }
     }
 
+    /// The current into the positive node of the voltage source `element`, `i(<element>)`.
+    pub(crate) fn source_current(element: &str) -> Self {
+        Probe {
+            expression: format!("i({element})"),
+            voltage: None,
+            saved: false,
+        }
+    }
+
     /// The parameter `parameter` of the device `element`, `@<element>[<parameter>]`.
     pub(crate) fn device_parameter(element: &str, parameter: &str) -> Self {
         Probe {
@@ -259,11 +268,7 @@ impl SpiceDeck {
     /// none or several. The error lists the voltage sources.
     pub fn current(&self, name: &str) -> Result<Probe, ProbeError> {
         match self.netlist().element(name, is_voltage_source) {
-            Some(element) => Ok(Probe {
-                expression: format!("i({element})"),
-                voltage: None,
-                saved: false,
-            }),
+            Some(element) => Ok(Probe::source_current(element)),
             None => Err(ProbeError::UnknownVoltageSource {
                 name: name.to_string(),
                 candidates: self.netlist().elements_with_instances(is_voltage_source),

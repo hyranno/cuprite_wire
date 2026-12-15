@@ -13,7 +13,7 @@ use crate::{
     test_parts::{Capacitor, Resistor, spice_netlist},
 };
 
-fn close(actual: f64, expected: f64, relative: f64) -> bool {
+pub(super) fn close(actual: f64, expected: f64, relative: f64) -> bool {
     (actual / expected - 1.0).abs() < relative
 }
 
@@ -105,8 +105,7 @@ impl Part for Array {
     }
 }
 
-/// A power rating of a part without R or D elements, and a current rating of one without R, C, L
-/// or D elements, cannot be checked.
+/// A power rating of a capacitor and a current rating of a source cannot be checked.
 #[test]
 fn test_invalid_ratings() {
     let mut c = CircuitBuilder::new();
@@ -132,18 +131,23 @@ fn test_invalid_ratings() {
         .collect();
     assert_eq!(reasons.len(), 2, "{reasons:?}");
     assert!(
-        reasons[1].starts_with("V1: a current rating needs R, C, L or D elements, not V"),
+        reasons[1].starts_with(
+            "V1: a current rating needs R, C, L, D, Q, M, J, Z, S or X elements, not V"
+        ),
         "{reasons:?}"
     );
     assert!(
-        reasons[0].starts_with("C1: a power rating needs R or D elements, not C"),
+        reasons[0].starts_with("C1: a power rating needs R, D, Q, M, J, Z, S or X elements, not C"),
         "{reasons:?}"
     );
-    let reason = check_ratings(&Ratings::new().rms_current(1.0), ['R', 'Q'].into_iter());
+    let reason = check_ratings(
+        &Ratings::new().rms_current(1.0),
+        ['R', 'Q', 'I'].into_iter(),
+    );
     assert!(
-        reason
-            .unwrap_err()
-            .starts_with("an RMS current rating needs R, C, L or D elements, not Q")
+        reason.unwrap_err().starts_with(
+            "an RMS current rating needs R, C, L, D, Q, M, J, Z, S or X elements, not I"
+        )
     );
 }
 

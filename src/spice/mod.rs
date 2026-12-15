@@ -21,6 +21,7 @@ pub mod sources;
 pub mod stress;
 mod subcircuit;
 mod temp_dir;
+mod terminals;
 pub mod value;
 pub mod variation;
 pub mod xspice;

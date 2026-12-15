@@ -650,10 +650,10 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 
 | Quantity | What is compared | Elements |
 |---|---|---|
-| `Power` (W) | the average over the window (the peak for a `Dc` sweep) of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode | `R`, `D` |
+| `Power` (W) | the average over the window (the peak for a `Dc` sweep) of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode, the sum over the terminals of their current times their voltage for the others | `R`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
 | `Voltage` (V) | the peak of the highest node voltage of the elements minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
-| `Current` (A) | the peak of the largest magnitude of the current of the elements | `R`, `C`, `L`, `D` |
-| `RmsCurrent` (A) | the RMS over the window (the peak for a `Dc` sweep) of the current of the element where it is the largest | `R`, `C`, `L`, `D` |
+| `Current` (A) | the peak of the largest magnitude of the current of the elements, or of their terminals | `R`, `C`, `L`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
+| `RmsCurrent` (A) | the RMS over the window (the peak for a `Dc` sweep) of the current of the element, or the terminal, where it is the largest | `R`, `C`, `L`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
 
 | Item | Meaning |
 |---|---|
@@ -675,11 +675,36 @@ The parts of `cuprite_wire::basic` have **typical** ratings, which a real part m
 32 V for `DualOpAmpSoic8`. Override them with the ratings of the part you use
 (`with_ratings`). The other parts have none until they are given some.
 
-A power rating on a part without `R` or `D` elements, or a current or RMS current rating on one
-without `R`, `C`, `L` or `D` elements, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
-voltage works for any part, including subcircuit models (`X` elements), from the nodes of its
-elements; a pin the model leaves out (`with_unused_pins`) is not part of it. The power and the
-current are read from the elements of the netlist, not from inside a `.subckt`.
+A rating of a quantity that an element of the part does not have, such as the power of a capacitor
+or the current of a source, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
+voltage works for any part, from the nodes of its elements; a pin the model leaves out
+(`with_unused_pins`) is not part of it.
+
+The power and the current of transistors (`Q`, `M`, `J`, `Z`), switches (`S`) and subcircuit models
+(`X`: ICs, power MOSFETs of a manufacturer) are measured at their terminals. If such a part has a
+power, current or RMS current rating, its netlist has a 0 V source in series with each pin:
+
+```rust
+let q1 = c.instantiate_part(Named("q1", Mosfet::new().with_ratings(Ratings::new().power(2.0).current(12.0).voltage(60.0))));
+```
+
+```text
+VMQ1_sense1 /SW MQ1_sense1 0
+...
+MQ1 MQ1_sense1 MQ1_sense2 MQ1_sense3 irf540
+```
+
+The sources do not change the simulation, and `SpiceDeck::current` does not find them; an `.ic` or
+`.nodeset` of a net is also written for the nodes behind them. What they measure:
+
+- The power is what goes into the part and does not come out: of a linear regulator, the input power
+  less the output power. The average over whole periods is the dissipation. The **peak** also has the power
+  that charges the capacitances of the part and comes back later, so it is higher than the
+  dissipation at that moment, and can be negative at others.
+- The current is the one of the pin where it is the largest, e.g. the drain or the source of a
+  MOSFET including its body diode, or the supply or the output of an IC.
+- A pin that is not electrical, such as the junction temperature (`Tj`) of some power MOSFET models,
+  counts like the others: do not rate the power of a part with such a pin.
 
 A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
 so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
@@ -707,10 +732,11 @@ so let it start after the start-up and cover whole periods. The report of an ope
 compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
 stay at, so its power and its RMS current are compared at the peak too, and `peak_at` is the swept value.
 
-The power and the current are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
+The power and the current of `R`, `C`, `L` and `D` are device parameters (`@r1[p]`, `@d1[id]`), which ngspice records
 only when they are saved before the analysis: a deck writes `save all <vectors>` before an analysis
 with such a probe. Probe one yourself with `SpiceDeck::device_parameter(name, parameter)`, e.g.
-`deck.device_parameter("/q1", "ic")` for the collector current of a transistor.
+`deck.device_parameter("/q1", "ic")` for the collector current of a transistor. Do not use the power of a MOSFET (`@m1[p]`) while it
+switches: for a `VDMOS` model, ngspice 44.2 gives several times the real one.
 
 The check runs in the closure of `Samples::run` (section 6) like any other analysis, to check the
 stress over the tolerances:

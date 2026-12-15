@@ -13,6 +13,7 @@ use crate::spice::{
     analysis::{Analysis, AnalysisCommand},
     options::{Optran, SimOptions},
     spice_number,
+    terminals::initial_voltages,
 };
 
 /// Front-end settings written at the start of the control block, so that `wrdata` writes
@@ -261,6 +262,9 @@ impl SpiceDeck {
         self.netlist.fmt_body(f)?;
         for directive in &self.directives {
             writeln!(f, "{directive}")?;
+            for line in initial_voltages(directive, self.netlist.terminals()) {
+                writeln!(f, "{line}")?;
+            }
         }
         if self.has_control() {
             writeln!(f, ".control")?;

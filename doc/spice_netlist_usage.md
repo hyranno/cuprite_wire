@@ -485,7 +485,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 |---|---|
 | `SpiceUnsupported` | `spice()` returns `None` |
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
-| `InvalidRating` | a power rating on a part without `R` or `D` elements, or a current or RMS current rating on one without `R`, `C`, `L` or `D` elements ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
+| `InvalidRating` | a rating of a quantity that an element of the part does not have: power needs `R`, `D`, `Q`, `M`, `J`, `Z`, `S` or `X` elements, and a current or RMS current these, `C` or `L` ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
 | `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression; or on one where it has no effect: 0 with a tolerance in percent, or a first value replaced by a parameter such as `r=2k`; or an absolute one makes the value of an `R`, `C` or `L` element 0 or changes its sign ([`verification.md`](verification.md#5-tolerances) section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |

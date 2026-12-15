@@ -93,9 +93,10 @@ impl SpicePartInfo {
     }
 
     /// Gives the part the ratings of `ratings`, each replacing the rating of the same quantity
-    /// given before, for the [stress check](crate::spice::stress). A power rating needs `R` or
-    /// `D` elements and a current or RMS current rating `R`, `C`, `L` or `D` elements, which is
-    /// checked when the SPICE netlist is made. Has no effect on [`SpicePartInfo::Excluded`]. Per part
+    /// given before, for the [stress check](crate::spice::stress). A power rating needs
+    /// `R` or `D` elements or those measured at their terminals (`Q`, `M`, `J`, `Z`, `S`, `X`), and
+    /// a current or RMS current rating these or `C` or `L`, which is checked when the SPICE netlist
+    /// is made: it has a 0 V source in series with each terminal measured. Has no effect on [`SpicePartInfo::Excluded`]. Per part
     /// instance, it is [`PartExt::with_ratings`](crate::parts::PartExt::with_ratings).
     #[must_use]
     pub fn with_ratings(mut self, ratings: Ratings) -> Self {
