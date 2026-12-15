@@ -607,6 +607,12 @@ checks were considered and left out.
   that `SharedNgspice` may read, which is about the process and not about a result.
 - **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
   between versions, and gmin stepping that succeeds is normal for some circuits.
+- **Retries for convergence never hide what they did** (`Simulator::run_retrying`): the options that
+  made the run converge are a value of the result (`Simulation::retry_options`) and are logged. There
+  are no default options, which would lower the accuracy without the user choosing it. A failure other
+  than convergence is returned at once, even from a retry: more options do not correct a mistake
+  in the deck. Without a success, the error is that of the deck as the user wrote it. Co-simulation
+  is left out because the state of the models cannot be taken back.
 - **A BOM warns about part fields only** (`BomWarning::HiddenField`). The fields are where a
   manufacturer's part number is, and a user who adds one to some instances easily forgets the
   column. The value and the footprint are columns by default, so leaving them out is a choice;

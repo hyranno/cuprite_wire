@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::spice::{spice_path, value::parse_spice_number};
 
 use crate::spice::{
-    Ngspice, Simulation, SimulationError, SpiceNetlist,
+    Ngspice, Simulation, SimulationError, Simulator, SpiceNetlist,
     analysis::{Analysis, AnalysisCommand},
     options::{Optran, SimOptions},
     spice_number,
@@ -178,6 +178,33 @@ impl SpiceDeck {
     /// See [`Ngspice::run`].
     pub fn run(&self) -> Result<Simulation, SimulationError> {
         Ngspice::default().run(self)
+    }
+
+    /// [`SpiceDeck::run`], and again with each of `options` in turn while the deck does not
+    /// converge. See [`Simulator::run_retrying`], which does the same with another simulator.
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceDeck, options::{Method, SimOptions}};
+    /// # fn example(deck: SpiceDeck) -> Result<(), cuprite_wire::spice::SimulationError> {
+    /// let sim = deck.run_retrying(&[
+    ///     SimOptions::new().method(Method::Gear),
+    ///     SimOptions::new().method(Method::Gear).itl4(100).reltol(3e-3),
+    /// ])?;
+    /// if let Some(options) = sim.retry_options() {
+    ///     println!("converged only with {options}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// See [`Simulator::run_retrying`].
+    ///
+    /// # Panics
+    /// If one of `options` is empty.
+    #[track_caller]
+    pub fn run_retrying(&self, options: &[SimOptions]) -> Result<Simulation, SimulationError> {
+        Ngspice::default().run_retrying(self, options)
     }
 }
 

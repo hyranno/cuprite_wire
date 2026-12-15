@@ -47,7 +47,7 @@ fn check_golden(name: &str, text: &impl ToString) {
 }
 
 /// [`rc_filter`] driven by a voltage source on `IN`.
-fn rc_filter_bench(source: IndependentSource) -> CircuitBuilder {
+pub(super) fn rc_filter_bench(source: IndependentSource) -> CircuitBuilder {
     let mut circuit = rc_filter();
     let v = circuit.instantiate_part(Named("source", source));
     circuit.label(v[IndependentSource::P], NetLabel::local("IN"));
