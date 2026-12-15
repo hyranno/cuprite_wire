@@ -723,6 +723,16 @@ Not checked:
   circuit has one net in both cases. `InterfacePort::board_net` records the difference when the
   board is merged. It is `None` for a net without pins on the board: a wire to it ends at the
   interface, which is the mistake the rule looks for.
+- **`BoardPortNotConnected` names pins of parts, not pin numbers of the interface.** The names of an
+  array are indices from 0, next to the numbers from 1 of `connect_pins`. Writing them from 1 would not
+  help: a board with two connectors has one array for both, and `connect_pins` is given slices of it.
+  `J1.8` is right in each case. The connectors come first, as a ground has many other pins and the
+  message shows only a few.
+- **Virtual pins on one net conflict with each other** like any pins. Leaving them out would allow
+  `PowerOut` on every ground pin of a header in `check_subcircuit`, but the same conflict of two ports
+  is how a supply shorted to the ground on the board is found, and the types do not tell the two
+  apart (`test_check_subcircuit_with_ports_on_one_net`). One port is given the source instead
+  ([`doc/erc.md`](../erc.md#5-checking-a-subcircuit) section 5).
 - **A `no_connect` outside a board is not taken for one on its net.** It says that nothing is
   connected to the interface, and the net on the board often has several pins (a connector and what
   drives it), which would be `NoConnectConnected`. With several pins, the rest of the net is checked
