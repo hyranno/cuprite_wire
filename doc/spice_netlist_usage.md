@@ -281,7 +281,9 @@ if let Some(options) = sim.retry_options() {
   in the deck is returned at once. If no set helps, the error is the one of the deck as it is,
   followed by the sets tried.
 - With another simulator, call `simulator.run_retrying(&deck, ...)` of the `Simulator` trait.
-  Co-simulation (`run_with`) has no retries, since the state of the models cannot be taken back.
+- `deck.run_retrying_by(&options, |deck| ...)` takes a closure that runs the deck it is given. A
+  co-simulation needs it, to make its models anew at each attempt
+  ([`cosimulation.md`](cosimulation.md#5-the-netlist-and-the-run) section 5).
 
 **When the operating point converges to a wrong solution.** A vendor's macro model may converge
 without a warning to an operating point the circuit never reaches: an offset of a millivolt

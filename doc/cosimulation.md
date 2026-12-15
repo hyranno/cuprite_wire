@@ -517,6 +517,30 @@ The run has the limits of the shared library
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5): one run at a time
 in the process, and a crash of ngspice ends the test process.
 
+**When the run does not converge.** The state of the models cannot be taken back, so a retry needs
+new ones. `run_retrying_by` calls a closure with the deck of each attempt; make the models in it:
+
+```rust
+let mut last = None;
+let simulation = deck.run_retrying_by(
+    &[
+        SimOptions::new().method(Method::Gear),
+        SimOptions::new().method(Method::Gear).abstol(1e-10).vntol(1e-5),
+    ],
+    |deck| {
+        let mut mcu = Mcu::new();
+        let result = deck.run_with(DeviceModels::new().with("mcu", &mut mcu));
+        last = Some(mcu);   // the model of the last attempt, to check after the run
+        result
+    },
+)?;
+```
+
+A model made outside the closure would start the retry in the state the failed attempt left it in.
+Run the deck given to the closure, which has the options of the attempt. The rest is as for
+`run_retrying` ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
+section 3.2): `retry_options()` tells what was needed, and which options help depends on the circuit.
+
 **Speed.** Every edge of an output adds time points. Simulating milliseconds of a fast PWM is
 quick (the example runs 3 ms with a 100 kHz PWM in a fraction of a second), but long stretches of
 firmware time are not: test the interval that matters, with the state the model starts from.

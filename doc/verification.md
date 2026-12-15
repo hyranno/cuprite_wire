@@ -677,11 +677,12 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 | `SpicePartInfo::with_ratings(r)`, the `ratings` option of `kicad_part!` / `spice_part!` | ratings given by a part type to all its instances |
 | `StressCheck::new(netlist)` | the check of the parts with ratings; `unrated()` lists the others |
 | `StressCheck::for_parts(netlist, select)` | the check of only the parts whose instance path `select` accepts; `left_out()` is the number of the others |
+| `for_quantities(select)` | check only the quantities `select` accepts (7.2, 7.3); the report has the number of ratings left out (`left_out_quantities()`) |
 | `derating(f)` | compare with `f` times the ratings (1 by default) |
 | `window(range)` | the part of a `Tran` (or a `Dc`) to check, e.g. `1e-3..` to leave out the start-up |
 | `probes()` | the probes to record in the `Tran`, `Dc` or `Op` |
 | `report(&sweep)`, `report_op(&op)` | the `StressReport` of the result |
-| `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`, `left_out()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
+| `StressReport` | `items()`, `violations()`, `passed()`, `get(instance, quantity)`, `unrated()`, `left_out()`, `left_out_quantities()`; its `Display` lists the quantities over their limits with where the parts were instantiated |
 | `StressItem` | `instance`, `ref_name`, `quantity`, `value` (compared), `peak`, `peak_at`, `rating`, `limit` (rating × derating), `trace`, `passed()`, `ratio()` |
 
 The parts of `cuprite_wire::basic` have **typical** ratings, which a real part may not have:
@@ -741,6 +742,22 @@ let others = StressCheck::for_parts(deck.netlist(), |part| !in_output(part))?.de
 let tran = Tran::new(1e-7, 2e-3).probes(output.probes()).probes(others.probes());
 ```
 
+`for_quantities` selects the quantities in the same way. Together they accept a known excess of one
+quantity of one part, here an RMS current up to 1.8 times the rating that the prototype has to
+confirm, while everything else keeps its limit. `derating(1.8)` on the whole part would also relax
+its voltage:
+
+```rust
+let is_c_in = |part: &str| part == "/buck/c_in";
+let is_rms = |quantity| quantity == Quantity::RmsCurrent;
+let accepted = StressCheck::for_parts(deck.netlist(), is_c_in)?.for_quantities(is_rms).derating(1.8);
+let c_in = StressCheck::for_parts(deck.netlist(), is_c_in)?.for_quantities(|q| !is_rms(q)).derating(0.8);
+let others = StressCheck::for_parts(deck.netlist(), |part| !is_c_in(part))?.derating(0.8);
+```
+
+The report says what was left out (`not checked (left out): 12 parts, RMS current of 1 part`), and a
+selection without any rating panics.
+
 ### 7.3 Averages and peaks
 
 Power is compared on average, as the power rating of a resistor is for a continuous load; the
@@ -752,6 +769,17 @@ part at once as `current`; a part can have both. The average and the RMS are tho
 so let it start after the start-up and cover whole periods. The report of an operating point
 compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
 stay at, so its power and its RMS current are compared at the peak too, and `peak_at` is the swept value.
+
+**A single event**, such as an inrush or a turn-off, has no whole periods. The RMS current and the
+average power over a short window around it are far above those of the continuous load, and cannot be
+compared with a continuous rating. Leave them out of the check of that run, and check them in a run
+of the steady state; compare the event with the pulse ratings of the datasheet (`peak`, an I²t or a
+single pulse energy) in the test:
+
+```rust
+let continuous = [Quantity::RmsCurrent, Quantity::Power];
+let check = StressCheck::new(deck.netlist())?.for_quantities(|q| !continuous.contains(&q));
+```
 
 ### 7.4 Device parameters
 

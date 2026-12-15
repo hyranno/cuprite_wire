@@ -539,6 +539,11 @@ the text of a `Value` field.
 - **`StressCheck::for_parts` selects when the check is made**, not in the report, so that the
   vectors of the other parts are not recorded. What is left out is counted in the report, for the
   same reason as the parts without ratings are listed, but not by name: the test chose them.
+- **`StressCheck::for_quantities` leaves out quantities for the same reasons**, with the number of
+  ratings left out in the report. The check does not decide by itself that a window is a single event
+  (an inrush, a turn-off), whose RMS current and average power say nothing about a continuous rating:
+  only the test knows what its window covers. An accepted excess is the two selections with a
+  `derating` above 1, not a list of exceptions, so that it still has a limit.
 - **The check gives probes and reads a result** instead of running the deck itself: it is used
   with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
   analyses and probes of the test in the same run, and the report of a window or an operating
@@ -669,8 +674,13 @@ checks were considered and left out.
   made the run converge are a value of the result (`Simulation::retry_options`) and are logged. There
   are no default options, which would lower the accuracy without the user choosing it. A failure other
   than convergence is returned at once, even from a retry: more options do not correct a mistake
-  in the deck. Without a success, the error is that of the deck as the user wrote it. Co-simulation
-  is left out because the state of the models cannot be taken back.
+  in the deck. Without a success, the error is that of the deck as the user wrote it.
+- **The retries of a co-simulation take a closure that runs the deck** (`SpiceDeck::run_retrying_by`),
+  because the state of the models cannot be taken back and each attempt needs new ones. A closure
+  that only returns the `DeviceModels` would not do: they borrow the models, which the closure would
+  own. Running in the closure also gives one place to take the results out of the models, and works
+  for any other way of running a deck. That the models are made inside is not checked: the library
+  sees only the deck and the result.
 - **A BOM warns about part fields only** (`BomWarning::HiddenField`). The fields are where a
   manufacturer's part number is, and a user who adds one to some instances easily forgets the
   column. The value and the footprint are columns by default, so leaving them out is a choice;

@@ -24,7 +24,7 @@
 //! [`Op`]: crate::spice::analysis::Op
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     ops::{Bound, RangeBounds},
 };
@@ -331,6 +331,8 @@ pub struct StressCheck {
     parts: Vec<CheckedPart>,
     unrated: Vec<UnratedPart>,
     left_out: usize,
+    /// The number of ratings left out of each quantity.
+    left_out_quantities: BTreeMap<Quantity, usize>,
     derating: f64,
     window: (Bound<f64>, Bound<f64>),
 }
@@ -509,9 +511,63 @@ impl StressCheck {
             parts,
             unrated,
             left_out,
+            left_out_quantities: BTreeMap::new(),
             derating: 1.0,
             window: (Bound::Unbounded, Bound::Unbounded),
         })
+    }
+
+    /// Checks only the quantities `select` accepts, e.g. without the RMS current over the short
+    /// window of an inrush, which is not the continuous current that the rating is about. With
+    /// [`Self::for_parts`], it gives one quantity of a part a [`derating`](Self::derating) of its
+    /// own. The report says how many ratings were left out
+    /// ([`StressReport::left_out_quantities`]), and their probes are not recorded.
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceNetlist, stress::{Quantity, StressCheck}};
+    /// # fn f(netlist: SpiceNetlist) -> Result<(), Box<dyn std::error::Error>> {
+    /// let inrush = StressCheck::new(&netlist)?.for_quantities(|q| q != Quantity::RmsCurrent);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Panics
+    /// If no part has a rating of the quantities left, as the check would always pass.
+    #[track_caller]
+    #[must_use]
+    pub fn for_quantities(mut self, mut select: impl FnMut(Quantity) -> bool) -> Self {
+        let selected: Vec<Quantity> = (Quantity::ALL.iter().copied())
+            .filter(|&quantity| select(quantity))
+            .collect();
+        let rated: BTreeSet<Quantity> = (self.parts.iter())
+            .flat_map(|part| part.ratings.iter().map(|(quantity, _)| quantity))
+            .collect();
+        assert!(
+            selected.iter().any(|quantity| rated.contains(quantity)),
+            "no rating is selected for the stress check; the quantities with a rating are: {}",
+            rated
+                .iter()
+                .map(Quantity::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let mut set = ProbeSet::default();
+        for part in &mut self.parts {
+            let mut ratings = Ratings::new();
+            for (quantity, rating) in part.ratings.iter() {
+                if selected.contains(&quantity) {
+                    ratings = ratings.with(quantity, rating);
+                } else {
+                    *self.left_out_quantities.entry(quantity).or_default() += 1;
+                }
+            }
+            part.ratings = ratings;
+            part.retain_rated();
+            for probe in part.probes_mut() {
+                *probe = set.add(self.probes[*probe].clone());
+            }
+        }
+        self.probes = set.probes;
+        self
     }
 
     /// Compares the quantities with `factor` times the ratings, e.g. 0.5 to use at most half of
@@ -652,12 +708,42 @@ impl StressCheck {
             items,
             unrated: self.unrated.clone(),
             left_out: self.left_out,
+            left_out_quantities: self.left_out_quantities.clone(),
             derating: self.derating,
         }
     }
 }
 
 impl CheckedPart {
+    /// Forgets what is recorded only for quantities without a rating.
+    fn retain_rated(&mut self) {
+        let rated = |quantity| self.ratings.get(quantity).is_some();
+        if !rated(Quantity::Voltage) {
+            self.nodes.clear();
+        }
+        if !rated(Quantity::Power) {
+            self.power.clear();
+        }
+        if !rated(Quantity::Current) && !rated(Quantity::RmsCurrent) {
+            self.currents.clear();
+        }
+    }
+
+    /// The indices of the probes of the part.
+    fn probes_mut(&mut self) -> impl Iterator<Item = &mut usize> {
+        let power = self.power.iter_mut().flat_map(|term| match term {
+            PowerTerm::Resistor(power) => [Some(power), None, None],
+            PowerTerm::Diode { current, nodes } => {
+                let [from, to] = nodes;
+                [Some(current), from.as_mut(), to.as_mut()]
+            }
+            PowerTerm::Terminal { current, node } => [Some(current), Some(node), None],
+        });
+        (self.nodes.iter_mut().flatten())
+            .chain(power.flatten())
+            .chain(&mut self.currents)
+    }
+
     /// The values of `quantity` at the `len` points, from the recorded `value(probe, point)`.
     fn series(
         &self,
@@ -802,12 +888,13 @@ impl fmt::Display for Sig {
 
 /// The result of a [`StressCheck`]: each rated quantity of each part, and the parts without
 /// ratings. Its `Display` lists the quantities over the limit with where the parts were
-/// instantiated, the parts without ratings, and the number of parts left out.
+/// instantiated, the parts without ratings, and the number of parts and ratings left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StressReport {
     items: Vec<StressItem>,
     unrated: Vec<UnratedPart>,
     left_out: usize,
+    left_out_quantities: BTreeMap<Quantity, usize>,
     derating: f64,
 }
 
@@ -842,6 +929,13 @@ impl StressReport {
     /// The number of parts not checked because [`StressCheck::for_parts`] left them out.
     pub fn left_out(&self) -> usize {
         self.left_out
+    }
+
+    /// The quantities not checked because [`StressCheck::for_quantities`] left them out, each with
+    /// the number of parts that have a rating of it. Parts that [`StressCheck::for_parts`] left
+    /// out do not count.
+    pub fn left_out_quantities(&self) -> impl Iterator<Item = (Quantity, usize)> + '_ {
+        self.left_out_quantities.iter().map(|(&q, &n)| (q, n))
     }
 
     /// The derating factor.
@@ -883,9 +977,17 @@ impl fmt::Display for StressReport {
                 .collect();
             write!(f, "\nnot checked (no ratings): {}", parts.join(", "))?;
         }
-        if self.left_out > 0 {
-            let parts = if self.left_out == 1 { "part" } else { "parts" };
-            write!(f, "\nnot checked (left out): {} {parts}", self.left_out)?;
+        let parts = |n: usize| format!("{n} {}", if n == 1 { "part" } else { "parts" });
+        let left_out: Vec<String> = (self.left_out > 0)
+            .then(|| parts(self.left_out))
+            .into_iter()
+            .chain(
+                self.left_out_quantities()
+                    .map(|(quantity, n)| format!("{quantity} of {}", parts(n))),
+            )
+            .collect();
+        if !left_out.is_empty() {
+            write!(f, "\nnot checked (left out): {}", left_out.join(", "))?;
         }
         Ok(())
     }

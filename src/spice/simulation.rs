@@ -98,6 +98,8 @@ pub trait Simulator {
     /// Only the run directory of the returned result is kept as [`Simulator::run`] does; those of
     /// the other attempts are removed.
     ///
+    /// A co-simulation needs new models at each attempt: see [`SpiceDeck::run_retrying_by`].
+    ///
     /// # Errors
     /// Those of [`Simulator::run`]. An error other than convergence, of any of the attempts, is
     /// returned at once. If no attempt converges, the error is the one of `deck` as it is, with
