@@ -236,11 +236,6 @@ impl Board {
         Ok((value, result))
     }
 
-    /// The time of the step.
-    fn now(&self) -> f64 {
-        self.state.borrow().time
-    }
-
     /// Waits until the simulated time reaches `deadline`, asking for a time point there.
     async fn sleep_until(&self, deadline: f64) {
         let mut asked = false;
@@ -262,7 +257,7 @@ impl Board {
     /// and when the levels it changed settle. It ends then, so that the firmware does not read the
     /// levels from before it (a data-ready line that the chip has released).
     async fn transfer<T>(&self, duration: f64, run: impl FnOnce() -> (T, Option<f64>)) -> T {
-        self.sleep_until(self.now() + duration).await;
+        self.sleep_until(self.time() + duration).await;
         let (result, settled) = run();
         if let Some(settled) = settled {
             self.sleep_until(settled).await;
@@ -289,7 +284,7 @@ pub struct Delay(Board);
 
 impl DelayNs for Delay {
     async fn delay_ns(&mut self, ns: u32) {
-        let end = self.0.now() + f64::from(ns) * 1e-9;
+        let end = self.0.time() + f64::from(ns) * 1e-9;
         self.0.sleep_until(end).await;
     }
 }

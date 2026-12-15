@@ -271,6 +271,18 @@ impl Board {
         DacPin(self.handle(state.dacs.len()))
     }
 
+    /// The simulated time, in seconds: that of the current step while the firmware runs (in its
+    /// task, or in the future given to `block_on`), as [`DeviceIo::time`]. It is 0 before the first
+    /// run and the time of the last step after a run; each transient analysis starts again from 0.
+    ///
+    /// It tells how long something took (a timeout, a write cycle, the period of the data). To wait
+    /// until a time, use a delay (the async `DelayNs` of `Board::delay`, with the feature `async`),
+    /// which asks for a time point there: a loop that yields until the time has come asks for none,
+    /// so it ends at the first point after it, which may be well after.
+    pub fn time(&self) -> f64 {
+        self.state.borrow().time
+    }
+
     /// The state, to add a pin to.
     ///
     /// # Panics

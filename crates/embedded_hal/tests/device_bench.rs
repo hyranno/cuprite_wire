@@ -1,6 +1,6 @@
 //! Firmware and chips without a circuit ([`DeviceBench`]).
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use cuprite_wire::spice::{
     cosim::{CosimDevice, DeviceBench, DeviceIo, DeviceModels},
@@ -112,15 +112,16 @@ fn test_output_set_after_a_run() {
 }
 
 /// A chip storing the byte written to it, whatever happens to the power; counts its power-ons.
+#[derive(Default)]
 struct Store {
     value: u8,
-    power_ons: Rc<Cell<usize>>,
+    power_ons: usize,
 }
 
 impl SpiChip for Store {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
-            self.power_ons.set(self.power_ons.get() + 1);
+            self.power_ons += 1;
         }
     }
 
@@ -134,16 +135,14 @@ impl SpiChip for Store {
 }
 
 /// A chip keeps its state from one power-on to the next, and a firmware made again reads it: it
-/// counts its steps in the chip, going on from the count of the run before.
+/// counts its steps in the chip, going on from the count of the run before. The test shares the
+/// chip, to look at it, and the board tells the time of the steps.
 #[test]
 fn test_chip_outlives_the_firmware() {
-    let power_ons = Rc::new(Cell::new(0));
     let board = Board::new();
-    let store = Store {
-        value: 0,
-        power_ons: power_ons.clone(),
-    };
-    let chip = board.spi_device("store", 1e6, store);
+    let store = Rc::new(RefCell::new(Store::default()));
+    let chip = board.spi_device("store", 1e6, store.clone());
+    assert_eq!(board.time(), 0.0);
     let bench = DeviceBench::new([CosimDevice::new("mcu"), CosimDevice::new("store")]);
     // Steps at 0, 1, ... us, and the power lost between two of them.
     for (stop, count) in [(2.5e-6, 3), (0.5e-6, 4), (4.5e-6, 9)] {
@@ -153,13 +152,22 @@ fn test_chip_outlives_the_firmware() {
             chip.read(&mut count).unwrap();
             (chip, count[0])
         };
-        let mut firmware = Firmware::new(&board, 1e-6, make_task, |(chip, count)| {
+        let clock = board.clone();
+        let mut firmware = Firmware::new(&board, 1e-6, make_task, move |(chip, count)| {
             *count += 1;
             chip.write(&[*count]).unwrap();
+            let steps = (clock.time() / 1e-6).round();
+            assert!(
+                (clock.time() - steps * 1e-6).abs() < 1e-15,
+                "{}",
+                clock.time()
+            );
         });
         let models = DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut firmware);
-        bench.run(stop, models, |_| {}).unwrap();
+        let result = bench.run(stop, models, |_| {}).unwrap();
         assert_eq!(firmware.into_task().unwrap().1, count);
+        assert_eq!(board.time(), *result.times().last().unwrap());
+        assert_eq!(store.borrow().value, count);
     }
-    assert_eq!(power_ons.get(), 3);
+    assert_eq!(store.borrow().power_ons, 3);
 }

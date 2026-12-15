@@ -48,6 +48,25 @@ pub trait DeviceModel {
     fn step(&mut self, io: &mut DeviceIo<'_>);
 }
 
+/// A model shared with the test, which keeps a clone to look at the model or change it during the
+/// run (in the condition of [`DeviceBench::run_until`], in a firmware's test) and after it.
+///
+/// # Panics
+/// The step panics if the model is borrowed when it is called: a borrow held across an `.await`
+/// of a test, where the run goes on.
+impl<T: DeviceModel + ?Sized> DeviceModel for std::rc::Rc<std::cell::RefCell<T>> {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        let Ok(mut model) = self.try_borrow_mut() else {
+            panic!(
+                "a shared model (`Rc<RefCell<_>>`) is borrowed while the run calls it at {:e} s: \
+                 end the borrow before the next `.await`, as the run goes on there",
+                io.time()
+            );
+        };
+        model.step(io);
+    }
+}
+
 /// What an output pin is told to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drive {
