@@ -19,9 +19,9 @@
 //!
 //! A circuit is described with a [`circuit::CircuitBuilder`], built
 //! ([`circuit::CircuitBuilder::build`]) and converted into a [`netlist::Netlist`]
-//! ([`circuit::BuiltCircuit::to_netlist`]), which is exported to KiCad ([`netlist::Netlist::to_kicad`]), to SPICE
-//! ([`netlist::Netlist::to_spice`]), drawn as a schematic ([`netlist::Netlist::to_schematic`]) or
-//! checked by ERC ([`netlist::Netlist::erc`]).
+//! ([`circuit::BuiltCircuit::to_netlist`]), which is exported to KiCad
+//! ([`netlist::Netlist::to_kicad`]), to SPICE ([`netlist::Netlist::to_spice`]), drawn as a
+//! schematic ([`netlist::Netlist::to_schematic`]) or checked by ERC ([`netlist::Netlist::erc`]).
 //!
 //! # Guides
 //!

@@ -1,10 +1,11 @@
 //! Electrical rules check (ERC) of a netlist, following the netlist-level rules of KiCad 10's ERC.
 //!
 //! The electrical types of pins come from their KiCad pin information and
-//! [`Part::extra_pin_types`](crate::parts::Part::extra_pin_types) ([`Component::pin_types`](crate::netlist::Component::pin_types)).
-//! Marks attached to nodes stand for the schematic items KiCad uses: a no-connect flag
-//! ([`CircuitBuilder::no_connect`]), a `PWR_FLAG` ([`CircuitBuilder::power_flag`]), and pins outside the
-//! circuit ([`CircuitBuilder::virtual_pin`]). A violation is excluded on one net with
+//! [`Part::extra_pin_types`](crate::parts::Part::extra_pin_types)
+//! ([`Component::pin_types`](crate::netlist::Component::pin_types)). Marks attached to nodes stand
+//! for the schematic items KiCad uses: a no-connect flag ([`CircuitBuilder::no_connect`]), a
+//! `PWR_FLAG` ([`CircuitBuilder::power_flag`]), and pins outside the circuit
+//! ([`CircuitBuilder::virtual_pin`]). A violation is excluded on one net with
 //! [`CircuitBuilder::erc_allow`]. [`check_subcircuit`] checks a subcircuit alone.
 //!
 //! See the guide [Electrical rules check](https://github.com/hyranno/cuprite_wire/blob/main/doc/erc.md).
@@ -69,7 +70,8 @@ pub struct NodeMark {
     pub trace: Trace,
 }
 
-/// The severity of an ERC rule or a pin conflict, ordered from [`Severity::Ignore`] to [`Severity::Error`].
+/// The severity of an ERC rule or a pin conflict, ordered from [`Severity::Ignore`] to
+/// [`Severity::Error`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
     /// Not checked: violations are left out of the [`ErcReport`].
@@ -767,7 +769,8 @@ impl Netlist {
         }
     }
 
-    /// Whether the pin of `node` is placed ([`Component::is_pin_placed`](crate::netlist::Component::is_pin_placed)).
+    /// Whether the pin of `node` is placed
+    /// ([`Component::is_pin_placed`](crate::netlist::Component::is_pin_placed)).
     fn is_placed(&self, node: &NetNode) -> bool {
         self.components[node.component].is_pin_placed(&node.pin_id)
     }

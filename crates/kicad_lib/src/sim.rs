@@ -522,7 +522,8 @@ fn element(
     }
 }
 
-/// The pins of a symbol, for binding them to a model: the first of duplicate pins only (the others are connected to it).
+/// The pins of a symbol, for binding them to a model: the first of duplicate pins only (the others
+/// are connected to it).
 fn part_pins(symbol: &Symbol) -> Vec<PartPin> {
     symbol
         .distinct_pins()

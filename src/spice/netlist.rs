@@ -1305,9 +1305,10 @@ impl SpiceNetlist {
     }
 
     /// The value of ngspice's `ngbehavior` the models need (`ps`, `psa`, `lt`, ...; see
-    /// [`SpiceDialect::ngbehavior`]), or `None` for the default mode. [`Ngspice::run`](crate::spice::Ngspice::run) sets it; to run the deck
-    /// yourself, put `set ngbehavior=<value>` into `.spiceinit` in the working directory
-    /// (`.options ngbehavior=` in the deck has no effect).
+    /// [`SpiceDialect::ngbehavior`]), or `None` for the default mode.
+    /// [`Ngspice::run`](crate::spice::Ngspice::run) sets it; to run the deck yourself, put
+    /// `set ngbehavior=<value>` into `.spiceinit` in the working directory (`.options ngbehavior=`
+    /// in the deck has no effect).
     pub fn ngbehavior(&self) -> Option<&'static str> {
         SpiceDialect::ngbehavior(self.dialects.iter().copied())
     }

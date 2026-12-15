@@ -3,8 +3,8 @@
 //!
 //! It also checks the pins of an IBIS file for `ibis_part!` ([`ibis_part`]).
 //!
-//! This crate is used by the `kicad_part!`, `spice_part!` and `ibis_part!` macros of `cuprite_wire` at compile
-//! time. It does not depend on `proc_macro`, so it can be tested on its own.
+//! This crate is used by the `kicad_part!`, `spice_part!` and `ibis_part!` macros of `cuprite_wire`
+//! at compile time. It does not depend on `proc_macro`, so it can be tested on its own.
 //!
 //! It is an implementation detail of `cuprite_wire`, published only because the macros depend on
 //! it: its API is not covered by semantic versioning and may change in any release. Use

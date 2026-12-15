@@ -38,8 +38,9 @@ use crate::spice::{
 /// The model of a device: the behavior behind the pins of a [`CosimDevice`].
 pub trait DeviceModel {
     /// Called at every accepted time point of a transient analysis, from its first point on
-    /// ([`DeviceIo::is_first_point`]), after the voltages of the pins have been read. Changes made through `io` take effect from this time
-    /// point on; the state of the model should only change here.
+    /// ([`DeviceIo::is_first_point`]), after the voltages of the pins have been read. Changes made
+    /// through `io` take effect from this time point on; the state of the model should only change
+    /// here.
     ///
     /// Between two calls the outputs keep what was set, so a change between accepted points
     /// needs a time point at that time: ask for one with [`DeviceIo::wake_at`].
