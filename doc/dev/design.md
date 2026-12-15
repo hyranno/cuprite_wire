@@ -170,7 +170,21 @@ the steps / at every point) and what a second transient analysis does (keep the 
 future again, since a future cannot go back to time 0). A `Firmware` made again on the same board is
 a power-on for both. Keeping `Firmware` as it was also kept its
 users working. A third, blocking form with interrupt handlers added to the periodic task is not
-provided: the async runner covers it. `embedded-hal-async` is an optional dependency (feature
+provided: the async runner covers it.
+
+`AsyncFirmware` polls its future at every point, and again at the same point while it is woken:
+
+- **The waits register their wakers**, and all of them are woken at each point. Polling at every
+  point is enough for a plain `join`, but a combinator that polls only the children woken
+  (`FuturesUnordered`) would never poll a wait that did not register.
+- **Polling again is needed for a signal to a task polled earlier.** Without it the signal arrives at
+  the next point, which in a `DeviceBench` may be its stop time: the run succeeds with wrong times.
+- **The polls at one point are limited (1000), with a warning and not an error.** A loop of
+  `yield_now` wakes itself without end, but is right on the target and here too: the circuit and the
+  chips change only between points, so looking again at the next one loses nothing. More than 1000
+  real handovers at one time are late, which must not be silent.
+
+`embedded-hal-async` is an optional dependency (feature
 `async`), not a separate crate.
 
 ### 3.3 The task is made by a closure, in the simulation
@@ -196,6 +210,16 @@ no models of particular chips, as it has none of particular microcontrollers.
   the transfer time: a DAC's output changes when it would on the target, and the firmware gets the
   data read when the transfer completes. The blocking transactions of `Firmware` take no time, so
   their end is their start.
+- **An async transaction ends with the edges of the levels the chip changed in it**
+  (`DeviceIo::levels_settle_at`). The inputs are read at the start of a point, so a data-ready line
+  released by the read would still read low just after it, and a driver waiting for the line again
+  would read the same data twice; on the target the line is released during the transfer. The end of
+  an edge is a time point anyway, so no point is added, and the chip sees the transaction at the same
+  time as before. Rejected: waiting in `wait_for_*` (`is_low` would stay stale), a fixed time after
+  every transaction (it would move the times of chips that change nothing), and including voltages (a
+  firmware does not wait for the output of a DAC). `levels_settle_at` is public because the adapter
+  is another crate, as `Peer` is. A blocking transaction cannot wait, so there it stays a note in the
+  guide.
 - **The chips step before the firmware**, at every point, so a conversion finished at a point is
   readable by the firmware at that point. The chips of both buses are kept in one `Vec`
   (`crates/embedded_hal/src/chip.rs`, `Model` per bus) and step in the order they were created:

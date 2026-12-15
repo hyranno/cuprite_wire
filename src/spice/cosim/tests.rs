@@ -323,6 +323,48 @@ fn test_buses() {
     assert_eq!(requests, [Some(L(Level::Low)), Some(L(Level::High))]);
 }
 
+/// The end of the edges of the levels set in a step: of those that change only, and not of voltages.
+#[test]
+fn test_levels_settle_at() {
+    let mut output = OutputCharacteristics::cmos(3.3);
+    (output.rise_time, output.fall_time) = (4e-9, 6e-9);
+    let device = CosimDevice::new("chip")
+        .output("out", output.clone())
+        .output("dac", output.clone())
+        .bidirectional("od", output, InputCharacteristics::cmos(3.3))
+        .control("ctl", ControlCharacteristics::new(1e-6));
+    let settle = |set: &dyn Fn(&mut DeviceIo<'_>)| {
+        let mut pins: Vec<PinState> = device.pins().iter().cloned().map(PinState::new).collect();
+        let mut io = DeviceIo {
+            time: 1e-6,
+            first: false,
+            pins: &mut pins,
+            wakes: &mut Vec::new(),
+            peers: &mut [],
+        };
+        set(&mut io);
+        io.levels_settle_at()
+            .map(|end| ((end - 1e-6) * 1e9).round())
+    };
+    assert_eq!(settle(&|_| {}), None);
+    // As the pins start.
+    assert_eq!(settle(&|io| io.set("out", Level::Low)), None);
+    assert_eq!(settle(&|io| io.set("od", Level::HiZ)), None);
+    assert_eq!(settle(&|io| io.set("out", Level::High)), Some(4.0));
+    // The switch from `HiZ` takes the shorter edge, and the drive is low already.
+    assert_eq!(settle(&|io| io.set("od", Level::Low)), Some(4.0));
+    let voltages = |io: &mut DeviceIo<'_>| {
+        io.set_voltage("dac", 3.3);
+        io.set_voltage("ctl", 1.0);
+    };
+    assert_eq!(settle(&voltages), None);
+    let both = |io: &mut DeviceIo<'_>| {
+        voltages(io);
+        io.set_bus(["out", "od"], 0b01);
+    };
+    assert_eq!(settle(&both), Some(4.0));
+}
+
 #[test]
 #[should_panic(expected = "does not fit in 2 pins")]
 fn test_bus_overflow() {

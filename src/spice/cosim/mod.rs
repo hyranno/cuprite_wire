@@ -28,6 +28,7 @@ mod session;
 pub use bench::{BenchIo, BenchResult, DeviceBench};
 pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
 pub(crate) use session::CosimSession;
+use session::OutputWaves;
 
 use crate::spice::{
     SharedNgspice, SpiceDeck,
@@ -66,11 +67,14 @@ pub(crate) struct PinState {
     previous: bool,
     /// Set by the model during [`DeviceModel::step`].
     request: Option<Drive>,
+    /// What the pin drives, up to the last step; `None` for an input.
+    waves: Option<OutputWaves>,
 }
 
 impl PinState {
     pub(crate) fn new(pin: CosimPin) -> Self {
         PinState {
+            waves: OutputWaves::initial(&pin),
             pin,
             voltage: 0.0,
             read: false,
@@ -397,6 +401,24 @@ impl DeviceIo<'_> {
             );
         }
         state.request = Some(drive);
+    }
+
+    /// When the edges of the outputs set to a level in this step end (the latest of them), if any
+    /// has an edge: the other models read the new levels from then on, at the accepted point that
+    /// every edge has at its end. `None` if no output was set ([`DeviceIo::set`],
+    /// [`DeviceIo::set_bus`]), or only to the level it has already.
+    ///
+    /// For a model that carries out something for another one within a step, as a chip does a bus
+    /// transaction of a firmware, and lets it go on only when it can see the result. Voltages
+    /// ([`DeviceIo::set_voltage`]) are not included: the output of a DAC settles on its own.
+    pub fn levels_settle_at(&self) -> Option<f64> {
+        let ends = self.pins.iter().filter_map(|state| {
+            let (Some(Drive::Level(level)), Some(waves)) = (state.request, &state.waves) else {
+                return None;
+            };
+            waves.level_settles_at(&state.pin, self.time, level)
+        });
+        ends.reduce(f64::max)
     }
 
     /// Asks for an accepted time point at `time` (a breakpoint of ngspice), so that the model is

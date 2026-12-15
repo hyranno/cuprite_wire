@@ -6,7 +6,11 @@ use std::{
     convert::Infallible,
     future::{Future, poll_fn},
     pin::Pin,
-    task::{Context, Poll, Waker},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, Wake, Waker},
 };
 
 use cuprite_wire::spice::{
@@ -22,7 +26,14 @@ use embedded_hal::{
 };
 use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c, spi};
 
-use crate::{Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle};
+use crate::{
+    Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle, State,
+};
+
+/// How many times the future is polled at a time point, as long as it is woken: enough for tasks
+/// handing data to each other, and cheap (about 0.1 ms a point) for a task that waits in a busy
+/// loop, which is woken without end.
+const MAX_POLLS: usize = 1000;
 
 /// A firmware written as a future (an async task, or several joined): a [`DeviceModel`] that
 /// makes the future with `make_task` at time 0 of each transient analysis (with `uic`, at its first
@@ -35,6 +46,12 @@ use crate::{Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, Spi
 /// [`OpenDrainPinHandle`]) ends at the first point where the input reads as waited for (an edge,
 /// after the call). The inputs are read at
 /// every point, so an edge is seen at the point after it, as the circuit's time steps resolve it.
+///
+/// The future is polled again at the same point while it is woken, as a task of an executor: what a
+/// task signals to another one joined with it (a signal, a channel, a mutex released) arrives at
+/// once, whatever their order. A loop that waits for a flag and yields
+/// (`while !done() { yield_now().await }`) is woken without end; after 1000 polls at a point, it
+/// goes on at the next one, with a warning in the log ([`log::warn!`]) once per transient analysis.
 ///
 /// Compared with [`Firmware`](crate::Firmware):
 ///
@@ -54,6 +71,23 @@ pub struct AsyncFirmware<M, F> {
     make_task: M,
     /// The future of the current transient analysis, until it completes.
     task: Option<Pin<Box<F>>>,
+    woken: Arc<Woken>,
+    /// Whether the warning of [`MAX_POLLS`] was given in the current transient analysis.
+    warned: bool,
+}
+
+/// Whether the future was woken since its last poll.
+#[derive(Default)]
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 impl<M: FnMut() -> F, F: Future<Output = ()>> AsyncFirmware<M, F> {
@@ -63,6 +97,37 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> AsyncFirmware<M, F> {
             board: board.clone(),
             make_task,
             task: None,
+            woken: Arc::default(),
+            warned: false,
+        }
+    }
+
+    /// Polls the future at the point `time`, again while it is woken.
+    fn poll(&mut self, time: f64) {
+        let Some(task) = &mut self.task else { return };
+        // What a wait waits for may have come at this point: each looks again.
+        let waiting = std::mem::take(&mut self.board.state.borrow_mut().waiting);
+        waiting.into_iter().for_each(Waker::wake);
+        let waker = Waker::from(self.woken.clone());
+        let mut context = Context::from_waker(&waker);
+        // The first poll is at every point, for a future that does not use its waker.
+        for _ in 0..MAX_POLLS {
+            self.woken.0.store(false, Ordering::Relaxed);
+            if task.as_mut().poll(&mut context).is_ready() {
+                self.task = None;
+                return;
+            }
+            if !self.woken.0.load(Ordering::Relaxed) {
+                return;
+            }
+        }
+        if !std::mem::replace(&mut self.warned, true) {
+            log::warn!(
+                "the firmware was still woken after {MAX_POLLS} polls at {time:e} s, so it goes on \
+                 at the next time point, here and at later points. This is right for a task that \
+                 waits in a loop for a flag and yields; but tasks that hand over more than that at \
+                 one time are late"
+            );
         }
     }
 }
@@ -73,20 +138,16 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> DeviceModel for AsyncFirmware<M, F
         if first {
             // Before the power-on, as its destructors may set the pins.
             self.task = None;
+            self.board.state.borrow_mut().waiting.clear();
             self.board.power_on();
+            self.warned = false;
         }
         self.board.begin(io);
         self.board.capture(io);
         if first {
             self.task = Some(Box::pin((self.make_task)()));
         }
-        if let Some(task) = &mut self.task {
-            // Polled at every point, so nothing needs waking.
-            let mut context = Context::from_waker(Waker::noop());
-            if task.as_mut().poll(&mut context).is_ready() {
-                self.task = None;
-            }
-        }
+        self.poll(io.time());
         self.board.end(io);
     }
 }
@@ -183,7 +244,7 @@ impl Board {
     /// Waits until the simulated time reaches `deadline`, asking for a time point there.
     async fn sleep_until(&self, deadline: f64) {
         let mut asked = false;
-        poll_fn(|_| {
+        poll_fn(|context| {
             let mut state = self.state.borrow_mut();
             if reached(state.time, deadline) {
                 return Poll::Ready(());
@@ -192,9 +253,32 @@ impl Board {
                 state.wakes.push(deadline);
                 asked = true;
             }
-            Poll::Pending
+            state.wait(context)
         })
         .await;
+    }
+
+    /// A transaction of `duration` seconds, carried out at its end by `run`, which returns its result
+    /// and when the levels it changed settle. It ends then, so that the firmware does not read the
+    /// levels from before it (a data-ready line that the chip has released).
+    async fn transfer<T>(&self, duration: f64, run: impl FnOnce() -> (T, Option<f64>)) -> T {
+        self.sleep_until(self.now() + duration).await;
+        let (result, settled) = run();
+        if let Some(settled) = settled {
+            self.sleep_until(settled).await;
+        }
+        result
+    }
+}
+
+impl State {
+    /// Waits for the next step: the task of `context` is woken then.
+    fn wait<T>(&mut self, context: &Context<'_>) -> Poll<T> {
+        let waker = context.waker();
+        if !self.waiting.iter().any(|other| other.will_wake(waker)) {
+            self.waiting.push(waker.clone());
+        }
+        Poll::Pending
     }
 }
 
@@ -215,13 +299,13 @@ impl Handle {
     /// after this one if `edge` (the level before the call is not an edge).
     async fn wait_input(&self, input: usize, edge: bool, ready: impl Fn(bool, bool) -> bool) {
         let called = self.state().time;
-        poll_fn(|_| {
-            let state = self.state();
+        poll_fn(|context| {
+            let mut state = self.state_mut();
             let pin = &state.inputs[input];
             if (!edge || state.time > called) && ready(pin.previous, pin.high) {
                 Poll::Ready(())
             } else {
-                Poll::Pending
+                state.wait(context)
             }
         })
         .await;
@@ -326,7 +410,8 @@ impl SpiDeviceHandle {
 }
 
 /// A transaction takes the time of its transfer (see [`SpiChip::transaction`]), and the chip
-/// sees it at its end.
+/// sees it at its end. If the chip changes the level of an output then, the transaction ends with
+/// the edge, so that the pins read after it are as the chip left them.
 ///
 /// [`SpiChip::transaction`]: crate::SpiChip::transaction
 impl spi::SpiDevice for SpiDeviceHandle {
@@ -337,10 +422,9 @@ impl spi::SpiDevice for SpiDeviceHandle {
         operations: &mut [Operation<'_, u8>],
     ) -> Result<(), Infallible> {
         let board = self.handle.board();
-        let end = board.now() + self.duration(operations);
-        board.sleep_until(end).await;
-        self.run(operations);
-        Ok(())
+        board
+            .transfer(self.duration(operations), || (Ok(()), self.run(operations)))
+            .await
     }
 }
 
@@ -366,7 +450,7 @@ impl I2cBusHandle {
 }
 
 /// A transaction takes the time of its transfer (see [`I2cChip::transaction`]), and the chip sees
-/// it at its end.
+/// it at its end. It ends with the edges of the chip's outputs, as an SPI transaction.
 ///
 /// [`I2cChip::transaction`]: crate::I2cChip::transaction
 impl i2c::I2c for I2cBusHandle {
@@ -378,8 +462,8 @@ impl i2c::I2c for I2cBusHandle {
         operations: &mut [i2c::Operation<'_>],
     ) -> Result<(), ErrorKind> {
         let board = self.handle.board();
-        let end = board.now() + self.duration(operations);
-        board.sleep_until(end).await;
-        self.run(address, operations)
+        board
+            .transfer(self.duration(operations), || self.run(address, operations))
+            .await
     }
 }

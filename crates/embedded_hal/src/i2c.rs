@@ -127,7 +127,8 @@ impl I2cBusHandle {
         self.handle.state().i2c_buses[self.handle.index].clock
     }
 
-    /// Runs a transaction on the chip at `address`, now.
+    /// Runs a transaction on the chip at `address`, now; also returns when the levels it changed
+    /// settle ([`DeviceIo::levels_settle_at`]).
     ///
     /// # Panics
     /// Outside the run, if a chip is at the address.
@@ -136,16 +137,18 @@ impl I2cBusHandle {
         &self,
         address: SevenBitAddress,
         operations: &mut [Operation<'_>],
-    ) -> Result<(), ErrorKind> {
+    ) -> (Result<(), ErrorKind>, Option<f64>) {
         let mut state = self.handle.state_mut();
         let chips = &state.i2c_buses[self.handle.index].chips;
         let Some(&(_, chip)) = chips.iter().find(|&&(at, _)| at == address) else {
-            return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+            let absent = ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address);
+            return (Err(absent), None);
         };
         let (Model::I2c(chip), mut io) = state.chip(chip, "I2C") else {
             unreachable!("not an I2C chip");
         };
-        chip.transaction(&mut io, operations)
+        let result = chip.transaction(&mut io, operations);
+        (result, io.levels_settle_at())
     }
 }
 
@@ -163,6 +166,6 @@ impl i2c::I2c for I2cBusHandle {
         address: SevenBitAddress,
         operations: &mut [Operation<'_>],
     ) -> Result<(), ErrorKind> {
-        self.run(address, operations)
+        self.run(address, operations).0
     }
 }
