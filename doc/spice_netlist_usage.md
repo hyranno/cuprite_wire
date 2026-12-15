@@ -3,8 +3,8 @@
 This document explains how to export a circuit described with cuprite_wire as a SPICE netlist and
 simulate it with ngspice from Rust. See [`circuits.md`](circuits.md) for describing circuits (parts,
 labels, subcircuits, errors) and [`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md)
-for the SPICE format. A complete example is in `examples/spice_rc_filter.rs`
-(`cargo run --example spice_rc_filter`); `examples/sensor_frontend/` tests each subcircuit of a
+for the SPICE format. A complete example is in [`examples/spice_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/spice_rc_filter.rs)
+(`cargo run --example spice_rc_filter`); [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) tests each subcircuit of a
 board with a test bench.
 
 ## 1. Pipeline
@@ -455,7 +455,8 @@ model with `.pspice()`. Included libraries are not read by `to_spice`; the part 
 ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
 section 4).
 
-`SpiceNetlist::node(net_name)` returns the node name. In front-end commands quote names containing
+`SpiceNetlist::node(net_name)` returns the node name, to write in a `directive` or `control` line
+(`deck.netlist().node("/OUT")`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
 
 To refer to a net inside a subcircuit without a label on the board (the node of an integrator's

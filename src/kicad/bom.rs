@@ -441,6 +441,37 @@ impl KicadBom {
         row.cells.get(index).map(String::as_str)
     }
 
+    /// `row` in one line for a message, each cell after the label of its column:
+    /// `Refs=R1,R2 Value=10k`. Empty cells are left out, and a cell with white space or quotes is
+    /// quoted.
+    ///
+    /// ```
+    /// # use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, kicad::BomOptions};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let mut circuit = CircuitBuilder::new();
+    /// # circuit.instantiate_part(Resistor0603::new("10k"));
+    /// # let bom = circuit.build(&()).to_netlist()?.to_kicad()?.bom(&BomOptions::default());
+    /// for row in bom.rows() {
+    ///     assert!(!row.dnp, "not populated: {}", bom.display_row(row));
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn display_row(&self, row: &BomRow) -> impl fmt::Display {
+        let cells = self.columns.iter().zip(&row.cells);
+        let cells: Vec<String> = cells
+            .filter(|(_, cell)| !cell.is_empty())
+            .map(|(column, cell)| {
+                if cell.contains(|c: char| c.is_whitespace() || c == '"') {
+                    format!("{}={cell:?}", column.label)
+                } else {
+                    format!("{}={cell}", column.label)
+                }
+            })
+            .collect();
+        cells.join(" ")
+    }
+
     /// Writes the BOM to `writer` as CSV, as `kicad-cli sch export bom` does: a header with the
     /// labels, then a line per row, every cell surrounded by the `string_delimiter` of the
     /// options (doubled inside) and separated by their `field_delimiter`, tabs and line breaks
@@ -550,6 +581,10 @@ mod tests {
         assert_eq!(bom.cell(row, "MPN"), Some("A"));
         assert_eq!(bom.cell(row, "Mpn"), None);
         assert_eq!(bom.cell(bom.row("R3").unwrap(), "Refs"), Some("R1-R5"));
+        assert_eq!(
+            bom.display_row(row).to_string(),
+            "Refs=X4 Value=custom Footprint=Custom:Footprint Qty=1 DNP=DNP MPN=A"
+        );
         // Components excluded from the BOM have no row.
         assert_eq!(bom.row("X5"), None);
     }
@@ -628,6 +663,10 @@ mod tests {
             string_delimiter: "\"".into(),
         };
         assert_eq!(bom.to_string(), "\"Va\"\"lue\"\n\"680n, \"\"x\"\"\"\n");
+        assert_eq!(
+            bom.display_row(&bom.rows()[0]).to_string(),
+            r#"Va"lue="6\t8\r\n0n, \"x\"""#
+        );
     }
 
     /// As kicad-cli: the string delimiter is doubled inside a cell; without one, cells are written

@@ -56,7 +56,7 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
 - **Schematic drawings.** The circuit, or one subcircuit, is written as a netlist that
   netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
-`examples/sensor_frontend/` shows this on a small board: an analog front end made of
+[`examples/sensor_frontend/`](examples/sensor_frontend/) shows this on a small board: an analog front end made of
 subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances, stress),
 checked as a whole, drawn, and exported to pcbnew. IBIS models and co-simulation have examples of
 their own ([Documentation](#documentation)).
@@ -131,12 +131,12 @@ program or shim with this note.
 | [`doc/schematic.md`](doc/schematic.md) | drawing a circuit as a schematic (netlist2svg) |
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-The guide's code is `examples/getting_started/`. Smaller examples: `examples/kicad_rc_filter.rs` and `examples/spice_rc_filter.rs`;
-`examples/comparator_bank.rs` (feature `kicad-libraries`) places the units of a quad comparator in
-subcircuits, `examples/supply_and_lamps/` (feature `kicad-libraries`) describes a product of three
-boards, `examples/ibis_signal_integrity/` simulates links between chips with IBIS models, and
-`examples/pwm_dac_feedback.rs` (feature `shared-ngspice`) co-simulates a Rust model of a
-microcontroller regulating a PWM DAC, and `examples/web_backup_supply/` runs a circuit in a web
+The guide's code is [`examples/getting_started/`](examples/getting_started/). Smaller examples: [`examples/kicad_rc_filter.rs`](examples/kicad_rc_filter.rs) and [`examples/spice_rc_filter.rs`](examples/spice_rc_filter.rs);
+[`examples/comparator_bank.rs`](examples/comparator_bank.rs) (feature `kicad-libraries`) places the units of a quad comparator in
+subcircuits, [`examples/supply_and_lamps/`](examples/supply_and_lamps/) (feature `kicad-libraries`) describes a product of three
+boards, [`examples/ibis_signal_integrity/`](examples/ibis_signal_integrity/) simulates links between chips with IBIS models, and
+[`examples/pwm_dac_feedback.rs`](examples/pwm_dac_feedback.rs) (feature `shared-ngspice`) co-simulates a Rust model of a
+microcontroller regulating a PWM DAC, and [`examples/web_backup_supply/`](examples/web_backup_supply/) runs a circuit in a web
 page whose values change while it runs.
 The changes in each release are listed in [`CHANGELOG.md`](CHANGELOG.md).
 

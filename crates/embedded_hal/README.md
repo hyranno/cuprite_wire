@@ -52,6 +52,8 @@ The ngspice shared library (`libngspice0` on Debian and Ubuntu), loaded at run t
 
 - [API documentation](https://docs.rs/cuprite_wire_embedded_hal)
 - [Co-simulation with Rust models](https://github.com/hyranno/cuprite_wire/blob/main/doc/cosimulation.md)
+- [The examples](https://github.com/hyranno/cuprite_wire/tree/main/crates/embedded_hal/examples): firmware with a PWM DAC, an SPI ADC and DAC, and an
+  I2C EEPROM
 
 ## License
 

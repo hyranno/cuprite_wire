@@ -86,7 +86,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::bench::{Bench, assert_near, check_stage, run};
+    use crate::bench::{Bench, assert_near, assert_no_warnings, check_stage, run};
 
     #[test]
     fn erc() {
@@ -142,7 +142,9 @@ mod tests {
             .run(&netlist, |deck| {
                 let out = deck.voltage("/OUT")?;
                 let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
-                let response = deck.analysis(&ac).run()?.result(&ac)?.response(&out)?;
+                let sim = deck.analysis(&ac).run()?;
+                assert_no_warnings(&sim);
+                let response = sim.result(&ac)?.response(&out)?;
                 let gain = response
                     .gain_at(1e3)
                     .ok_or("1 kHz is outside the analysis")?;

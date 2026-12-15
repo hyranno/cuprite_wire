@@ -13,7 +13,11 @@ These tests check the circuit, not its layout: the parasitics of traces, couplin
 radiation are not simulated unless the test bench adds them ("What is not simulated" in section 3.6
 of the same document).
 
-`examples/sensor_frontend/` uses each section (`cargo test --example sensor_frontend`):
+ngspice goes on after a warning, with results that may look plausible but be wrong. `cargo test` shows
+no warnings unless the test installs a logger, so assert that there are none
+([section 1.5](#15-warnings-of-ngspice)).
+
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) uses each section (`cargo test --example sensor_frontend`):
 
 | Section | Test |
 |---|---|
@@ -41,7 +45,9 @@ use cuprite_wire::spice::{
 let deck = bench.deck();
 let (input, out) = (deck.voltage("/IN")?, deck.voltage("/OUT")?);
 let tran = Tran::new(1e-6, 5e-3).probes([input.clone(), out.clone()]);
-let result = deck.analysis(&tran).run()?.result(&tran)?;
+let sim = deck.analysis(&tran).run()?;
+assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+let result = sim.result(&tran)?;
 
 let out = result.signal(&out)?;
 let step = out.window(1e-3..)?;                        // from the step at 1 ms to the end
@@ -118,6 +124,28 @@ analyses are read one way, from `wrdata` files, and measured in Rust: a measurem
 any probe (also a voltage between two nodes, which `meas ... WHEN` does not take), runs on both
 backends and with co-simulation models alike, and can be repeated on the same result with other
 windows without running ngspice again.
+
+### 1.5 Warnings of ngspice
+
+`Simulation::warnings()` returns the warnings of a run, such as `singular matrix` for a node without
+a DC path to ground, whose operating point is then arbitrary. Check them in every test, best in the
+function of the test bench that runs the decks (`bench::run` of `sensor_frontend`). The examples below
+leave the check out.
+
+If a warning comes from a model you cannot change, allow that one, and say why. The texts differ
+between the versions of ngspice, so compare a part of them:
+
+```rust
+/// The vendor's diode model has VJ = 2 V, which changes its capacitance: no matter at DC.
+const ALLOWED: [&str; 1] = ["VJ too large"];
+
+let mut warnings = sim.warnings().iter();
+let unexpected = warnings.find(|warning| !ALLOWED.iter().any(|text| warning.contains(text)));
+assert_eq!(unexpected, None);
+```
+
+The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`
+([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
 
 ## 2. Measuring frequency responses
 
@@ -641,5 +669,5 @@ snapshot:
 The token of a pull request from a fork is read-only whatever `permissions` says, so the comment
 fails there; the check itself still works, and the message is in its log.
 
-The example `sensor_frontend` commits its snapshot as `examples/sensor_frontend/board.snapshot`
+The example `sensor_frontend` commits its snapshot as [`examples/sensor_frontend/board.snapshot`](https://github.com/hyranno/cuprite_wire/blob/main/examples/sensor_frontend/board.snapshot)
 (the test `board_snapshot`).

@@ -59,7 +59,8 @@ pub enum Waveform {
     ///
     /// A point in the middle of a flat stretch (with the same value as both neighbors) does not
     /// change the waveform and is left out of the netlist: ngspice makes every point a breakpoint,
-    /// where it shortens its time step.
+    /// where it shortens its time step. To limit the time step, use
+    /// [`Tran::with_max_step`](crate::spice::analysis::Tran::with_max_step) rather than points.
     Pwl(Vec<(f64, f64)>),
 }
 

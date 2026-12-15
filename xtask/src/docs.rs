@@ -4,15 +4,20 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Links to the repository on GitHub, which the READMEs of the crates use for crates.io.
-const REPOSITORY: &str = "https://github.com/hyranno/cuprite_wire/blob/main/";
+/// Links to the files and the directories of the repository on GitHub, which the READMEs of the
+/// crates use for crates.io, and the guides for the examples.
+const REPOSITORY: [&str; 2] = [
+    "https://github.com/hyranno/cuprite_wire/blob/main/",
+    "https://github.com/hyranno/cuprite_wire/tree/main/",
+];
 
 /// The headings of a document: the anchor GitHub gives each, with the text.
 type Headings = HashMap<String, String>;
 
 /// Checks the links of the Markdown documents in the repository at `root`: the files and the
 /// anchors exist, `[..](x.md#anchor) section 2` points at section 2, and the documents under `doc/`
-/// refer to each other with links.
+/// refer to each other with links. The guides (`doc/` without `doc/dev/`) refer to the examples with
+/// links to GitHub: they are in the package of the crate, which does not contain the examples.
 pub fn check(root: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     markdown_files(root, false, &mut files)?;
@@ -107,12 +112,14 @@ fn problems(documents: &BTreeMap<PathBuf, String>, exists: impl Fn(&Path) -> boo
             let line = text[..offset].matches('\n').count() + 1;
             problems.push(format!("  {}:{line}: {message}", path.display()));
         };
+        let is_guide = path.starts_with("doc") && !path.starts_with("doc/dev");
         for (start, _) in text.match_indices("](") {
             let rest = &text[start + 2..];
             let Some((target, after)) = rest.split_once(')') else {
                 continue;
             };
-            let (base, link) = match target.strip_prefix(REPOSITORY) {
+            let on_github = REPOSITORY.iter().find_map(|url| target.strip_prefix(url));
+            let (base, link) = match on_github {
                 Some(link) => (Path::new(""), link),
                 None if target.contains("://") || target.contains(char::is_whitespace) => continue,
                 None => (path.parent().unwrap_or(Path::new("")), target),
@@ -125,6 +132,10 @@ fn problems(documents: &BTreeMap<PathBuf, String>, exists: impl Fn(&Path) -> boo
             };
             if !exists(&file) {
                 report(start, format!("`{target}` does not exist"));
+                continue;
+            }
+            if is_guide && on_github.is_none() && file.starts_with("examples") {
+                report(start, format!("link to `{target}` on GitHub"));
                 continue;
             }
             let Some(headings) = headings.get(file.as_path()) else {
@@ -142,6 +153,14 @@ fn problems(documents: &BTreeMap<PathBuf, String>, exists: impl Fn(&Path) -> boo
                     start,
                     format!("`{target}` does not point at section {section}"),
                 );
+            }
+        }
+        if is_guide {
+            for (start, _) in text.match_indices("`examples/") {
+                let name = text[start + 1..].split('`').next().unwrap_or_default();
+                if !text[..start].ends_with('[') {
+                    report(start, format!("write `{name}` as a link to GitHub"));
+                }
             }
         }
         if path.starts_with("doc") {
@@ -196,6 +215,7 @@ mod tests {
         let documents = BTreeMap::from([
             (PathBuf::from("doc/a.md"), without_code_blocks(text)),
             (PathBuf::from("doc/dev/b.md"), b.to_string()),
+            (PathBuf::from("examples/c.md"), String::new()),
         ]);
         problems(&documents, |path| documents.contains_key(path))
     }
@@ -207,6 +227,7 @@ mod tests {
 
 [`b.md`](dev/b.md), [`b.md`](dev/b.md#1-the-x-part) section 1, [`b.md`](dev/b.md#11-more)
 section 1.1. [b](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/b.md#b), [a](#a),
+[`examples/c.md`](https://github.com/hyranno/cuprite_wire/tree/main/examples/c.md),
 [`doc/dev/b.md`](../doc/dev/b.md) sections 1 to 2, [x](https://example.com/none.md#none).
 
 ```rust
@@ -227,6 +248,12 @@ section 1.1. [b](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/b.md#
             ),
             ("[b](dev/b.md) section 1", "does not point at section 1"),
             ("see `doc/dev/b.md`", "as a link"),
+            ("see `examples/c.md`", "as a link to GitHub"),
+            ("[c](../examples/c.md)", "on GitHub"),
+            (
+                "[c](https://github.com/hyranno/cuprite_wire/tree/main/examples/d)",
+                "does not exist",
+            ),
         ];
         for (text, message) in cases {
             let problems = problems_of(&format!("# A\n\n{text}\n"));

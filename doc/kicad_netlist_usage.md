@@ -3,7 +3,7 @@
 This document explains how to export a circuit described with cuprite_wire
 ([`circuits.md`](circuits.md)) as a KiCad 9 netlist (`.net`) for pcbnew, and its bill of materials
 (section 6). See [`doc/dev/kicad_netlist_format.md`](dev/kicad_netlist_format.md) for the file
-format itself. A complete example is in `examples/kicad_rc_filter.rs`
+format itself. A complete example is in [`examples/kicad_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/kicad_rc_filter.rs)
 (`cargo run --example kicad_rc_filter > rc_filter.net`).
 
 ## 1. Pipeline
@@ -192,6 +192,9 @@ bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the 
   `description`, which `kicad_part!` takes from the symbol), the quantity, the DNP flag and any
   part field, with any label.
 - Rows are sorted by their first reference in natural order.
+- In a test, `bom.row("R1")` finds the row of a component, `bom.cell(row, "MPN")` reads a cell, and
+  `bom.display_row(row)` writes the row with the labels (`Refs=R1-R5 Value=10k ...`) for the message
+  of an assertion.
 
 **Differences the BOM does not show.** If the components of a row differ in a part field that is
 neither a column nor grouped by (an `MPN` on some of the 10k resistors, say), the BOM reads as if

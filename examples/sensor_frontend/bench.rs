@@ -90,9 +90,18 @@ pub fn check_stage<G: SubcircuitGenerator<Options = (), Interface = StagePorts>>
         .assert_clean();
 }
 
-/// Runs `deck`; panics with the log on failure.
+/// Runs `deck`; panics with the log on failure, and if ngspice gives a warning.
+#[track_caller]
 pub fn run(deck: &SpiceDeck) -> Simulation {
-    deck.run().unwrap_or_else(|error| panic!("{error}\n{deck}"))
+    let sim = deck.run().unwrap_or_else(|error| panic!("{error}\n{deck}"));
+    assert_no_warnings(&sim);
+    sim
+}
+
+/// Asserts that ngspice gave no warnings: it goes on after one, with results that may be wrong.
+#[track_caller]
+pub fn assert_no_warnings(sim: &Simulation) {
+    assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
 }
 
 /// Asserts that `actual` is within `tolerance` of `expected`.
