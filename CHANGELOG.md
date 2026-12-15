@@ -24,8 +24,9 @@ break the API).
   (`supply/R1`, the SPICE element `Rsupply:R1`), and `netlist::Component::board` is the board of a
   component. `to_kicad` on a circuit with boards is the error `KicadNetlistOfBoards`.
 - ERC rules for circuits of several boards, both warnings: `ErcRule::BoardPortNotConnected` (an
-  interface node of a board is connected to no pin outside it; silenced by `no_connect`) and
-  `ErcRule::BoardNetNamesDiffer` (the boards connected by a net have no name for it in common).
+  interface node of a board is connected to no pin outside it; silenced by `no_connect`; the message
+  names the pins on the board, such as `supply/J1.8`) and `ErcRule::BoardNetNamesDiffer` (the boards
+  connected by a net have no name for it in common).
   `erc::NodeMark::board` is the board a mark was attached on. `doc/erc.md` section 3.2.
 - `CircuitBuilder::connect_pins` connects two rows of nodes by their numbers, such as the pins of
   two connectors, and `CircuitBuilder::connect_pin_map` by a table of numbers. Different numbers of

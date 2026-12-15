@@ -937,3 +937,47 @@ fn test_check_subcircuit_with_units_placed_in_its_subcircuits() {
         )]
     );
 }
+
+/// A header with the pins `+5V`, `GND`, `GND`, and a short between the supply and the ground if
+/// `shorted`.
+#[derive(Debug, Clone)]
+struct TwoGroundPins {
+    shorted: bool,
+}
+
+impl SubcircuitGenerator for TwoGroundPins {
+    type Options = ();
+    type Interface = [Node; 3];
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vcc, gnd, gnd2]: [Node; 3]) {
+        let r = c.instantiate_part(Resistor0603::new("1k"));
+        c.connect(r["1"], vcc);
+        c.connect(r["2"], gnd);
+        c.connect(gnd, gnd2);
+        if self.shorted {
+            c.connect(vcc, gnd);
+        }
+    }
+}
+
+/// Several ports on one net: one of them is the source. Declaring each a `PowerOut` is a conflict
+/// like that of a supply shorted to the ground, which must be reported.
+#[test]
+fn test_check_subcircuit_with_ports_on_one_net() {
+    let source = Some(PinType::PowerOut);
+    let passive = Some(PinType::Passive);
+    let conflicts = |shorted: bool, ports: [Option<PinType>; 3]| {
+        let settings = ErcSettings::default();
+        let report = check_subcircuit(&TwoGroundPins { shorted }, &(), &ports, &settings).unwrap();
+        for violation in &report.violations {
+            assert!(
+                matches!(violation.kind(), ErcViolationKind::PinToPin { .. }),
+                "{report}"
+            );
+        }
+        report.violations.len()
+    };
+    assert_eq!(conflicts(false, [source, source, passive]), 0);
+    assert_eq!(conflicts(false, [source, source, source]), 1);
+    assert_eq!(conflicts(true, [source, source, passive]), 1);
+}

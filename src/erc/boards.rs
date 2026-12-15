@@ -3,12 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use super::{ErcMark, ErcRule, ErcViolationKind, Reporter};
+use super::{ErcMark, ErcPin, ErcRule, ErcViolationKind, Reporter};
 use crate::{
     error::Diagnostic,
     naming::{HierPath, NodeLabel},
     netlist::{Net, Netlist, choose_label},
 };
+
+/// Whether `pin` is on a connector, by the reference prefix `J` of KiCad's connectors (`supply/J1`).
+fn is_on_connector(pin: &ErcPin) -> bool {
+    match pin {
+        ErcPin::Part { ref_name, .. } => ref_name
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with('J')),
+        ErcPin::Virtual { .. } => false,
+    }
+}
 
 /// Whether two boards that give a net the labels `a` and `b` have a name for it in common, in
 /// whatever (sub)circuits of the boards.
@@ -67,10 +78,14 @@ impl Netlist {
                 .filter(|port| port.board_net.is_some())
                 .map(|port| port.name.clone())
                 .collect();
+            // `only_board`: every pin on the net is on the board.
+            let (mut pins, ..) = self.net_pins(net);
+            pins.sort_by_key(|pin| !is_on_connector(pin));
             let kind = ErcViolationKind::BoardPortNotConnected {
                 net: net.name.clone(),
                 board,
                 ports,
+                pins,
             };
             report.push(
                 report.settings.severity(ErcRule::BoardPortNotConnected),

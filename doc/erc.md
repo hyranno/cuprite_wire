@@ -135,7 +135,10 @@ more rules, which KiCad does not have, find mistakes in the wiring between
   connected to nothing outside: no pin or virtual pin, outside the boards or on another board, and
   no other net with pins of the same board. A label is not a connection, nor is a wire to an
   interface node of another board that has no pin there. Interface nodes that are connected to each other on the board are one
-  net, reported once, and only if none of them is connected outside.
+  net, reported once, and only if none of them is connected outside. The message names the interface
+  nodes (by their index from 0, `[7]`, if the interface is an array) and the first few pins of the net
+  on the board, those of connectors (references starting with `J`) first; `pins` of the violation has
+  them all.
 - `BoardNetNamesDiffer` compares the names that boards give the net between them by their labels,
   global or local, without the path (`supply:SDA` and `/mcu/i2c/SDA` are the same name). It reports
   the net if the boards have no name in common (with three boards or more, also through a board
@@ -233,6 +236,22 @@ let ports = McuPorts::from_fn(|index| match names[index].as_str() {
 });
 check_subcircuit(&Mcu, &(), &ports, &ErcSettings::default())?.assert_clean();
 ```
+
+If several ports are on one net of the subcircuit, such as the ground pins of a header, give
+`PowerOut` to one of them and `Passive` to the others. Two `PowerOut` ports on a net are a pin
+conflict, as that is also what a supply shorted to the ground looks like:
+
+```rust
+// The pins of the header: +5V, GND, GND, SIGNAL, GND.
+let ports = <[Option<PinType>; 5]>::from_fn(|index| match index {
+    0 | 1 => Some(PinType::PowerOut),        // +5V, and one of the grounds
+    _ => Some(PinType::Passive),             // the other grounds, and the signal
+});
+check_subcircuit(&Panel, &(), &ports, &ErcSettings::default())?.assert_clean();
+```
+
+Or describe the circuit around it: instantiate it as a [board](boards.md#1-boards) in a circuit of the
+test, connect its grounds to each other there, and put one `power_flag` on them.
 
 `check_subcircuit` fails only if the subcircuit cannot be converted to a netlist.
 [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) checks each of its subcircuits this way, and the whole board before

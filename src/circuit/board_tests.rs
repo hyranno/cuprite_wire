@@ -4,13 +4,13 @@
 use crate::{
     basic::{Capacitor0603, Resistor0603},
     circuit::{BuiltCircuit, CircuitBuilder, Named, Node, SharedPart},
-    erc::{ErcReport, ErcRule, ErcSettings, ErcViolationKind, Severity},
+    erc::{ErcPin, ErcReport, ErcRule, ErcSettings, ErcViolationKind, Severity},
     error::{CircuitErrorKind, CircuitWarningKind},
     kicad::{BomOptions, KicadNetlist, KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
     netlist::Netlist,
     parts::PinType,
-    subcircuit::SubcircuitGenerator,
+    subcircuit::{Interface, SubcircuitGenerator},
     test_parts::{CustomPart, dual_comparator},
 };
 
@@ -678,11 +678,23 @@ fn board_violations(c: &CircuitBuilder) -> Vec<ErcViolationKind> {
         .collect()
 }
 
-fn not_connected(net: &str, board: &str, ports: &[&str]) -> ErcViolationKind {
+/// `pins` are passive pins (`x/R1.2`).
+fn not_connected(net: &str, board: &str, ports: &[&str], pins: &[&str]) -> ErcViolationKind {
     ErcViolationKind::BoardPortNotConnected {
         net: net.to_string(),
         board: board.to_string(),
         ports: ports.iter().map(|port| port.to_string()).collect(),
+        pins: pins
+            .iter()
+            .map(|pin| {
+                let (ref_name, pin_id) = pin.split_once('.').unwrap();
+                ErcPin::Part {
+                    ref_name: ref_name.to_string(),
+                    pin_id: pin_id.to_string(),
+                    pin_type: PinType::Passive,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -702,7 +714,10 @@ fn test_board_port_not_connected() {
     let r = c.instantiate_part(Resistor0603::new("1k"));
     // A part outside the boards is a connection.
     c.connect(x[0], r["1"]);
-    assert_eq!(board_violations(&c), [not_connected("x:B", "x", &["1"])]);
+    assert_eq!(
+        board_violations(&c),
+        [not_connected("x:B", "x", &["1"], &["x/R1.2", "x/R2.2"])]
+    );
     let report = netlist(&c).erc(&ErcSettings::default());
     let violation = report
         .violations
@@ -713,7 +728,8 @@ fn test_board_port_not_connected() {
     assert_eq!(violation.diagnostic.trace.0[0].line(), line);
     assert_eq!(
         violation.kind().to_string(),
-        "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: 1"
+        "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: [1]; \
+         its pins on the board: x/R1.2 (passive), x/R2.2 (passive)"
     );
 
     // A label is not a connection, and a pin of the test bench is.
@@ -721,7 +737,7 @@ fn test_board_port_not_connected() {
     labeled.label(x[1], NetLabel::global("OUT"));
     assert_eq!(
         board_violations(&labeled),
-        [not_connected("OUT", "x", &["1"])]
+        [not_connected("OUT", "x", &["1"], &["x/R1.2", "x/R2.2"])]
     );
     let mut bench = c.clone();
     bench.virtual_pin(x[1], PinType::Input, "load");
@@ -731,6 +747,61 @@ fn test_board_port_not_connected() {
     c.connect(x[0], y[0]);
     c.connect(x[1], y[1]);
     assert_eq!(board_violations(&c), []);
+}
+
+/// The message names the pins of connectors first and only a few others, and writes a field name as
+/// it is.
+#[test]
+fn test_pins_of_a_board_port_not_connected() {
+    #[derive(Debug, Clone, Interface)]
+    struct GroundPorts<T = Node> {
+        gnd: T,
+    }
+    #[derive(Debug, Clone)]
+    struct Grounds(usize);
+    impl SubcircuitGenerator for Grounds {
+        type Options = ();
+        type Interface = GroundPorts;
+        fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: GroundPorts) {
+            for _ in 0..self.0 {
+                let r = c.instantiate_part(Resistor0603::new("1k"));
+                c.connect(r["1"], ports.gnd);
+            }
+            let j = c.instantiate_part(CustomPart {
+                ref_prefix: "J",
+                ..CustomPart::valid()
+            });
+            c.connect(j["2"], ports.gnd);
+            c.virtual_pin(ports.gnd, PinType::Input, "probe");
+        }
+    }
+    let violation = |resistors: usize| {
+        let mut c = CircuitBuilder::new();
+        c.instantiate_board(Named("x", Grounds(resistors)));
+        let [violation] = board_violations(&c).try_into().unwrap();
+        violation
+    };
+    let message = |kind: &ErcViolationKind| {
+        let text = kind.to_string();
+        text.split_once("outside the board: ")
+            .unwrap()
+            .1
+            .to_string()
+    };
+    assert_eq!(
+        message(&violation(1)),
+        "gnd; its pins on the board: x/J1.2 (passive), x/R1.1 (passive), virtual pin \"probe\" (input)"
+    );
+    let many = violation(10);
+    assert_eq!(
+        message(&many),
+        "gnd; its pins on the board: x/J1.2 (passive), x/R1.1 (passive), x/R2.1 (passive), \
+         x/R3.1 (passive), x/R4.1 (passive), x/R5.1 (passive) and 6 more"
+    );
+    // The field has them all.
+    assert!(
+        matches!(&many, ErcViolationKind::BoardPortNotConnected { pins, .. } if pins.len() == 12)
+    );
 }
 
 /// An interface value that is connected to nothing on its board is the end of a wire, not a
@@ -769,7 +840,10 @@ fn test_wire_to_a_board_port_without_pins() {
     assert_eq!(of_x(&wired_to(0).0), []);
     assert_eq!(of_x(&wired_to(1).0), []);
     let (mut c, x, y) = wired_to(2);
-    assert_eq!(of_x(&c), [not_connected("x:SIG", "x", &["0"])]);
+    assert_eq!(
+        of_x(&c),
+        [not_connected("x:SIG", "x", &["0"], &["x/R1.1", "x/R2.1"])]
+    );
     // Not used in this product.
     let mut unused = c.clone();
     unused.no_connect(x[0]);
@@ -794,7 +868,12 @@ fn test_ports_of_one_board_on_a_net() {
     ));
     assert_eq!(
         board_violations(&c),
-        [not_connected("x:A", "x", &["0", "1"])]
+        [not_connected(
+            "x:A",
+            "x",
+            &["0", "1"],
+            &["x/R1.1", "x/R1.2", "x/R2.1", "x/R2.2"]
+        )]
     );
 
     let mut c = CircuitBuilder::new();
@@ -823,7 +902,12 @@ fn test_ports_of_a_board_in_a_subcircuit() {
     // The interface of the rack has nothing on it.
     assert_eq!(
         board_violations(&c),
-        [not_connected("/rack/x/A", "rack/x", &["0"])]
+        [not_connected(
+            "/rack/x/A",
+            "rack/x",
+            &["0"],
+            &["rack/x/R1.1", "rack/x/R2.1"]
+        )]
     );
 }
 

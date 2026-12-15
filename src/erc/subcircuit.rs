@@ -14,6 +14,10 @@ use crate::{
 /// driven from outside, [`PinType::Input`] for one read from outside, and [`PinType::PowerOut`] for
 /// a supply. Nodes given `None` are checked as if nothing were connected to them.
 ///
+/// Of several nodes on one net of the subcircuit (the ground pins of a header), give one
+/// [`PinType::PowerOut`] and the others [`PinType::Passive`]: two sources on a net are reported as a
+/// pin conflict, like a supply shorted to the ground.
+///
 /// A subcircuit that places units of a shared part of the circuit around it
 /// ([`CircuitBuilder::place_unit`](crate::circuit::CircuitBuilder::place_unit)) is given a
 /// [`SharedPart`](crate::circuit::SharedPart) made by another builder. The part stands in the

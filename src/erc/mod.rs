@@ -21,6 +21,7 @@ mod subcircuit;
 mod tests;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
@@ -396,8 +397,12 @@ pub enum ErcViolationKind {
         /// The name of the board ([`Board::name`](crate::circuit::Board::name)).
         board: String,
         /// The names of the interface values ([`Interface::names`](crate::subcircuit::Interface::names))
-        /// on the net: several if they are connected on the board.
+        /// on the net: several if they are connected on the board. The names in an array are
+        /// indices from 0 (`[0]` in the message), not the pin numbers of a connector.
         ports: Vec<String>,
+        /// The pins on the net, all of them on the board: those of connectors (references starting
+        /// with `J`) first. The message shows only the first few.
+        pins: Vec<ErcPin>,
     },
     /// [`ErcRule::BoardNetNamesDiffer`]. Traced to the label giving the first of `names`, with a
     /// note at each other.
@@ -477,11 +482,20 @@ impl fmt::Display for ErcViolationKind {
                 "part {ref_name} has bidirectional pins in units that are not placed: {}",
                 units.join(", ")
             ),
-            ErcViolationKind::BoardPortNotConnected { net, board, ports } => write!(
-                f,
-                "net {net:?}: the interface of the board {board:?} is not connected to anything outside the board: {}",
-                ports.join(", ")
-            ),
+            ErcViolationKind::BoardPortNotConnected {
+                net,
+                board,
+                ports,
+                pins,
+            } => {
+                let ports: Vec<_> = ports.iter().map(|name| port_name(name)).collect();
+                write!(
+                    f,
+                    "net {net:?}: the interface of the board {board:?} is not connected to anything outside the board: {}; its pins on the board: ",
+                    ports.join(", ")
+                )?;
+                write_first_pins(f, pins)
+            }
             ErcViolationKind::BoardNetNamesDiffer { net, names } => {
                 let names: Vec<_> = names.iter().map(|name| format!("{name:?}")).collect();
                 write!(
@@ -492,6 +506,27 @@ impl fmt::Display for ErcViolationKind {
             }
             ErcViolationKind::Netlist(kind) => kind.fmt(f),
         }
+    }
+}
+
+/// The name of an interface value in a message: an index of an array is written `[0]`, as it would
+/// be taken for the number of a pin.
+fn port_name(name: &str) -> Cow<'_, str> {
+    if name.bytes().all(|byte| byte.is_ascii_digit()) {
+        Cow::Owned(format!("[{name}]"))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+/// Writes the first of `pins`, and how many more there are: a ground may have a hundred.
+fn write_first_pins(f: &mut fmt::Formatter<'_>, pins: &[ErcPin]) -> fmt::Result {
+    const SHOWN: usize = 6;
+    let shown: Vec<_> = pins.iter().take(SHOWN).map(ToString::to_string).collect();
+    f.write_str(&shown.join(", "))?;
+    match pins.len().saturating_sub(SHOWN) {
+        0 => Ok(()),
+        more => write!(f, " and {more} more"),
     }
 }
 
