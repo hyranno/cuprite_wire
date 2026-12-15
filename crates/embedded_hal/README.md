@@ -43,9 +43,14 @@ embassy task, or several joined) against the `embedded-hal-async` 1.0 traits: `W
 input pins, `DelayNs` and the async `SpiDevice` and `I2c` wait in the simulated time, and a
 transaction takes the time of its transfer at the bus clock.
 
+The same firmware and chips also run without a circuit and without ngspice, on a `DeviceBench` of
+cuprite_wire: fast enough to test the errors and timeouts of a driver, or a power loss at every
+moment, in hundreds of cases.
+
 ## Requirements
 
-The ngspice shared library (`libngspice0` on Debian and Ubuntu), loaded at run time. See the
+The ngspice shared library (`libngspice0` on Debian and Ubuntu), loaded at run time, except to run
+without a circuit. See the
 [requirements of cuprite_wire](https://github.com/hyranno/cuprite_wire#requirements).
 
 ## Documentation

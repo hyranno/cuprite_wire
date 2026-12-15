@@ -4,7 +4,8 @@
 //! with pins of their own in the circuit (the bench is shared with `async_adc_dac_firmware`).
 //!
 //! The firmware starts the conversions when it initializes, then polls DRDY and copies each
-//! conversion to the DAC.
+//! conversion to the DAC. The test runs it also without the circuit
+//! ([`DeviceBench`](cuprite_wire::spice::cosim::DeviceBench)), with the same result.
 //!
 //! Run with `cargo run -p cuprite_wire_embedded_hal --example spi_adc_dac_firmware`, test with
 //! `cargo test -p cuprite_wire_embedded_hal --example spi_adc_dac_firmware` (both need the ngspice
@@ -15,7 +16,7 @@
 mod spi_adc_dac;
 
 use cuprite_wire_embedded_hal::{Firmware, InputPinHandle, SpiDeviceHandle};
-use spi_adc_dac::Chips;
+use spi_adc_dac::{Bench, Chips};
 
 /// The firmware, as in the firmware crate (`#![no_std]` there).
 mod firmware {
@@ -65,8 +66,12 @@ mod firmware {
 
 type Follower = firmware::Follower<SpiDeviceHandle, SpiDeviceHandle, InputPinHandle>;
 
-/// Runs the bench for `stop` seconds; returns the firmware and the voltage of `OUT` at `times`.
-fn run(stop: f64, times: &[f64]) -> Result<(Follower, Vec<f64>), Box<dyn std::error::Error>> {
+/// Runs `bench` for `stop` seconds; returns the firmware and the voltage of `OUT` at `times`.
+fn run(
+    bench: Bench,
+    stop: f64,
+    times: &[f64],
+) -> Result<(Follower, Vec<f64>), Box<dyn std::error::Error>> {
     let Chips {
         board,
         adc,
@@ -79,14 +84,14 @@ fn run(stop: f64, times: &[f64]) -> Result<(Follower, Vec<f64>), Box<dyn std::er
         move || firmware::Follower::new(adc, dac, drdy),
         firmware::Follower::step,
     );
-    let values = spi_adc_dac::run(stop, times, &board, &mut mcu)?;
+    let values = bench(stop, times, &board, &mut mcu)?;
     let follower = mcu.into_task().ok_or("the firmware did not start")?;
     Ok((follower, values))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let times = [5e-6, 15e-6, 25e-6, 35e-6, 45e-6, 55e-6];
-    let (follower, values) = run(60e-6, &times)?;
+    let (follower, values) = run(spi_adc_dac::run, 60e-6, &times)?;
     for (time, value) in times.iter().zip(values) {
         println!("OUT at {:2.0} us: {value:.4} V", time * 1e6);
     }
@@ -102,8 +107,18 @@ mod tests {
     /// average of the ramp over its period, the ramp at the middle of the period.
     #[test]
     fn test_follows_conversions() {
+        check(spi_adc_dac::run);
+    }
+
+    /// The same without the circuit.
+    #[test]
+    fn test_follows_conversions_without_circuit() {
+        check(spi_adc_dac::run_without_circuit);
+    }
+
+    fn check(bench: Bench) {
         let times = [5e-6, 15e-6, 25e-6, 35e-6, 45e-6, 55e-6];
-        let (follower, values) = run(60e-6, &times).unwrap();
+        let (follower, values) = run(bench, 60e-6, &times).unwrap();
         assert_eq!(follower.samples, 5);
         assert!(values[0].abs() < 1e-3, "{}", values[0]);
         for (k, value) in values.iter().enumerate().skip(1) {

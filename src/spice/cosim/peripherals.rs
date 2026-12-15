@@ -294,6 +294,11 @@ impl Pwm {
         }
     }
 
+    /// The pin driven.
+    pub fn pin(&self) -> &str {
+        &self.pin
+    }
+
     /// The duty set last, in 0..=1 (it may not have taken effect yet).
     pub fn duty(&self) -> f64 {
         self.duty

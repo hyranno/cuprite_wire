@@ -64,12 +64,13 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> DeviceModel for AsyncFirmware<M, F
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         let first = io.is_first_point();
         if first {
+            // Before the power-on, as its destructors may set the pins.
+            self.task = None;
             self.board.power_on();
         }
         self.board.begin(io);
         self.board.capture(io);
         if first {
-            self.board.start();
             self.task = Some(Box::pin((self.make_task)()));
         }
         if let Some(task) = &mut self.task {

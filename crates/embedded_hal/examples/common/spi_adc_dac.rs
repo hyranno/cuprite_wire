@@ -1,6 +1,6 @@
 //! The test bench of the SPI examples, `spi_adc_dac_firmware` (a periodic task) and
 //! `async_adc_dac_firmware` (an async task), which include this file by its path: the models of
-//! the chips ([`SpiChip`]) and the circuit.
+//! the chips ([`SpiChip`]), the circuit, and the same without a circuit ([`DeviceBench`]).
 //!
 //! ```text
 //! ramp --> adc: ain   drdy --> mcu: drdy
@@ -17,7 +17,9 @@ use cuprite_wire::{
     spice::{
         IndependentSource, Waveform,
         analysis::Tran,
-        cosim::{CosimDevice, DeviceIo, DeviceModel, DeviceModels, peripherals::Periodic},
+        cosim::{
+            CosimDevice, DeviceBench, DeviceIo, DeviceModel, DeviceModels, peripherals::Periodic,
+        },
         digital::{InputCharacteristics, Level, OutputCharacteristics, Pull},
     },
 };
@@ -145,9 +147,55 @@ impl Chips {
     }
 }
 
-/// Runs the bench for `stop` seconds, `ain` ramping from 0 V to 2 V over 100 us, with `mcu`
-/// simulating the microcontroller with the pins of `board`; returns the voltage of `OUT` at
-/// `times`.
+/// The devices of the microcontroller, the ADC and the DAC.
+fn devices() -> [CosimDevice; 3] {
+    let (input, output) = (
+        InputCharacteristics::cmos(3.3),
+        OutputCharacteristics::cmos(3.3),
+    );
+    // DRDY is open drain (a bidirectional pin starts released), pulled up by the MCU's pin.
+    let pulled_up = input.clone().with_pull(Pull::up(3.3, 50e3));
+    [
+        CosimDevice::new("mcu")
+            .input("drdy", pulled_up)
+            .output("led", output.clone()),
+        CosimDevice::new("adc")
+            .input("ain", input.clone())
+            .bidirectional("drdy", output.clone(), input),
+        CosimDevice::new("dac").output("out", output),
+    ]
+}
+
+/// `ain` ramps from 0 V to `RAMP.1` volts over `RAMP.0` seconds.
+const RAMP: (f64, f64) = (100e-6, 2.0);
+
+/// Runs `mcu`, simulating the microcontroller with the pins of `board`, for `stop` seconds
+/// (`bench(stop, times, board, mcu)`); returns the voltage of `OUT` at `times`.
+pub type Bench =
+    fn(f64, &[f64], &Board, &mut dyn DeviceModel) -> Result<Vec<f64>, Box<dyn std::error::Error>>;
+
+/// The [`Bench`] without the circuit and without ngspice: DRDY is a wire, and the ramp a function
+/// of the time.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn run_without_circuit(
+    stop: f64,
+    times: &[f64],
+    board: &Board,
+    mcu: &mut dyn DeviceModel,
+) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
+    let bench = DeviceBench::new(devices()).connect(("adc", "drdy"), ("mcu", "drdy"));
+    let models = DeviceModels::new().with_peers("mcu", &board.peer_devices(), mcu);
+    let result = bench.run(stop, models, |io| {
+        io.set_voltage("adc", "ain", RAMP.1 * io.time() / RAMP.0);
+    })?;
+    let out = result.signal("dac", "out");
+    times
+        .iter()
+        .map(|&time| out.value_at(time).ok_or("out of the run".into()))
+        .collect()
+}
+
+/// The [`Bench`] with the circuit, simulated with ngspice.
 pub fn run(
     stop: f64,
     times: &[f64],
@@ -155,26 +203,9 @@ pub fn run(
     mcu: &mut dyn DeviceModel,
 ) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
     let mut bench = CircuitBuilder::new();
-    let (input, output) = (
-        InputCharacteristics::cmos(3.3),
-        OutputCharacteristics::cmos(3.3),
-    );
-    // DRDY is open drain (a bidirectional pin starts released), pulled up by the MCU's pin.
-    let pulled_up = input.clone().with_pull(Pull::up(3.3, 50e3));
-    let mcu_device = bench.instantiate_part(
-        CosimDevice::new("mcu")
-            .input("drdy", pulled_up)
-            .output("led", output.clone()),
-    );
-    let adc = bench.instantiate_part(
-        CosimDevice::new("adc")
-            .input("ain", input.clone())
-            .bidirectional("drdy", output.clone(), input.clone()),
-    );
-    let dac = bench.instantiate_part(CosimDevice::new("dac").output("out", output));
+    let [mcu_device, adc, dac] = devices().map(|device| bench.instantiate_part(device));
     let ramp = bench.instantiate_part(
-        IndependentSource::voltage(0.0)
-            .with_waveform(Waveform::Pwl(vec![(0.0, 0.0), (100e-6, 2.0)])),
+        IndependentSource::voltage(0.0).with_waveform(Waveform::Pwl(vec![(0.0, 0.0), RAMP])),
     );
     bench.connect(ramp[IndependentSource::P], adc["ain"]);
     bench.connect(adc["drdy"], mcu_device["drdy"]);

@@ -317,11 +317,6 @@ impl Board {
         self.apply(io);
     }
 
-    /// Marks the pins as in use by a running firmware: no more can be created.
-    fn start(&self) {
-        self.state.borrow_mut().started = true;
-    }
-
     /// Reads the pins for a step.
     fn capture(&self, io: &DeviceIo<'_>) {
         let mut state = self.state.borrow_mut();
@@ -353,20 +348,35 @@ impl Board {
         }
     }
 
-    /// At power-on of a firmware made again (the future of an `AsyncFirmware` in a new transient
-    /// analysis): the outputs as before they are set, the PWM duties 0.
-    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    /// Power-on of a firmware whose task is about to be made: the outputs as before they are set,
+    /// the PWM duties 0, whatever an earlier firmware left. From now on no pins can be created.
+    ///
+    /// # Panics
+    /// If a pin was set before the first run, which would be lost. (After a run it may be set by a
+    /// destructor of the firmware, which the power-on undoes.)
     fn power_on(&self) {
         let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let first = !std::mem::replace(&mut state.started, true);
+        let check = |pin: &str, set: bool| {
+            assert!(
+                !(first && set),
+                "the pin {pin:?} was set before the run, where it drives nothing: set it in the \
+                 closure making the task (`Firmware::new`, `AsyncFirmware::new`) or in the task"
+            );
+        };
         for output in &mut state.outputs {
+            check(&output.pin.name, output.level != output.initial);
             output.level = output.initial;
             output.changed = false;
         }
         for output in &mut state.dacs {
+            check(output.dac.pin(), output.code.is_some());
             output.code = None;
             output.changed = false;
         }
         for pwm in &mut state.pwms {
+            check(pwm.pin(), pwm.duty() != 0.0);
             pwm.set_duty(0.0);
         }
     }
@@ -410,8 +420,9 @@ fn check_bits(bits: u32) {
 ///
 /// The task is made inside the simulation, as the firmware's initialization runs before its loop:
 /// what `make_task` reads from the pins is the circuit at time 0, and what it sets drives them from
-/// time 0 (with `uic`, from the first point of the analysis, just after time 0). The pins only read and drive the circuit while the firmware runs, so code touching the
-/// hardware belongs in `make_task` or `step`, not before the run.
+/// time 0 (with `uic`, from the first point of the analysis, just after time 0). The pins only read
+/// and drive the circuit while the firmware runs, so code touching the hardware belongs in
+/// `make_task` or `step`: a pin set before the run is a panic in it.
 ///
 /// The chips on the board's SPI and I2C buses ([`SpiChip`], [`I2cChip`]) run at every accepted
 /// point, before the firmware; bind the firmware with their devices as peers
@@ -420,7 +431,12 @@ fn check_bits(bits: u32) {
 ///
 /// A run with several transient analyses runs the firmware from time 0 in each, without making
 /// the task again: the firmware goes on as if the time had jumped back, and the outputs it has set
-/// are driven to their levels again.
+/// are driven to their levels again. For the next power-on instead, make a new `Firmware` on the same
+/// board with clones of the pins: its outputs start as before they are set and its PWM duties at 0,
+/// while the chips keep what their models keep (a memory).
+///
+/// [`DeviceBench`](cuprite_wire::spice::cosim::DeviceBench) runs the firmware and the chips without a
+/// circuit, for tests of many cases.
 ///
 /// `AsyncFirmware` (feature `async`) runs a firmware written as a future instead: it runs whenever
 /// a wait of it ends, its waits and SPI and I2C transactions take simulated time, and it starts
@@ -460,6 +476,9 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> Firmware<T, M, F> {
 
 impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
+        if self.make_task.is_some() {
+            self.board.power_on();
+        }
         self.board.begin(io);
         let due = self.timer.due(io);
         if due || self.make_task.is_some() {
@@ -467,7 +486,6 @@ impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> DeviceModel for Firmware<T, M, F> {
         }
         // The first step is at the first point of the first transient analysis.
         if let Some(make_task) = self.make_task.take() {
-            self.board.start();
             self.task = Some(make_task());
         }
         if let (true, Some(task)) = (due, &mut self.task) {
