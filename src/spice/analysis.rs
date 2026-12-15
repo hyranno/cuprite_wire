@@ -581,7 +581,7 @@ impl Analysis for Op {
 }
 
 /// Whether `value` is finite and above 0.
-fn is_positive(value: f64) -> bool {
+pub(super) fn is_positive(value: f64) -> bool {
     value.is_finite() && value > 0.0
 }
 

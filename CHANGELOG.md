@@ -77,6 +77,10 @@ break the API).
 - `cosim::peripherals::Dac` drives an output pin to the voltage of a code, and `Board::dac` of
   `cuprite_wire_embedded_hal` gives the firmware a DAC channel (`DacPin`, `DacChannel`). A code that
   does not fit and a reference the pin cannot reach panic.
+- `cosim::DeviceBench` runs the models of a co-simulation without a circuit and without ngspice: the
+  devices are wired to each other, a closure gives the other voltages, and the result has the
+  voltage of each pin as a `Signal`. It is fast enough to test a driver in hundreds of cases.
+  `doc/cosimulation.md` section 2.3.
 
 ### Changed
 

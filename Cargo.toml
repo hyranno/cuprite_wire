@@ -109,6 +109,10 @@ required-features = ["ibis"]
 name = "kicad_part_ibis"
 required-features = ["ibis"]
 
+[[test]]
+name = "device_bench"
+required-features = ["shared-ngspice"]
+
 # The example of doc/getting_started.md; its connector comes from the KiCad libraries.
 [[example]]
 name = "getting_started"

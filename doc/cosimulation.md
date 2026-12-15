@@ -3,7 +3,8 @@
 This document explains how to simulate a circuit together with a model of a device that reads and
 drives it: a Rust model, such as the control logic of a microcontroller's firmware (sections 1-5),
 or a digital model compiled into a shared library, such as an HDL design (section 6).
-Rust models need the `shared-ngspice` feature and the ngspice shared library (`libngspice0`); see
+Rust models need the `shared-ngspice` feature and the ngspice shared library (`libngspice0`), which is
+not used to run them without a circuit (section 2.3); see
 [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running ngspice. A complete
 example is [`examples/pwm_dac_feedback.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/pwm_dac_feedback.rs)
 (`cargo run --example pwm_dac_feedback --features shared-ngspice`).
@@ -202,6 +203,42 @@ impl DeviceModel for Panel {
 - A long run whose values are changed while it runs (a simulation driven by a user) needs bounded
   memory: `.save none` ([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
   section 5) keeps the last point only, and the models still read every accepted point.
+
+### 2.3 Running the models without a circuit
+
+The logic of a model (the steps of a driver, its errors and timeouts, a power loss at every
+moment) often needs no circuit, but many cases. `DeviceBench` runs the same models, unchanged,
+without ngspice, with the devices wired to each other and a closure giving the other voltages:
+
+```rust
+let bench = DeviceBench::new([mcu, adc, dac])           // `CosimDevice`s, called in this order
+    .connect(("adc", "drdy"), ("mcu", "drdy"));         // (device, pin)
+let result = bench.run(60e-6, models, |io| {            // the `DeviceModels` of `run_with`
+    io.set_voltage("adc", "ain", 2.0 * io.time() / 100e-6);
+})?;
+let out = result.signal("dac", "out");                  // a `measure::Signal`
+```
+
+- There are time points only where something happens: the ends of the edges of the outputs, the
+  times asked for with `wake_at` (by a model or by the closure) and the stop time. The first point
+  is at time 0, and a change of an output reaches the other devices at the next point, the end of
+  its edge, as with ngspice.
+- The voltage of a net is the divider of what is on it: the outputs behind their resistance (1 Gohm
+  in `HiZ`), the pull resistors and the leakage of the inputs. Open-drain lines with a pull-up work
+  without the closure. **Capacitances are ignored**, so there are no time constants; the `gnd` pins
+  are one ground. Simulate the circuit for what depends on more than this.
+- The closure is called at every time point, before the models. `set_voltage(device, pin, volts)`
+  holds the net for this point only, so set it at every point. `voltage(device, pin)` is what the
+  devices make of the net (`None` if nothing gives it), to compute another voltage from, and
+  `wake_at(time)` asks for a point where a voltage changes. A signal is linear between the points,
+  so a voltage changed at a point is a ramp from the point before in the result.
+- A pin whose voltage nothing gives is `SimulationError::Cosimulation`, and so is a run that does not
+  go on: a model asking for the next instant at every point, or more points than
+  `with_max_points` (10 million by default), e.g. an output inverted back to its own input.
+- `run` borrows the models, so running them again is a power loss at the stop time and the next
+  power-on, with what they keep (a memory). `is_first_point()` is true at the first point of each run.
+
+It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
 
 ## 3. Peripherals
 

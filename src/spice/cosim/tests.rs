@@ -1,5 +1,7 @@
 //! Co-simulation runs with small models.
 
+mod bench;
+
 use super::{
     ControlCharacteristics, CosimDevice, DeviceIo, DeviceModel, DeviceModels, PinIndex, PinState,
 };

@@ -227,6 +227,33 @@ high level of its pin would fail only once the firmware writes a large code, per
 `Dac::write` therefore checks the whole range whatever the code, and `Board` checks it at the
 first point of each analysis (`Dac::check`).
 
+### 3.7 Models without a circuit: `DeviceBench`
+
+Testing a driver in hundreds of cases needs the time, the edges and the bus, not the circuit.
+`DeviceBench` (`src/spice/cosim/bench.rs`) is for any `DeviceModel`, not only for the `Board` of
+`cuprite_wire_embedded_hal`.
+
+- **It drives `CosimSession` in the place of ngspice**: it gives the session the voltages of a time
+  point and goes on to the next breakpoint the session asked for. The first point, the thresholds,
+  the edges and the peers are the code of a co-simulation, so the two cannot drift apart. The tests
+  in `src/spice/cosim/tests/bench.rs` run the same models both ways.
+- **The nets are resistive dividers** of the outputs, the pulls and the leakage, whose values the
+  `CosimDevice` has already. With capacitances it would be a circuit simulator, with a time step to
+  choose.
+- **Wires are given to the bench, voltages by a closure.** With a closure alone, every test would
+  decide again what a pull-up and a `HiZ` output make of a line. A `CircuitBuilder` circuit would
+  have the same wiring as the real test bench, but its other parts (a resistor) could only be
+  errors.
+- **An undriven pin is an error**, not 0 V: in a circuit the node would float, and a forgotten wire would
+  otherwise look like a low level. The closure has to set a voltage at every point for the same
+  reason: a voltage kept from an earlier point would hide a case it forgot.
+- **Runs that do not end are stopped** in two ways. 1000 points in a row that `reached` takes as one
+  time are a model asking for the next instant. A loop of outputs and inputs does go on, by an edge at
+  each point, so it is only stopped by the number of points. An endless loop inside one
+  `step` is not detected, as in a co-simulation.
+- It stays in the feature `shared-ngspice`, which only loads the library when a deck is run;
+  `tests/device_bench.rs` checks that a bench does not load it.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with
