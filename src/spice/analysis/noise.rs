@@ -6,6 +6,7 @@ use crate::spice::{
     SimulationError,
     analysis::{Analysis, FrequencySweep, Probe, Source, next_id, sealed},
     measure::range_within,
+    simulation::within_rounding,
 };
 
 /// A small-signal noise analysis,
@@ -232,6 +233,7 @@ fn segment_integral(f: &[f64], s: &[f64], i: usize, a: f64, b: f64) -> f64 {
 
 /// The density at `x`, as the square root of the power between the points around it.
 fn density_at(f: &[f64], density: &[f64], x: f64) -> Option<f64> {
+    let x = within_rounding(x, *f.first()?, *f.last()?);
     if !(f.first()? <= &x && &x <= f.last()?) {
         return None;
     }
@@ -304,6 +306,10 @@ mod tests {
         );
         assert_close(noise.output_density_at(500.0).unwrap(), 2e-9);
         assert_eq!(noise.output_density_at(5.0), None);
+        // The last frequency of an analysis may miss its stop by a rounding error.
+        let beyond = 10e3f64.next_up();
+        assert_close(noise.output_density_at(beyond).unwrap(), 2e-9);
+        assert!(noise.integrated_output(20.0..beyond).is_ok());
     }
 
     /// Flicker noise (power ∝ 1/f) integrates to s₀f₀ ln(b/a), a power law of slope -1 to

@@ -6,6 +6,7 @@ use super::{Extremum, Signal, Threshold};
 use crate::spice::{
     SimulationError,
     analysis::{Complex, continuous_phase},
+    simulation::within_rounding,
 };
 
 /// The gain and the phase at a frequency.
@@ -233,7 +234,8 @@ impl FrequencyResponse {
     /// The gain and the phase at `frequency`, interpolated linearly on the logarithmic frequency
     /// scale (`None` outside the frequencies of the response).
     pub fn gain_at(&self, frequency: f64) -> Option<Gain> {
-        let x = frequency.log10();
+        let last = self.frequency.len() - 1;
+        let x = within_rounding(frequency, self.frequency[0], self.frequency[last]).log10();
         Some(Gain {
             db: self.db.value_at(x)?,
             phase: self.phase.value_at(x)?,
@@ -621,6 +623,9 @@ mod tests {
         let gain = h.gain_at(1.5e3).unwrap();
         assert_close("db", gain.db, -10.0 * (1.0 + 1.5f64.powi(2)).log10(), 0.02);
         assert_eq!(h.gain_at(5.0), None);
+        for (end, at) in [(0, 10f64.next_down()), (50, 1e6 * (1.0 + 1e-12))] {
+            assert_eq!(h.gain_at(at).map(|gain| gain.db), Some(h.db()[end]));
+        }
         let band = h.band(Reference::Lowest, 3.0).unwrap();
         assert_eq!(band.low, None);
         assert_eq!(band.center, 10.0);

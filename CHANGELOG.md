@@ -143,7 +143,8 @@ break the API).
 - **Breaking**: `Noise::decade`, `octave` and `linear` panic if `stop` is not above `start`: ngspice
   had no band to integrate the noise over.
 - The results of typed analyses and `wrdata` have 16 digits instead of 9 (`set numdgt=15` in the
-  control block), which `print` writes to the log as well.
+  control block), which `print` writes to the log as well. The last point may be at the stop time but
+  for a rounding error, so values and windows at the ends of a result allow one.
 - An async SPI or I2C transaction of `cuprite_wire_embedded_hal` in which the chip changes the level
   of an output ends with the edge, 2 ns later with `OutputCharacteristics::cmos`. Others take the same
   time as before. `doc/cosimulation.md` section 4.3.

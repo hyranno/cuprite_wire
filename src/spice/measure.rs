@@ -205,8 +205,9 @@ pub(super) fn range_within(
         Bound::Included(x) | Bound::Excluded(x) => *x,
         Bound::Unbounded => unbounded,
     };
-    let from = bound(range.start_bound(), first);
-    let to = bound(range.end_bound(), last);
+    let end = |x: f64| simulation::within_rounding(x, first, last);
+    let from = end(bound(range.start_bound(), first));
+    let to = end(bound(range.end_bound(), last));
     // Written so that a NaN end fails too.
     let problem = if !(first <= from && to <= last) {
         format!("it reaches out of the {whole}")
@@ -281,7 +282,8 @@ impl Signal {
         self.scale[self.scale.len() - 1]
     }
 
-    /// The value at `x` on the scale, interpolated linearly (`None` outside the signal).
+    /// The value at `x` on the scale, interpolated linearly (`None` outside the signal, by more than
+    /// a rounding error).
     pub fn value_at(&self, x: f64) -> Option<f64> {
         simulation::interpolate(&self.scale, &self.values, x)
     }
@@ -823,6 +825,12 @@ mod tests {
                 "{range:?}"
             );
         }
+        // An analysis may end just before its stop time, by the rounding errors of its steps.
+        let end = 4e-3f64.next_down();
+        let short = signal(&[(0.0, 0.0), (1e-3, 1.0), (end, 2.0)]);
+        assert_eq!(short.window(1e-3..4e-3).unwrap().end(), end);
+        assert_eq!(short.value_at(4e-3), Some(2.0));
+        assert_eq!(short.value_at(4.000_1e-3), None);
         let message = |range| ramp.window(range).unwrap_err().to_string();
         assert!(message(1.0..4.0).ends_with(
             "the window 1 to 4 of the signal from 0 to 3: it reaches out of the signal"

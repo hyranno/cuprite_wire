@@ -482,8 +482,25 @@ impl Table {
     }
 }
 
-/// The value of `ys` at `x` on the scale `xs`, interpolated linearly (`None` outside the scale).
+/// `x`, or the end of the scale from `first` to `last` (in either direction) that `x` is outside of
+/// by a rounding error only: ngspice adds up the steps, so the last point of an analysis to 4 ms may
+/// be at 3.9999999999999996 ms.
+pub(crate) fn within_rounding(x: f64, first: f64, last: f64) -> f64 {
+    const RELATIVE: f64 = 1e-9;
+    let (low, high) = (first.min(last), first.max(last));
+    if x < low && low - x <= low.abs() * RELATIVE {
+        low
+    } else if x > high && x - high <= high.abs() * RELATIVE {
+        high
+    } else {
+        x
+    }
+}
+
+/// The value of `ys` at `x` on the scale `xs`, interpolated linearly (`None` outside the scale, but
+/// for a rounding error).
 pub(crate) fn interpolate(xs: &[f64], ys: &[f64], x: f64) -> Option<f64> {
+    let x = within_rounding(x, *xs.first()?, *xs.last()?);
     let i = xs
         .windows(2)
         .position(|w| (w[0] <= x && x <= w[1]) || (w[1] <= x && x <= w[0]))?;
