@@ -1,16 +1,19 @@
 # SPICE Netlist Format
 
-This document describes the SPICE netlist that cuprite_wire emits to test circuits with ngspice.
+This document describes the SPICE netlist that cuprite_wire emits to test circuits with ngspice
+(sections 1 to 5), and how ngspice runs it, as observed: its commands, the shared library, its
+results and messages (section 6).
 The target is ngspice 44.2 (Debian's package, installed in the devcontainer), and the output
 follows the shape of KiCad's own SPICE export (`kicad-cli sch export netlist --format spice`) where
 it makes sense, so that the two can be compared directly.
 
 > Sources:
 >
-> 1. Actual output of `kicad-cli sch export netlist --format spice` / `--format spicemodel` from KiCad 9.0.2
-> 2. The behavior of the KiCad 9.0 source code (the Eeschema SPICE exporter)
+> 1. Actual output of `kicad-cli sch export netlist --format spice` / `--format spicemodel` from KiCad 9.0.2,
+>    and 10.0 where the text says so
+> 2. The behavior of the KiCad source code (the Eeschema SPICE exporter), 9.0 and 10.0
 > 3. Actual runs of ngspice 44.2 on hand-written decks (the results quoted here were observed in this environment)
-> 4. The ngspice manual
+> 4. The ngspice manual and source code
 >
 > See "References" at the end for details.
 
@@ -373,16 +376,6 @@ Verified with ngspice 44.2:
   `sim_args`, `lib_args`, `delay`, `queue_size` and `irreversible`.
 - A model with `method = Normal` and no inputs is still stepped at every time point, with
   `vtime` set to the time it may advance to.
-- Verilog through Verilator (Verilator 5.032): `vlnggen` runs `verilator --Mdir <obj> --prefix Vlng
-  --CFLAGS -fpic --cc <sources>`, turns the `VL_IN8(&clk,0,0);` / `VL_OUT8(&q,1,0);` /
-  `VL_INOUT...` declarations of `Vlng.h` into lines `VL_DATA(8,clk,0,0)` (no `;`) of `inputs.h`,
-  `outputs.h` and `inouts.h` in `<obj>`, builds with `--build --exe verilator_main.cpp
-  verilator_shim.cpp` and links `verilator_shim.o verilated.o verilated_threads.o Vlng__ALL.a` with
-  `g++ --shared`. The shim numbers the bits of each port from its most significant bit, inouts after
-  the outputs, and sets bits with `1 << n` on `int`, so ports wider than 32 bits do not work.
-- Icarus Verilog through `ivlng.so` does not work with Debian trixie's packages: the `ivlng.so` of
-  ngspice 44.2 has no dynamic symbols (`d_cosim` reports `undefined symbol: Cosim_setup`), and the
-  `iverilog` 12 package has no `libvvp.so`, which the shim loads.
 
 ### 6.3 Callbacks for co-simulation
 
@@ -398,20 +391,6 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
 - `SendInitData` comes before the operating point of a `tran`, and the first `SendData` after it: what
   the sources give at time 0 has to be put back in `SendInitData`, or the operating point of a second
   `tran` has the values the first one ended with.
-- **A switch (`S` with a model `SW`, `W` with `CSW`) is open in `ac`**, and in `noise`, `pz` and `sp`,
-  whatever its control, `ON` on its line or a `tran` before it: `acan.c` loads
-  the devices with `MODEINITSMSIG` after the operating point, where `swload.c` takes the state from
-  `CKTstate1`, which the operating point does not fill. `op` is right. Reproduce with the CLI:
-  `Ve e 0 1`, `S1 out 0 e 0 m`, `.model m SW(vt=0.5 ron=50 roff=1e9)`, `Vs s 0 DC 1 AC 1`,
-  `R1 s out 50`: `op` gives `v(out)` = 0.5 V and `ac dec 1 10 100` a gain of 1. `dc` and `tf` are
-  right. So is an XSPICE switch (`aswitch`), which ngspice makes of a PSpice `VSWITCH` with `Von` and
-  `Voff` and of an `ISWITCH` in its PSpice mode.
-- `listing e > <file>`, with the circuit loaded, writes the circuit with the subcircuits expanded, the
-  included files read and the PSpice switches converted, as `    38 : s.x1.s2 a out c 0 x1:sn`, the title
-  first. It lists no definition that is not used, works in the shared library and prints nothing.
-  `src/spice/switches.rs` finds the switches in it for the warning of `Simulation::warnings`. A
-  `.control` block with only this command and no `quit` leaves the analyses of the dot directives
-  running after it in batch mode. ngspice splits the file name at a space.
 - `GetVSRCData` is called about twice per accepted point (Newton iterations and trial points), but
   never with a time before the last accepted point.
 - `SendInitData` is called when a plot starts, with its type (`op1`, `tran1`) and vectors;
@@ -587,6 +566,20 @@ Verified with ngspice 44.2:
   for a `tran` with `uic`: it starts the capacitances of a device from the `.ic` of its own nodes,
   so those behind the source start from 0 V. With an `.ic` on both nodes the result is the same to
   the last digit. Without `uic`, the operating point gives both nodes the voltage.
+- **A switch (`S` with a model `SW`, `W` with `CSW`) is open in `ac`**, and in `noise`, `pz` and `sp`,
+  whatever its control, `ON` on its line or a `tran` before it: `acan.c` loads
+  the devices with `MODEINITSMSIG` after the operating point, where `swload.c` takes the state from
+  `CKTstate1`, which the operating point does not fill. `op` is right. Reproduce with the CLI:
+  `Ve e 0 1`, `S1 out 0 e 0 m`, `.model m SW(vt=0.5 ron=50 roff=1e9)`, `Vs s 0 DC 1 AC 1`,
+  `R1 s out 50`: `op` gives `v(out)` = 0.5 V and `ac dec 1 10 100` a gain of 1. `dc` and `tf` are
+  right. So is an XSPICE switch (`aswitch`), which ngspice makes of a PSpice `VSWITCH` with `Von` and
+  `Voff` and of an `ISWITCH` in its PSpice mode.
+- `listing e > <file>`, with the circuit loaded, writes the circuit with the subcircuits expanded, the
+  included files read and the PSpice switches converted, as `    38 : s.x1.s2 a out c 0 x1:sn`, the title
+  first. It lists no definition that is not used, works in the shared library and prints nothing.
+  `src/spice/switches.rs` finds the switches in it for the warning of `Simulation::warnings`. A
+  `.control` block with only this command and no `quit` leaves the analyses of the dot directives
+  running after it in batch mode. ngspice splits the file name at a space.
 
 ### 6.8 Errors and warnings
 
@@ -624,6 +617,19 @@ Verified with ngspice 44.2:
 - Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
   unknown name in `.options`.
 
+### 6.9 Verilog in `d_cosim`
+
+- Verilog through Verilator (Verilator 5.032): `vlnggen` runs `verilator --Mdir <obj> --prefix Vlng
+  --CFLAGS -fpic --cc <sources>`, turns the `VL_IN8(&clk,0,0);` / `VL_OUT8(&q,1,0);` /
+  `VL_INOUT...` declarations of `Vlng.h` into lines `VL_DATA(8,clk,0,0)` (no `;`) of `inputs.h`,
+  `outputs.h` and `inouts.h` in `<obj>`, builds with `--build --exe verilator_main.cpp
+  verilator_shim.cpp` and links `verilator_shim.o verilated.o verilated_threads.o Vlng__ALL.a` with
+  `g++ --shared`. The shim numbers the bits of each port from its most significant bit, inouts after
+  the outputs, and sets bits with `1 << n` on `int`, so ports wider than 32 bits do not work.
+- Icarus Verilog through `ivlng.so` does not work with Debian trixie's packages: the `ivlng.so` of
+  ngspice 44.2 has no dynamic symbols (`d_cosim` reports `undefined symbol: Cosim_setup`), and the
+  `iverilog` 12 package has no `libvvp.so`, which the shim loads.
+
 ## 7. Minimal form
 
 ```spice
@@ -648,9 +654,10 @@ See [`doc/spice_netlist_usage.md`](../spice_netlist_usage.md) for the netlist cu
 | 1 | Actual output of KiCad 9.0.2 `kicad-cli sch export netlist --format spice` / `spicemodel` (run on the bundled demos under `demos/simulation`) | Section order, element/node naming, source syntax | The output itself is not reproduced. Examples in this document were written for this project, with value forms reduced to the syntax. |
 | 2 | KiCad source `eeschema/netlist_exporters/netlist_exporter_spice.cpp` (9.0 branch) <https://gitlab.com/kicad/code/kicad/-/blob/9.0/eeschema/netlist_exporters/netlist_exporter_spice.cpp> | Output order, net-name character replacement, `//` handling, `NC-<n>` naming | GPL-2.0-or-later |
 | 3 | KiCad source `eeschema/sim/spice_generator.cpp` (9.0 branch) <https://gitlab.com/kicad/code/kicad/-/blob/9.0/eeschema/sim/spice_generator.cpp> | Element-name prefixing rule | GPL-2.0-or-later |
-| 4 | ngspice 44.2 (`libngspice0`), runs of test decks written for this document | Case-insensitivity, forbidden characters, floating-node behavior, `meas`/`wrdata` behavior | The tests and results are this project's own. |
-| 5 | ngspice User's Manual <https://ngspice.sourceforge.io/docs/ngspice-html-manual/manual.xhtml> | General syntax, element and analysis forms | Manual of the ngspice project; text is not reproduced |
-| 6 | ngspice 44 source (`src/spicelib/analysis/cktsetbk.c`, `cktclrbk.c`, `dctran.c`, `traninit.c`) <https://sourceforge.net/projects/ngspice/> | The breakpoint table (section 6.3) | Read for reference only; no code is reproduced |
+| 4 | KiCad 10 source `eeschema/netlist_exporters/netlist_exporter_spice.cpp` and `eeschema/sim/sim_model_source.cpp` <https://gitlab.com/kicad/code/kicad> | Text markup in net names (section 4), lines of sources (section 3.3) | GPL-3.0 |
+| 5 | ngspice 44.2 (`libngspice0`), runs of test decks written for this document | Case-insensitivity, forbidden characters, floating-node behavior, `meas`/`wrdata` behavior | The tests and results are this project's own. |
+| 6 | ngspice User's Manual <https://ngspice.sourceforge.io/docs/ngspice-html-manual/manual.xhtml> | General syntax, element and analysis forms | Manual of the ngspice project; text is not reproduced |
+| 7 | ngspice 44 source <https://sourceforge.net/projects/ngspice/>: `cktsetbk.c`, `cktclrbk.c`, `dctran.c`, `traninit.c`, `cktntask.c`; `vsrcload.c`, `isrcload.c`; `optran.c`, `frontend/init.c`; `ninteg.c`; `acan.c`, `swload.c` | The breakpoint table and the options of a task (section 6.3); external sources and ramps (6.3, 6.5); the operating point (6.5); integrated noise (6.6); switches in `ac` (6.7) | Read for reference only; no code is reproduced |
 
 ### License notes
 

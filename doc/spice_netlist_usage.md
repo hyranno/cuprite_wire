@@ -27,7 +27,7 @@ let gain = simulation.result(&ac)?.get(&out)?[0].db();   // the result of a type
 let f3db = simulation.value("f3db");   // Option<f64>; `expect_value` panics with the log instead
 ```
 
-- `to_spice()` returns `Err(CircuitErrors)` with all errors found (section 4).
+- `to_spice()` returns `Err(CircuitErrors)` with all errors found (section 4.2).
 - The output is deterministic. `SpiceNetlist` and `SpiceDeck` implement `Display`;
   `SpiceNetlist::write` writes the netlist alone (section 6).
 
@@ -475,23 +475,11 @@ let spice = netlist.to_spice_with(&SpiceOptions::new().ground_net("AGND").ground
 A name no net has connects nothing to the ground. `to_spice_with` warns about it (`UnknownGroundNet`)
 with the nets of similar names, e.g. `/AGND` for `AGND`.
 
-The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
-can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
-they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, [`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts)
-section 2), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
-[`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3), about a tolerance on a source
-with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
-section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or
-the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it
-to 0 (a random value in a parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice
-model with `.pspice()`. Included libraries are not read by `to_spice`; the part macros check them
-([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
-section 4).
-
 `SpiceNetlist::node(net_name)` returns the node name, to write in a `directive` or `control` line
 (`deck.netlist().node("/OUT")`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
+
+### 4.1 Simulation aliases
 
 To refer to a net inside a subcircuit without a label on the board (the node of an integrator's
 capacitor for `initial_condition`, the input of an ADC for a probe), give it a simulation alias in
@@ -512,6 +500,8 @@ the input impedance of an excluded ADC), replace the part's SPICE description wi
 ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2) rather
 than writing the element line in a directive.
 
+### 4.2 Errors and warnings of the conversion
+
 Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-warnings) section 6),
 `to_spice` reports (each with the trace of the part or the label):
 
@@ -531,10 +521,30 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element |
 
+The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
+can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
+they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
+`DnpSimulated`, [`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts)
+section 2), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
+[`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2), about a tolerance on a source
+with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
+section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or
+the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it
+to 0 (a random value in a parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice
+model with `.pspice()`. Included libraries are not read by `to_spice`; the part macros check them
+([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
+section 4).
+
 ## 5. Running ngspice
 
 `SpiceDeck::run()` writes the deck to a new directory under the system temporary directory
-(`$TMPDIR`), runs ngspice there and returns a `Simulation`:
+(`$TMPDIR`), runs ngspice there and returns a `Simulation`. It runs `ngspice -b deck.cir`
+(`Ngspice::default()`, the program from `PATH`); another program can be given with
+`Ngspice::new(program).run(&deck)`.
+
+### 5.1 Results and failures
+
+A `Simulation` gives the results and the log:
 
 - `result(&analysis)` reads the result of a typed analysis (section 3.1).
 - `table("ac.txt")` reads a `wrdata` file of your own commands: `names()`, `scale()`, `column(name)` and
@@ -543,8 +553,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
   AC vectors through `vdb()`, `vm()`, `vp()`, `real()` or `imag()`.
 - `value("f3db")` finds a value printed as `name = value` (by `meas`, or `print` of a `let` vector).
 - `log()` is ngspice's output.
-- `warnings()` are the warnings in it, each once (see "Results without errors can still be wrong"
-  below).
+- `warnings()` are the warnings of the run, each once (section 5.2).
 
 The run fails with `SimulationError::Ngspice` (the log and the kept run directory) if ngspice exits
 with an error, prints a line starting with `Error`, or reports an analysis that stopped
@@ -561,7 +570,25 @@ at the `info` level of the `log` crate (enable it with a logger such as `env_log
 `.spiceinit`, so `ngspice deck.cir` there runs the deck again, e.g. to look at a waveform of a test
 that failed on its result. They are not removed afterwards: delete them by hand.
 
-**Compatibility mode.** If models are marked as PSpice or LTspice, the deck needs ngspice's
+### 5.2 Warnings
+
+Results without errors can still be wrong. For a floating node or a node without a DC path to
+ground, ngspice falls back to gmin and source stepping and then to a transient operating point, and
+may report a plausible-looking result instead of failing. ERC ([`erc.md`](erc.md)) catches
+unconnected pins but not a missing DC path, but ngspice prints a warning for it (`Warning: singular
+matrix: check node /mid`). `Simulation::warnings()` returns the warnings of the run, and they are
+logged at the `warn` level of the `log` crate, once per run. Check them in every test:
+[`verification.md`](verification.md#15-warnings-of-a-run) section 1.5 shows how, also if one of them
+is to be allowed.
+
+A run without warnings can still be wrong (ngspice is silent about an unknown `.options` name, for
+instance); check results against what the circuit can do. An `Ac` analysis of a deck without a source
+with an AC value (`IndependentSource::with_ac`) is 0 everywhere, without a warning of ngspice:
+`Simulation::result` logs one if every probe is 0 at every frequency.
+
+### 5.3 Compatibility mode
+
+If models are marked as PSpice or LTspice, the deck needs ngspice's
 `ngbehavior` mode (`SpiceNetlist::ngbehavior()`): `ps`, `lt` or `ltps` when the models are included,
 with `a` appended (`psa`, ...) when one is written into the deck, since ngspice translates only
 included files otherwise. `run()` writes `set ngbehavior=<mode>` to `.spiceinit` in the run
@@ -573,29 +600,9 @@ without such models run in the default mode. See
 [`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section 4
 for what the modes change.
 
-`run()` runs `ngspice -b deck.cir` (`Ngspice::default()`, the program from `PATH`); another
-program can be given with `Ngspice::new(program).run(&deck)`.
+### 5.4 Shared library
 
-**Results without errors can still be wrong.** For a floating node or a node without a DC path to
-ground, ngspice falls back to gmin and source stepping and then to a transient operating point, and
-may report a plausible-looking result instead of failing. ERC ([`erc.md`](erc.md)) catches
-unconnected pins but not a missing DC path, but ngspice prints a warning for it (`Warning: singular
-matrix: check node /mid`). `Simulation::warnings()` returns the warnings of the run, and they are
-logged at the `warn` level of the `log` crate, once per run. In a test of a circuit that should have
-none:
-
-```rust
-let sim = deck.run()?;
-assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
-```
-
-The texts are ngspice's and differ between its versions: look for a node name in them rather than
-compare whole lines. A run without warnings can still be wrong (ngspice is silent about an unknown
-`.options` name, for instance); check results against what the circuit can do. An `Ac` analysis
-of a deck without a source with an AC value (`IndependentSource::with_ac`) is 0 everywhere, without
-a warning of ngspice: `Simulation::result` logs one if every probe is 0 at every frequency.
-
-**Shared library.** With the `shared-ngspice` feature, `SharedNgspice::default().run(&deck)` runs
+With the `shared-ngspice` feature, `SharedNgspice::default().run(&deck)` runs
 the same deck in the ngspice shared library (`libngspice.so.0`, `libngspice.0.dylib` on macOS and
 `ngspice.dll` on Windows, loaded at run time; another file with `SharedNgspice::new(path)`) and
 returns the same `Simulation`. It is the backend for co-simulation with Rust models; plain runs
@@ -613,7 +620,7 @@ should keep using the CLI:
   is read. A deck without a control block is run with `run` after it is read, so the analyses of
   its dot directives (`.tran`, `.meas`) run as in the CLI.
 - The library reads the user's `.spiceinit` when it is loaded: the one in the working directory of
-  the process, or else `~/.spiceinit`. The CLI does not (see above), so settings there can make the
+  the process, or else `~/.spiceinit`. The CLI does not (section 5.3), so settings there can make the
   two differ. ngspice cannot be told to skip it on Linux and macOS (`ngSpice_nospiceinit` only
   works in the Windows build). On Linux and macOS the first run of the process logs a warning with
   the path of the file, if there is one.
@@ -642,9 +649,9 @@ should keep using the CLI:
 see [`cosimulation.md`](cosimulation.md).
 
 `Ngspice` and `SharedNgspice` implement the `Simulator` trait (`run(&deck)`), so a test can run on
-either. The simulation tests of the library run on both when the feature is enabled.
+either.
 
-The devcontainer provides `ngspice` and `libngspice0`; the simulation tests need them.
+### 5.5 Windows and macOS
 
 On Windows, `Ngspice::default()` runs `ngspice_con`, the console program of the Windows builds
 (`ngspice` there is the GUI). The shared library of the official build is `ngspice.dll`; MSYS2's is
@@ -653,14 +660,14 @@ On Windows, `Ngspice::default()` runs `ngspice_con`, the console program of the 
 give the path, or add the directory to `DYLD_FALLBACK_LIBRARY_PATH`. Homebrew's library also
 lacks `spinit`, the script that loads the XSPICE code models (needed by `spice::ibis` and models
 using `pwl`, `d_state`, ...): set `SPICE_LIB_DIR` to `$(brew --prefix ngspice)/share/ngspice`,
-whose `spinit` loads them. MSYS2's `spinit` is not found either, and names the code models by MSYS2
-paths; CI sets `SPICE_LIB_DIR` and rewrites the paths (`.github/workflows/ci.yml`). Paths are
-written into decks with `/` on Windows, since ngspice reads `\` in commands as an escape. The output is
-checked against KiCad's SPICE export as described in [`doc/dev/verifying.md`](dev/verifying.md).
+whose `spinit` loads them. MSYS2's `spinit` is not found either: set `SPICE_LIB_DIR` to
+`C:\msys64\ucrt64\share\ngspice`, and replace `/ucrt64/` in its `scripts\spinit` with
+`C:/msys64/ucrt64/`, since it names the code models by MSYS2 paths. Paths are
+written into decks with `/` on Windows, since ngspice reads `\` in commands as an escape.
 
 ## 6. Output
 
-- `SpiceNetlist` has a title line, the compatibility-mode comment if needed (section 5),
+- `SpiceNetlist` has a title line, the compatibility-mode comment if needed (section 5.3),
   `.include` lines (absolute paths, sorted), inline `.model`/`.subckt` definitions (sorted by
   name), the element lines, and `.end`. A `SpiceDeck` adds its directives and the `.control` block
   before `.end`.
@@ -671,3 +678,4 @@ checked against KiCad's SPICE export as described in [`doc/dev/verifying.md`](de
   On a [board](boards.md#1-boards), it is always prepended, and the name of the board is written
   with `:`, and `_` for other characters than ASCII letters, digits and `_`: `Rsupply:R1` for
   `supply/R1`, `RLoad_1:R1` for `Load#1/R1`.
+- The output is checked against KiCad's SPICE export ([`doc/dev/verifying.md`](dev/verifying.md)).

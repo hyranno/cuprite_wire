@@ -18,7 +18,7 @@ cargo test --example getting_started --features kicad-libraries
 - **ngspice** 44 or later on `PATH`, for the simulations: the `ngspice` package of your Linux
   distribution, `brew install ngspice` on macOS, or the official build or MSYS2's
   `mingw-w64-ucrt-x86_64-ngspice` on Windows (cuprite_wire runs `ngspice_con` there). Platform notes
-  are in [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice).
+  are in [`spice_netlist_usage.md`](spice_netlist_usage.md#55-windows-and-macos) section 5.5.
 - **KiCad 9 or 10**: pcbnew to import the netlist, and the KiCad symbol and footprint libraries
   if parts are generated from them. `kicad_part!` looks for the libraries in
   `$KICAD10_SYMBOL_DIR` / `$KICAD10_FOOTPRINT_DIR`, then the `KICAD9_` variables, then

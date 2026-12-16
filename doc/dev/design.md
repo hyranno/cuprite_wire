@@ -356,14 +356,8 @@ would allow a static link on native targets too, which nobody needs and which wo
 unloading after each run (the reset of ngspice's global state). Everything above `Loaded` (the
 callbacks, the sessions, the run directory in Emscripten's in-memory file system) is the same code.
 
-`libngspice.a` must be compiled with `-fwasm-exceptions`. Rust builds this target with WebAssembly
-exceptions, and the link then uses the WebAssembly form of `setjmp` / `longjmp`: an ngspice built
-with Emscripten's default (JavaScript) form fails to link (`undefined symbol: emscripten_longjmp`).
-Observed with ngspice 44.2 and Emscripten 7.0.1: with `-fwasm-exceptions`, a panic of a model
-unwinds through the callbacks to `run_with` as on native targets, and after an error ngspice
-cannot recover from, the next run in the same module succeeds (`ngSpice_Init` again). Its C++
-part (HICUM) needs the C++ runtime: link with `-sDEFAULT_TO_CXX`. How to build and link it is in
-[`wasm.md`](wasm.md).
+How to build `libngspice.a` (with WebAssembly exceptions, so that a panic of a model unwinds through
+ngspice) and to link it is in [`wasm.md`](wasm.md).
 
 ### 4.2 `.save none` for bounded memory
 

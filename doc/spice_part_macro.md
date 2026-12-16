@@ -180,8 +180,8 @@ default mode.)
   `ltps`, with `a` appended (`psa`) if such a model is written into the deck (`sim_model: inline`).
   Without `a`, ngspice translates only the included files, so the rest of the deck keeps ngspice's
   own syntax; with it, the whole deck. Other decks run in the default mode.
-- `SpiceDeck::run` sets the mode for the run: see "Compatibility mode" in
-  [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5.
+- `SpiceDeck::run` sets the mode for the run: see
+  [`spice_netlist_usage.md`](spice_netlist_usage.md#53-compatibility-mode) section 5.3.
 - KiCad 9 sets the mode in the simulator settings ("Compatibility mode", e.g. "PSpice" or
   "PSpice and LTSpice"). Its modes are `psa`, `lta`, `ltpsa` and `hsa` (strings of KiCad 9's
   eeschema), always for the whole netlist. Choose the matching mode there to simulate the schematic

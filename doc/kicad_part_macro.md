@@ -130,7 +130,7 @@ with the same nickname.
 
   To place the units in different subcircuits, as on the sheets of a KiCad schematic, use
   `CircuitBuilder::shared_part` and `place_unit`
-  ([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3).
+  ([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2).
 - **Duplicate pins**: KiCad 10 allows several pins with the same number but different names or
   types (e.g. `Diode:BAT54SDW`, whose pad 6 is K of unit 1 and A of unit 2, or `74xx_IEEE:74278`,
   whose pad 6 is the outputs Y4 and ~{P1}). Each of them is a pin of the part, and they are

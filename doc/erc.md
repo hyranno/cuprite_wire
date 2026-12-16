@@ -258,7 +258,7 @@ test, connect its grounds to each other there, and put one `power_flag` on them.
 writing its netlist.
 
 A subcircuit that places units of a shared part of the circuit around it
-([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3) is given a `SharedPart` made
+([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2) is given a `SharedPart` made
 by another builder for the test. `check_subcircuit` puts the part in the subcircuit, with its
 instance name, as if it were instantiated at the first placement of its units, and checks the pins
 of the units placed there like those of any part (its reference is numbered in the subcircuit, e.g.
