@@ -79,6 +79,9 @@ struct State {
     /// The wakers of the async waits, to wake at the next step.
     #[cfg(feature = "async")]
     waiting: Vec<std::task::Waker>,
+    /// Whether the future may be woken without end ([`Board::allow_busy_loops`]).
+    #[cfg(feature = "async")]
+    busy_loops_allowed: bool,
 }
 
 /// A pin of the device, looked up by name once per transient analysis.

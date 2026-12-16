@@ -309,16 +309,23 @@ impl Simulation {
         &self.log
     }
 
-    /// The warnings ngspice printed, each once, in order. They are also logged with
-    /// [`log::warn!`], once per run.
+    /// The warnings ngspice printed, each once, in order, followed in a co-simulation by those of
+    /// the models (`DeviceIo::warn`), which start with the name of the device and the time. They
+    /// are also logged with [`log::warn!`], those of ngspice once per run.
     ///
     /// ngspice goes on after a warning, and the results may be plausible but wrong: after
     /// `Warning: singular matrix:  check node x`, the node has no DC path to ground and its
     /// operating point is arbitrary. A test of a circuit that should run without any can
-    /// `assert!(sim.warnings().is_empty(), "{:?}", sim.warnings())`. The texts are those of
-    /// ngspice and differ between its versions, so do not compare them with whole lines.
+    /// `assert!(sim.warnings().is_empty(), "{:?}", sim.warnings())`. The texts of
+    /// ngspice differ between its versions, so do not compare them with whole lines.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Adds the warnings of the models of a co-simulation.
+    #[cfg(feature = "shared-ngspice")]
+    pub(crate) fn add_warnings(&mut self, warnings: Vec<String>) {
+        self.warnings.extend(warnings);
     }
 
     /// The options that made the deck converge in [`Simulator::run_retrying`]; `None` if it
@@ -526,7 +533,7 @@ pub enum SimulationError {
     /// run may also have had. The run directory, if the run started, is kept.
     #[cfg(feature = "shared-ngspice")]
     Cosimulation {
-        /// What is wrong.
+        /// What is wrong, followed by the warnings the models gave before it, if any.
         reason: String,
         /// The run directory, with the deck to reproduce the run; `None` if the run did not
         /// start.

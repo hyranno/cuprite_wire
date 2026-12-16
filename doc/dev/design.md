@@ -186,7 +186,9 @@ provided: the async runner covers it.
 - **The polls at one point are limited (1000), with a warning and not an error.** A loop of
   `yield_now` wakes itself without end, but is right on the target and here too: the circuit and the
   chips change only between points, so looking again at the next one loses nothing. More than 1000
-  real handovers at one time are late, which must not be silent.
+  real handovers at one time are late, which must not be silent. The two cannot be told apart, so
+  `Board::allow_busy_loops` is the way to write the intention. It is on the board and not on
+  `AsyncFirmware`, which `Board::block_on` makes inside.
 
 `embedded-hal-async` is an optional dependency (feature
 `async`), not a separate crate.
@@ -743,6 +745,15 @@ checks were considered and left out.
   `IbisBuffer::notes`. A test can assert that there are none, and a program without a logger can
   still read them. Two are only logged: an `Ac` analysis that is 0 everywhere, and a `.spiceinit`
   that `SharedNgspice` may read, which is about the process and not about a result.
+- **The warnings of the models of a co-simulation are in the same list as those of ngspice**
+  (`DeviceIo::warn`), so that a test that asserts that there are none finds both. The session adds the
+  device and the time, after it has compared the message with those before: a model called at every
+  point gives one warning, not thousands. A message with a changing value in it defeats this, so the
+  number kept for a device is limited (20), which also bounds the memory of an endless run in a
+  browser. They are strings and not a type with a severity, as the text is the model's. They are
+  logged at once and not at the end, as a panic leaves no result. An error of the session
+  (`SimulationError::Cosimulation`) has them in its reason, as a run that stops at its limit often does
+  so because of what they say; an error of ngspice does not.
 - **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
   between versions, and gmin stepping that succeeds is normal for some circuits.
 - **Retries for convergence never hide what they did** (`Simulator::run_retrying`): the options that

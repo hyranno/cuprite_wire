@@ -15,7 +15,7 @@ of the same document).
 
 ngspice goes on after a warning, with results that may look plausible but be wrong. `cargo test` shows
 no warnings unless the test installs a logger, so assert that there are none
-([section 1.5](#15-warnings-of-ngspice)).
+([section 1.5](#15-warnings-of-a-run)).
 
 [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) uses each section (`cargo test --example sensor_frontend`):
 
@@ -136,9 +136,9 @@ any probe (also a voltage between two nodes, which `meas ... WHEN` does not take
 backends and with co-simulation models alike, and can be repeated on the same result with other
 windows without running ngspice again.
 
-### 1.5 Warnings of ngspice
+### 1.5 Warnings of a run
 
-`Simulation::warnings()` returns the warnings of a run, such as `singular matrix` for a node without
+`Simulation::warnings()` returns the warnings of ngspice in a run, such as `singular matrix` for a node without
 a DC path to ground, whose operating point is then arbitrary. Check them in every test, best in the
 function of the test bench that runs the decks (`bench::run` of `sensor_frontend`). The examples below
 leave the check out.
@@ -154,6 +154,10 @@ let mut warnings = sim.warnings().iter();
 let unexpected = warnings.find(|warning| !ALLOWED.iter().any(|text| warning.contains(text)));
 assert_eq!(unexpected, None);
 ```
+
+In a co-simulation, the warnings of the models follow those of ngspice, each with the device and the
+time: `the device "eeprom" at 1.2e-3 s: ...`. The same check finds them
+([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2).
 
 The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
