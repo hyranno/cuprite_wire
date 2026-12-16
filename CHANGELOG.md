@@ -123,6 +123,9 @@ break the API).
   `ModelType::is_receiver` of `cuprite_wire_ibis` tells whether a model receives.
 - `cosim::DeviceIo::levels_settle_at` tells when the edges of the levels set in a step end, for a model
   that carries out something for another one. `doc/cosimulation.md` section 2.
+- `cosim::peripherals::wait_over` tells whether a wait from one time to another is over, for models of
+  your own: it allows for the rounding of a time point as `reached`, but never for more than a
+  thousandth of the wait. `doc/cosimulation.md` section 3.
 
 ### Changed
 
@@ -158,6 +161,11 @@ break the API).
 - An async SPI or I2C transaction of `cuprite_wire_embedded_hal` in which the chip changes the level
   of an output ends with the edge, 2 ns later with `OutputCharacteristics::cmos`. Others take the same
   time as before. `doc/cosimulation.md` section 4.3.
+- The sources of a `CosimDevice` have what the pins start with as their DC value in the netlist (`DC 1
+  EXTERNAL`, which was `DC 0 EXTERNAL`). After a panic of a model the outputs go back to it for the rest
+  of the run, instead of to high impedance.
+- `CosimClient.start` throws a `RangeError` for a value that is not a finite number, as `set` does; it
+  was ignored.
 
 ### Fixed
 
@@ -193,6 +201,22 @@ break the API).
   driver waiting for a data-ready line, reading and waiting again read the same data twice. The
   results of such a driver may change, by one conversion in time or in the number of samples it
   discards: the new ones are right.
+- The operating point of a second transient analysis of a co-simulation was computed with the outputs as
+  the first one left them. It has them as the device starts them.
+- `op`, `dc` and `ac` in a deck with a `CosimDevice` took all its outputs as in high impedance and its
+  controls as 0 V. They see them as the device starts them, though ngspice takes an output as open in
+  the small-signal part of `ac`. `doc/cosimulation.md` section 2.
+- From about 2 s of simulated time on, an async transaction did not wait for the edges of the chip's
+  outputs, so that a driver could read the same data twice. A short delay, the high time of a `Pwm` and
+  the period of a `Periodic` were cut short in the same way, later in a run.
+- Running a deck with `SharedNgspice` in the `step` of a model waited forever. It is
+  `SimulationError::SharedLibrary`.
+- In WebAssembly, ngspice took time points up to `5e-5` of the time step apart as one, and lost edges
+  of the outputs. Build `libngspice.a` again with `tools/build_ngspice_wasm.sh`; a program is linked
+  again when the library changes.
+- `CosimClient`: the names of the values set before the run did not match in another case, and an
+  unknown one was not reported. A `start()` in `onSample` or `onFrame` mixed the readings of the two
+  runs or was stopped at once, and after a `stop()` there the rest of the readings were still passed.
 
 ## [0.6.0] - 2026-12-14
 

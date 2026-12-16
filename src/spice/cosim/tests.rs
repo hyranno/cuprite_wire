@@ -562,6 +562,166 @@ fn test_two_transient_analyses() {
     }
 }
 
+/// The operating point of a second transient analysis has the pins as the device starts them, not as
+/// the first one left them.
+#[test]
+fn test_second_analysis_starts_from_initial_levels() {
+    let mut knob = Knob { reads: Vec::new() };
+    knob_deck()
+        .deck
+        .control(["tran 10n 5u"])
+        .run_with(DeviceModels::new().with("panel", &mut knob))
+        .unwrap();
+    let starts: Vec<f64> = knob
+        .reads
+        .iter()
+        .filter(|r| r.0 == 0.0)
+        .map(|r| r.1)
+        .collect();
+    let [first, second] = starts[..] else {
+        panic!("{starts:?}");
+    };
+    assert!((first - 1.0).abs() < 1e-6, "{first}");
+    assert!((second - 1.0).abs() < 1e-6, "{second}");
+}
+
+/// The analyses that do not call the models see the outputs as the device starts them, also after a
+/// transient analysis in which the model set them: an output driven `Low` against 50 ohm to 3.3 V, a
+/// bidirectional pin in `HiZ` and a control at its initial voltage, which the voltage of `MIX` is
+/// multiplied by.
+#[test]
+fn test_other_analyses_see_initial_levels() {
+    use crate::spice::analysis::{Ac, Dc, Op};
+
+    let device = CosimDevice::new("mcu")
+        .output("out", OutputCharacteristics::cmos(3.3))
+        .bidirectional(
+            "io",
+            OutputCharacteristics::cmos(3.3),
+            InputCharacteristics::cmos(3.3),
+        )
+        .control("vin", ControlCharacteristics::new(1e-6).with_initial(1.5));
+    let mut circuit = CircuitBuilder::new();
+    let device = circuit.instantiate_part(device);
+    let source = circuit.instantiate_part(IndependentSource::voltage(3.3).with_ac(1.0));
+    for (pin, net, other) in [
+        ("out", "OUT", source["p"]),
+        ("io", "IO", source["p"]),
+        ("vin", "VIN", source["n"]),
+    ] {
+        let resistor = circuit.instantiate_part(Resistor("50"));
+        circuit.connect(device[pin], resistor["1"]);
+        circuit.connect(resistor["2"], other);
+        circuit.label(device[pin], NetLabel::local(net));
+    }
+    let load = circuit.instantiate_part(Resistor("50"));
+    circuit.label(load["1"], NetLabel::local("MIX"));
+    circuit.label(source["p"], NetLabel::local("SRC"));
+    for gnd in [device[CosimDevice::GND], source["n"], load["2"]] {
+        circuit.label(gnd, NetLabel::global("GND"));
+    }
+    let deck = deck_of(&circuit)
+        .directive("Es s 0 /SRC 0 1")
+        .directive("Eg g 0 /VIN 0 1")
+        .directive("Bmix /MIX 0 V = v(s) * v(g)");
+    let [out, io, vin, mix] = ["/OUT", "/IO", "/VIN", "/MIX"].map(|net| deck.voltage(net).unwrap());
+    let probes = || [out.clone(), io.clone(), vin.clone(), mix.clone()];
+    let op = Op::new().probes(probes());
+    let dc = Dc::new(&deck.source("V1").unwrap(), 3.3, 6.6, 3.3).probes(probes());
+    let ac = Ac::decade(1, 10.0, 100.0).probes(probes());
+    let tran = Tran::new(10e-9, 5e-6).probes(probes());
+
+    struct SetAll;
+    impl DeviceModel for SetAll {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            io.set("out", Level::High);
+            io.set("io", Level::Low);
+            io.set_voltage("vin", 2.5);
+        }
+    }
+    let near = |what: &str, actual: [f64; 4], expected: [f64; 4]| {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!((a - e).abs() < 1e-3, "{what}: {actual:?}, not {expected:?}");
+        }
+    };
+    for after_tran in [false, true] {
+        let deck = if after_tran {
+            deck.clone().analysis(&tran)
+        } else {
+            deck.clone()
+        };
+        let sim = deck
+            .analysis(&op)
+            .analysis(&dc)
+            .analysis(&ac)
+            .run_with(DeviceModels::new().with("mcu", &mut SetAll))
+            .unwrap();
+        let values = sim.result(&op).unwrap();
+        near(
+            "op",
+            probes().map(|p| values.get(&p).unwrap()),
+            [1.65, 3.3, 1.5, 4.95],
+        );
+        let values = sim.result(&dc).unwrap();
+        near(
+            "dc",
+            probes().map(|p| values.get(&p).unwrap()[1]),
+            [3.3, 6.6, 1.5, 9.9],
+        );
+        let values = sim.result(&ac).unwrap();
+        // Not of `OUT`: ngspice takes a switch as open in an AC analysis
+        // (`doc/dev/spice_netlist_format.md` section 6.3).
+        near(
+            "ac",
+            [&io, &io, &vin, &mix].map(|p| values.get(p).unwrap()[0].norm()),
+            [1.0, 1.0, 0.0, 1.5],
+        );
+        if after_tran {
+            let values = sim.result(&tran).unwrap();
+            let end = |p| *values.get(&p).unwrap().last().unwrap();
+            near("tran", probes().map(end), [3.3, 1.65, 2.5, 8.25]);
+        }
+    }
+}
+
+/// A run in the model of another one cannot start: it would wait for the one it is in.
+#[test]
+fn test_run_in_step() {
+    struct Nested(Vec<SimulationError>);
+    impl DeviceModel for Nested {
+        fn step(&mut self, io: &mut DeviceIo<'_>) {
+            if io.is_first_point() {
+                let deck = output_deck(&["tran 10n 1u"]);
+                let error = crate::spice::SharedNgspice::default().run(&deck);
+                self.0.push(error.unwrap_err());
+            }
+        }
+    }
+    let mut nested = Nested(Vec::new());
+    let run = |model: &mut dyn DeviceModel| {
+        output_deck(&["tran 10n 1u"]).run_with(DeviceModels::new().with("mcu", model))
+    };
+    run(&mut nested).unwrap();
+    let [error] = &nested.0[..] else {
+        panic!("{:?}", nested.0);
+    };
+    assert!(
+        error.to_string().contains("in a run of this thread"),
+        "{error}"
+    );
+
+    // The next run of the thread starts, also after a panic of a model.
+    struct Panics;
+    impl DeviceModel for Panics {
+        fn step(&mut self, _: &mut DeviceIo<'_>) {
+            panic!("the model");
+        }
+    }
+    let panic = std::panic::AssertUnwindSafe(|| run(&mut Panics));
+    assert!(std::panic::catch_unwind(panic).is_err());
+    run(&mut Counter::default()).unwrap();
+}
+
 /// With `save` leaving out the node of a pin, the pin cannot be read: an error, not 0 V.
 #[test]
 fn test_pin_not_saved() {

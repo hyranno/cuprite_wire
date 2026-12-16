@@ -1,7 +1,7 @@
 // The page's side of a run: starts the worker (worker.js), sets the controls and reads the
 // readings through the shared memory (layout.js).
 
-import { COUNT_MASK, DEFAULT_CAPACITY, HEAD, LAG, SHIFTED, SPEED, WAKE, byteLength, views } from './layout.js';
+import { COUNT_MASK, DEFAULT_CAPACITY, HEAD, LAG, SHIFTED, SPEED, WAKE, assignControls, byteLength, views } from './layout.js';
 
 /** Polls the readings once a frame (or every 16 ms where there are no frames, as in Node). */
 const nextFrame =
@@ -34,7 +34,9 @@ function listen(worker, onMessage, onError) {
  * - `onFrame({ time, lag, shifted, dropped })`: once a frame with new readings: the time of the last
  *   one passed to `onSample`, how late the last reading was and how far the pace has moved on
  *   (seconds), and the readings lost so far because the page polled too late.
- * - `onPrint(text, error)`: a line of the program's stdout (stderr if `error`).
+ *   A `start()` or `stop()` in `onSample` or `onFrame` leaves out the rest of the readings.
+ * - `onPrint(text, error)`: a line of the program's stdout (stderr if `error`), and the names of values
+ *   that are not a control of the panel (with `error`).
  * - `onEnd({ status, error, stderr })`: the program ended (not after `stop()`): its exit status
  *   (non-zero after an error or a panic), the JavaScript error that stopped it, and the last lines
  *   of its stderr. `start()` runs it again in a new worker.
@@ -78,11 +80,13 @@ export class CosimClient {
 
   /**
    * Starts a run in a new worker (stopping the one going on): `args` are the program's arguments,
-   * `values` the values of controls by name to start with (the others start at their initial
-   * value in Rust), and `speed` simulated time over wall time (0 pauses, Infinity runs as fast as
+   * `values` the values of controls by name (case-insensitive) to start with (the others start at
+   * their initial value in Rust), and `speed` simulated time over wall time (0 pauses, Infinity runs as fast as
    * it can).
    */
   start({ args = [], values = {}, speed = 1 } = {}) {
+    Object.entries(values).forEach(([name, value]) => checkValue(name, value));
+    checkSpeed(speed);
     this.stop();
     const sab = new SharedArrayBuffer(byteLength(this.#capacity));
     this.#shared = views(sab, this.#capacity);
@@ -90,9 +94,10 @@ export class CosimClient {
     this.#latest = null;
     this.#read = 0;
     this.#dropped = 0;
-    for (const [name, value] of this.#pending) values = { [name]: value, ...values };
+    // In order: a later value of a control replaces an earlier one.
+    const initial = [...this.#pending, ...Object.entries(values)];
     this.#pending.clear();
-    this.#shared.numbers[SPEED] = checkSpeed(speed);
+    this.#shared.numbers[SPEED] = speed;
     const worker = this.#options.createWorker();
     this.#worker = worker;
     this.#running = true;
@@ -101,7 +106,7 @@ export class CosimClient {
       (message) => worker === this.#worker && this.#message(message),
       (error) => worker === this.#worker && this.#end({ status: undefined, error, stderr: [] }),
     );
-    worker.postMessage({ type: 'start', sab, capacity: this.#capacity, args, values });
+    worker.postMessage({ type: 'start', sab, capacity: this.#capacity, args, values: initial });
     const frame = () => {
       if (worker !== this.#worker) return;
       this.#poll();
@@ -124,9 +129,7 @@ export class CosimClient {
    * latest, at the next frame; the panel takes them at its next reading.
    */
   set(name, value) {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      throw new RangeError(`the value of ${name} must be a finite number: ${value}`);
-    }
+    checkValue(name, value);
     this.#pending.set(name, value);
   }
 
@@ -154,7 +157,10 @@ export class CosimClient {
   }
 
   #end(message) {
+    const worker = this.#worker;
     this.#poll();
+    // A callback stopped the run, or started another one.
+    if (worker !== this.#worker) return;
     this.stop();
     this.#options.onEnd?.({ status: message.status, error: message.error, stderr: message.stderr ?? [] });
   }
@@ -162,23 +168,27 @@ export class CosimClient {
   /** Writes the pending values of the controls the panel has. */
   #flush() {
     if (!this.#layout) return;
-    const names = this.#layout.controls.map((name) => name.toLowerCase());
-    for (const [name, value] of this.#pending) {
-      const index = names.indexOf(name.toLowerCase());
-      if (index < 0) {
-        this.#options.onPrint?.(`no control named ${name} (controls: ${this.#layout.controls.join(', ')})`, true);
-      } else {
-        this.#shared.controls[index] = value;
-      }
-    }
+    // Taken before `onPrint` is called, which may start another run.
+    const { controls } = this.#shared;
+    const values = [...this.#pending];
     this.#pending.clear();
+    assignControls(
+      this.#layout.controls,
+      values,
+      (index, value) => {
+        controls[index] = value;
+      },
+      (text) => this.#options.onPrint?.(text, true),
+    );
   }
 
   /** Passes the readings written since the last poll. */
   #poll() {
-    const shared = this.#shared;
-    if (!shared) return;
+    const worker = this.#worker;
+    if (!worker) return;
     this.#flush();
+    if (worker !== this.#worker) return;
+    const shared = this.#shared;
     const head = Atomics.load(shared.ints, HEAD);
     let count = (head - (this.#read & COUNT_MASK)) & COUNT_MASK;
     if (count === 0 || !this.#layout) return;
@@ -208,6 +218,8 @@ export class CosimClient {
       last = time;
       this.#latest = { time, reads, lag: shared.numbers[LAG], shifted: shared.numbers[SHIFTED] };
       this.#options.onSample?.(time, reads);
+      // The callback stopped the run, or started another one, whose readings are counted from 0.
+      if (worker !== this.#worker) return;
     }
     this.#read += count;
     // Without a reading passed, the readings dropped are told at the next frame with one.
@@ -226,6 +238,12 @@ function checkSpeed(speed) {
     throw new RangeError(`the speed must be a number, 0 or more: ${speed}`);
   }
   return speed;
+}
+
+function checkValue(name, value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new RangeError(`the value of ${name} must be a finite number: ${value}`);
+  }
 }
 
 /**

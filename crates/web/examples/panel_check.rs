@@ -1,8 +1,9 @@
 //! A panel on an RC circuit, run in Node by `cargo xtask wasm` (`tests/node/panel.test.mjs`):
 //! the control `vin` (from 1 V) drives 10 kohm into 100 nF, and the probe `out` reads that node.
 //!
-//! Arguments: the mode (`run`, `panic` for a model panicking at 2 ms, or `error` for a deck
-//! ngspice rejects) and the simulated time in seconds.
+//! Arguments: the mode (`run`, `panic` for a model panicking at 2 ms, `close` for a model asking for
+//! two time points 0.2 ns apart, or `error` for a deck ngspice rejects) and the simulated time in
+//! seconds.
 
 use std::process::ExitCode;
 
@@ -57,6 +58,28 @@ impl DeviceModel for Panicking {
     }
 }
 
+/// The panel, asking for two time points close to each other.
+struct Close {
+    panel: WebPanel,
+    reached: [bool; 2],
+}
+
+impl Close {
+    const TIMES: [f64; 2] = [1.5e-3, 1.5e-3 + 0.2e-9];
+}
+
+impl DeviceModel for Close {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        self.panel.step(io);
+        for (time, reached) in Self::TIMES.into_iter().zip(&mut self.reached) {
+            if io.is_first_point() {
+                io.wake_at(time);
+            }
+            *reached |= (io.time() - time).abs() < 1e-14;
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map_or("run", String::as_str);
@@ -73,6 +96,15 @@ fn main() -> ExitCode {
         "panic" => {
             let mut model = Panicking(panel);
             deck.run_with(DeviceModels::new().with("panel", &mut model))
+        }
+        "close" => {
+            let mut model = Close {
+                panel,
+                reached: [false; 2],
+            };
+            let result = deck.run_with(DeviceModels::new().with("panel", &mut model));
+            println!("reached {:?}", model.reached);
+            result
         }
         "error" => {
             let mut panel = panel;

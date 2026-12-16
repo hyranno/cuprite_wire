@@ -319,10 +319,12 @@ fn test_chip_warning() {
 /// The time of an edge of the outputs.
 const EDGE: f64 = 2e-9;
 
-/// An ADC with a data-ready line, low from every 10 us on until the data is read. A word other
+/// An ADC with a data-ready line, low from every 10 us after `start` on until the data is read. A word other
 /// than 0 in the transaction sets its DAC instead, to full scale.
 #[derive(Default)]
 struct Adc {
+    /// The time the conversions start.
+    start: f64,
     next: f64,
     open_drain: bool,
 }
@@ -341,10 +343,10 @@ impl Adc {
     fn run(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
             self.release(io);
-            self.next = 10e-6;
+            self.next = self.start + 10e-6;
             io.wake_at(self.next);
         }
-        if io.time() >= self.next - 1e-15 {
+        if io.time() >= self.next - 1e-13 {
             io.set("drdy", Level::Low);
             self.next += 10e-6;
             io.wake_at(self.next);
@@ -454,6 +456,36 @@ fn test_level_changed_by_transaction() {
         assert_eq!(still_low, [false; 4]);
         assert_time(now.get(), 42e-6 + 2.0 * EDGE);
     }
+}
+
+/// As [`test_level_changed_by_transaction`], after 50 s of simulated time, of which a billionth is far
+/// more than the time of an edge; and a short delay takes its time there.
+#[test]
+fn test_level_changed_by_transaction_late() {
+    let now = Cell::new(0.0);
+    let board = Board::new();
+    let (mut drdy, mut delay) = (board.input_pin("drdy"), board.delay());
+    let late = Adc {
+        start: 50.0,
+        ..Adc::default()
+    };
+    let mut spi = board.spi_device("adc", 8e6, late);
+    let drive = |io: &mut cuprite_wire::spice::cosim::BenchIo<'_>| now.set(io.time());
+    let bench = adc_bench(false);
+    let future = async {
+        delay.delay_ms(50_000).await;
+        let read = async || spi.write(&[0, 0]).await.unwrap();
+        let still_low = read_data(&mut drdy, &mut delay, read).await;
+        let read = now.get();
+        delay.delay_ns(40).await;
+        (still_low, read, now.get())
+    };
+    let ((still_low, read, end), _) = board
+        .block_on(&bench, "mcu", 60.0, DeviceModels::new(), drive, future)
+        .unwrap();
+    assert_eq!(still_low, [false; 4]);
+    assert_time(read, 50.0 + 42e-6 + 2.0 * EDGE);
+    assert_time(end, read + 40e-9);
 }
 
 /// As [`test_level_changed_by_transaction`], in a circuit simulated with ngspice.

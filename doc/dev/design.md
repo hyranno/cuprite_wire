@@ -427,8 +427,7 @@ times do not drift) blocks the run with `Atomics.wait` until its time is due.
   `CUPRITE_NGSPICE_WASM_DIR`) and gives the other arguments to the build script of the program as
   `DEP_CUPRITE_WIRE_WEB_LINK_ARGS` (the `links` key), which passes them on.
 - **The controls start at their initial value** for the operating point, and the values the page
-  set before the run ramp in at time 0: the initial value is in the netlist's source only as what
-  the model gives at the first call.
+  set before the run ramp in at time 0.
 
 ## 5. Component values (`values`)
 

@@ -9,9 +9,27 @@ use crate::spice::digital::Level;
 
 /// Whether `time` has reached `target`, allowing for the rounding of breakpoints by ngspice: the
 /// point asked for with [`DeviceIo::wake_at`] may come a little before the time asked for. Use it
-/// to check a deadline of a model of your own ([`Periodic`] checks its runs with it).
+/// to check a deadline of a model of your own.
+///
+/// What it allows for, a billionth of the time, is 2 ns from 2 s on: where a wait may be as short,
+/// use [`wait_over`].
 pub fn reached(time: f64, target: f64) -> bool {
-    time >= target - (target.abs() * 1e-9 + 1e-15)
+    time >= target - rounding(target)
+}
+
+/// Whether a wait from `start` to `end` is over at `time`: as [`reached`] for `end`, but never more
+/// than a thousandth of the wait early, so that a short wait late in a run takes its time.
+/// [`Periodic`] and [`Pwm`] check their times with it.
+pub fn wait_over(time: f64, start: f64, end: f64) -> bool {
+    // However short the wait, the sum of a time and a duration is rounded.
+    let least = 4.0 * f64::EPSILON * end.abs();
+    let early = ((end - start) * 1e-3).max(least);
+    time >= end - early.min(rounding(end))
+}
+
+/// How early a breakpoint at `time` may come.
+fn rounding(time: f64) -> f64 {
+    time.abs() * 1e-9 + 1e-15
 }
 
 /// A task run every `period` from `start` (a timer interrupt, the loop of a control algorithm).
@@ -70,6 +88,12 @@ impl Periodic {
         self.start + index as f64 * self.period
     }
 
+    /// Whether the next run is due at `time`.
+    fn next_due(&self, time: f64) -> bool {
+        let run = self.run_time(self.next);
+        wait_over(time, run - self.period, run)
+    }
+
     /// Whether the task is due at the current time; call it at every step. Asks for a time point
     /// at the next run, at `start + n * period` for the `n`-th run (computed, not accumulated, so
     /// that it does not drift over many runs). Runs missed (when the time points are further apart
@@ -81,9 +105,9 @@ impl Periodic {
             self.scheduled = false;
         }
         let time = io.time();
-        let due = reached(time, self.run_time(self.next));
+        let due = self.next_due(time);
         if due {
-            while reached(time, self.run_time(self.next)) {
+            while self.next_due(time) {
                 self.next += 1;
             }
             self.scheduled = false;
@@ -275,8 +299,8 @@ pub struct Pwm {
     pin: String,
     timer: Periodic,
     duty: f64,
-    /// The end of the high time of the current period, until it is reached.
-    fall: Option<f64>,
+    /// The start and the end of the high time of the current period, until it ends.
+    high: Option<(f64, f64)>,
 }
 
 impl Pwm {
@@ -290,7 +314,7 @@ impl Pwm {
             pin: pin.into(),
             timer: Periodic::new(period, start),
             duty: 0.0,
-            fall: None,
+            high: None,
         }
     }
 
@@ -319,24 +343,24 @@ impl Pwm {
     #[track_caller]
     pub fn update(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
-            self.fall = None;
+            self.high = None;
         }
         let time = io.time();
-        if let Some(fall) = self.fall
-            && reached(time, fall)
+        if let Some((rise, fall)) = self.high
+            && wait_over(time, rise, fall)
         {
             io.set(&self.pin, Level::Low);
-            self.fall = None;
+            self.high = None;
         }
         if self.timer.due(io) {
             let high = self.duty * self.timer.period();
             if high <= 0.0 {
                 io.set(&self.pin, Level::Low);
-                self.fall = None;
+                self.high = None;
             } else {
                 io.set(&self.pin, Level::High);
-                self.fall = (self.duty < 1.0).then_some(time + high);
-                if let Some(fall) = self.fall {
+                self.high = (self.duty < 1.0).then_some((time, time + high));
+                if let Some((_, fall)) = self.high {
                     io.wake_at(fall);
                 }
             }
@@ -446,6 +470,44 @@ mod tests {
     #[should_panic(expected = "the duty of a PWM must be a number")]
     fn test_pwm_rejects_nan_duty() {
         Pwm::new("pwm", 1.0, 0.0).set_duty(f64::NAN);
+    }
+
+    /// Late in a run, a billionth of the time is longer than a short wait.
+    #[test]
+    fn test_short_waits_late() {
+        let start = 100.0;
+        let end = start + 20e-9;
+        assert!(reached(start, end) && !wait_over(start, start, end));
+        assert!(!wait_over(start + 19e-9, start, end));
+        assert!(wait_over(end, start, end));
+        // The rounding of a breakpoint.
+        assert!(wait_over(end.next_down(), start, end));
+        assert!(wait_over(start, start, start));
+        // A long wait ends as with `reached`.
+        assert!(wait_over(start - 0.9e-7, 0.0, start) && !wait_over(start - 1.1e-7, 0.0, start));
+
+        let (mut pins, mut wakes) = (pins(), Vec::new());
+        let mut pwm = Pwm::new("pwm", 1e-6, 0.0);
+        pwm.set_duty(0.02);
+        let mut run = |time: f64| {
+            wakes.clear();
+            pwm.update(&mut DeviceIo {
+                time,
+                first: false,
+                pins: &mut pins,
+                wakes: &mut wakes,
+                warnings: &mut DeviceWarnings::default(),
+                peers: &mut [],
+            });
+            pins[1].request.take()
+        };
+        use super::super::Drive::Level as L;
+        assert_eq!(run(start), Some(L(Level::High)));
+        // The end of the edge.
+        assert_eq!(run(start + 2e-9), None);
+        assert_eq!(run(end), Some(L(Level::Low)));
+        assert_eq!(run(start + 0.9e-6), None);
+        assert_eq!(run(start + 1e-6), Some(L(Level::High)));
     }
 
     #[test]

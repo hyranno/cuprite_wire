@@ -65,6 +65,16 @@ test('readings at every interval, with the values set before the run', async () 
   assert.equal(seen.frames.at(-1).dropped, 0);
 });
 
+test('the names of the values set before the run', async () => {
+  const seen = await run({ args: ['run', '0.003'], values: { VIN: 1.5, nosuch: 1 }, speed: Infinity });
+  assert.equal(seen.end.status, 0);
+  near(seen.samples.at(-1).reads.vin, 1.5, 1e-6, 'the value set in another case');
+  assert.deepEqual(
+    seen.prints.filter(({ error }) => error),
+    [{ text: 'no control named nosuch (controls: vin)', error: true }],
+  );
+});
+
 test('a run at real time, with a value changed while it runs', async () => {
   const seen = await run({ args: ['run', '0.4'], speed: 1 }, async (client) => {
     await reached(client, 0.1);
@@ -108,6 +118,17 @@ test('a panic of a model ends the program with its message', async () => {
   assert.equal(seen.end.status, 101);
   assert.equal(seen.end.error, undefined);
   assert.ok(seen.end.stderr.some((line) => line.includes('the model panicked at')), seen.end.stderr.join('\n'));
+});
+
+// The time points ngspice takes as one are those of the library with XSPICE
+// (tools/build_ngspice_wasm.sh): by default they were up to 0.5 ns apart here.
+test('two time points close to each other are both reached', async () => {
+  const seen = await run({ args: ['close', '0.003'], speed: Infinity });
+  assert.equal(seen.end.status, 0);
+  assert.ok(
+    seen.prints.some(({ text }) => text === 'reached [true, true]'),
+    JSON.stringify(seen.prints),
+  );
 });
 
 test('an error of ngspice ends the program with a failure', async () => {

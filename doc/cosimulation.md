@@ -107,14 +107,16 @@ impl DeviceModel for Sram {
   timer or a sampling instant needs `wake_at(time)` (a breakpoint of ngspice), or the change lands
   on whatever point comes next. Times at or just before the stop time of the analysis (less than a
   billionth of it) are not asked for: ngspice would lose its point at the stop time and fail
-  (`peripherals::reached` takes them as reached at the stop time). The stop time is read from the
+  (`peripherals::reached` and `wait_over` take them as reached at the stop time). The stop time is read from the
   `tran` commands of the deck. Reacting to an input happens at the first accepted point after it
   crosses the threshold, so the reaction time depends on the time step (`tran <step>`, `.options`).
   `rose` and `fell` compare the reads of two accepted points, so they report an edge at that
   point too; a pulse shorter than the time between two points can be missed.
 - Outputs start `Low` and bidirectional pins `HiZ` until the model sets them. The operating point
-  before the transient analysis is computed with these levels. Other analyses (`op`, `ac`, `dc`) see
-  the outputs as they are and do not call the models.
+  before each transient analysis is computed with these levels. The other analyses (`op`, `ac`, `dc`)
+  do not call the models and see these levels too, not those a transient analysis before them ended
+  with. In an `ac` analysis only a control is as in its operating point: ngspice takes the switch of
+  an output as open there, so the output does not load its node.
 - With `uic` (`Tran::with_uic`, for a circuit whose operating point does not converge), ngspice
   gives no point at time 0: the first point is one small time step after it (0.1 ns for
   `tran 10n 1.1u uic`), where the voltages have moved from the initial ones by this step. The models
@@ -130,7 +132,10 @@ impl DeviceModel for Sram {
   `SimulationError::Cosimulation`, and the models are not called.
 - A panic in a model (e.g. an `assert!` or an unknown pin name) is resumed by `run_with` after the
   run, so it fails the test as usual. The analysis still runs to its end, without calling the
-  models: the outputs of all devices are released (high impedance, with the drive source at 0 V).
+  models: the outputs of all devices go back to the levels they start with.
+- A model cannot run another deck with `SharedNgspice` in its `step`: the library runs one deck at a
+  time, and the model is in it. That is `SimulationError::SharedLibrary`; use `Ngspice` there. A model
+  waiting for another thread that runs a deck with the library never goes on.
 - **Warn of what is wrong but does not stop the model**, such as a chip used against its datasheet
   (an access during its write cycle), with `io.warn("...")`. The warnings are in
   `Simulation::warnings()` after those of ngspice, as `the device "eeprom" at 1.2e-3 s: ...`, so a
@@ -268,6 +273,10 @@ Section 4.4 is about testing a firmware this way.
 
 - `Periodic::new(period, start)`: `due(io)` is true once per period and asks for the next time point.
   Use it for timer interrupts and control loops.
+- `wait_over(time, start, end)`: whether a wait of a model of your own is over. A point asked for may
+  come a rounding error early, so `time >= end` can miss it. `reached(time, target)` is for a time
+  without a start; it allows for a billionth of the time, which is longer than an edge of 2 ns from 2 s
+  on.
 - `Adc::new(pin, bits, reference)`: `read(io)` converts the pin voltage
   (`floor(v / reference * 2^bits)`, clamped); `voltage_of(code)` converts back.
 - `Dac::new(pin, bits, reference)`: `write(io, code)` drives the output pin to
@@ -597,7 +606,7 @@ shows what ngspice simulates:
 .subckt cuprite_cosim_mcu button led ref
 CC_button button ref 5e-12
 VD_led led#d ref DC 0 EXTERNAL
-VE_led led#e ref DC 0 EXTERNAL
+VE_led led#e ref DC 1 EXTERNAL
 SO_led led#d led led#e ref hiz_led
 .model hiz_led SW( vt=0.5 vh=0 ron=50 roff=1e9 )
 .ends cuprite_cosim_mcu
@@ -608,9 +617,10 @@ subcircuit). The internal nodes of a pin are named `<pin>#<role>`, which no pin 
 An output pin is the `EXTERNAL` source `VD_<pin>` (its voltage) behind a switch with the output
 resistance, closed by the `EXTERNAL` source `VE_<pin>` (1 while driving, 0 in `HiZ`). An input pin
 has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A control is the
-`EXTERNAL` source `VD_<pin>` alone, at the pin. The values of the
-`EXTERNAL` sources come from the models through the callbacks of the shared library, so the deck
-cannot be rerun with the CLI as it is (the sources stay at 0 V).
+`EXTERNAL` source `VD_<pin>` alone, at the pin. The DC values are what the pins start with. In a
+transient analysis the values of the `EXTERNAL` sources come from the models through the callbacks of
+the shared library, so the deck cannot be rerun with the CLI as it is (the sources stay at their DC
+values).
 
 The run has the limits of the shared library
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5): one run at a time

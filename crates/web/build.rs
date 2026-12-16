@@ -26,11 +26,14 @@ fn main() {
         );
     };
     let dir = Path::new(&dir);
+    let ngspice = dir.join("libngspice.a");
     assert!(
-        dir.join("libngspice.a").is_file(),
+        ngspice.is_file(),
         "{NGSPICE_DIR} has no libngspice.a: {}",
         dir.display()
     );
+    // A library built again is linked again.
+    println!("cargo::rerun-if-changed={}", ngspice.display());
     println!("cargo::rustc-link-search=native={}", dir.display());
     println!("cargo::rustc-link-lib=static=ngspice");
 

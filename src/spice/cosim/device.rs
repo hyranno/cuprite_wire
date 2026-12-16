@@ -5,6 +5,7 @@ use crate::{
     spice::{
         SpicePartInfo,
         digital::{InputCharacteristics, OutputCharacteristics, StageSource},
+        spice_number,
         subcircuit::{
             SUBCIRCUIT_REFERENCE, assert_subcircuit_pin, is_identifier, subcircuit_part,
             subcircuit_text,
@@ -13,8 +14,16 @@ use crate::{
 };
 use std::fmt::Write;
 
-/// The value of the sources the models set.
-const EXTERNAL: &str = "DC 0 EXTERNAL";
+use super::OutputWaves;
+
+/// The arguments of a source the models set. A transient analysis adds what the model drives to the
+/// DC value `initial` ([`Session::source`]); the other analyses, and the ngspice program, which knows
+/// no `EXTERNAL`, take the DC value alone.
+///
+/// [`Session::source`]: crate::spice::shared::Session::source
+fn external(initial: f64) -> String {
+    format!("DC {} EXTERNAL", spice_number(initial))
+}
 
 /// A pin of a [`CosimDevice`]: an output, an input, or both (a bidirectional GPIO), or a control.
 #[derive(Debug, Clone, PartialEq)]
@@ -246,16 +255,18 @@ impl CosimDevice {
         let mut body = String::new();
         for pin in &self.pins {
             let p = &pin.name;
-            if let Some(output) = &pin.output {
-                body.push_str(&output.stage_lines(p, 'V', EXTERNAL, Some(EXTERNAL)));
+            let sources = OutputWaves::dc_values(pin)
+                .map(|(drive, enable)| (external(drive), enable.map(external)));
+            if let (Some(output), Some((drive, enable))) = (&pin.output, &sources) {
+                body.push_str(&output.stage_lines(p, 'V', drive, enable.as_deref()));
             }
             if let Some(input) = &pin.input {
                 body.push_str(&input.load_lines(p));
             }
-            if pin.control.is_some() {
+            if let (Some(_), Some((drive, _))) = (&pin.control, &sources) {
                 let _ = writeln!(
                     body,
-                    "{} {p} {SUBCIRCUIT_REFERENCE} {EXTERNAL}",
+                    "{} {p} {SUBCIRCUIT_REFERENCE} {drive}",
                     StageSource::Drive.element('V', p)
                 );
             }
@@ -314,7 +325,7 @@ mod tests {
             device.subcircuit(),
             ".subckt cuprite_cosim_mcu pa0 adc ref\n\
              VD_pa0 pa0#d ref DC 0 EXTERNAL\n\
-             VE_pa0 pa0#e ref DC 0 EXTERNAL\n\
+             VE_pa0 pa0#e ref DC 1 EXTERNAL\n\
              SO_pa0 pa0#d pa0 pa0#e ref hiz_pa0\n\
              .model hiz_pa0 SW( vt=0.5 vh=0 ron=50 roff=1e9 )\n\
              CC_adc adc ref 1e-11\n\
@@ -328,11 +339,12 @@ mod tests {
 
     #[test]
     fn test_control_subcircuit() {
-        let device = CosimDevice::new("panel").control("vin", ControlCharacteristics::new(1e-3));
+        let device = CosimDevice::new("panel")
+            .control("vin", ControlCharacteristics::new(1e-3).with_initial(2.5));
         assert_eq!(
             device.subcircuit(),
             ".subckt cuprite_cosim_panel vin ref\n\
-             VD_vin vin ref DC 0 EXTERNAL\n\
+             VD_vin vin ref DC 2.5 EXTERNAL\n\
              .ends cuprite_cosim_panel\n"
         );
     }
