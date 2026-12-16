@@ -138,7 +138,9 @@ break the API).
 - The waits of an `AsyncFirmware` (`Delay`, `Wait`, transactions) did not wake their task, so they
   never ended in a combinator that polls only the futures woken, such as `FuturesUnordered`.
 - A pin that a chip changes in an async transaction read as before it just after the transaction: a
-  driver waiting for a data-ready line, reading and waiting again read the same data twice.
+  driver waiting for a data-ready line, reading and waiting again read the same data twice. The
+  results of such a driver may change, by one conversion in time or in the number of samples it
+  discards: the new ones are right.
 
 ## [0.6.0] - 2026-12-14
 
