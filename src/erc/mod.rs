@@ -400,7 +400,7 @@ pub enum ErcViolationKind {
         board: String,
         /// The names of the interface values ([`Interface::names`](crate::subcircuit::Interface::names))
         /// on the net: several if they are connected on the board. The names in an array are
-        /// indices from 0 (`[0]` in the message), not the pin numbers of a connector.
+        /// indices from 0 (`index [0]` in the message), not the pin numbers of a connector.
         ports: Vec<String>,
         /// The pins on the net, all of them on the board: those of connectors (references starting
         /// with `J`) first. The message lists them by part, the first few parts and pins of each.
@@ -490,11 +490,10 @@ impl fmt::Display for ErcViolationKind {
                 ports,
                 pins,
             } => {
-                let ports: Vec<_> = ports.iter().map(|name| port_name(name)).collect();
                 write!(
                     f,
                     "net {net:?}: the interface of the board {board:?} is not connected to anything outside the board: {}; its pins on the board: ",
-                    ports.join(", ")
+                    port_names(ports)
                 )?;
                 write_pins_by_part(f, pins)
             }
@@ -511,13 +510,15 @@ impl fmt::Display for ErcViolationKind {
     }
 }
 
-/// The name of an interface value in a message: an index of an array is written `[0]`, as it would
-/// be taken for the number of a pin.
-fn port_name(name: &str) -> Cow<'_, str> {
-    if name.bytes().all(|byte| byte.is_ascii_digit()) {
-        Cow::Owned(format!("[{name}]"))
+/// The names of the values of an interface in a message: those of an array, its indices, are written
+/// `index [0], [1]`, as they would be taken for the numbers of the pins next to them.
+fn port_names(names: &[String]) -> String {
+    let is_index = |name: &String| name.bytes().all(|byte| byte.is_ascii_digit());
+    if names.iter().all(is_index) {
+        let indices: Vec<_> = names.iter().map(|name| format!("[{name}]")).collect();
+        format!("index {}", indices.join(", "))
     } else {
-        Cow::Borrowed(name)
+        names.join(", ")
     }
 }
 

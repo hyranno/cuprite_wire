@@ -728,7 +728,7 @@ fn test_board_port_not_connected() {
     assert_eq!(violation.diagnostic.trace.0[0].line(), line);
     assert_eq!(
         violation.kind().to_string(),
-        "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: [1]; \
+        "net \"x:B\": the interface of the board \"x\" is not connected to anything outside the board: index [1]; \
          its pins on the board: x/R1: 2; x/R2: 2"
     );
 
