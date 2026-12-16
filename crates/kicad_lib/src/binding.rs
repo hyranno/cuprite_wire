@@ -1239,6 +1239,53 @@ suggested from the names (not applied; check them against the datasheet):
     }
 
     #[test]
+    fn test_dependency_names_with_operators() {
+        let library = |file: &str, text: &str| {
+            let dir = std::env::temp_dir().join(format!(
+                "cuprite_dependency_names_{}_{file}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("top.lib");
+            std::fs::write(&path, text).unwrap();
+            let binding = ModelBinding {
+                library: path.to_str().unwrap().into(),
+                name: "top".into(),
+                pins: pairs(&[("1", "a"), ("2", "b")]),
+                ..Default::default()
+            };
+            let result = run(&[binding], &symbol_pins()[..2], ModelMode::Inline);
+            std::fs::remove_dir_all(&dir).unwrap();
+            result
+        };
+        let core = |body: &str| {
+            format!(".subckt top a b\nX1 a b CORE/NS\n.ends\n.subckt CORE/NS a b\n{body}\n.ends\n")
+        };
+        // The definition is copied and gives the dialect.
+        let elements = library("plain", &core("E1 a b VALUE={IF(V(a)>1,1,0)}")).unwrap();
+        let element = &elements.elements[0];
+        let names: Vec<_> = element
+            .models
+            .iter()
+            .map(|m| match m {
+                ModelDef::Inline { name, .. } => name.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["CORE/NS", "top"]);
+        assert_eq!(element.dialect, Dialect::Pspice);
+        // An encrypted one is an error.
+        let e = library("encrypted", &core("$CDNENCSTART\n00\n$CDNENCFINISH")).unwrap_err();
+        assert!(
+            e.error
+                .message
+                .starts_with("subcircuit CORE/NS (used by top) is encrypted"),
+            "{}",
+            e.error
+        );
+    }
+
+    #[test]
     fn test_code_model_files() {
         let counter = |name: &str| ModelBinding {
             library: "models/xspice/counter2.lib".into(),

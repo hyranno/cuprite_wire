@@ -337,13 +337,13 @@ fn function(pin: &IbisPinDef, name: &Ident, krate: &TokenStream) -> TokenStream 
     }
 }
 
-/// The call of `IbisBuffer` or `IbisDiffBuffer` making the buffer of `pin`, with the model chosen
-/// if any.
 /// The `# Errors` section of the functions generated for the IBIS buffers.
 pub(crate) const ERRORS_DOC: &str = "# Errors\n\
     If the file cannot be read at run time, or no longer has the pins and models that were \
     checked when compiling.";
 
+/// The call of `IbisBuffer` or `IbisDiffBuffer` making the buffer of `pin`, with the model chosen
+/// if any.
 pub(crate) fn buffer_call(pin: TokenStream, model: Option<&String>) -> TokenStream {
     match model {
         Some(model) => quote!(of_pin_model(Self::file()?, Self::COMPONENT, #pin, #model, corner)),

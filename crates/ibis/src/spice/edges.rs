@@ -161,7 +161,7 @@ pub struct Weights {
 fn follow(points: &mut Vec<(f64, f64)>, time: f64, target: f64, curve: &[(f64, f64)]) {
     let value = value_at(points, time);
     // The points after `time` are the rest of a change in progress.
-    points.retain(|&(t, _)| t <= time);
+    points.truncate(points.partition_point(|&(t, _)| t <= time));
     if value == target {
         // Hold the value reached (the end of a change cut short, or the last point).
         if points.last().is_some_and(|&(_, v)| v != value) {

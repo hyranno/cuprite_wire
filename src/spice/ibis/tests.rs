@@ -31,7 +31,7 @@ C_pkg 0.5p NA NA
 10 RX+ in
 11 RX- in
 [Diff Pin] inv_pin vdiff tdelay_typ tdelay_min tdelay_max
-8 9 NA 0.5n NA NA
+8 9 NA -0.5n NA NA
 11 10 0.1 NA NA NA
 [Series Pin Mapping] pin_2 model_name
 10 11 term
@@ -246,12 +246,15 @@ fn test_diff_buffer() {
     let tx = IbisDiffBuffer::of_pin(&ibs, "Chip", "9", Corner::Typ).unwrap();
     assert_eq!(tx.p(), &buffer("8"));
     assert_eq!(tx.n(), &buffer("9"));
-    assert_eq!((tx.vdiff(), tx.tdelay()), (None, 0.5e-9));
+    assert_eq!((tx.vdiff(), tx.tdelay()), (None, -0.5e-9));
+    assert!(tx.notes().is_empty(), "{:?}", tx.notes());
     assert_eq!(tx.termination(), None);
     // The inverting pin comes first in the row; the termination is mapped from 10 to 11.
     let rx = IbisDiffBuffer::of_pin(&ibs, "Chip", "10", Corner::Typ).unwrap();
     assert_eq!(rx.p(), &buffer("11"));
     assert_eq!((rx.vdiff(), rx.tdelay()), (Some(0.1), 0.0));
+    // A delay does not matter to an input pair.
+    assert!(rx.notes().is_empty(), "{:?}", rx.notes());
     let term = rx.termination().unwrap();
     assert_eq!(term.model_name(), "term");
     assert_eq!(
@@ -292,6 +295,38 @@ fn test_diff_buffer() {
 }
 
 #[test]
+fn test_diff_buffer_defaults() {
+    let ibs = parse(
+        &IBS.replace(
+            "11 10 0.1 NA NA NA\n",
+            "11 10 NA NA NA NA\n1 12 NA NA NA NA\n7 13 NA 1n NA NA\n",
+        )
+        .replace("[Diff Pin]", "12 IO2 io\n13 OUT2 out\n[Diff Pin]"),
+    )
+    .unwrap();
+    let pair = |pin, corner| IbisDiffBuffer::of_pin(&ibs, "Chip", pin, corner).unwrap();
+    let threshold = "[Diff Pin] gives no vdiff: the default 0.2 V of the specification is assumed";
+    let delay = "[Diff Pin] gives no tdelay_typ: the default 0 s of the specification is assumed";
+
+    let rx = pair("10", Corner::Typ);
+    assert_eq!(
+        (rx.vdiff(), rx.notes()),
+        (Some(0.2), &[threshold.to_string()][..])
+    );
+    let io = pair("1", Corner::Typ);
+    assert_eq!((io.vdiff(), io.tdelay()), (Some(0.2), 0.0));
+    assert_eq!(io.notes(), [threshold, delay]);
+
+    // `NA` as tdelay_min is 0, and as tdelay_max the typical delay.
+    assert!(pair("7", Corner::Typ).notes().is_empty());
+    let min = pair("7", Corner::Min);
+    assert_eq!((min.vdiff(), min.tdelay()), (None, 0.0));
+    assert_eq!(min.notes(), [delay.replace("_typ", "_min")]);
+    let max = pair("7", Corner::Max);
+    assert_eq!((max.tdelay(), max.notes()), (1e-9, &[][..]));
+}
+
+#[test]
 #[should_panic(expected = "must be finite")]
 fn test_diff_buffer_rejects_nan() {
     IbisDiffBuffer::new(buffer("8"), buffer("9"), Some(f64::NAN), 0.0);
@@ -304,7 +339,8 @@ fn test_diff_driver_subcircuit() {
         tx.clone(),
         DigitalSequence::new(Level::Low).at(1e-9, Level::High),
     );
-    // The inverting pin plays the complement 0.5 ns later.
+    // The delay is that of the non-inverting pin relative to the inverting one: at -0.5 ns, the
+    // inverting pin plays the complement 0.5 ns later.
     let (start, end) = (1e-9 + 0.5e-9, 1e-9 + 0.5e-9 + 1e-9);
     assert_eq!(
         driver.body(),
@@ -318,17 +354,16 @@ fn test_diff_driver_subcircuit() {
             tx.p().name
         )
     );
-    // A negative delay delays the non-inverting pin instead.
-    let early = IbisDiffDriver::new(
-        IbisDiffBuffer::new(tx.p().clone(), tx.n().clone(), None, -0.5e-9),
+    // A positive delay delays the non-inverting pin.
+    let late = IbisDiffDriver::new(
+        IbisDiffBuffer::new(tx.p().clone(), tx.n().clone(), None, 0.5e-9),
         DigitalSequence::new(Level::Low).at(1e-9, Level::High),
     );
     assert!(
-        early
-            .body()
+        late.body()
             .starts_with(&format!("VKUP kuP ref PWL( 0 0 {start:e} 0 {end:e} 1 )\n")),
         "{}",
-        early.body()
+        late.body()
     );
     let Some(SpicePartInfo::Elements { elements, .. }) = driver.spice() else {
         panic!()

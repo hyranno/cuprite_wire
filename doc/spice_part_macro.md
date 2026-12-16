@@ -166,10 +166,11 @@ default mode.)
 
 - `dialect: auto` (default) chooses `pspice` if the library has PSpice constructs (`IF(`, `&`, `|`,
   `STP(`, `LIMIT(`, `.LIB file`), `ltspice` for `uplim(` / `dnlim(`, and `ngspice` otherwise;
-  both kinds are an error. Only the model, the definitions it uses and the lines outside any
-  definition (of the sections read) count: ngspice translates a definition only when it is used,
-  so a library of many models may mix dialects. The documentation of the generated type says what was found.
-  Give the dialect explicitly to override a wrong guess.
+  both kinds are an error. The `.if (...)` of ngspice is not an `IF(`. Only the model, the
+  definitions it uses and the lines outside any definition (of the sections read) count: ngspice
+  translates a definition only when it is used, so a library of many models may mix dialects. The
+  documentation of the generated type says what was found. Give the dialect explicitly to override a
+  wrong guess.
 - `dialect: ngspice` or `ltspice` for a model using `LIMIT(x, lo, hi)` is a compile error, unless
   the model defines the function itself (`.func limit(x, lo, hi) {min(max(x, lo), hi)}`).
   ngspice's own `limit(nominal, variation)`, with two arguments, is not affected.

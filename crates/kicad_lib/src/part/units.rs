@@ -11,14 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{OptionKey, PartError, PinDef, UnitDef, err_at, pins::default_pin_ids};
-use crate::symbol::Symbol;
-
-/// A pin position in library coordinates (mm with at most 4 decimals), as an exact key.
-type Position = (i64, i64);
-
-fn position(at: (f64, f64)) -> Position {
-    ((at.0 * 1e4).round() as i64, (at.1 * 1e4).round() as i64)
-}
+use crate::symbol::{Position, Symbol};
 
 /// The units of the part made from `symbol` with the pins `pins` (of `symbol_part_pins`), with
 /// role names given by `given` (`(pin number, role name)`, the pin keyed as in `pins`). Empty for
@@ -43,7 +36,7 @@ pub(super) fn unit_defs(
     let positions: Vec<Position> = symbol
         .pins
         .iter()
-        .flat_map(|pin| pin.pads.iter().map(|_| position(pin.at)))
+        .flat_map(|pin| pin.pads.iter().map(|_| pin.position()))
         .collect();
     let members: Vec<Vec<usize>> = (1..=unit_count)
         .map(|unit| {

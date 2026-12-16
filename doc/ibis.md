@@ -155,11 +155,15 @@ let vdiff = rx.vdiff().unwrap(); // high above +vdiff, low below -vdiff
 
 - `IbisDiffBuffer::of_pin(&file, component, pin, corner)` takes the row of `[Diff Pin]` with the
   pin: the buffers of its non-inverting and inverting pins (`p()`, `n()`, each with its own model
-  and parasitics, as `IbisBuffer::of_pin`), `vdiff()` and `tdelay()` at the corner (0 when `NA`).
+  and parasitics, as `IbisBuffer::of_pin`), `vdiff()` and `tdelay()` at the corner. `NA` takes
+  the defaults of the specification, listed in the `notes()` of the pair: 0.2 V as `vdiff` of a pair
+  that receives (`None` for one that only drives), 0 as `tdelay_typ` and `tdelay_min`, and
+  `tdelay_typ` as `tdelay_max` (not listed).
   `of_pin_model` chooses the model of a `[Model Selector]` for both pins;
   `IbisDiffBuffer::new(p, n, vdiff, tdelay)` pairs any two buffers.
 - `IbisDiffDriver::new(buffer, sequence)` (pins `p`, `n`, `gnd`; `XDRV1`) plays the sequence on
-  `p` and its complement on `n`, `tdelay` later (`HiZ` releases both). A pin whose model cannot
+  `p` and its complement on `n` (`HiZ` releases both). `tdelay` is the delay of `p` after `n`: if it
+  is negative, `p` switches first. A pin whose model cannot
   drive high (open drain, as in TMDS) or low (open source) is released instead.
 - `IbisDiffReceiver::new(buffer)` (pins `p`, `n`, `gnd`; `XRX1`) puts the receiver of each buffer
   on its pin. `cuprite_wire` does not decode the difference: compare `v(p) - v(n)` with
@@ -258,6 +262,8 @@ there are none:
 ```rust
 assert!(rx.notes().is_empty(), "{:?}", rx.notes());
 ```
+
+`IbisDiffBuffer::notes()` lists the defaults taken for the pair (section 5).
 
 Model types that are not supported are errors. Packages (`[Package Model]`) and IBIS-AMI are not
 noted.

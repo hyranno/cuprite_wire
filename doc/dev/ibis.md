@@ -115,6 +115,16 @@ compared with KiCad's in the tests.
   precedence over the defaults too. `Input_ECL` and `I/O_ECL` get no default: versions 4.2 and 5.0
   give -1.475 V and -1.165 V, while 8.0 repeats 0.8 V and 2.0 V, which looks like a copying error.
   Differential types get none either (`vdiff` of `[Diff Pin]` replaces the thresholds).
+- **Defaults of `[Diff Pin]`.** In every version checked (3.2, 4.0, 4.2, 5.0, 5.1, 6.1 and 8.0),
+  `tdelay` is the launch delay of the non-inverting pin relative to the inverting one, of either
+  sign.
+  `NA` is 0 as `tdelay_typ` and `tdelay_min`, and `tdelay_typ` as `tdelay_max`; so
+  `DiffPin::delay` does not fall back to the typical delay at the minimum corner, as
+  `TypMinMax::get` does for other values. For an `NA` `vdiff`, versions since 4.2 say 200 mV, while
+  3.2 and 4.0 say 0 V in one place and 200 mV for a receiver without `vdiff` in another:
+  `DiffPin::threshold` is 200 mV whatever the version of the file. The sign of `vdiff` has no
+  meaning. `IbisDiffBuffer::notes()` lists a default only where it matters: `vdiff` if the pair
+  receives, `tdelay` if it drives.
 - **Upper-case scale suffixes are units.** The suffixes are case-sensitive (`T G M k m u n p f`),
   and other trailing letters are units, so `1.0PF` reads as 1.0 (farad). KIBIS does the same
   (`IbisParser::parseDouble` in `eeschema/sim/kibis/ibis_parser.cpp` of KiCad 10, read for reference
@@ -143,7 +153,7 @@ compared with KiCad's in the tests.
 |---|---|---|---|
 | 1 | Actual output of KiCad 10.0 `kicad-cli sch export netlist --format spice` on copies of `demos/simulation/ibis` | Section 1 | The output itself is not reproduced. |
 | 2 | ngspice 44.2, runs of decks written for this project | Section 3 | The tests and results are this project's own. |
-| 3 | IBIS Specification (up to version 8.0), IBIS Open Forum <https://ibis.org/> | Keywords, the weights of the waveforms, the default thresholds | IBIS Open Forum; text is not reproduced |
+| 3 | IBIS Specification (up to version 8.0), IBIS Open Forum <https://ibis.org/> | Keywords, the weights of the waveforms, the default thresholds, `[Diff Pin]` | IBIS Open Forum; text is not reproduced |
 | 4 | eda-ibis-parser (Python) | Read for reference only | MIT |
 
 ### License notes

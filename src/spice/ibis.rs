@@ -37,7 +37,7 @@
 //! # Differential pairs
 //!
 //! An [`IbisDiffBuffer`] is a pair of `[Diff Pin]`: the buffers of its non-inverting and
-//! inverting pins, the differential threshold `vdiff` and the delay `tdelay` of the inverting
+//! inverting pins, the differential threshold `vdiff` and the delay `tdelay` of the non-inverting
 //! pin. [`IbisDiffDriver`] drives the inverting pin with the complement of the sequence, and
 //! [`IbisDiffReceiver`] puts the receivers on both pins; the levels are read from the voltage
 //! between them against [`IbisDiffBuffer::vdiff`]. A `Series` model that the component maps
@@ -56,7 +56,7 @@ use std::{
 };
 
 use cuprite_wire_ibis::{
-    Corner, IbisFile, LookupError, Model, ModelType, Polarity,
+    Corner, DiffPin, IbisFile, LookupError, Model, ModelType, Polarity,
     spice::{Drive, Edges, Parasitics, SubcircuitError, series_subcircuit, subcircuit},
 };
 
@@ -555,12 +555,13 @@ pub struct IbisDiffBuffer {
     vdiff: Option<f64>,
     tdelay: f64,
     termination: Option<IbisSeries>,
+    notes: Vec<String>,
 }
 
 impl IbisDiffBuffer {
     /// The pair of the buffers `p` (non-inverting) and `n` (inverting), with the differential
-    /// threshold `vdiff` (in volts) and the delay `tdelay` of `n` after `p` (in seconds; negative
-    /// if `n` switches first), without a termination.
+    /// threshold `vdiff` (in volts) and the delay `tdelay` of `p` after `n` (in seconds; negative
+    /// if `p` switches first), without a termination.
     ///
     /// # Panics
     /// If `vdiff` or `tdelay` is not finite.
@@ -577,6 +578,7 @@ impl IbisDiffBuffer {
             vdiff,
             tdelay,
             termination: None,
+            notes: Vec::new(),
         }
     }
 
@@ -588,7 +590,7 @@ impl IbisDiffBuffer {
 
     /// The pair of `[Diff Pin]` of the component `component` of `file` that has the pin `pin`
     /// (either one): the buffers of its pins ([`IbisBuffer::of_pin`]), `vdiff`, `tdelay` at the
-    /// corner (0 when `NA`), and the `Series` model that `[Series Pin Mapping]` puts between the
+    /// corner ([`DiffPin::delay`]), and the `Series` model that `[Series Pin Mapping]` puts between the
     /// pins, if any.
     ///
     /// # Errors
@@ -628,12 +630,16 @@ impl IbisDiffBuffer {
         let c = file.find_component(component)?;
         let diff = c.find_diff_pin(pin)?;
         let buffer = |pin| IbisBuffer::pin_buffer(file, component, pin, choice, corner);
+        let (p, n) = (buffer(&diff.pin)?, buffer(&diff.inv_pin)?);
+        let receives = p.model_type.is_receiver() || n.model_type.is_receiver();
+        let drives = p.is_driver() || n.is_driver();
         Ok(IbisDiffBuffer {
-            p: buffer(&diff.pin)?,
-            n: buffer(&diff.inv_pin)?,
-            vdiff: diff.vdiff,
-            tdelay: diff.tdelay.map_or(0.0, |t| t.get(corner)),
+            p,
+            n,
+            vdiff: (receives || diff.vdiff.is_some()).then(|| diff.threshold()),
+            tdelay: diff.delay(corner),
             termination: IbisSeries::of_component(file, c, &diff.pin, &diff.inv_pin, corner)?,
+            notes: default_notes(diff, corner, receives, drives),
         })
     }
 
@@ -649,14 +655,23 @@ impl IbisDiffBuffer {
 
     /// The differential threshold of a receiver, in volts: the input is high when the voltage of
     /// the non-inverting pin minus that of the inverting pin is above `vdiff`, and low below
-    /// `-vdiff`. `None` when the file gives `NA`.
+    /// `-vdiff`. When the file gives `NA`, the default of the specification, 0.2 V, noted in
+    /// [`IbisDiffBuffer::notes`], or `None` for a pair that only drives.
     pub fn vdiff(&self) -> Option<f64> {
         self.vdiff
     }
 
-    /// The delay of the inverting pin after the non-inverting one when driving, in seconds.
+    /// The delay of the non-inverting pin after the inverting one when driving, in seconds (negative
+    /// if the non-inverting pin switches first).
     pub fn tdelay(&self) -> f64 {
         self.tdelay
+    }
+
+    /// What was assumed of the pair and may change the results: the default `vdiff` of a pair that
+    /// receives and the default `tdelay` of one that drives, where `[Diff Pin]` gives `NA`. What
+    /// applies to each buffer is in its own [`IbisBuffer::notes`].
+    pub fn notes(&self) -> &[String] {
+        &self.notes
     }
 
     /// The series element between the pins.
@@ -684,6 +699,28 @@ impl IbisDiffBuffer {
         let (name, text) = hashed_subcircuit("ibis", &[DIFF_P, DIFF_N], body);
         subcircuit_part([DIFF_P, DIFF_N, DIFF_GND], name, text, self.model_sources())
     }
+}
+
+/// A note for each default of the specification taken for a pair that `receives` or `drives`.
+fn default_notes(diff: &DiffPin, corner: Corner, receives: bool, drives: bool) -> Vec<String> {
+    let note = |name: &str, default: &str| {
+        format!("[Diff Pin] gives no {name}: the default {default} of the specification is assumed")
+    };
+    let mut notes = Vec::new();
+    if receives && diff.vdiff.is_none() {
+        notes.push(note("vdiff", &format!("{} V", DiffPin::DEFAULT_VDIFF)));
+    }
+    if drives {
+        match diff.tdelay {
+            None => notes.push(note("tdelay_typ", "0 s")),
+            // Other values without a minimum are the typical ones at this corner.
+            Some(t) if corner == Corner::Min && t.min.is_none() && t.typ != 0.0 => {
+                notes.push(note("tdelay_min", "0 s"));
+            }
+            Some(_) => {}
+        }
+    }
+    notes
 }
 
 const DIFF_P: &str = "p";
@@ -808,8 +845,8 @@ impl Part for IbisReceiver {
 }
 
 /// A differential IBIS driver playing a [`DigitalSequence`], with pins `p`, `n` and `gnd`: the
-/// non-inverting pin plays the sequence, the inverting pin its complement (`HiZ` stays `HiZ`)
-/// delayed by [`IbisDiffBuffer::tdelay`] (or the non-inverting pin delayed when it is negative).
+/// non-inverting pin plays the sequence delayed by [`IbisDiffBuffer::tdelay`], the inverting pin its
+/// complement (`HiZ` stays `HiZ`). A negative delay delays the inverting pin instead.
 /// A pin whose buffer cannot drive `High` (open drain and sink types) or `Low` (open source
 /// types) is released instead, as in current-mode pairs such as TMDS.
 ///
@@ -854,9 +891,9 @@ impl IbisDiffDriver {
     fn body(&self) -> String {
         let b = &self.buffer;
         let (delay_p, delay_n) = if b.tdelay >= 0.0 {
-            (0.0, b.tdelay)
+            (b.tdelay, 0.0)
         } else {
-            (-b.tdelay, 0.0)
+            (0.0, -b.tdelay)
         };
         let p = |l| pad_level(&b.p, l, false);
         let n = |l| pad_level(&b.n, l, true);

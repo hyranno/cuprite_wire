@@ -119,6 +119,8 @@ break the API).
 - `Board::allow_busy_loops` of `cuprite_wire_embedded_hal` (feature `async`) says that the tasks wait in
   loops that yield, which silences the warning about a task woken without end.
   `doc/cosimulation.md` section 4.2.
+- `IbisDiffBuffer::notes` lists the defaults taken for the `NA`s of `[Diff Pin]`, and
+  `ModelType::is_receiver` of `cuprite_wire_ibis` tells whether a model receives.
 - `cosim::DeviceIo::levels_settle_at` tells when the edges of the levels set in a step end, for a model
   that carries out something for another one. `doc/cosimulation.md` section 2.
 
@@ -142,6 +144,14 @@ break the API).
   `doc/spice_netlist_usage.md` section 3.
 - **Breaking**: `Noise::decade`, `octave` and `linear` panic if `stop` is not above `start`: ngspice
   had no band to integrate the noise over.
+- **Breaking**: the `tdelay` of an `IbisDiffBuffer` (and of `DiffPin` in `cuprite_wire_ibis`) is the
+  delay of the non-inverting pin after the inverting one, as the IBIS specification says. It was
+  taken the other way around, so `IbisDiffDriver` delayed the wrong pin: negate the one given to
+  `IbisDiffBuffer::new`. `doc/ibis.md` section 5.
+- **Breaking**: `NA` in `[Diff Pin]` takes the defaults of the specification: `IbisDiffBuffer::vdiff`
+  is 0.2 V for a pair that receives, which was `None`, and the `tdelay` at the minimum corner is 0,
+  which was the typical one. `DiffPin::threshold` and `DiffPin::delay` of `cuprite_wire_ibis` give
+  them.
 - The results of typed analyses and `wrdata` have 16 digits instead of 9 (`set numdgt=15` in the
   control block), which `print` writes to the log as well. The last point may be at the stop time but
   for a rounding error, so values and windows at the ends of a result allow one.
@@ -160,6 +170,16 @@ break the API).
 - `SampleResults::limits` counted Monte Carlo draws of the same seed and number as one circuit also
   if they had other values, from other tolerances.
 - `Stats::quantile` was NaN next to an infinite value.
+- A SPICE model that uses a definition whose name has an operator in it, such as `CORE/NS`, was
+  bound without it: an inline model (`sim_model: inline`) lacked the definition, and its dialect and
+  an encrypted block in it were not seen.
+- An inline SPICE model took the value of a `.param` up to the first space only (`r = 1k + 2k` was
+  `1k`). A value that ends with an operator is a compile error.
+- ngspice's `.if (...)` in a library was taken for PSpice's `IF(...)`, which chose the PSpice mode.
+- A KiCad symbol derived with `extends` whose `Datasheet` or `Description` is empty takes that of its
+  base symbol, as in KiCad.
+- A second `[Package]` of an IBIS component replaced the first one. It is an error, as for the other
+  keywords.
 - A `Firmware` made again on the same `Board` started with the outputs, DACs and PWM duties the one
   before it had left. It starts from power-on, as `AsyncFirmware` does in each analysis.
 - `AsyncFirmware` drops the future of the analysis before ahead of the next power-on, so that its
