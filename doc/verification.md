@@ -145,13 +145,12 @@ A measurement whose event does not happen (no crossing of the level, a single ri
 a period, a signal ending out of the band) returns `None`, so a test states what it expects with
 `unwrap` or `expect` and fails with the measurement that was missing.
 
-### 1.4 Why not `meas`
+### 1.4 `meas`
 
-`meas` commands in the deck (`SpiceDeck::control`) still work, but the results of the typed
-analyses are read one way, from `wrdata` files, and measured in Rust: a measurement can then use
-any probe (also a voltage between two nodes, which `meas ... WHEN` does not take), runs on both
-backends and with co-simulation models alike, and can be repeated on the same result with other
-windows without running ngspice again.
+`meas` commands in the deck (`SpiceDeck::control`) work too, and `Simulation::value` reads them. The
+measurements above also take a voltage between two nodes, which `meas ... WHEN` does not, and can be
+repeated on the same result with other windows without running ngspice again
+([`doc/dev/design.md`](dev/design.md#2-typed-analyses-and-probes) section 2 has the reasons).
 
 ### 1.5 Warnings of a run
 
@@ -159,6 +158,11 @@ windows without running ngspice again.
 a DC path to ground, whose operating point is then arbitrary. Check them in every test, best in the
 function of the test bench that runs the decks (`bench::run` of `sensor_frontend`). The examples below
 leave the check out.
+
+```rust
+let sim = deck.run()?;
+assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+```
 
 If a warning comes from a model you cannot change, allow that one, and say why. The texts differ
 between the versions of ngspice, so compare a part of them:
@@ -188,7 +192,7 @@ right. If it is open anyway, allow the warning as above. A PSpice model with a `
 `ISWITCH` is right in these analyses, and gives none.
 
 The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`
-([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
+([`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2).
 
 ## 2. Measuring frequency responses
 
@@ -407,7 +411,7 @@ ngspice prints its own integral, `onoise_total` and `inoise_total`, by integrati
 each element that way and adding them up, while `integrated_output` integrates their sum, so the
 two differ a little where the noise of elements with different slopes meets (less with more points
 per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
-one analysis, and keeps the results read one way, from `wrdata` files (1.4). The whole-band kT/C
+one analysis. The whole-band kT/C
 noise of an RC low-pass needs the analysis to run from well below to well above its corner.
 
 ## 4. Standard values
@@ -513,8 +517,8 @@ keys a value, so adding a part does not move the adjustments to another one.
 
 A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
 `10100`), and `vary` with no adjustments gives the same netlist. Each sample can be run, kept
-(`CUPRITE_WIRE_KEEP_RUNS`, [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
-section 5) and run again with `ngspice -b`, without the parameters and functions of a Monte Carlo
+(`CUPRITE_WIRE_KEEP_RUNS`, [`spice_netlist_usage.md`](spice_netlist_usage.md#51-results-and-failures)
+section 5.1) and run again with `ngspice -b`, without the parameters and functions of a Monte Carlo
 deck.
 
 ### 5.1 Values that are 0 nominally
@@ -989,7 +993,7 @@ symbol, datasheet, description, flags (`dnp`, `exclude_from_bom`, `exclude_from_
 of the parts with KiCad information. The `Sim.*` fields are left out, as `Sim.Library` is an
 absolute path that differs between machines; the simulation models, tolerances and ratings are
 not in it either. The pins of a unit that is not placed
-([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3) are on no net.
+([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2) are on no net.
 
 The test makes a pull request that changes the circuit without its snapshot fail. To show the
 difference in the pull request itself, a workflow can run the test and post the message, e.g. in

@@ -67,8 +67,10 @@ and builds with `cargo build --release --target wasm32-unknown-emscripten`, whic
 `<name>.js` and `<name>.wasm`; `node <name>.js` runs it. The decks are written to Emscripten's
 in-memory file system (`/tmp`), which works without options.
 
-Checked this way (a deck with a control and a model reading a pin, in Node): a run, a panic of the
-model unwinding to `run_with`, and a run after an error ngspice cannot recover from.
+Checked this way with ngspice 44.2 and Emscripten 7.0.1 (a deck with a control and a model reading a
+pin, in Node): a run, a panic of the model unwinding through the callbacks to `run_with` as on native
+targets, and a run in the same module after an error ngspice cannot recover from (`ngSpice_Init`
+again).
 
 The module's file system (Emscripten's MEMFS) holds only what the program writes. A deck
 including a library by its path on the build machine (`spice_part!` with the default

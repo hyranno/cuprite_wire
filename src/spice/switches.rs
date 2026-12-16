@@ -1,7 +1,7 @@
 //! The warning about switches in the analyses where ngspice takes them as open.
 //!
 //! ngspice does not give the state of a switch at the operating point to the small-signal analyses
-//! (`doc/dev/spice_netlist_format.md` section 6.3), so a closed one gives a wrong gain without a
+//! (`doc/dev/spice_netlist_format.md` section 6.7), so a closed one gives a wrong gain without a
 //! message. Whether a circuit has one is read from what ngspice lists of it: the models in included
 //! files are expanded there, and a PSpice `VSWITCH`, which ngspice turns into an XSPICE switch that
 //! has its state, is not an `S` element.

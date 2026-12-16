@@ -92,7 +92,7 @@ pub trait Simulator {
     /// logged with [`log::warn!`].
     ///
     /// Only the run directory of the returned result is kept as [`Simulator::run`] does; those of
-    /// the other attempts are removed.
+    /// the other attempts are removed, unless `CUPRITE_WIRE_KEEP_RUNS` is set.
     ///
     /// A co-simulation needs new models at each attempt: see [`SpiceDeck::run_retrying_by`].
     ///
@@ -306,10 +306,15 @@ impl Simulation {
         &self.log
     }
 
-    /// The warnings ngspice printed, each once, in order, followed by one if the circuit has a
-    /// switch (`S` or `W`, also in the model of a part) and the deck an analysis in which ngspice
-    /// takes it as open (`ac`, `noise`, `pz`, `sp`), and in a co-simulation by those of the models (`DeviceIo::warn`), which start with the name of the device and the time. They
-    /// are also logged with [`log::warn!`], those of ngspice once per run.
+    /// The warnings of the run, in this order:
+    ///
+    /// - those ngspice printed, each once;
+    /// - one if the circuit has a switch (`S` or `W`, also in the model of a part) and the deck an
+    ///   analysis in which ngspice takes it as open (`ac`, `noise`, `pz`, `sp`);
+    /// - in a co-simulation, those of the models (`DeviceIo::warn`), which start with the name of
+    ///   the device and the time.
+    ///
+    /// They are also logged with [`log::warn!`], those of ngspice once per run.
     ///
     /// ngspice goes on after a warning, and the results may be plausible but wrong: after
     /// `Warning: singular matrix:  check node x`, the node has no DC path to ground and its

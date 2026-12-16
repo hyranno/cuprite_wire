@@ -126,7 +126,7 @@ program or shim with this note.
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
 | [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
-| [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers |
+| [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers, firmware written with `embedded-hal`, and Verilog designs (Verilator) |
 | [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |
 | [`doc/erc.md`](doc/erc.md) | the electrical rules check |
 | [`doc/schematic.md`](doc/schematic.md) | drawing a circuit as a schematic (netlist2svg) |

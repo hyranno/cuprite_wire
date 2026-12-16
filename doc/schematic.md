@@ -65,7 +65,7 @@ and a box with the pins on none of them. A component with several symbols (the u
 op-amp) is named `U1A`, `U1B`, ... like the units of a KiCad symbol, the box last.
 
 The units of a shared part that are not placed
-([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3) are not drawn, as in KiCad,
+([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2) are not drawn, as in KiCad,
 and the others keep their letters: `U1B` if only the second op-amp is placed. A symbol is left out
 if one of its pins is not placed, except for the supply pins of an op-amp, which is then drawn
 without them. The placed pins on no drawn symbol are in the box (a supply unit placed alone is a
@@ -137,11 +137,3 @@ instance with neither parts nor a connected interface is not among them.
   named first.
 
 The renderer places the flags around the drawing as the layout goes, not on fixed sides.
-
-## 6. Checking the renderers
-
-`cargo xtask schematic` draws the golden files of the tests (`tests/golden/*_schematic.json`) and
-the drawings of [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) (the board and each subcircuit) with both renderers
-into `target/schematic/`. Both validate the JSON against their schema, and the task fails if a
-drawing cannot be made (only a warning for the known error of netlist2svg above). CI runs it on
-Linux.

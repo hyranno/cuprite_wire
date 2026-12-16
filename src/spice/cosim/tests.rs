@@ -675,7 +675,7 @@ fn test_other_analyses_see_initial_levels() {
         );
         let values = sim.result(&ac).unwrap();
         // Not of `OUT`: ngspice takes a switch as open in an AC analysis
-        // (`doc/dev/spice_netlist_format.md` section 6.3).
+        // (`doc/dev/spice_netlist_format.md` section 6.7).
         near(
             "ac",
             [&io, &io, &vin, &mix].map(|p| values.get(p).unwrap()[0].norm()),

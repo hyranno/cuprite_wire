@@ -1,6 +1,6 @@
 //! Simulation-only parts of IBIS models (feature `ibis`): a driver that plays a
-//! [`DigitalSequence`] through the I-V tables and ramps of an output buffer, and the receiver of
-//! an input buffer, single-ended or differential.
+//! [`DigitalSequence`] through the I-V tables and edges (waveforms, or else ramps) of an output
+//! buffer, and the receiver of an input buffer, single-ended or differential.
 //!
 //! An [`IbisBuffer`] is a `[Model]` of an IBIS file ([`crate::ibis`]) with the package
 //! parasitics of a pin, at a [`Corner`]. [`IbisDriver`] and [`IbisReceiver`] put it in a test

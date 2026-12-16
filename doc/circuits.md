@@ -94,6 +94,72 @@ ID as `&str` or `&String` (`r["1"]`, `u[&format!("in_{ch}")]`). An unknown pin I
 part's pin IDs; `get` returns an `Option` instead, and `iter` / `ids` list the pins in the order of
 `Part::pin_ids`.
 
+Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
+builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
+`CircuitErrorKind::ForeignNode` when the circuit is converted to a netlist. Pass nodes into a
+subcircuit through its interface. A clone of a builder shares the nodes made before cloning, but
+a node made by one of them afterwards is foreign to the other.
+
+`instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source
+location with `#[track_caller]`, which is used in error messages (section 6).
+
+### 3.1 Subcircuits
+
+A subcircuit is a `SubcircuitGenerator`. Its `Interface` type lists the nodes the circuit around
+it connects to, usually as a struct deriving `subcircuit::Interface`, generic over the type of its
+fields. The generator gets the interface nodes inside the subcircuit, and `instantiate_subcircuit`
+returns the corresponding new nodes in the outer circuit, in the same struct:
+
+```rust
+#[derive(Interface)]
+pub struct FollowerPorts<T = Node> {
+    pub input: T,
+    pub output: T,
+    pub vcc: T,
+    pub gnd: T,
+}
+
+impl SubcircuitGenerator for Follower {
+    type Options = ();
+    type Interface = FollowerPorts;
+    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: FollowerPorts) {
+        // `c` has only the interface nodes; add the parts and connect them to `ports.input`, ...
+    }
+}
+```
+
+`Interface` is also implemented for arrays (`type Interface = [Node; 2]`) and for `()`.
+The same struct holding other values gives them per interface node, e.g. the pin types of
+`check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
+
+`names()` lists the field names (or the indices of an array) in order, and `value(name)` looks a
+value up by its name. They let a table of names wire a block with many ports, such as the pin
+assignment of a microcontroller:
+
+```rust
+const PIN_ASSIGNMENT: [(&str, &str); 3] = [("sda", "PB7"), ("scl", "PB6"), ("led", "PA5")];
+
+let mcu = circuit.instantiate_part(Named("mcu", Stm32g031()));
+let ports = circuit.instantiate_subcircuit(Named("io", IoBlock));
+for (signal, pin) in PIN_ASSIGNMENT {
+    let port = ports.value(signal).expect("a port of IoBlock");
+    circuit.connect(*port, mcu[pin]);
+}
+```
+
+`from_fn` builds the struct from a function of the index, which with `names()` gives a value per
+name ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
+
+The generator is run when the circuit is built. `instantiate_subcircuit(generator)` gives it the
+options the circuit is built with (its `Options` must be the same type, e.g. `()`);
+`generator.with_options(f)` instead derives its own options from them with the function `f`:
+
+```rust
+let amp = circuit.instantiate_subcircuit(Amplifier.with_options(|board: &BoardOptions| board.amp.clone()));
+```
+
+### 3.2 Parts with several units
+
 For a part with units (`Part::unit_pins`), `unit(n)` gives the nodes of unit `n` (from 1) as a
 `circuit::UnitNodes`, indexed by role, with the pins common to every unit under their pin IDs:
 
@@ -169,74 +235,12 @@ for unit in 1..=4 {
 
 [`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs) places the four comparators of an LM339 in four channels.
 
-Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
-builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
-`CircuitErrorKind::ForeignNode` when the circuit is converted to a netlist. Pass nodes into a
-subcircuit through its interface. A clone of a builder shares the nodes made before cloning, but
-a node made by one of them afterwards is foreign to the other.
-
-A subcircuit is a `SubcircuitGenerator`. Its `Interface` type lists the nodes the circuit around
-it connects to, usually as a struct deriving `subcircuit::Interface`, generic over the type of its
-fields. The generator gets the interface nodes inside the subcircuit, and `instantiate_subcircuit`
-returns the corresponding new nodes in the outer circuit, in the same struct:
-
-```rust
-#[derive(Interface)]
-pub struct FollowerPorts<T = Node> {
-    pub input: T,
-    pub output: T,
-    pub vcc: T,
-    pub gnd: T,
-}
-
-impl SubcircuitGenerator for Follower {
-    type Options = ();
-    type Interface = FollowerPorts;
-    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: FollowerPorts) {
-        // `c` has only the interface nodes; add the parts and connect them to `ports.input`, ...
-    }
-}
-```
-
-`Interface` is also implemented for arrays (`type Interface = [Node; 2]`) and for `()`.
-The same struct holding other values gives them per interface node, e.g. the pin types of
-`check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
-
-`names()` lists the field names (or the indices of an array) in order, and `value(name)` looks a
-value up by its name. They let a table of names wire a block with many ports, such as the pin
-assignment of a microcontroller:
-
-```rust
-const PIN_ASSIGNMENT: [(&str, &str); 3] = [("sda", "PB7"), ("scl", "PB6"), ("led", "PA5")];
-
-let mcu = circuit.instantiate_part(Named("mcu", Stm32g031()));
-let ports = circuit.instantiate_subcircuit(Named("io", IoBlock));
-for (signal, pin) in PIN_ASSIGNMENT {
-    let port = ports.value(signal).expect("a port of IoBlock");
-    circuit.connect(*port, mcu[pin]);
-}
-```
-
-`from_fn` builds the struct from a function of the index, which with `names()` gives a value per
-name ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
-
-The generator is run when the circuit is built. `instantiate_subcircuit(generator)` gives it the
-options the circuit is built with (its `Options` must be the same type, e.g. `()`);
-`generator.with_options(f)` instead derives its own options from them with the function `f`:
-
-```rust
-let amp = circuit.instantiate_subcircuit(Amplifier.with_options(|board: &BoardOptions| board.amp.clone()));
-```
-
-### Boards
+### 3.3 Boards
 
 In a circuit of several boards, `instantiate_board` instantiates a subcircuit as a board of its own:
 its global labels connect only the nodes on the board, and `BuiltCircuit::boards` gives its circuit
 alone, for its KiCad netlist. `connect_pins` and `connect_pin_map` connect rows of nodes, such as the
 pins of two connectors, by their numbers. See [`boards.md`](boards.md).
-
-`instantiate_part`, `instantiate_subcircuit` and `instantiate_board` record the calling source
-location with `#[track_caller]`, which is used in error messages (section 6).
 
 ## 4. Instance names
 
@@ -289,7 +293,7 @@ or on each [board](boards.md#1-boards) (`supply/R1`).
   same pad) and `no_connect` pins do not count as sharing the name, as in KiCad. For a part with
   several units (`KicadPartInfo::units`), a pin written by its name gets the reference of its
   unit (`Net-(U1B-OUT)`), only the pins of that unit (and those of every unit) count for a shared
-  name, and a pin of every unit is a candidate in each unit. Pins written by their
+  name, and a pin of every unit is a candidate in each placed unit. Pins written by their
   name alone are preferred, and among them the smallest name in string order (not natural order:
   `Net-(R10-Pad1)` before `Net-(R9-Pad1)`); the pin type does not matter. A net of a single pin is
   `unconnected-(...)`. Pins of parts without KiCad information are used only if no pin has it,
@@ -318,13 +322,13 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `InvalidName` | empty name or label, `#` in an explicit name, or `{` or a control character in an explicit name or label; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
 | `ForeignNode` | a node created by another builder (section 3) |
-| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels`, in the keys of `Part::extra_pin_types` or in `Part::unit_pins` |
+| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels`, in the keys of `Part::extra_pin_types`, in `Part::unit_pins` or in `Part::schematic_symbols` |
 | `DuplicatePinType` | a pin with a type both in its KiCad pin information and in `Part::extra_pin_types` |
 | `DuplicateUnitPin` | a pin in more than one unit of `Part::unit_pins`, or with more than one role |
 | `UnitRoleCollision` | a role name in `Part::unit_pins` that is the pin ID of a pin common to every unit |
 | `UnitPinMismatch` | a pin whose unit in `Part::unit_pins` is not its unit in the KiCad pin information (`KicadPinInfo::unit`; a pin in no unit must have 0) |
-| `DuplicateUnitPlacement` | a unit of a shared part placed more than once (section 3; the note points at the first placement) |
-| `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3) |
+| `DuplicateUnitPlacement` | a unit of a shared part placed more than once (section 3.2; the note points at the first placement) |
+| `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3.2) |
 | `SharedPartAcrossBoards` | a unit of a shared part placed on a board that does not have the part ([`boards.md`](boards.md#1-boards) section 1) |
 | `NestedBoard` | a board inside another board ([`boards.md`](boards.md#1-boards) section 1) |
 | `PinCountMismatch` | `connect_pins` with different numbers of nodes ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
@@ -334,7 +338,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 
 Errors specific to a format are listed in
 [`kicad_netlist_usage.md`](kicad_netlist_usage.md#5-errors) section 5 and
-[`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4.
+[`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2.
 
 Warnings (`MultipleNetNames`, `LabelOnlyNet`) are kept in `Netlist::warnings` and in the ERC report,
 and are also emitted with `log::warn!` (target `cuprite_wire::error`); nothing is printed unless
@@ -344,10 +348,10 @@ the warnings, since a warning may explain an error (a net with several names nex
 net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
 `DnpSimulated`, `ToleranceNotInTransient`, `UnknownGroundNet`, `MisreadLimitFunction`;
-[`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4) are in
+[`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2) are in
 `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report. Later
 steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,
-[`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5),
+[`spice_netlist_usage.md`](spice_netlist_usage.md#52-warnings) section 5.2),
 `KicadBom::warnings()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)
 section 6) and `IbisBuffer::notes()` ([`ibis.md`](ibis.md)). Checks based on the electrical types of
 pins (ERC) are a separate step, `Netlist::erc`; see [`erc.md`](erc.md).

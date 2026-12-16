@@ -126,7 +126,6 @@ break the API).
 - `cosim::peripherals::wait_over` tells whether a wait from one time to another is over, for models of
   your own: it allows for the rounding of a time point as `reached`, but never for more than a
   thousandth of the wait. `doc/cosimulation.md` section 3.
-
 - `Simulation::warnings` has a warning if the circuit has a switch (`S` or `W`, also in the model of a
   part) and the deck an `ac`, `noise`, `pz` or `sp` analysis: ngspice takes the switch as open there, also
   if it is closed at the operating point, and gave a wrong gain without a message. A deck with such an
@@ -188,8 +187,6 @@ break the API).
   margin. `doc/verification.md` section 2.2.
 - The edges of a waveform shorter than the 9 digits of a time, such as 100 ps at 100 ms, were read as
   having no length.
-- `SampleResults::limits` counted Monte Carlo draws of the same seed and number as one circuit also
-  if they had other values, from other tolerances.
 - `Stats::quantile` was NaN next to an infinite value.
 - A SPICE model that uses a definition whose name has an operator in it, such as `CORE/NS`, was
   bound without it: an inline model (`sim_model: inline`) lacked the definition, and its dialect and

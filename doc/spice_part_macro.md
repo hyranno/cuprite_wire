@@ -154,7 +154,7 @@ from what the library (and the files it includes) uses, and record it in the ele
 | Construct | Default mode | PSpice mode |
 |---|---|---|
 | `.SUBCKT ... PARAMS: A=1`, `X... PARAMS: A=2`, `VALUE = { ... }`, `V(IN+,IN-)`, `.FUNC`, `TABLE`, `**` | ok | ok |
-| `IF(c, a, b)`, single `&` / `|`, `STP(x)` | error | ok |
+| `IF(c, a, b)`, single `&` / `\|`, `STP(x)` | error | ok |
 | `LIMIT(x, lo, hi)` | **silently 0**, or random in a `.param` | ok |
 | `.LIB "file"` (PSpice's include) | not read | read |
 | `$` after whitespace | comment | not a comment |
@@ -180,8 +180,8 @@ default mode.)
   `ltps`, with `a` appended (`psa`) if such a model is written into the deck (`sim_model: inline`).
   Without `a`, ngspice translates only the included files, so the rest of the deck keeps ngspice's
   own syntax; with it, the whole deck. Other decks run in the default mode.
-- `SpiceDeck::run` sets the mode for the run: see "Compatibility mode" in
-  [`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5.
+- `SpiceDeck::run` sets the mode for the run: see
+  [`spice_netlist_usage.md`](spice_netlist_usage.md#53-compatibility-mode) section 5.3.
 - KiCad 9 sets the mode in the simulator settings ("Compatibility mode", e.g. "PSpice" or
   "PSpice and LTSpice"). Its modes are `psa`, `lta`, `ltpsa` and `hsa` (strings of KiCad 9's
   eeschema), always for the whole netlist. Choose the matching mode there to simulate the schematic
@@ -233,8 +233,8 @@ section 6).
 - Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
   instance with `PartExt::with_spice_params`
   ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
-  section 3), which are checked against the parameters of the `.subckt` when the SPICE netlist is
-  made.
+  section 3); a parameter the subcircuit does not have is `UnknownSpiceParam` when the SPICE
+  netlist is made.
 - IBIS models are not SPICE libraries: use `ibis_part!`
   ([`ibis_part_macro.md`](ibis_part_macro.md)).
 - Mappings taken from vendor symbol files (`.olb`) or from header comments

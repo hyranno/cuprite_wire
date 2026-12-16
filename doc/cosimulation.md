@@ -219,8 +219,8 @@ impl DeviceModel for Panel {
 - A control has no output resistance and no high impedance, and is not an input: `set`, `read`,
   `rose` and `fell` panic for it. `voltage(pin)` gives its voltage.
 - A long run whose values are changed while it runs (a simulation driven by a user) needs bounded
-  memory: `.save none` ([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice)
-  section 5) keeps the last point only, and the models still read every accepted point.
+  memory: `.save none` ([`spice_netlist_usage.md`](spice_netlist_usage.md#54-shared-library)
+  section 5.4) keeps the last point only, and the models still read every accepted point.
 
 ### 2.3 Running the models without a circuit
 
@@ -624,7 +624,7 @@ the shared library, so the deck cannot be rerun with the CLI as it is (the sourc
 values).
 
 The run has the limits of the shared library
-([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5): one run at a time
+([`spice_netlist_usage.md`](spice_netlist_usage.md#54-shared-library) section 5.4): one run at a time
 in the process, and a crash of ngspice ends the test process.
 
 **When the run does not converge.** The state of the models cannot be taken back, so a retry needs
@@ -731,5 +731,5 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
 - Verilator is cycle-based: the design advances on input changes (the shim uses `After_input`),
   so it needs a clock or other inputs to do anything. Delays (`#10`) need `--timing`, which this
   build does not support.
-- Icarus Verilog is not used: the `ivlng.so` shim of Debian's ngspice 44.2 exports no symbols
-  (`undefined symbol: Cosim_setup`), and Debian's Icarus Verilog 12 has no `libvvp`.
+- Icarus Verilog is not supported
+  ([`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md#69-verilog-in-d_cosim) section 6.9).

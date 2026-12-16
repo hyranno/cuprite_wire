@@ -143,9 +143,6 @@ compared with KiCad's in the tests.
 - **Nearly dependent waveforms.** Where the equations of the weights are dependent up to rounding
   (relative determinant below `1e-9`), the weights keep their previous values, as where there is no
   solution: the rounding error, clamped to 0..=1, made a weight jump between 0 and 1.
-- **XSPICE file references are absolute.** A file parameter of a code model in a copied `.subckt`
-  (`sim_model: inline`) is made absolute, because ngspice opens it relative to its working directory
-  ([`spice_netlist_format.md`](spice_netlist_format.md#5-models-and-subcircuits) section 5).
 
 ## References
 

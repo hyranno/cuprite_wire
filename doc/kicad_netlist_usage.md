@@ -194,9 +194,6 @@ bom.write(&mut file)?;            // or `bom.to_string()`; `bom.rows()` for the 
   `description`, which `kicad_part!` takes from the symbol), the quantity, the DNP flag and any
   part field, with any label.
 - Rows are sorted by their first reference in natural order.
-- In a test, `bom.row("R1")` finds the row of a component, `bom.cell(row, "MPN")` reads a cell, and
-  `bom.display_row(row)` writes the row with the labels (`Refs=R1-R5 Value=10k ...`) for the message
-  of an assertion.
 
 **Differences the BOM does not show.** If the components of a row differ in a part field that is
 neither a column nor grouped by (an `MPN` on some of the 10k resistors, say), the BOM reads as if
@@ -212,7 +209,9 @@ assert!(bom.warnings().is_empty(), "{:?}", bom.warnings());
 
 In tests, check the rows by their structure rather than by the CSV text: `bom.rows()` gives each
 row's `references` (in natural order), `dnp` and `cells` (one per column), `bom.row("R5")` the row
-of a component, and `bom.cell(row, "MPN")` the cell of a row in the column with that label:
+of a component, and `bom.cell(row, "MPN")` the cell of a row in the column with that label.
+`bom.display_row(row)` writes a row with the labels (`Refs=R1-R5 Value=10k ...`), for the message of
+an assertion:
 
 ```rust
 let row = bom.row("R7").expect("R7 is in the BOM");

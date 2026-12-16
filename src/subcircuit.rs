@@ -1,6 +1,6 @@
 //! Reusable subcircuits: [`SubcircuitGenerator`] and the [`Interface`] of its nodes.
 //!
-//! See the guide [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md#3-nodes-parts-and-subcircuits).
+//! See the guide [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md#31-subcircuits).
 
 use std::{fmt::Debug, marker::PhantomData};
 
