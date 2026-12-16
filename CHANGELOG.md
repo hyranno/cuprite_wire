@@ -39,9 +39,12 @@ break the API).
 - `FrequencyResponse::modulus_margin` gives the smallest distance `|1 + T|` of a loop gain from -1
   (`ModulusMargin`), which also finds a resonance that the phase and gain margins miss.
 - `Signal::phasor` gives the complex amplitude of the sine of a frequency in a transient analysis,
-  for the frequency response of a circuit without an AC analysis (a switching converter) and for
-  harmonics. `analysis::Complex` implements `+`, `-`, `*`, `/` and the negation.
+  for the frequency response of a circuit without an AC analysis (a switching converter).
+  `analysis::Complex` implements `+`, `-`, `*`, `/` and the negation.
   `doc/verification.md` sections 1.2, 2.2 and 2.4.
+- `Signal::thd` gives the total harmonic distortion of a sine in a transient analysis, over whole
+  periods of the fundamental. Points too far apart for the highest harmonic are an error.
+  `doc/verification.md` section 1.2.
 - The guides link to the examples on GitHub, as the packages on crates.io do not contain them, and
   `doc/verification.md` section 1.5 shows how to check the warnings of ngspice in a test.
 - `Tolerance::absolute` is a tolerance added to the value, in its unit, for a quantity that is 0
