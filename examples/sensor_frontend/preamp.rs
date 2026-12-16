@@ -182,6 +182,25 @@ mod tests {
         assert_near("vmin", vmin, 0.01, 0.02);
     }
 
+    /// The output keeps off the rails up to 4 V peak to peak, which a distortion near 0 shows. The
+    /// sine of 4.4 V cut at 2.49 V has 20 %. The op-amp model has no distortion but clipping, so
+    /// this says nothing about the small distortion of a real op-amp.
+    #[test]
+    fn distortion() {
+        let thd = |amplitude: f64| {
+            let sine = Waveform::sin(0.0, amplitude, 1e3);
+            let bench = bench(IndependentSource::voltage(0.0).with_waveform(sine));
+            let deck = bench.deck();
+            let out = deck.voltage("/OUT").unwrap();
+            let tran = Tran::new(5e-6, 5e-3).with_start(1e-3).probe(&out);
+            let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
+            result.signal(&out).unwrap().thd(1e3, 10).unwrap()
+        };
+        assert_near("THD at 110 mV", thd(0.01), 0.0, 1e-5);
+        assert_near("THD at 2 V", thd(2.0 / 11.0), 0.0, 1e-5);
+        assert_near("THD when clipping", thd(0.4), 0.201, 0.005);
+    }
+
     /// Even when the input drives the output into the rails, no part goes beyond 90 % of its
     /// ratings: the typical ones of the basic resistors and capacitors, and 6 V for the op-amp.
     #[test]

@@ -21,7 +21,7 @@ no warnings unless the test installs a logger, so assert that there are none
 
 | Section | Test |
 |---|---|
-| 1. Waveforms | `filter::tests::step_response`: the final value and the overshoot of a step |
+| 1. Waveforms | `filter::tests::step_response`: the final value and the overshoot of a step; `preamp::tests::distortion`: the THD of a sine |
 | 2. Frequency responses | `preamp::tests::gain_and_high_pass`, `filter::tests::frequency_response`: gains and -3 dB corners |
 | 3. Noise | `preamp::tests::input_noise`: the input-referred density and the output noise in the pass band |
 | 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
@@ -88,6 +88,7 @@ an error (`SimulationError::Analysis`).
 | `period(level)`, `frequency(level)` | from the rising crossings of `level`; `None` with fewer than 2 |
 | `duty_cycle(level)` | the fraction of the time above `level`, over whole periods |
 | `phasor(frequency)` | the `Complex` amplitude of the sine of a frequency in the signal (its Fourier coefficient) |
+| `thd(fundamental, harmonics)` | the total harmonic distortion of a sine, from the 2nd harmonic to the one of the order `harmonics`, as a fraction of the fundamental |
 
 - **Between the points** the signal is a straight line, so every measurement interpolates or
   integrates exactly on those lines (`integral` and `average` by the trapezoidal rule, `rms` of
@@ -109,13 +110,29 @@ an error (`SimulationError::Analysis`).
 - **Periodic signals**: `period` averages the time between the first and the last rising
   crossing; the crossings themselves show the jitter.
 - **Sines**: `phasor(f).norm()` is the amplitude (the peak value, not RMS) of `A cos(2πft + φ)` and
-  `phasor(f).phase()` its `φ`; at the multiples of a frequency it gives the harmonics. It is
-  measured over the last whole periods in the signal, without the average and the straight line
-  between the values at their ends (a slow drift). The signal must have at least one period, or it
-  is an error. Other frequencies cancel out if the periods measured are also whole periods of
+  `phasor(f).phase()` its `φ`. It is measured over the last whole periods in the signal, without
+  the average and the straight line between the values at their ends (a slow drift). The
+  signal must have at least one period, or it is an error. Other frequencies cancel out if the periods measured are also whole periods of
   theirs: choose `f` so that a switching frequency is a multiple of it, and end the signal between
   two edges of a switching waveform. Take 50 points per period or more (`Tran::with_max_step`): the
   lines between 10 points per period cut the amplitude by 3 %, between 50 by 0.1 %.
+- **Harmonics**: `phasor` at a multiple of a frequency gives a harmonic only if the signal is
+  whole periods of the *fundamental* (cut it with `window`). Whole periods of the harmonic alone are
+  not: the 2nd to the 10th harmonic of an undistorted sine then add up to 1 % of it in a signal of
+  3.3 periods, and to 5 % in one of 3.6. `thd` cuts the signal itself.
+- **Distortion**: `thd(1e3, 10)` is 0.01 for 1 %, over the last whole periods of the fundamental.
+  Start the signal after the start-up, as what still settles counts as distortion.
+  - **A distortion that the models do not have is not simulated.** The op-amps of `basic` are linear,
+    without supply rails or a slew rate: they add no distortion to any signal, and a test that they
+    do not passes without checking anything. A model that only clips at the rails (`rrio_opamp` of
+    `sensor_frontend`) shows whether the output clips, and nothing else. Read what the model of
+    the vendor covers, and take the THD as a lower limit.
+  - The points must be at most 1/10 of a period of the highest harmonic apart, or it is an error:
+    `Tran::new(10e-6, ...)` is just enough for 10 harmonics of 1 kHz. The highest harmonic is then
+    measured 3 % low.
+  - The steps of ngspice give a linear circuit a small distortion too: 2e-5 (0.002 %) for an RC filter
+    with 100 steps per period, 5e-6 with 200 and 2e-7 with 1000. To measure a distortion near that,
+    make the step smaller; `reltol` hardly changes it.
 
 ### 1.3 Errors and `None`
 

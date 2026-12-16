@@ -573,8 +573,11 @@ impl Signal {
     /// RMS) and phase `φ`, with `t` the scale of the signal (so a `SIN` source without a delay
     /// has a phase of -90°). The ratio of the phasors of two signals is the transfer function at
     /// the frequency, as an AC analysis gives it, also for a circuit that has no operating point
-    /// to linearize at, such as a switching converter. The magnitudes at multiples of a
-    /// frequency are the harmonics.
+    /// to linearize at, such as a switching converter.
+    ///
+    /// The magnitudes at multiples of a frequency are the harmonics, but only if the signal is
+    /// whole periods of the fundamental: otherwise the fundamental does not cancel out (see below)
+    /// and looks like a distortion of several percent. [`Self::thd`] takes care of it.
     ///
     /// It is integrated over the last whole periods of the signal (as many as it has), after
     /// taking out the average and the straight line between the values at their two ends, a slow
@@ -594,10 +597,12 @@ impl Signal {
     /// If `frequency` is not finite and above 0.
     #[track_caller]
     pub fn phasor(&self, frequency: f64) -> Result<Complex, SimulationError> {
-        assert!(
-            frequency.is_finite() && frequency > 0.0,
-            "the frequency must be finite and above 0, not {frequency}"
-        );
+        check_frequency(frequency);
+        Ok(self.whole_periods(frequency)?.fourier(frequency))
+    }
+
+    /// The last whole periods of `frequency` in the signal, as many as it has.
+    fn whole_periods(&self, frequency: f64) -> Result<Signal, SimulationError> {
         // The ends of the signal may miss the last period by a rounding error.
         let periods = ((self.end() - self.start()) * frequency + 1e-6).floor();
         if periods < 1.0 {
@@ -608,25 +613,103 @@ impl Signal {
                 self.end()
             )));
         }
-        let whole = self.window(self.start().max(self.end() - periods / frequency)..)?;
-        let (start, end) = (whole.start(), whole.end());
+        self.window(self.start().max(self.end() - periods / frequency)..)
+    }
+
+    /// The Fourier coefficient of `frequency` over the whole signal, which is whole periods of it,
+    /// without the average and the straight line between the ends.
+    fn fourier(&self, frequency: f64) -> Complex {
+        let (start, end) = (self.start(), self.end());
         // Every component with whole periods between the ends has the same value at both. (The
         // averages of the first and the last period would differ by a component slower than
         // `frequency`.)
-        let slope = (whole.final_value() - whole.values[0]) / (end - start);
-        let (middle, average) = ((start + end) / 2.0, whole.average());
+        let slope = (self.final_value() - self.values[0]) / (end - start);
+        let (middle, average) = ((start + end) / 2.0, self.average());
         let omega = std::f64::consts::TAU * frequency;
         let mut sum = Complex { re: 0.0, im: 0.0 };
-        for (x, y) in whole.scale.windows(2).zip(whole.values.windows(2)) {
+        for (x, y) in self.scale.windows(2).zip(self.values.windows(2)) {
             let detrended = |i: usize| y[i] - average - slope * (x[i] - middle);
             sum = sum + fourier_of_line(omega, [x[0], x[1]], [detrended(0), detrended(1)]);
         }
         let scale = 2.0 / (end - start);
-        Ok(Complex {
+        Complex {
             re: sum.re * scale,
             im: sum.im * scale,
-        })
+        }
     }
+
+    /// The total harmonic distortion of a sine of the frequency `fundamental`: the root of the sum
+    /// of the squares of the harmonics from the 2nd to the one of the order `harmonics`, as a
+    /// fraction of the fundamental (0.01 for 1 %).
+    ///
+    /// It is measured over the last whole periods of the fundamental in the signal, like
+    /// [`Self::phasor`], so the signal need not end at a whole period. Start it after the start-up
+    /// with [`Self::window`], as what still settles counts as distortion. Noise and frequencies
+    /// that are not harmonics do not count.
+    ///
+    /// The simulation only has the distortion that its models have: that of a linear model is 0,
+    /// whatever the part does. See [`doc/verification.md`] section 1.2, also for how small a
+    /// distortion can be measured.
+    ///
+    /// [`doc/verification.md`]: https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if the signal is shorter than a period of `fundamental`, has no
+    /// sine of that frequency, or has points further apart than 1/10 of a period of the highest
+    /// harmonic, which would be measured too low (by 3 % at 10 points per period):
+    /// give the analysis a smaller step ([`Tran::with_max_step`]) or take fewer harmonics.
+    ///
+    /// # Panics
+    /// If `fundamental` is not finite and above 0, or `harmonics` is below 2.
+    ///
+    /// [`Tran::with_max_step`]: crate::spice::analysis::Tran::with_max_step
+    #[track_caller]
+    pub fn thd(&self, fundamental: f64, harmonics: u32) -> Result<f64, SimulationError> {
+        check_frequency(fundamental);
+        assert!(
+            harmonics >= 2,
+            "the highest harmonic must be the 2nd or above, not {harmonics}"
+        );
+        let whole = self.whole_periods(fundamental)?;
+        let max_step = 1.0 / (POINTS_PER_PERIOD * f64::from(harmonics) * fundamental);
+        // The steps of a simulator limited to `max_step` may be longer by a rounding error.
+        let too_long = |x: &&[f64]| x[1] - x[0] > max_step * (1.0 + 1e-6);
+        if let Some(x) = whole.scale.windows(2).find(too_long) {
+            return Err(invalid(format_args!(
+                "its points at {} and {} are {} apart: the harmonic {harmonics} of {fundamental} Hz \
+                 needs steps of {max_step} or less",
+                x[0],
+                x[1],
+                x[1] - x[0],
+            )));
+        }
+        let amplitude = whole.fourier(fundamental).norm();
+        let largest = whole.max().value.abs().max(whole.min().value.abs());
+        // The rounding errors of a constant signal leave an amplitude above 0.
+        if amplitude <= 1e-9 * largest {
+            return Err(invalid(format_args!(
+                "it has no sine of {fundamental} Hz from {} to {}",
+                whole.start(),
+                whole.end()
+            )));
+        }
+        let squares: f64 = (2..=harmonics)
+            .map(|n| whole.fourier(f64::from(n) * fundamental).norm().powi(2))
+            .sum();
+        Ok(squares.sqrt() / amplitude)
+    }
+}
+
+/// The fewest points per period of the highest harmonic that [`Signal::thd`] accepts.
+const POINTS_PER_PERIOD: f64 = 10.0;
+
+/// Panics if `frequency` is not one that a signal can have.
+#[track_caller]
+fn check_frequency(frequency: f64) {
+    assert!(
+        frequency.is_finite() && frequency > 0.0,
+        "the frequency must be finite and above 0, not {frequency}"
+    );
 }
 
 /// The integral of `y(t) exp(-j omega t)` over the line from `y[0]` at `t[0]` to `y[1]` at `t[1]`.
@@ -1036,6 +1119,80 @@ mod tests {
             }
             assert_close("even", signal.phasor(2e3).unwrap().norm(), 0.0, 1e-5);
         }
+    }
+
+    /// A sine with harmonics of 3 % and 4 % is 5 % distorted, however many periods the signal has.
+    #[test]
+    fn test_thd() {
+        let w = std::f64::consts::TAU * 1e3;
+        let sine = |t: f64| 2.5 + 10.0 * t + 0.5 * (w * t + 0.7).sin();
+        let distorted = |t: f64| sine(t) + 0.015 * (2.0 * w * t).sin() + 0.02 * (5.0 * w * t).cos();
+        for end in [1e-3, 3e-3, 3.3e-3, 3.6e-3, 10.6e-3] {
+            let pure = sampled(0.0, end, 20_000, sine);
+            assert_close("pure", pure.thd(1e3, 10).unwrap(), 0.0, 1e-5);
+            let signal = sampled(0.0, end, 20_000, distorted);
+            assert_close("distorted", signal.thd(1e3, 5).unwrap(), 0.05, 1e-5);
+            // Only the harmonics up to the given one count.
+            assert_close("2nd", signal.thd(1e3, 4).unwrap(), 0.03, 1e-5);
+        }
+        // The phasors of the same signal have the fundamental in the harmonics.
+        let pure = sampled(0.0, 3.6e-3, 20_000, sine);
+        assert!(pure.phasor(2e3).unwrap().norm() > 0.01 * 0.5);
+    }
+
+    /// The harmonics of a square wave are 1 / n of the fundamental, the even ones 0.
+    #[test]
+    fn test_thd_of_a_square_wave() {
+        let square = |t: f64| if (t % 1.0) < 0.5 { 1.0 } else { -1.0 };
+        let signal = sampled(0.25, 3.75, 100_000, square);
+        let expected = |harmonics: u32| {
+            let odd = (3..=harmonics).step_by(2);
+            odd.map(|n| f64::from(n).powi(-2)).sum::<f64>().sqrt()
+        };
+        for harmonics in [2, 3, 9, 50] {
+            let thd = signal.thd(1.0, harmonics).unwrap();
+            assert_close("square", thd, expected(harmonics), 1e-3);
+        }
+    }
+
+    /// The fewest points accepted measure the highest harmonic 3 % low; fewer are an error.
+    #[test]
+    fn test_thd_needs_points() {
+        let w = std::f64::consts::TAU;
+        let signal = |points: u32| {
+            let scale: Vec<f64> = (0..=2 * points)
+                .map(|i| f64::from(i) / f64::from(points))
+                .collect();
+            let y = |&t: &f64| (w * t).sin() + 0.1 * (5.0 * w * t).sin();
+            let values = scale.iter().map(y).collect();
+            Signal::new(scale, values).unwrap()
+        };
+        assert_close("50", signal(50).thd(1.0, 5).unwrap(), 0.0969, 1e-4);
+        let reason = signal(49).thd(1.0, 5).unwrap_err().to_string();
+        assert!(
+            reason.contains("the harmonic 5 of 1 Hz needs steps of 0.02 or less"),
+            "{reason}"
+        );
+        assert!(signal(49).thd(1.0, 4).is_ok());
+    }
+
+    #[test]
+    fn test_thd_without_a_fundamental() {
+        let reason = |f: &dyn Fn(f64) -> f64, end: f64| {
+            let signal = sampled(0.0, end, 10_000, f);
+            signal.thd(1.0, 5).unwrap_err().to_string()
+        };
+        let none = "it has no sine of 1 Hz from 0 to 3";
+        assert!(reason(&|_| 0.0, 3.0).contains(none));
+        assert!(reason(&|_| 2.1, 3.0).contains(none));
+        let short = reason(&|t| t.sin(), 0.9);
+        assert!(short.contains("shorter than a period of 1 Hz"), "{short}");
+    }
+
+    #[test]
+    #[should_panic(expected = "the highest harmonic must be the 2nd or above, not 1")]
+    fn test_thd_of_the_fundamental() {
+        let _ = signal(&[(0.0, 0.0), (1.0, 5.0)]).thd(1.0, 1);
     }
 
     /// The closed form and the series of the integral meet, and agree with a sum of small steps.

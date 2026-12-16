@@ -4,9 +4,9 @@ use super::rc_filter_bench;
 use crate::{
     circuit::{CircuitBuilder, Named, Node},
     naming::NetLabel,
-    spice::{Ammeter, IndependentSource, Simulator, Waveform},
+    spice::{Ammeter, IndependentSource, Simulator, SpiceElement, SpicePartInfo, Waveform},
     subcircuit::SubcircuitGenerator,
-    test_parts::{RcStage, Resistor, deck_of, simulation_error_message},
+    test_parts::{CustomPart, RcStage, Resistor, deck_of, simulation_error_message},
 };
 
 on_each_simulator!(
@@ -22,6 +22,7 @@ on_each_simulator!(
     typed_ac_probes,
     typed_ac_phase,
     typed_transient_phasors,
+    typed_transient_thd,
     typed_ac_measurements,
     typed_noise,
     noise_input_without_ac,
@@ -846,6 +847,59 @@ fn typed_transient_phasors(simulator: &dyn Simulator) {
             "{frequency}: {h:?} for {expected:?}"
         );
     }
+}
+
+/// The THD of a linear circuit is 0 but for the steps of the simulator, and that of a clipped sine is
+/// the theoretical one. Neither signal ends at a whole period.
+fn typed_transient_thd(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Tran;
+    let sine = IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 1.0, 1e3));
+    let thd = |circuit: &CircuitBuilder, net: &str, harmonics| {
+        let deck = deck_of(circuit);
+        let out = deck.voltage(net).unwrap();
+        let tran = Tran::new(10e-6, 13.6e-3).with_start(10e-3).probe(&out);
+        let sim = simulator.run(&deck.analysis(&tran)).unwrap();
+        let signal = sim.result(&tran).unwrap().signal(&out).unwrap();
+        signal.thd(1e3, harmonics)
+    };
+    let linear = rc_filter_bench(sine.clone());
+    let floor = thd(&linear, "/OUT", 10).unwrap();
+    assert!(floor < 1e-4, "{floor}");
+    let too_few_points = thd(&linear, "/OUT", 11).unwrap_err().to_string();
+    assert!(too_few_points.contains("needs steps"), "{too_few_points}");
+
+    let clip = SpiceElement::new('B', ["1", "2"], "V = max(min(v(IN), 0.5), -0.5)");
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(Named("v", sine));
+    let b = circuit.instantiate_part(CustomPart {
+        ref_prefix: "B",
+        spice: Some(SpicePartInfo::element(clip)),
+        ..CustomPart::valid()
+    });
+    let load = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(b["1"], load["1"]);
+    circuit.connect(b["2"], load["2"]);
+    circuit.connect(b["2"], v[IndependentSource::N]);
+    circuit.label(v[IndependentSource::P], NetLabel::global("IN"));
+    circuit.label(b["1"], NetLabel::global("OUT"));
+    circuit.label(b["2"], NetLabel::global("GND"));
+    // The Fourier coefficients of a sine of 1 clipped at sin(angle), without the factor 2 / pi.
+    let angle = 0.5f64.asin();
+    let harmonic = |n: f64| {
+        ((n - 1.0) * angle).sin() / (n - 1.0) - ((n + 1.0) * angle).sin() / (n + 1.0)
+            + 2.0 * 0.5 * (n * angle).cos() / n
+    };
+    let fundamental = angle + 0.5 * angle.cos();
+    let squares: f64 = [3.0, 5.0, 7.0, 9.0]
+        .map(|n| harmonic(n).powi(2))
+        .iter()
+        .sum();
+    let expected = squares.sqrt() / fundamental;
+    let clipped = thd(&circuit, "OUT", 10).unwrap();
+    assert!(
+        (clipped - expected).abs() < 0.01 * expected,
+        "{clipped} for {expected}"
+    );
 }
 
 /// The probes that cannot be made.

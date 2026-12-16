@@ -111,6 +111,18 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   frequency measured changes them: it gave an error of 0.6 % on a 3rd harmonic. The phase refers to
   the cosine at 0 on the scale, not at the start of the window, so the ratio of two signals needs no
   correction.
+- `Signal::thd` is a measurement of its own, not left to `phasor` at each harmonic: that cuts the
+  signal to whole periods of the harmonic, so the fundamental does not cancel out, and the result
+  (1 to 5 % for an undistorted sine) looks like a plausible distortion. `thd` cuts once, to whole
+  periods of the fundamental, and integrates every harmonic over them (`Signal::fourier`, shared with
+  `phasor`).
+- **The points `thd` needs are checked by the longest step**, not by their average number: many
+  points on the edges of a clipped sine would hide too few between them. The limit, 10 per period
+  of the highest harmonic, costs 3 % of that harmonic (`sinc²(1/10)`), and is at least 20 per period
+  of the fundamental, where uneven steps make up to 0.1 % of distortion from an undistorted sine. It is
+  an error and not a warning because the result would be too low, which passes a test. A signal
+  with a few points on straight lines (a square wave written by hand) is refused too, although it
+  would be exact: nothing tells it from a sine with too few points.
 - The result types are `OpResult` (`get -> f64`), `SweepResult` for `tran` and `dc` (`scale`,
   `get -> &[f64]`, `interpolate`) and `AcResult` (`frequency`, `get -> &[Complex]`). Asking for a
   probe the analysis does not record is a `SimulationError::Analysis`, so tests can use `?`.
@@ -789,6 +801,10 @@ Not checked:
   the netlist. ngspice's own warning reports it (`Simulation::warnings`).
 - **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
   broken for its gain**: nothing in the result tells them from a correct one.
+- **The distortion of a circuit of linear models** (`Signal::thd`,
+  [`doc/verification.md`](../verification.md#12-the-measurements) section 1.2): the signal alone does
+  not tell a model without distortion from a circuit with little of it, and a limit below which it
+  would be suspicious would reject correct circuits.
 - **An `erc_allow` that excluded nothing**: a subcircuit may need it only when checked alone, or only
   on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).
 
