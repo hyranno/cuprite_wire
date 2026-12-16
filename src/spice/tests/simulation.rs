@@ -6,7 +6,9 @@ use crate::{
     naming::NetLabel,
     spice::{
         Ammeter, IndependentSource, ModelSource, SimOptions, Simulator, SpiceElement,
-        SpicePartInfo, Waveform, analysis::Tran,
+        SpicePartInfo, Waveform,
+        analysis::{Ac, Dc, Noise, Op, Tran},
+        devices::{SwitchModel, VoltageSwitch},
     },
     test_parts::{CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
 };
@@ -22,6 +24,8 @@ on_each_simulator!(
     retry_until_convergence,
     warnings_of_floating_nodes,
     warnings_of_unknown_initial_condition,
+    warnings_of_switches_in_small_signal_analyses,
+    warnings_of_switches_in_models,
 );
 
 /// The -3 dB frequency of the RC filter is 1 / (2 pi R C).
@@ -317,4 +321,131 @@ fn test_measurement_named_error() {
         .control(["tran 10u 2m uic", r#"meas tran error_max MAX v("/OUT")"#]);
     let sim = deck.run().unwrap();
     assert!((sim.expect_value("error_max") - 1.0).abs() < 0.2);
+}
+
+/// A divider of 1 k and `switch` (pins `p`, `n`, `cp`, `cn`), closed by a control of 5 V, with 1 k in
+/// parallel to it, driven by a source with an AC value.
+fn switch_bench(switch: impl crate::circuit::IntoPart) -> CircuitBuilder {
+    let mut circuit = CircuitBuilder::new();
+    let source = circuit.instantiate_part(IndependentSource::voltage(1.0).with_ac(1.0));
+    let control = circuit.instantiate_part(IndependentSource::voltage(5.0));
+    let series = circuit.instantiate_part(Resistor("1k"));
+    let load = circuit.instantiate_part(Resistor("1k"));
+    let switch = circuit.instantiate_part(switch);
+    circuit.connect(source[IndependentSource::P], series["1"]);
+    circuit.connect(series["2"], load["1"]);
+    circuit.connect(series["2"], switch["p"]);
+    circuit.connect(control[IndependentSource::P], switch["cp"]);
+    circuit.label(load["1"], NetLabel::global("OUT"));
+    for node in [
+        source[IndependentSource::N],
+        control[IndependentSource::N],
+        load["2"],
+        switch["n"],
+        switch["cn"],
+    ] {
+        circuit.label(node, NetLabel::global("GND"));
+    }
+    circuit
+}
+
+/// ngspice takes a closed switch as open in `ac`, which is a warning, only if there are both.
+fn warnings_of_switches_in_small_signal_analyses(simulator: &dyn Simulator) {
+    let closed = VoltageSwitch::new(SwitchModel::new(2.5, 1.0, 1e9));
+    let deck = || deck_of(&switch_bench(closed));
+    let sim = simulator
+        .run(&deck().control(["op", "print v(OUT)", "ac lin 1 1k 1k", "print vm(OUT)"]))
+        .unwrap();
+    // Wrong by a factor of 500: the reason for the warning. If ngspice comes to give the small-signal
+    // gain of a closed switch, the warning is to go.
+    assert!(sim.expect_value("v(OUT)") < 1.1e-3, "{}", sim.log());
+    assert!(sim.expect_value("vm(OUT)") > 0.49, "{}", sim.log());
+    let warning = |analyses: &str| {
+        format!(
+            "ngspice takes a switch as open in {analyses}, also if it is closed at the operating \
+             point: s1"
+        )
+    };
+    assert_eq!(sim.warnings(), [warning("`ac`")]);
+
+    let warnings =
+        |deck: crate::spice::SpiceDeck| simulator.run(&deck).unwrap().warnings().to_vec();
+    // The typed analyses, and the commands in capitals.
+    let out = deck().voltage("OUT").unwrap();
+    let source = deck().source("V1").unwrap();
+    let ac = Ac::decade(1, 10.0, 100.0).probe(&out);
+    let noise = Noise::decade(&out, &source, 1, 10.0, 100.0);
+    assert_eq!(
+        warnings(deck().analysis(&ac).analysis(&noise).analysis(&Op::new())),
+        [warning("`ac` and `noise`")]
+    );
+    assert_eq!(
+        warnings(deck().control(["AC lin 1 1k 1k"])),
+        [warning("`ac`")]
+    );
+    // Directives, at a `run` command and without a control block.
+    let directive = || {
+        deck()
+            .directive(".ac lin 1 1k 1k")
+            .directive(".print ac vm(OUT)")
+    };
+    assert_eq!(warnings(directive().control(["run"])), [warning("`ac`")]);
+    assert_eq!(warnings(directive()), [warning("`ac`")]);
+
+    // Not in other analyses, nor in a circuit without switches.
+    assert_eq!(warnings(directive().control(["op"])), [""; 0]);
+    let dc = Dc::new(&source, 0.0, 1.0, 1.0).probe(&out);
+    assert_eq!(
+        warnings(deck().analysis(&dc).control(["tran 1u 10u"])),
+        [""; 0]
+    );
+    let filter = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(1.0),
+    ));
+    assert_eq!(warnings(filter.control(["ac lin 1 1k 1k"])), [""; 0]);
+}
+
+/// The switches in the models of the parts count, also those in a library, but not those a
+/// library has in other models, nor a PSpice `VSWITCH`, whose state ngspice keeps.
+fn warnings_of_switches_in_models(simulator: &dyn Simulator) {
+    let dir = crate::spice::temp_dir::TempDir::new("models").unwrap();
+    let path = dir.join("switches.lib");
+    std::fs::write(
+        &path,
+        ".subckt plain p n cp cn\n\
+         R1 p n 1k\n\
+         .ends\n\
+         .subckt native p n cp cn\n\
+         S1 p n cp cn\n+ m\n\
+         .model m SW(vt=2.5 ron=1 roff=1e9)\n\
+         .ends\n",
+    )
+    .unwrap();
+    let pspice = "\
+        .subckt pspice p n cp cn\n\
+        S1 p n cp cn m\n\
+        .model m VSWITCH(Von=3 Voff=2 Ron=1 Roff=1e9)\n\
+        .ends";
+    let run = |name: &str, model: ModelSource| {
+        let part = CustomPart {
+            pin_ids: vec!["p", "n", "cp", "cn"],
+            spice: Some(SpicePartInfo::element(
+                SpiceElement::new('X', ["p", "n", "cp", "cn"], name).with_model(model),
+            )),
+            ..CustomPart::valid()
+        };
+        let deck = deck_of(&switch_bench(part)).control(["ac lin 1 1k 1k", "print vm(OUT)"]);
+        let sim = simulator.run(&deck).unwrap();
+        (sim.expect_value("vm(OUT)"), sim.warnings().to_vec())
+    };
+    assert_eq!(run("plain", ModelSource::include(&path)).1, [""; 0]);
+    let (gain, warnings) = run("native", ModelSource::include(&path));
+    assert!(gain > 0.49, "{gain}");
+    assert!(
+        matches!(&warnings[..], [warning] if warning.ends_with("operating point: s.x1.s1")),
+        "{warnings:?}"
+    );
+    let (gain, warnings) = run("pspice", ModelSource::inline("pspice", pspice).pspice());
+    assert!(gain < 1.1e-3, "{gain}");
+    assert_eq!(warnings, [""; 0]);
 }

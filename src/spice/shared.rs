@@ -183,7 +183,7 @@ impl SharedNgspice {
             resume_unwind(panic);
         }
         let succeeded = status? == 0;
-        finish_run(deck.analyses(), dir, log, succeeded && !exited)
+        finish_run(deck, dir, log, succeeded && !exited)
     }
 }
 

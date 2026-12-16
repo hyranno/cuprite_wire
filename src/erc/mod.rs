@@ -702,11 +702,7 @@ impl Netlist {
         let mut traces = Vec::new();
         for node in net.nodes.iter().filter(|node| self.is_placed(node)) {
             let component = &self.components[node.component];
-            let pin_type = component
-                .pin_types
-                .get(&node.pin_id)
-                .copied()
-                .unwrap_or(PinType::Passive);
+            let pin_type = component.pin_type(&node.pin_id);
             let stack = match component.pins.group(&node.pin_id) {
                 Some(group) => Stack::Group {
                     component: node.component,
@@ -831,14 +827,8 @@ impl Netlist {
                     .copied()
                     .filter(|&unit| {
                         let pins = units[unit as usize - 1].pins.values().map(String::as_str);
-                        pins.chain(common.iter().copied()).any(|pin| {
-                            component
-                                .pin_types
-                                .get(pin)
-                                .copied()
-                                .unwrap_or(PinType::Passive)
-                                == pin_type
-                        })
+                        pins.chain(common.iter().copied())
+                            .any(|pin| component.pin_type(pin) == pin_type)
                     })
                     .map(name)
                     .collect()

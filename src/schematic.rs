@@ -48,9 +48,9 @@ use std::{
 
 use crate::{
     erc::ErcMark,
-    kicad::unit_letters,
+    kicad::{part::non_empty, unit_letters},
     naming::{NetLabel, natural_cmp},
-    netlist::{Component, Net, NetNode, Netlist},
+    netlist::{Component, Net, NetNode, Netlist, choose_label},
     parts::PinType,
 };
 
@@ -204,53 +204,43 @@ fn is_supply_name(name: &str) -> bool {
             .any(|prefix| upper.starts_with(prefix))
 }
 
-/// The supply a net is drawn as, if any: a net with a global label that has a power-like name,
+/// The supply a net is drawn as, if any: a net named by a global label that has a power-like name,
 /// a power pin or a power flag. The kind is that of the name on its board (`GND`), and the name drawn
-/// tells the boards apart (`supply:GND`), as their supplies are different nets.
+/// is that of the net, which tells the boards apart (`supply:GND`), as their supplies are different
+/// nets.
 fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
-    let globals = net.labels.iter().filter_map(|label| match &label.label {
-        NetLabel::Global(name) => Some((name, label.board.is_some().then(|| label.net_name()))),
-        NetLabel::Local(_) => None,
-    });
-    // The first label outside the boards, or the smallest name on a board, as the net is named.
-    let (name, name_with_board) = globals.min_by(|(_, a), (_, b)| a.cmp(b))?;
+    let labels: Vec<_> = net.labels.iter().collect();
+    let NetLabel::Global(name) = &choose_label(&labels)?.label else {
+        return None;
+    };
     let is_power = |pin_type: PinType| matches!(pin_type, PinType::PowerIn | PinType::PowerOut);
     let power_pin = net.nodes.iter().any(|node| {
         let component = &components[node.component];
-        component.is_pin_placed(&node.pin_id)
-            && component
-                .pin_types
-                .get(&node.pin_id)
-                .is_some_and(|&pin_type| is_power(pin_type))
+        component.is_pin_placed(&node.pin_id) && is_power(component.pin_type(&node.pin_id))
     });
     let power_flag = net.marks.iter().any(
         |mark| matches!(&mark.mark, ErcMark::VirtualPin { pin_type, .. } if is_power(*pin_type)),
     );
-    (is_supply_name(name) || power_pin || power_flag).then(|| {
-        let drawn = name_with_board.unwrap_or_else(|| name.clone());
-        (Supply::of_name(name), drawn)
-    })
+    (is_supply_name(name) || power_pin || power_flag)
+        .then(|| (Supply::of_name(name), net.name.clone()))
 }
 
 /// The name of a pin of a box: `<pin ID>:<KiCad pin name>`, or the pin ID if the pin has no name
-/// (or `~`) or the name is the ID.
+/// (it is empty or `~`) or the name is the ID.
 fn box_pin_name(component: &Component, pin_id: &str) -> String {
-    let name = component
-        .part
-        .kicad()
-        .and_then(|info| info.pins.get(pin_id)?.name.clone());
+    let name = (component.kicad.as_ref()).and_then(|info| non_empty(&info.pins.get(pin_id)?.name));
     match name {
-        Some(name) if name != "~" && name != pin_id => format!("{pin_id}:{name}"),
+        Some(name) if name != pin_id => format!("{pin_id}:{name}"),
         _ => pin_id.to_string(),
     }
 }
 
 /// Whether `pin_type` drives a net: such pins are on the right of a box, and a subcircuit
 /// boundary with one inside is drawn as an output of the drawing.
-fn is_output(pin_type: Option<&PinType>) -> bool {
+fn is_output(pin_type: PinType) -> bool {
     matches!(
         pin_type,
-        Some(PinType::Output | PinType::PowerOut | PinType::TriState)
+        PinType::Output | PinType::PowerOut | PinType::TriState
     )
 }
 
@@ -370,7 +360,7 @@ impl Netlist {
                             .any(|port| port.instance.to_string() == scope));
                 let flag = flag_name(net, scope, crosses).map(|name| {
                     let driven = nodes.iter().any(|node| {
-                        is_output(self.components[node.component].pin_types.get(&node.pin_id))
+                        is_output(self.components[node.component].pin_type(&node.pin_id))
                     });
                     Flag {
                         name,
@@ -587,7 +577,7 @@ fn component_cells(component: &Component, bit: impl Fn(&str) -> Option<u32>) -> 
             ports: box_pins
                 .into_iter()
                 .filter_map(|pin_id| {
-                    let direction = if is_output(component.pin_types.get(pin_id)) {
+                    let direction = if is_output(component.pin_type(pin_id)) {
                         Direction::Output
                     } else {
                         Direction::Input

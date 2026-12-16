@@ -207,7 +207,7 @@ fn wasm() -> Result<(), String> {
         "build --release --target wasm32-unknown-emscripten -p web_backup_supply",
         &envs,
     )?;
-    let built = root.join("target/wasm32-unknown-emscripten/release");
+    let built = target_dir().join("wasm32-unknown-emscripten/release");
     let site = web_example_site(&built)?;
     run_command(
         Command::new("node")
@@ -460,6 +460,13 @@ fn cargo_with_env(command: &str, envs: &[(&str, &str)]) -> Result<(), String> {
 /// The cargo running xtask, so that the tasks use its toolchain (e.g. `cargo +1.89 xtask check`).
 fn cargo_program() -> OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+/// Where cargo builds: `CARGO_TARGET_DIR`, relative to the workspace root, where the tasks run cargo,
+/// or `target`.
+fn target_dir() -> PathBuf {
+    let dir = env::var_os("CARGO_TARGET_DIR").filter(|dir| !dir.is_empty());
+    workspace_root().join(dir.unwrap_or_else(|| "target".into()))
 }
 
 fn workspace_root() -> &'static Path {

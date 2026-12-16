@@ -789,6 +789,11 @@ checks were considered and left out.
   logged at once and not at the end, as a panic leaves no result. An error of the session
   (`SimulationError::Cosimulation`) has them in its reason, as a run that stops at its limit often does
   so because of what they say; an error of ngspice does not.
+- **Switches in a small-signal analysis are a warning of the run** (`Simulation::warnings`), not of
+  `to_spice`, which does not know the analyses. Whether there is a switch is read from ngspice's own
+  listing of the expanded circuit rather than from the models: a library has definitions the circuit
+  does not use, and a PSpice `VSWITCH` is right. Whether the switch is closed is not checked, so the
+  warning also comes where open is right, and says only what ngspice does.
 - **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
   between versions, and gmin stepping that succeeds is normal for some circuits.
 - **Retries for convergence never hide what they did** (`Simulator::run_retrying`): the options that

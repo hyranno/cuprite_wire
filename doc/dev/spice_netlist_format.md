@@ -398,11 +398,20 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
 - `SendInitData` comes before the operating point of a `tran`, and the first `SendData` after it: what
   the sources give at time 0 has to be put back in `SendInitData`, or the operating point of a second
   `tran` has the values the first one ended with.
-- **A switch (`S` with a model `SW`) is open in `ac`**, whatever its control voltage: `acan.c` loads
+- **A switch (`S` with a model `SW`, `W` with `CSW`) is open in `ac`**, and in `noise`, `pz` and `sp`,
+  whatever its control, `ON` on its line or a `tran` before it: `acan.c` loads
   the devices with `MODEINITSMSIG` after the operating point, where `swload.c` takes the state from
   `CKTstate1`, which the operating point does not fill. `op` is right. Reproduce with the CLI:
   `Ve e 0 1`, `S1 out 0 e 0 m`, `.model m SW(vt=0.5 ron=50 roff=1e9)`, `Vs s 0 DC 1 AC 1`,
-  `R1 s out 50`: `op` gives `v(out)` = 0.5 V and `ac dec 1 10 100` a gain of 1.
+  `R1 s out 50`: `op` gives `v(out)` = 0.5 V and `ac dec 1 10 100` a gain of 1. `dc` and `tf` are
+  right. So is an XSPICE switch (`aswitch`), which ngspice makes of a PSpice `VSWITCH` with `Von` and
+  `Voff` and of an `ISWITCH` in its PSpice mode.
+- `listing e > <file>`, with the circuit loaded, writes the circuit with the subcircuits expanded, the
+  included files read and the PSpice switches converted, as `    38 : s.x1.s2 a out c 0 x1:sn`, the title
+  first. It lists no definition that is not used, works in the shared library and prints nothing.
+  `src/spice/switches.rs` finds the switches in it for the warning of `Simulation::warnings`. A
+  `.control` block with only this command and no `quit` leaves the analyses of the dot directives
+  running after it in batch mode. ngspice splits the file name at a space.
 - `GetVSRCData` is called about twice per accepted point (Newton iterations and trial points), but
   never with a time before the last accepted point.
 - `SendInitData` is called when a plot starts, with its type (`op1`, `tran1`) and vectors;

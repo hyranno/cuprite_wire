@@ -21,6 +21,7 @@ pub mod simulation;
 pub mod sources;
 pub mod stress;
 mod subcircuit;
+mod switches;
 mod temp_dir;
 mod terminals;
 pub mod value;

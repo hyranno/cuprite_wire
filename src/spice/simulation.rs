@@ -8,7 +8,8 @@ use std::{
 };
 
 use crate::spice::{
-    SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, retry, temp_dir::TempDir,
+    SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, retry, switches,
+    temp_dir::TempDir,
 };
 
 /// The ngspice program, run in batch mode (`ngspice -b deck.cir`).
@@ -63,12 +64,7 @@ impl Ngspice {
             .arg(dir.join(DECK_FILE))
             .current_dir(dir.path())
             .output()?;
-        finish_run(
-            deck.analyses(),
-            dir,
-            output_log(&output),
-            output.status.success(),
-        )
+        finish_run(deck, dir, output_log(&output), output.status.success())
     }
 }
 
@@ -153,9 +149,9 @@ pub(crate) fn output_log(output: &std::process::Output) -> String {
     log
 }
 
-/// The result of a run that wrote `log`: an error if it did not `succeed` or the log reports one.
+/// The result of a run of `deck` that wrote `log`: an error if it did not `succeed` or the log reports one.
 pub(crate) fn finish_run(
-    analyses: &AnalysisFiles,
+    deck: &SpiceDeck,
     dir: TempDir,
     log: String,
     succeeded: bool,
@@ -173,7 +169,8 @@ pub(crate) fn finish_run(
         dir.keep_in_place();
         log::info!("kept the run directory {}", dir.display());
     }
-    let warnings = log_warnings(&log);
+    let mut warnings = log_warnings(&log);
+    warnings.extend(switches::warning(&dir, &deck.small_signal_analyses()));
     if !warnings.is_empty() {
         log::warn!("{}", warnings_message(&warnings));
     }
@@ -181,7 +178,7 @@ pub(crate) fn finish_run(
         dir,
         log,
         warnings,
-        analyses: analyses.clone(),
+        analyses: deck.analyses().clone(),
         retry_options: None,
     })
 }
@@ -309,8 +306,9 @@ impl Simulation {
         &self.log
     }
 
-    /// The warnings ngspice printed, each once, in order, followed in a co-simulation by those of
-    /// the models (`DeviceIo::warn`), which start with the name of the device and the time. They
+    /// The warnings ngspice printed, each once, in order, followed by one if the circuit has a
+    /// switch (`S` or `W`, also in the model of a part) and the deck an analysis in which ngspice
+    /// takes it as open (`ac`, `noise`, `pz`, `sp`), and in a co-simulation by those of the models (`DeviceIo::warn`), which start with the name of the device and the time. They
     /// are also logged with [`log::warn!`], those of ngspice once per run.
     ///
     /// ngspice goes on after a warning, and the results may be plausible but wrong: after
@@ -624,6 +622,7 @@ impl From<io::Error> for SimulationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_parts::{deck_of, rc_filter};
 
     fn simulation(log: &str) -> Simulation {
         Simulation {
@@ -671,7 +670,7 @@ mod tests {
         let dir = TempDir::new("sim").unwrap();
         let path = dir.to_path_buf();
         let error = finish_run(
-            &AnalysisFiles::default(),
+            &deck_of(&rc_filter()),
             dir,
             "Error: no circuit loaded.".into(),
             true,

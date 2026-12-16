@@ -138,6 +138,9 @@ Analyses and stimuli belong to the test, not to the circuit:
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
   The `.control` block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
   `set numdgt=15`, has the typed analyses and the commands in the order they were added, and ends with `quit`.
+  A deck with an `ac`, `noise`, `pz` or `sp` analysis also writes the expanded circuit into
+  `expanded_circuit.txt` in the run directory (`listing e`), to warn of switches, which ngspice takes as
+  open there ([`verification.md`](verification.md#15-warnings-of-a-run) section 1.5).
 
 ### 3.1 Typed analyses and probes
 

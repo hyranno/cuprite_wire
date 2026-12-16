@@ -716,8 +716,9 @@ fn entries(input: ParseStream) -> syn::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// `fields`: the `Sim.*` fields are written from the `sim` block (or are the symbol's), so the
-/// user cannot give them.
+/// `fields`: the `Sim.*` fields are written from the `sim` block (or are the symbol's), and pcbnew
+/// ignores `Reference`, `Value` and `Footprint` (its comparison is exact), so the user cannot give
+/// them.
 fn fields(input: ParseStream) -> syn::Result<Pairs> {
     let entries = entries(input)?;
     if let Some(entry) = entries
@@ -728,6 +729,17 @@ fn fields(input: ParseStream) -> syn::Result<Pairs> {
             entry.key.span(),
             "`Sim.*` fields cannot be given in `fields`; give the model with `sim`",
         ));
+    }
+    for entry in &entries {
+        let message = match entry.key.value().as_str() {
+            "Value" => "pcbnew ignores a field named `Value`; give it with `value`",
+            "Footprint" => "pcbnew ignores a field named `Footprint`; give it with `footprint`",
+            "Reference" => {
+                "pcbnew ignores a field named `Reference`; the circuit numbers the parts"
+            }
+            _ => continue,
+        };
+        return Err(syn::Error::new(entry.key.span(), message));
     }
     Ok(pairs(entries))
 }

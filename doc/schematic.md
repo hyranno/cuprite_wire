@@ -109,11 +109,11 @@ one, and the symbol has no arrow.
 
 ## 4. Supplies and net names
 
-- A net is drawn as a **supply** if it has a global label and either the name looks like a
+- A net is drawn as a **supply** if it is named by a global label and either the name looks like a
   supply (`+…`, `-…`, `0`, `…GND…`, `VCC…`, `VDD…`, `VSS…`, `VEE…`, `VBAT…`) or a power pin or a
   power flag is on it. Instead of wires, each pin on it gets its own symbol, as power symbols are repeated in a
   KiCad schematic: a ground symbol for `GND`, `0` and `VSS…`, a negative supply for `-…` and
-  `VEE…`, a positive supply otherwise, labeled with the net name (`supply:GND` on a
+  `VEE…`, a positive supply otherwise, labeled with the net name (also if it has other labels; `supply:GND` on a
   [board](boards.md#1-boards) in the whole circuit). A supply pin drawn on several
   op-amps gets a symbol on each.
 - Any other **labeled net** (`NetLabel`) is named by a flag connected to it.
