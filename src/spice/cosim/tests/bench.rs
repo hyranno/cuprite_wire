@@ -427,6 +427,63 @@ fn test_run_until_limit() {
     );
 }
 
+/// The warnings of the models are in the result as in that of ngspice, and each run starts over.
+#[test]
+fn test_warnings() {
+    let bench = DeviceBench::new(["mcu", "dac"].map(CosimDevice::new));
+    fn models(warner: &mut Warner) -> DeviceModels<'_> {
+        DeviceModels::new().with_peers("mcu", &["dac"], warner)
+    }
+    for _ in 0..2 {
+        let result = bench.run(1e-6, models(&mut Warner), |_| {}).unwrap();
+        assert_eq!(result.warnings(), WARNINGS);
+    }
+    let error = reason(bench.run_until(1e-6, models(&mut Warner), |_| {}, || false));
+    let end = format!("\nwarnings of the models:\n  {}", WARNINGS.join("\n  "));
+    assert!(
+        error.starts_with("the run was not done by its limit") && error.ends_with(&end),
+        "{error}"
+    );
+    let error = reason(
+        bench
+            .with_max_points(2)
+            .run(1e-6, models(&mut Warner), |_| {}),
+    );
+    assert!(
+        error.starts_with("the run has 2 time points") && error.ends_with(&end),
+        "{error}"
+    );
+
+    let mut counter = Counter(0);
+    let models = DeviceModels::new().with("mcu", &mut counter);
+    let bench = DeviceBench::new([CosimDevice::new("mcu")]);
+    let result = bench.run(1e-6, models, |_| {}).unwrap();
+    assert_eq!(result.warnings(), [""; 0]);
+}
+
+/// Messages that differ at every point are kept up to a number.
+#[test]
+fn test_many_warnings() {
+    let mut mcu = Model(|io: &mut DeviceIo<'_>| {
+        io.warn("the same");
+        let time = io.time();
+        io.warn(format!("now it is {time:e}"));
+        io.wake_at(time + 1e-6);
+    });
+    let models = DeviceModels::new().with("mcu", &mut mcu);
+    let bench = DeviceBench::new([CosimDevice::new("mcu")]);
+    let result = bench.run(29.5e-6, models, |_| {}).unwrap();
+    assert_eq!(result.times().len(), 31);
+    let warnings = result.warnings();
+    assert_eq!(warnings.len(), 21, "{warnings:?}");
+    assert!(warnings[19].contains("now it is 1.8"), "{warnings:?}");
+    assert_eq!(
+        warnings[20],
+        "the device \"mcu\" gave other warnings 12 more times: only the first 20 different ones \
+         are kept"
+    );
+}
+
 #[test]
 #[should_panic(expected = "the run ended at its first point")]
 fn test_signal_of_one_point() {

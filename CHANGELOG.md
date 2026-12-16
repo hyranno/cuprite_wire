@@ -105,6 +105,13 @@ break the API).
   when the run calls it is a panic that says to end it before the next `.await`.
   `doc/cosimulation.md` section 4.4.
 - `cosim::peripherals::Pwm::pin`, as `Adc` and `Dac` have.
+- `cosim::DeviceIo::warn` lets the model of a device or a chip give a warning, such as a use against
+  its datasheet, that a test reads: in `Simulation::warnings`, after those of ngspice, and in the new
+  `BenchResult::warnings`, with the device and the time. The message of a
+  `SimulationError::Cosimulation` has the warnings before it. `doc/cosimulation.md` section 2.
+- `Board::allow_busy_loops` of `cuprite_wire_embedded_hal` (feature `async`) says that the tasks wait in
+  loops that yield, which silences the warning about a task woken without end.
+  `doc/cosimulation.md` section 4.2.
 - `cosim::DeviceIo::levels_settle_at` tells when the edges of the levels set in a step end, for a model
   that carries out something for another one. `doc/cosimulation.md` section 2.
 
@@ -134,7 +141,7 @@ break the API).
   destructors do not undo what the new future sets.
 - In an `AsyncFirmware`, what a task signaled to another one polled before it arrived at the next time
   point only, which in a `DeviceBench` may be the end of the run. It arrives at the same time. A task
-  in a busy loop is polled up to 1000 times a point, with a warning in the log.
+  in a busy loop is polled up to 1000 times a point, with a warning in the result.
 - The waits of an `AsyncFirmware` (`Delay`, `Wait`, transactions) did not wake their task, so they
   never ended in a combinator that polls only the futures woken, such as `FuturesUnordered`.
 - A pin that a chip changes in an async transaction read as before it just after the transaction: a

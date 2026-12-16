@@ -24,11 +24,13 @@ mod bench;
 mod device;
 pub mod peripherals;
 mod session;
+mod warnings;
 
 pub use bench::{BenchIo, BenchResult, DeviceBench};
 pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
 pub(crate) use session::CosimSession;
 use session::OutputWaves;
+use warnings::{DeviceWarnings, with_warnings};
 
 use crate::spice::{
     SharedNgspice, SpiceDeck,
@@ -164,6 +166,7 @@ pub struct DeviceIo<'a> {
     first: bool,
     pins: &'a mut [PinState],
     wakes: &'a mut Vec<f64>,
+    warnings: &'a mut DeviceWarnings,
     /// The peers of the model ([`DeviceModels::with_peers`]); `None` while taken.
     peers: &'a mut [Option<Peer>],
 }
@@ -183,6 +186,7 @@ pub struct Peer {
     first: bool,
     pins: Vec<PinState>,
     wakes: Vec<f64>,
+    warnings: DeviceWarnings,
 }
 
 impl Peer {
@@ -200,6 +204,7 @@ impl Peer {
             first: self.first,
             pins: &mut self.pins,
             wakes: &mut self.wakes,
+            warnings: &mut self.warnings,
             peers: &mut [],
         }
     }
@@ -452,6 +457,21 @@ impl DeviceIo<'_> {
             self.wakes.push(time);
         }
     }
+
+    /// Gives a warning about the run, for what may be intended or does not stop the model: a use
+    /// of a chip against its datasheet, a value out of its range. A test reads it in the result,
+    /// [`Simulation::warnings`] or [`BenchResult::warnings`], with the name of the device (that of
+    /// the peer for [`Peer::io`]) and the time before it; an error that ends a run in
+    /// [`SimulationError::Cosimulation`] has the warnings before it in its reason. It is also logged
+    /// at once with [`log::warn!`], which shows it if the run ends with a panic.
+    ///
+    /// The same message of a device is given once per run, at its first time, so a model can call
+    /// this at every point. Leave out what differs at each call (the time is added): only the first
+    /// 20 different messages of a device are kept, and one more warning tells how many times it gave
+    /// others.
+    pub fn warn(&mut self, message: impl AsRef<str>) {
+        self.warnings.add(self.time, message.as_ref());
+    }
 }
 
 /// A model and the devices it drives.
@@ -544,7 +564,10 @@ impl SharedNgspice {
             deck.transients(),
         )
         .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })?;
-        let result = self.run_session(deck, Some(&mut session));
+        let mut result = self.run_session(deck, Some(&mut session));
+        if let Ok(simulation) = &mut result {
+            simulation.add_warnings(session.warnings());
+        }
         // The error of the session comes first: an error of ngspice may follow from it.
         let Some(reason) = session.take_error() else {
             return result;
@@ -554,6 +577,7 @@ impl SharedNgspice {
             Err(SimulationError::Ngspice { dir, .. }) => Some(dir),
             Err(_) => None,
         };
+        let reason = with_warnings(reason, &session.warnings());
         Err(SimulationError::Cosimulation { reason, dir })
     }
 }

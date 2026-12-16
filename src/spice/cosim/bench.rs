@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{
     CosimDevice, CosimInstance, CosimPin, CosimSession, DeviceModels, peripherals::reached,
-    session::near_stop,
+    session::near_stop, warnings::with_warnings,
 };
 use crate::spice::{
     GROUND, SimulationError, analysis::is_positive, deck::TransientCommand,
@@ -168,7 +168,8 @@ impl DeviceBench {
     /// [`SimulationError::Cosimulation`] if the models do not match the devices (as
     /// [`SharedNgspice::run_with`]), nothing gives the voltage of a pin, the time does not go on (a
     /// model that asks again and again for the next instant), or there are more time points than
-    /// [`DeviceBench::with_max_points`].
+    /// [`DeviceBench::with_max_points`]. The reason ends with the warnings the models gave before
+    /// ([`DeviceIo::warn`](super::DeviceIo::warn)).
     ///
     /// # Panics
     /// If `stop` is not finite and positive. A panic of a model or of `drive` is passed on.
@@ -248,13 +249,15 @@ impl DeviceBench {
         );
         self.try_run(limit, models, drive, done)
             .and_then(|(result, done)| {
-                done.then_some(result).ok_or_else(|| {
-                    format!(
-                        "the run was not done by its limit of {limit:e} s (the condition of \
-                         `run_until` was never true, or the future of `block_on` did not \
-                         complete): what it waits for does not happen, or the limit is too short"
-                    )
-                })
+                if done {
+                    return Ok(result);
+                }
+                let reason = format!(
+                    "the run was not done by its limit of {limit:e} s (the condition of \
+                     `run_until` was never true, or the future of `block_on` did not \
+                     complete): what it waits for does not happen, or the limit is too short"
+                );
+                Err(with_warnings(reason, &result.warnings))
             })
             .map_err(|reason| SimulationError::Cosimulation { reason, dir: None })
     }
@@ -264,14 +267,30 @@ impl DeviceBench {
         &self,
         stop: f64,
         models: DeviceModels<'_>,
-        mut drive: impl FnMut(&mut BenchIo<'_>),
-        mut done: impl FnMut() -> bool,
+        drive: impl FnMut(&mut BenchIo<'_>),
+        done: impl FnMut() -> bool,
     ) -> Result<(BenchResult, bool), String> {
         let transient = TransientCommand {
             stop: Some(stop),
             starts_after_zero: false,
         };
         let mut session = CosimSession::new(&self.instances(), models.models, vec![transient])?;
+        let result = self.run_session(&mut session, stop, drive, done);
+        let warnings = session.warnings();
+        match result {
+            Ok((result, done)) => Ok((BenchResult { warnings, ..result }, done)),
+            Err(reason) => Err(with_warnings(reason, &warnings)),
+        }
+    }
+
+    /// [`DeviceBench::try_run`] with the models in `session`, without their warnings.
+    fn run_session(
+        &self,
+        session: &mut CosimSession<'_>,
+        stop: f64,
+        mut drive: impl FnMut(&mut BenchIo<'_>),
+        mut done: impl FnMut() -> bool,
+    ) -> Result<(BenchResult, bool), String> {
         let vectors: Vec<String> = (0..self.net_count)
             .map(net_node)
             .chain(["time".to_string()])
@@ -282,11 +301,12 @@ impl DeviceBench {
             bench: self.clone(),
             times: Vec::new(),
             volts: vec![Vec::new(); self.net_count],
+            warnings: Vec::new(),
         };
         let mut pending = PendingTimes::default();
         let mut time = 0.0;
         loop {
-            let mut nets = self.solve(&session, time);
+            let mut nets = self.solve(session, time);
             drive(&mut BenchIo {
                 bench: self,
                 time,
@@ -541,19 +561,27 @@ impl BenchIo<'_> {
     }
 }
 
-/// The voltages of the pins in a run of a [`DeviceBench`].
+/// The voltages of the pins in a run of a [`DeviceBench`], and the warnings of its models.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchResult {
     bench: DeviceBench,
     times: Vec<f64>,
     /// For each net, its voltage at each of the times.
     volts: Vec<Vec<f64>>,
+    warnings: Vec<String>,
 }
 
 impl BenchResult {
     /// The time points, from 0 to the stop time, or to the end of a [`DeviceBench::run_until`].
     pub fn times(&self) -> &[f64] {
         &self.times
+    }
+
+    /// The warnings the models gave ([`DeviceIo::warn`](super::DeviceIo::warn)), in order, as in
+    /// [`Simulation::warnings`](crate::spice::Simulation::warnings). A test of a run that should
+    /// have none can `assert!(result.warnings().is_empty(), "{:?}", result.warnings())`.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The voltage of a pin over the run, to measure. It is linear between the time points: a

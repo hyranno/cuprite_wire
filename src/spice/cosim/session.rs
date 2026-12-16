@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     CosimDevice, CosimInstance, CosimPin, DeviceIo, DeviceModel, Drive, ModelBinding, Peer,
-    PinState,
+    PinState, warnings::DeviceWarnings,
 };
 use crate::spice::{
     GROUND,
@@ -110,6 +110,7 @@ struct DeviceRun<'m> {
     vectors: Vec<Option<usize>>,
     /// Whether an accepted point of the current plot has been seen.
     started: bool,
+    warnings: DeviceWarnings,
 }
 
 impl DeviceRun<'_> {
@@ -220,6 +221,8 @@ pub(crate) struct CosimSession<'m> {
     /// The stop time of the current transient analysis, if known.
     stop: Option<f64>,
     wakes: Vec<f64>,
+    /// The warnings of the models, in the order they were given.
+    warnings: Vec<String>,
     /// Why the models cannot be run (a node of a pin is not in the plot); the models are not
     /// called after it.
     error: Option<String>,
@@ -229,6 +232,12 @@ impl<'m> CosimSession<'m> {
     /// Why the models could not be run, after the run.
     pub(crate) fn take_error(&mut self) -> Option<String> {
         self.error.take()
+    }
+
+    /// The warnings of the models in the run, in the order they were given.
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        let omitted = self.devices.iter().filter_map(|d| d.warnings.omitted());
+        self.warnings.iter().cloned().chain(omitted).collect()
     }
 
     /// Binds the models to the devices of a netlist by name. `transients` are the
@@ -302,6 +311,7 @@ impl<'m> CosimSession<'m> {
                     .collect(),
                 vectors: Vec::new(),
                 started: false,
+                warnings: DeviceWarnings::new(name),
             });
         }
         if let Some((name, _)) = models.into_iter().flatten().next() {
@@ -335,6 +345,7 @@ impl<'m> CosimSession<'m> {
             starts_after_zero: false,
             stop: None,
             wakes: Vec::new(),
+            warnings: Vec::new(),
             error: None,
         })
     }
@@ -368,6 +379,7 @@ impl CosimSession<'_> {
                     first: !std::mem::replace(&mut peer.started, true),
                     pins: std::mem::take(&mut peer.pins),
                     wakes: Vec::new(),
+                    warnings: std::mem::take(&mut peer.warnings),
                 })
             })
             .collect();
@@ -383,12 +395,14 @@ impl CosimSession<'_> {
                 first,
                 pins: &mut device.pins,
                 wakes: &mut self.wakes,
+                warnings: &mut device.warnings,
                 peers: &mut peers,
             });
         let mut missing = peer_indices.clone();
         for mut peer in peers.into_iter().flatten() {
             self.wakes.append(&mut peer.wakes);
             self.devices[peer.device].pins = peer.pins;
+            self.devices[peer.device].warnings = peer.warnings;
             missing.retain(|&p| p != peer.device);
         }
         if !missing.is_empty() {
@@ -403,6 +417,7 @@ impl CosimSession<'_> {
             );
         }
         for &d in std::iter::once(&index).chain(&peer_indices) {
+            self.warnings.extend(self.devices[d].warnings.take_new());
             for pin in &mut self.devices[d].pins {
                 if let (Some(drive), Some(waves)) = (pin.request.take(), &mut pin.waves) {
                     waves.apply(&pin.pin, time, drive, breakpoint);

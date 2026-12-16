@@ -51,7 +51,8 @@ const MAX_POLLS: usize = 1000;
 /// task signals to another one joined with it (a signal, a channel, a mutex released) arrives at
 /// once, whatever their order. A loop that waits for a flag and yields
 /// (`while !done() { yield_now().await }`) is woken without end; after 1000 polls at a point, it
-/// goes on at the next one, with a warning in the log ([`log::warn!`]) once per transient analysis.
+/// goes on at the next one, with a warning in the result ([`DeviceIo::warn`]), once per run. A
+/// firmware that waits in such loops says so with [`Board::allow_busy_loops`].
 ///
 /// Compared with [`Firmware`](crate::Firmware):
 ///
@@ -72,8 +73,6 @@ pub struct AsyncFirmware<M, F> {
     /// The future of the current transient analysis, until it completes.
     task: Option<Pin<Box<F>>>,
     woken: Arc<Woken>,
-    /// Whether the warning of [`MAX_POLLS`] was given in the current transient analysis.
-    warned: bool,
 }
 
 /// Whether the future was woken since its last poll.
@@ -98,12 +97,11 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> AsyncFirmware<M, F> {
             make_task,
             task: None,
             woken: Arc::default(),
-            warned: false,
         }
     }
 
-    /// Polls the future at the point `time`, again while it is woken.
-    fn poll(&mut self, time: f64) {
+    /// Polls the future at the point of `io`, again while it is woken.
+    fn poll(&mut self, io: &mut DeviceIo<'_>) {
         let Some(task) = &mut self.task else { return };
         // What a wait waits for may have come at this point: each looks again.
         let waiting = std::mem::take(&mut self.board.state.borrow_mut().waiting);
@@ -121,13 +119,13 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> AsyncFirmware<M, F> {
                 return;
             }
         }
-        if !std::mem::replace(&mut self.warned, true) {
-            log::warn!(
-                "the firmware was still woken after {MAX_POLLS} polls at {time:e} s, so it goes on \
-                 at the next time point, here and at later points. This is right for a task that \
-                 waits in a loop for a flag and yields; but tasks that hand over more than that at \
-                 one time are late"
-            );
+        if !self.board.state.borrow().busy_loops_allowed {
+            io.warn(format!(
+                "the firmware was still woken after {MAX_POLLS} polls at one time, so it goes on \
+                 at the next time point, here and at later points. Tasks that hand over more than \
+                 that at one time are late; but this is right for a task that waits in a loop for \
+                 a flag and yields: `Board::allow_busy_loops` silences this warning"
+            ));
         }
     }
 }
@@ -140,14 +138,13 @@ impl<M: FnMut() -> F, F: Future<Output = ()>> DeviceModel for AsyncFirmware<M, F
             self.task = None;
             self.board.state.borrow_mut().waiting.clear();
             self.board.power_on();
-            self.warned = false;
         }
         self.board.begin(io);
         self.board.capture(io);
         if first {
             self.task = Some(Box::pin((self.make_task)()));
         }
-        self.poll(io.time());
+        self.poll(io);
         self.board.end(io);
     }
 }
@@ -156,6 +153,17 @@ impl Board {
     /// A delay (the async `DelayNs`) in the simulated time.
     pub fn delay(&self) -> Delay {
         Delay(self.clone())
+    }
+
+    /// Says that the tasks of the firmware wait in busy loops
+    /// (`while !done() { yield_now().await }`), so that an [`AsyncFirmware`] or [`Board::block_on`]
+    /// with this board does not warn when they are woken without end. They run as without it: the
+    /// firmware goes on at the next time point after 1000 polls at one.
+    ///
+    /// It also hides that tasks which hand over more than that at one time are late, so call it only
+    /// for a firmware that has such a loop.
+    pub fn allow_busy_loops(&self) {
+        self.state.borrow_mut().busy_loops_allowed = true;
     }
 
     /// Runs `future` without a circuit, as the firmware of the device named `device` of `bench`,
@@ -208,7 +216,7 @@ impl Board {
     ///
     /// # Errors
     /// [`SimulationError::Cosimulation`] if the future does not complete by `limit`, and as
-    /// [`DeviceBench::run`].
+    /// [`DeviceBench::run`]. The warnings of the run so far, which may tell why, are in its reason.
     ///
     /// # Panics
     /// If `limit` is not finite and positive. A panic of the future (a failed check), of a chip, of

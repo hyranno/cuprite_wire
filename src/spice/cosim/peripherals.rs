@@ -348,7 +348,7 @@ impl Pwm {
 mod tests {
     use super::*;
     use crate::spice::{
-        cosim::{CosimPin, PinState},
+        cosim::{CosimPin, DeviceWarnings, PinState},
         digital::{InputCharacteristics, OutputCharacteristics},
     };
 
@@ -384,6 +384,7 @@ mod tests {
                 first: false,
                 pins: &mut pins,
                 wakes: &mut wakes,
+                warnings: &mut DeviceWarnings::default(),
                 peers: &mut [],
             };
             assert_eq!(adc.read(&io), code, "{voltage} V");
@@ -400,6 +401,7 @@ mod tests {
             first: true,
             pins: &mut pins,
             wakes: &mut Vec::new(),
+            warnings: &mut DeviceWarnings::default(),
             peers: &mut [],
         });
         pins[1].request
@@ -460,6 +462,7 @@ mod tests {
                 first: time == 0.0,
                 pins: &mut pins,
                 wakes: &mut wakes,
+                warnings: &mut DeviceWarnings::default(),
                 peers: &mut [],
             };
             let due = timer.due(&mut io);

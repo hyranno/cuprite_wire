@@ -3,7 +3,8 @@
 mod bench;
 
 use super::{
-    ControlCharacteristics, CosimDevice, DeviceIo, DeviceModel, DeviceModels, PinIndex, PinState,
+    ControlCharacteristics, CosimDevice, DeviceIo, DeviceModel, DeviceModels, DeviceWarnings,
+    PinIndex, PinState,
 };
 use crate::{
     circuit::CircuitBuilder,
@@ -309,6 +310,7 @@ fn test_buses() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        warnings: &mut DeviceWarnings::default(),
         peers: &mut [],
     };
     assert_eq!(io.read_bus(["d0", "d1", "d2"]), 0b101);
@@ -340,6 +342,7 @@ fn test_levels_settle_at() {
             first: false,
             pins: &mut pins,
             wakes: &mut Vec::new(),
+            warnings: &mut DeviceWarnings::default(),
             peers: &mut [],
         };
         set(&mut io);
@@ -378,6 +381,7 @@ fn test_bus_overflow() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        warnings: &mut DeviceWarnings::default(),
         peers: &mut [],
     };
     io.set_bus(["q0", "q1"], 4);
@@ -394,6 +398,7 @@ fn test_set_voltage_out_of_range() {
         first: false,
         pins: &mut pins,
         wakes: &mut wakes,
+        warnings: &mut DeviceWarnings::default(),
         peers: &mut [],
     };
     io.set_voltage("q0", 3.3);
@@ -719,6 +724,69 @@ fn test_uic_starts_at_first_point() {
     assert_times(&falls, [0.1e-6, 0.5e-6, 0.9e-6], 5e-9);
 }
 
+/// Warns at every point: about itself, and as its peer.
+struct Warner;
+
+impl DeviceModel for Warner {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        io.warn("the buffer is full");
+        if io.time() >= 0.5e-6 {
+            io.warn(String::from("it is late"));
+        }
+        let mut dac = io.take_peer("dac");
+        dac.io().warn("the buffer is full");
+        io.return_peer(dac);
+        io.wake_at(0.5e-6);
+    }
+}
+
+/// The warnings of [`Warner`]: each once, with its device, at its first time.
+const WARNINGS: [&str; 3] = [
+    "the device \"mcu\" at 0e0 s: the buffer is full",
+    "the device \"dac\" at 0e0 s: the buffer is full",
+    "the device \"mcu\" at 5e-7 s: it is late",
+];
+
+/// The warnings of the models are those of the simulation, once also in a run of two analyses, and
+/// are in the error of a run that fails.
+#[test]
+fn test_model_warnings() {
+    let devices = || {
+        let dac = CosimDevice::new("dac").output("out", OutputCharacteristics::cmos(3.3));
+        [
+            CosimDevice::new("mcu").input("in", InputCharacteristics::cmos(3.3)),
+            dac,
+        ]
+    };
+    let mut circuit = CircuitBuilder::new();
+    let [mcu, dac] = devices().map(|device| circuit.instantiate_part(device));
+    circuit.connect(dac["out"], mcu["in"]);
+    circuit.label(dac["out"], NetLabel::local("OUT"));
+    for device in [&mcu, &dac] {
+        circuit.label(device[CosimDevice::GND], NetLabel::global("GND"));
+    }
+    let run = |control: &[&str]| {
+        let deck = deck_of(&circuit).control(control.iter().map(|line| line.to_string()));
+        deck.run_with(DeviceModels::new().with_peers("mcu", &["dac"], &mut Warner))
+    };
+    let simulation = run(&["tran 10n 1u", "tran 10n 1u"]).unwrap();
+    assert_eq!(simulation.warnings(), WARNINGS);
+
+    // The second analysis cannot be co-simulated.
+    let error = run(&["tran 10n 1u", "tran 10n 1u 0.5u"]).unwrap_err();
+    let SimulationError::Cosimulation {
+        reason,
+        dir: Some(dir),
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(reason.contains("tstart"), "{reason}");
+    let end = format!("\nwarnings of the models:\n  {}", WARNINGS.join("\n  "));
+    assert!(reason.ends_with(&end), "{reason}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// An error of the session is reported even if ngspice also fails after it.
 #[test]
 fn test_session_error_comes_before_ngspice_error() {
@@ -958,6 +1026,7 @@ fn test_peer_taken_twice() {
             first: true,
             pins: Vec::new(),
             wakes: Vec::new(),
+            warnings: DeviceWarnings::default(),
         })
     };
     let mut wakes = Vec::new();
@@ -967,6 +1036,7 @@ fn test_peer_taken_twice() {
         first: true,
         pins: &mut [],
         wakes: &mut wakes,
+        warnings: &mut DeviceWarnings::default(),
         peers: &mut peers,
     };
     let _adc = io.take_peer("adc");

@@ -38,7 +38,6 @@ dependencies = [
  "embassy-futures",
  "embedded-hal",
  "embedded-hal-async",
- "log",
 ]
 
 [[package]]

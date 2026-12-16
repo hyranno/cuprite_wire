@@ -70,6 +70,7 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | `set_bus(pins, value)` | drives the outputs to the bits of `value`, the first pin as bit 0 |
 | `wake_at(time)` | asks for an accepted point at `time` |
 | `levels_settle_at()` | when the edges of the levels set in this step end, from which the other models read them (`None` if no level changes) |
+| `warn(message)` | gives a warning, which a test reads in the result of the run |
 
 A pin is given by its name (case-insensitive) or by a `PinIndex`. A name is looked up among the
 pins at every call; a model with many pins can look them up once, with `CosimDevice::pin_index(name)`
@@ -130,6 +131,16 @@ impl DeviceModel for Sram {
 - A panic in a model (e.g. an `assert!` or an unknown pin name) is resumed by `run_with` after the
   run, so it fails the test as usual. The analysis still runs to its end, without calling the
   models: the outputs of all devices are released (high impedance, with the drive source at 0 V).
+- **Warn of what is wrong but does not stop the model**, such as a chip used against its datasheet
+  (an access during its write cycle), with `io.warn("...")`. The warnings are in
+  `Simulation::warnings()` after those of ngspice, as `the device "eeprom" at 1.2e-3 s: ...`, so a
+  test that checks that there are none finds them
+  ([`verification.md`](verification.md#15-warnings-of-a-run) section 1.5). If the run ends with
+  `SimulationError::Cosimulation`, they are in its message. The same message of a device is given
+  once per run, at its first time, so `warn` can be called at every point; leave values that change out
+  of the message, as only the first 20 different ones of a device are kept, with the number of the
+  others. After a panic there is no result to read: each warning is also logged at once
+  (`log::warn!`), which a logger shows.
 
 ### 2.1 One model for several devices (peers)
 
@@ -245,6 +256,8 @@ let out = result.signal("dac", "out");                  // a `measure::Signal`
   models are borrowed, so the condition reads what they share with it: a `Cell`, or the model itself
   as an `Rc<RefCell<_>>`, which is a model too (give a clone to `with`). An output changed at the
   last point is not seen in the result, which ends there.
+- `result.warnings()` has the warnings of the models (`io.warn`, section 2), as `Simulation` does, and
+  the error of a run that fails has them in its message.
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
 Section 4.4 is about testing a firmware this way.
@@ -399,8 +412,10 @@ firmware, arrives at the next point.
 
 A loop that waits for a flag and yields (`while !done() { yield_now().await }`) looks again at every
 point. It would be polled without end, so after 1000 polls at one point the future goes on at the
-next, with a warning in the log (`log::warn!`), once per analysis. For such a loop nothing is late;
-tasks that hand over more than that at one time are, which the warning is for.
+next, with a warning in the result (`warnings()`, section 2), once per run. For such a loop nothing is
+late; tasks that hand over more than that at one time are, which the warning is for. If the firmware
+waits in such loops, say so with `board.allow_busy_loops()`, which silences the warning and changes
+nothing else.
 
 A future cannot go back to time 0, so the closure is called once per
 transient analysis and hands the future clones of the pins:
@@ -529,10 +544,13 @@ let test = async {
     driver.retries()
 };
 let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, test)?;
+assert!(result.warnings().is_empty(), "{:?}", result.warnings());
 ```
 
 - A future that does not complete by the limit (1 s here) is an error, so the checks at its end cannot
-  be missed. Make the limit generous: only a failing test takes it all.
+  be missed. Make the limit generous: only a failing test takes it all. The message of the error has
+  the warnings of the run, which may tell why. An `assert!` that fails in the future is a panic, without
+  a result: the warnings before it are only in the log.
 - The future is made once, so it can borrow the variables of the test. The board owns the chips, so
   the test keeps a clone of a chip made an `Rc<RefCell<_>>`, which is a chip too (`SpiChip`,
   `I2cChip`), to look at it or change it. End each borrow before the next `.await`: the run goes on

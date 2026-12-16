@@ -7,7 +7,7 @@ use std::{
     pin::pin,
     rc::Rc,
     sync::{
-        Arc, Mutex, Once,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
@@ -208,77 +208,112 @@ fn test_dropped_wait() {
     });
 }
 
-thread_local! {
-    /// The warnings logged by the test of this thread.
-    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Logger;
-
-impl log::Log for Logger {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() == log::Level::Warn
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
+/// Runs `busy`, which waits in a busy loop for a flag, with a task that sets it after 25 us; the
+/// time `busy` ends at, and the warnings of the run.
+fn run_busy_loop(board: &Board) -> (f64, Vec<String>) {
+    let mut delay = board.delay();
+    let done = Cell::new(false);
+    let busy = async {
+        while !done.get() {
+            yield_now().await;
         }
-    }
-
-    fn flush(&self) {}
-}
-
-/// Collects the warnings of this thread from now on.
-fn collect_warnings() {
-    static LOGGER: Once = Once::new();
-    LOGGER.call_once(|| {
-        log::set_logger(&Logger).unwrap();
-        log::set_max_level(log::LevelFilter::Warn);
-    });
-    WARNINGS.take();
+        board.time()
+    };
+    let working = async {
+        for _ in 0..5 {
+            delay.delay_us(5).await;
+        }
+        done.set(true);
+    };
+    let tasks = async { join(busy, working).await.0 };
+    let models = DeviceModels::new();
+    let (ended, result) = board
+        .block_on(&mcu_bench(), "mcu", 1.0, models, |_| {}, tasks)
+        .unwrap();
+    (ended, result.warnings().to_vec())
 }
 
 /// A task waiting in a busy loop does not stop the others: it looks again at every point, and the
-/// log says so once per run. Tasks that hand over less than the limit at a time give no warning.
+/// result says so once, unless the board allows it.
 #[test]
 fn test_busy_loop() {
-    collect_warnings();
     let board = Board::new();
-    let mut delay = board.delay();
-    let (now, done) = (Cell::new(0.0), Cell::new(false));
-    for runs in 1..3 {
-        done.set(false);
-        block_on(&mcu_bench(), &board, &now, async {
-            let busy = async {
-                while !done.get() {
-                    yield_now().await;
-                }
-                now.get()
-            };
-            let working = async {
-                for _ in 0..5 {
-                    delay.delay_us(5).await;
-                }
-                done.set(true);
-            };
-            assert_time(join(busy, working).await.0, 25e-6);
-        });
-        let warnings = WARNINGS.with_borrow(Vec::clone);
-        assert_eq!(warnings.len(), runs, "{warnings:?}");
+    for _ in 0..2 {
+        let (ended, warnings) = run_busy_loop(&board);
+        assert_time(ended, 25e-6);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(
-            warnings[0].contains("still woken after 1000 polls at 0e0 s"),
+            warnings[0].starts_with(
+                "the device \"mcu\" at 0e0 s: the firmware was still woken after 1000 polls"
+            ) && warnings[0].contains("Board::allow_busy_loops"),
             "{warnings:?}"
         );
     }
-    WARNINGS.take();
-    block_on(&mcu_bench(), &board, &now, async {
-        for _ in 0..900 {
-            yield_now().await;
+    board.allow_busy_loops();
+    let (ended, warnings) = run_busy_loop(&board);
+    assert_time(ended, 25e-6);
+    assert_eq!(warnings, [""; 0]);
+}
+
+/// Tasks that hand over at one time less than the limit of the polls give no warning; more are late,
+/// which the result or the error of the run says.
+#[test]
+fn test_many_handovers() {
+    let run = |handovers: u32, limit: f64| {
+        let board = Board::new();
+        let tasks = async {
+            for _ in 0..handovers {
+                yield_now().await;
+            }
+            board.time()
+        };
+        let models = DeviceModels::new();
+        board.block_on(&mcu_bench(), "mcu", limit, models, |_| {}, tasks)
+    };
+    let (ended, result) = run(900, 1.0).unwrap();
+    assert_eq!((ended, result.warnings()), (0.0, &[][..]));
+
+    // Goes on at the only other point, that of the limit.
+    let (ended, result) = run(1100, 1.0).unwrap();
+    assert_eq!((ended, result.warnings().len()), (1.0, 1));
+
+    let error = run(2100, 1.0).unwrap_err().to_string();
+    assert!(
+        error.contains("was not done by its limit") && error.contains("after 1000 polls"),
+        "{error}"
+    );
+}
+
+/// A chip that warns of every transaction.
+struct Grumbler;
+
+impl SpiChip for Grumbler {
+    fn step(&mut self, _: &mut DeviceIo<'_>) {}
+
+    fn transaction(&mut self, io: &mut DeviceIo<'_>, _: &mut [Operation<'_, u8>]) {
+        io.warn("a transfer during the write cycle");
+    }
+}
+
+/// The warning of a chip has the name of its device.
+#[test]
+fn test_chip_warning() {
+    let bench = DeviceBench::new(["mcu", "chip"].map(CosimDevice::new));
+    let board = Board::new();
+    let mut chip = board.spi_device("chip", 8e6, Grumbler);
+    let transfers = async {
+        for _ in 0..2 {
+            chip.write(&[0]).await.unwrap();
         }
-    });
-    assert_eq!(WARNINGS.take(), [""; 0]);
-    assert_eq!(now.get(), 0.0);
+    };
+    let models = DeviceModels::new();
+    let ((), result) = board
+        .block_on(&bench, "mcu", 1.0, models, |_| {}, transfers)
+        .unwrap();
+    assert_eq!(
+        result.warnings(),
+        ["the device \"chip\" at 1e-6 s: a transfer during the write cycle"]
+    );
 }
 
 /// The time of an edge of the outputs.
