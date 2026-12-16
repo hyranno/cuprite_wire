@@ -148,8 +148,8 @@ mod tests {
             delay: 1e-3,
             rise: 1e-6,
             fall: 1e-6,
-            width: 1.0,
-            period: 2.0,
+            width: f64::INFINITY,
+            period: f64::INFINITY,
         };
         let bench = bench(IndependentSource::voltage(2.5).with_waveform(step));
         let deck = bench.deck();

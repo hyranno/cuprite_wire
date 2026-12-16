@@ -89,6 +89,9 @@ Analyses and stimuli belong to the test, not to the circuit:
   - `IndependentSource::voltage(dc)` / `IndependentSource::current(dc)` with pins `p` and `n`
     (`IndependentSource::P` / `IndependentSource::N`),
     `.with_ac(magnitude)` and `.with_waveform(Waveform::sin(..) | Waveform::Pulse { .. } | Waveform::Pwl(..))`.
+    For a single pulse, give `f64::INFINITY` as the `period` of `Waveform::Pulse`; for a step that
+    does not return, as the `width` as well. A `rise`, `fall`, `width` or `period` of 0, and a sine
+    with a frequency of 0, panic: ngspice would replace it with a time of the analysis.
   - `Ammeter`: a 0 V source (`VM1`, ...) whose current from `p` to `n` (`Ammeter::P` / `Ammeter::N`)
     is the vector `i(VM1)`.
   - `TransmissionLine::new(z0, td)`: a lossless line (`T1`, ...) of impedance `z0` and delay `td`
@@ -133,8 +136,8 @@ Analyses and stimuli belong to the test, not to the circuit:
   (`UnknownSpiceParam`, section 4), since ngspice would simulate the default without one.
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
-  The `.control` block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
-  has the typed analyses and the commands in the order they were added, and ends with `quit`.
+  The `.control` block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
+  `set numdgt=15`, has the typed analyses and the commands in the order they were added, and ends with `quit`.
 
 ### 3.1 Typed analyses and probes
 

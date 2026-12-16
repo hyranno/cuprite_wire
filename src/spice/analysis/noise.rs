@@ -53,11 +53,16 @@ impl Noise {
             Some([None, Some(n)]) => format!("v(0,{n})"),
             _ => panic!("the output of a noise analysis must be a voltage: {output}"),
         };
+        let sweep = FrequencySweep::new("a noise analysis", variation, points, start, stop);
+        assert!(
+            start < stop,
+            "a noise analysis needs a band to integrate the noise over, not only {start} Hz"
+        );
         Noise {
             id: next_id(),
             output,
             input: input.element().to_string(),
-            sweep: FrequencySweep::new("a noise analysis", variation, points, start, stop),
+            sweep,
         }
     }
 
@@ -66,7 +71,7 @@ impl Noise {
     ///
     /// # Panics
     /// If `output` is not a voltage, `points` is 0, `start` is not positive, or `stop` is not
-    /// finite or is below `start`.
+    /// finite or is not above `start` (ngspice integrates the noise from one to the other).
     #[track_caller]
     pub fn decade(output: &Probe, input: &Source, points: u32, start: f64, stop: f64) -> Self {
         Noise::new(output, input, "dec", points, start, stop)
@@ -85,7 +90,7 @@ impl Noise {
     ///
     /// # Panics
     /// If `output` is not a voltage, `points` is 0, `start` is negative, or `stop` is not finite
-    /// or is below `start`.
+    /// or is not above `start`.
     #[track_caller]
     pub fn linear(output: &Probe, input: &Source, points: u32, start: f64, stop: f64) -> Self {
         Noise::new(output, input, "lin", points, start, stop)
@@ -272,6 +277,17 @@ mod tests {
             ((actual - expected) / expected).abs() < 1e-9,
             "{actual} for {expected}"
         );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "a noise analysis needs a band to integrate the noise over, not only 1000 Hz"
+    )]
+    fn test_single_frequency() {
+        let input = Source {
+            element: "V1".into(),
+        };
+        Noise::linear(&Probe::node_voltage("/OUT"), &input, 1, 1e3, 1e3);
     }
 
     /// A white density integrates to density × √bandwidth, on any scale and within a band.

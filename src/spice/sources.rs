@@ -29,7 +29,7 @@ pub enum Waveform {
         offset: f64,
         /// The peak deviation from `offset`.
         amplitude: f64,
-        /// The frequency in hertz.
+        /// The frequency in hertz, above 0 (SPICE replaces 0 with one period in the analysis).
         frequency: f64,
         /// The time in seconds at which the wave starts.
         delay: f64,
@@ -38,7 +38,25 @@ pub enum Waveform {
         /// The phase in degrees.
         phase: f64,
     },
-    /// `PULSE(initial pulsed delay rise fall width period)`.
+    /// `PULSE(initial pulsed delay rise fall width period)`. For a single pulse, the `period` is
+    /// `f64::INFINITY`; for a step, which does not return to `initial`, so is the `width`.
+    ///
+    /// ```
+    /// # use cuprite_wire::spice::Waveform;
+    /// // From 0 V to 1 V at 1 ms, for the rest of the analysis.
+    /// let step = Waveform::Pulse {
+    ///     initial: 0.0,
+    ///     pulsed: 1.0,
+    ///     delay: 1e-3,
+    ///     rise: 1e-9,
+    ///     fall: 1e-9,
+    ///     width: f64::INFINITY,
+    ///     period: f64::INFINITY,
+    /// };
+    /// ```
+    ///
+    /// The times but `delay` must be above 0: SPICE does not take 0 as it is, but replaces it with the
+    /// time step or the length of the analysis.
     Pulse {
         /// The value before `delay`.
         initial: f64,
@@ -50,9 +68,9 @@ pub enum Waveform {
         rise: f64,
         /// The fall time in seconds (from `pulsed` back to `initial`).
         fall: f64,
-        /// The time in seconds the value stays at `pulsed`.
+        /// The time in seconds the value stays at `pulsed`, or `f64::INFINITY` to stay there.
         width: f64,
-        /// The repetition period in seconds.
+        /// The repetition period in seconds, or `f64::INFINITY` for a single pulse.
         period: f64,
     },
     /// Piecewise linear: `(time, value)` pairs in strictly increasing time (at least one).
@@ -81,6 +99,8 @@ impl Waveform {
     fn keyword(&self) -> &'static str {
         match self {
             Waveform::Sin { .. } => "SIN",
+            // There is no pulse width for a step that every version of ngspice reads the same.
+            Waveform::Pulse { width, .. } if width.is_infinite() => "PWL",
             Waveform::Pulse { .. } => "PULSE",
             Waveform::Pwl(_) => "PWL",
         }
@@ -105,7 +125,20 @@ impl Waveform {
                 fall,
                 width,
                 period,
-            } => vec![*initial, *pulsed, *delay, *rise, *fall, *width, *period],
+            } => {
+                if width.is_infinite() {
+                    return vec![*delay, *initial, delay + rise, *pulsed];
+                }
+                let mut numbers = vec![*initial, *pulsed, *delay, *rise, *fall, *width];
+                if period.is_infinite() {
+                    // One pulse (`np` 1), as KiCad writes it: the default period differs between
+                    // the versions of ngspice.
+                    numbers.extend([0.0, 1.0]);
+                } else {
+                    numbers.push(*period);
+                }
+                numbers
+            }
             Waveform::Pwl(points) => without_flat_points(points)
                 .flat_map(|(t, v)| [t, v])
                 .collect(),
@@ -156,9 +189,50 @@ impl Waveform {
     /// Checks that the waveform can be written as a valid SPICE source.
     ///
     /// # Panics
-    /// If a number is not finite, or the points of `Pwl` are none or not in increasing time.
+    /// If a number is not finite (but for the `width` and the `period` of `Pulse`), a time of
+    /// `Pulse` but the delay or the frequency of `Sin` is not above 0, a `Pulse` without an end has
+    /// a period, or the points of `Pwl` are none or not in increasing time.
     #[track_caller]
     fn validate(&self) {
+        match self {
+            Waveform::Sin { frequency, .. } => assert!(
+                // NaN is reported below.
+                *frequency > 0.0 || frequency.is_nan(),
+                "the frequency of a sine must be above 0, not {frequency}: SPICE replaces 0 with one \
+                 period in the analysis (for a constant value, leave out the waveform)"
+            ),
+            Waveform::Pulse {
+                rise,
+                fall,
+                width,
+                period,
+                ..
+            } => {
+                for (name, time, instead) in [
+                    ("rise time", rise, "give a short time, such as 1e-9"),
+                    ("fall time", fall, "give a short time, such as 1e-9"),
+                    (
+                        "width",
+                        width,
+                        "for a step that does not return, give f64::INFINITY as the width and the \
+                         period",
+                    ),
+                    ("period", period, "for a single pulse, give f64::INFINITY"),
+                ] {
+                    assert!(
+                        *time > 0.0 || time.is_nan(),
+                        "the {name} of a pulse must be above 0, not {time}: SPICE replaces 0 with a \
+                         time of the analysis ({instead})"
+                    );
+                }
+                assert!(
+                    width.is_finite() || !period.is_finite(),
+                    "a pulse with an infinite width does not repeat every {period} s: give \
+                     f64::INFINITY as the period too"
+                );
+            }
+            Waveform::Pwl(_) => {}
+        }
         if let Waveform::Pwl(points) = self {
             assert!(!points.is_empty(), "a PWL waveform needs a point");
             assert!(
@@ -166,8 +240,10 @@ impl Waveform {
                 "the times of a PWL waveform must increase: {points:?}"
             );
         }
+        // The fall time of a step is not among its numbers.
+        let endless_fall = matches!(self, Waveform::Pulse { fall, .. } if !fall.is_finite());
         assert!(
-            self.numbers().iter().all(|v| v.is_finite()),
+            self.numbers().iter().all(|v| v.is_finite()) && !endless_fall,
             "the numbers of a waveform must be finite: {self:?}"
         );
     }
@@ -278,8 +354,9 @@ impl IndependentSource {
     }
 
     /// # Panics
-    /// As [`Waveform`]'s numbers are not finite, or the points of `Pwl` are none or not in
-    /// increasing time.
+    /// If a number of `waveform` is not finite (but for the width and the period of a
+    /// [`Waveform::Pulse`]), a time of a pulse but the delay or the frequency of a sine is not above
+    /// 0, or the points of `Pwl` are none or not in increasing time.
     #[track_caller]
     pub fn with_waveform(mut self, waveform: Waveform) -> Self {
         self.waveform = Some(waveform);
@@ -501,6 +578,94 @@ mod tests {
             "DC 0 PWL( 0 0 0.001 1 )"
         );
         assert_eq!(IndependentSource::current(1e-3).ref_prefix(), "I");
+    }
+
+    /// A pulse of 1 V at 1 µs.
+    fn pulse(rise: f64, fall: f64, width: f64, period: f64) -> Waveform {
+        Waveform::Pulse {
+            initial: 0.0,
+            pulsed: 1.0,
+            delay: 1e-6,
+            rise,
+            fall,
+            width,
+            period,
+        }
+    }
+
+    #[test]
+    fn test_single_pulse_and_step() {
+        let args = |waveform| {
+            IndependentSource::voltage(0.0)
+                .with_waveform(waveform)
+                .value()
+        };
+        assert_eq!(
+            args(pulse(1e-7, 1e-7, 5e-6, f64::INFINITY)),
+            "DC 0 PULSE( 0 1 1e-6 1e-7 1e-7 5e-6 0 1 )"
+        );
+        assert_eq!(
+            args(pulse(1e-6, 1e-7, f64::INFINITY, f64::INFINITY)),
+            "DC 0 PWL( 1e-6 0 2e-6 1 )"
+        );
+    }
+
+    /// What SPICE would replace with a time of the analysis is refused, with what to write instead.
+    #[test]
+    fn test_zero_times() {
+        let message = |waveform: Waveform| {
+            let panic = std::panic::catch_unwind(|| {
+                IndependentSource::voltage(0.0).with_waveform(waveform);
+            })
+            .unwrap_err();
+            panic.downcast_ref::<String>().unwrap().clone()
+        };
+        let inf = f64::INFINITY;
+        for (waveform, expected) in [
+            (
+                pulse(0.0, 1e-9, 1e-6, 1e-5),
+                "the rise time of a pulse must be above 0, not 0",
+            ),
+            (
+                pulse(1e-9, -1e-9, 1e-6, 1e-5),
+                "the fall time of a pulse must be above 0",
+            ),
+            (
+                pulse(1e-9, 1e-9, 0.0, 1e-5),
+                "give f64::INFINITY as the width and the period",
+            ),
+            (
+                pulse(1e-9, 1e-9, 1e-6, 0.0),
+                "for a single pulse, give f64::INFINITY",
+            ),
+            (
+                pulse(1e-9, 1e-9, inf, 1e-5),
+                "does not repeat every 0.00001 s",
+            ),
+            (
+                pulse(inf, 1e-9, 1e-6, 1e-5),
+                "the numbers of a waveform must be finite",
+            ),
+            (
+                pulse(1e-9, inf, inf, inf),
+                "the numbers of a waveform must be finite",
+            ),
+            (
+                pulse(1e-9, 1e-9, f64::NAN, inf),
+                "the numbers of a waveform must be finite",
+            ),
+            (
+                pulse(1e-9, 1e-9, 1e-6, -inf),
+                "the period of a pulse must be above 0",
+            ),
+            (
+                Waveform::sin(0.0, 1.0, 0.0),
+                "the frequency of a sine must be above 0, not 0",
+            ),
+        ] {
+            let message = message(waveform);
+            assert!(message.contains(expected), "{message}");
+        }
     }
 
     #[test]

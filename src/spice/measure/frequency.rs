@@ -1,5 +1,7 @@
 //! Measurements of a frequency response: [`FrequencyResponse`].
 
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
 use super::{Extremum, Signal, Threshold};
 use crate::spice::{
     SimulationError,
@@ -74,7 +76,8 @@ impl Band {
 pub struct PhaseMargin {
     /// The frequency where the gain crosses 0 dB.
     pub frequency: f64,
-    /// 180° plus the phase there, in degrees.
+    /// How far the phase there is from ±180°, in degrees: negative if the loop gain has gone around
+    /// -1, so that the closed loop is unstable.
     pub degrees: f64,
 }
 
@@ -82,7 +85,7 @@ pub struct PhaseMargin {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct GainMargin {
-    /// The frequency where the phase crosses -180°.
+    /// The frequency where the phase crosses ±180°.
     pub frequency: f64,
     /// The gain there below 0 dB, in decibels (negative if the gain is above 0 dB).
     pub db: f64,
@@ -321,39 +324,116 @@ impl FrequencyResponse {
         })
     }
 
-    /// The phase margin of this response as a loop gain `T` (see [`AcResult::loop_gain`]):
-    /// 180° plus the phase where the gain crosses 0 dB. If it crosses more than once, the
+    /// The phase margin of this response as a loop gain `T` (see [`AcResult::loop_gain`]): how far
+    /// the phase is from ±180° where the gain crosses 0 dB. If it crosses more than once, the
     /// smallest margin of the crossings. `None` if the gain does not cross 0 dB.
+    ///
+    /// The margin is negative if `T` has gone around -1 before the crossing, that is, if the phase
+    /// crossed ±180° with a gain above 0 dB and did not come back. A phase that crosses ±180° with a
+    /// gain below 0 dB, or that starts at another multiple of 360° (a loop coupled by capacitors),
+    /// does no harm. This assumes that `T` itself is stable, as without its feedback. Start the
+    /// analysis where the loop is simple, below its poles and zeros (but for integrators and coupling
+    /// capacitors): the slope of the gain there tells the turn of the phase at a gain above 0 dB.
+    ///
+    /// If the sign of `T` is wrong (positive feedback at the lowest frequency, with a gain above 0
+    /// dB), the margin is negative.
     ///
     /// [`AcResult::loop_gain`]: crate::spice::analysis::AcResult::loop_gain
     pub fn phase_margin(&self) -> Option<PhaseMargin> {
+        let crossings = self.phase_crossings();
         self.db
             .crossings(Threshold::either(0.0))
             .into_iter()
             .filter_map(|x| {
+                // The turns of the phase while the gain is below 0 dB are not around -1.
+                let harmless: f64 = crossings
+                    .iter()
+                    .take_while(|crossing| crossing.at < x)
+                    .filter(|crossing| crossing.db < 0.0)
+                    .map(|crossing| if crossing.rising { TAU } else { -TAU })
+                    .sum();
+                let phase = self.phase.value_at(x)? - harmless;
+                let margin = self
+                    .first_turns()
+                    .map(|turn| PI - (phase + turn).abs())
+                    .fold(f64::INFINITY, f64::min);
                 Some(PhaseMargin {
                     frequency: self.hertz(x),
-                    degrees: 180.0 + self.phase.value_at(x)?.to_degrees(),
+                    degrees: margin.to_degrees(),
                 })
             })
             .min_by(|a, b| a.degrees.total_cmp(&b.degrees))
     }
 
+    /// What to add to [`Self::phase`], which starts between -π and π, for the phase of a loop gain
+    /// counted from a `T` that has not gone around -1.
+    ///
+    /// If `|T|` starts below 1, it has not: 0. Otherwise the phase of a simple loop follows from the
+    /// slope of its gain, 90° for each 20 dB per decade: two integrators start at -180°, which the
+    /// first value may have as +179.9°. If that decides between two turns no better than by chance
+    /// (the sign of `T` is wrong), both are given.
+    fn first_turns(&self) -> impl Iterator<Item = f64> {
+        /// How far from the slope a turn is taken as possible: 180° and some room.
+        const REACH: f64 = PI * 7.0 / 6.0;
+        let (x, db) = (self.db.scale(), self.db.values());
+        let start = self.phase.values()[0];
+        // The frequencies may repeat, but not up to the last one.
+        let next = x.iter().position(|&x1| x1 > x[0]).unwrap_or(0);
+        let expected = (db[0] > 0.0 && next > 0)
+            .then(|| (db[next] - db[0]) / (x[next] - x[0]) / 20.0 * FRAC_PI_2);
+        let turns = expected.map(|expected| {
+            let nearest = ((expected - start) / TAU).round();
+            [-1.0, 0.0, 1.0]
+                .map(|turn| (nearest + turn) * TAU)
+                .into_iter()
+                .filter(move |turn| (start + turn - expected).abs() <= REACH)
+        });
+        let below = expected.is_none().then_some(0.0);
+        turns.into_iter().flatten().chain(below)
+    }
+
+    /// Where the phase crosses ±180° or another odd multiple of 180°, in order.
+    fn phase_crossings(&self) -> Vec<PhaseCrossing> {
+        let (low, high) = (self.phase.min().value, self.phase.max().value);
+        let level = |turns: f64| PI + turns * TAU;
+        let first = ((low - PI) / TAU).ceil();
+        let mut crossings: Vec<PhaseCrossing> = (0..)
+            .map(|i| level(first + f64::from(i)))
+            .take_while(|&level| level <= high)
+            .flat_map(|level| {
+                [
+                    (true, Threshold::rising(level)),
+                    (false, Threshold::falling(level)),
+                ]
+            })
+            .flat_map(|(rising, threshold)| {
+                let crossings = self.phase.crossings(threshold).into_iter();
+                crossings.filter_map(move |at| {
+                    Some(PhaseCrossing {
+                        at,
+                        rising,
+                        db: self.db.value_at(at)?,
+                    })
+                })
+            })
+            .collect();
+        crossings.sort_by(|a, b| a.at.total_cmp(&b.at));
+        crossings
+    }
+
     /// The gain margin of this response as a loop gain `T` (see [`AcResult::loop_gain`]): how
-    /// far the gain is below 0 dB where the phase crosses -180°. If it crosses more than once, the
-    /// smallest margin of the crossings. `None` if the phase does not cross -180°, as for a loop
-    /// with one or two poles.
+    /// far the gain is below 0 dB where the phase crosses ±180° (or turns further, at ±540°, ...).
+    /// If it crosses more than once, the smallest margin of the crossings: negative also for a
+    /// stable loop that a lower gain makes unstable. `None` if the phase does not cross ±180°, as for
+    /// a loop with one or two poles.
     ///
     /// [`AcResult::loop_gain`]: crate::spice::analysis::AcResult::loop_gain
     pub fn gain_margin(&self) -> Option<GainMargin> {
-        self.phase
-            .crossings(Threshold::either(-std::f64::consts::PI))
+        self.phase_crossings()
             .into_iter()
-            .filter_map(|x| {
-                Some(GainMargin {
-                    frequency: self.hertz(x),
-                    db: -self.db.value_at(x)?,
-                })
+            .map(|crossing| GainMargin {
+                frequency: self.hertz(crossing.at),
+                db: -crossing.db,
             })
             .min_by(|a, b| a.db.total_cmp(&b.db))
     }
@@ -391,6 +471,16 @@ impl FrequencyResponse {
             at_end,
         }
     }
+}
+
+/// Where the phase of a loop gain crosses an odd multiple of 180°.
+struct PhaseCrossing {
+    /// The place on the logarithmic frequency scale.
+    at: f64,
+    /// Whether the phase rises.
+    rising: bool,
+    /// The gain there in decibels.
+    db: f64,
 }
 
 /// `|1 + T|` of the `T` with a gain of `db` and a phase of `phase` radians.
@@ -454,7 +544,6 @@ fn vertex(x: [f64; 3], y: [f64; 3]) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{PI, TAU};
 
     fn assert_close(what: &str, actual: f64, expected: f64, tolerance: f64) {
         assert!(
@@ -647,6 +736,178 @@ mod tests {
         // A gain that never reaches 0 dB.
         let low = response(decade(10, 10.0, 1e3), |s| inv(pole(s, PI)));
         assert_eq!(low.phase_margin(), None);
+    }
+
+    fn real(re: f64) -> Complex {
+        Complex { re, im: 0.0 }
+    }
+
+    /// A loop coupled by capacitors has the margin at the crossover of the loop without them, though
+    /// its phase starts 90° higher for each.
+    #[test]
+    fn test_margins_of_ac_coupled_loops() {
+        let p = TAU * 1e4;
+        let dc_coupled = |s: Complex| real(30.0) / (pole(s, p) * pole(s, 8.0 * p));
+        let expected = response(decade(50, 0.01, 1e7), dc_coupled);
+        let expected = expected.phase_margin().unwrap();
+        assert!((20.0..60.0).contains(&expected.degrees), "{expected:?}");
+        for couplings in 1..=4 {
+            let t = |s: Complex| {
+                let high_pass = s / real(TAU) / pole(s, TAU);
+                (0..couplings).fold(dc_coupled(s), |t, _| t * high_pass)
+            };
+            let whole = response(decade(50, 0.01, 1e7), t);
+            let pm = whole.phase_margin().unwrap();
+            let what = format!("{couplings} couplings: {pm:?}");
+            match couplings {
+                1 => assert_close(&what, pm.degrees, expected.degrees, 0.1),
+                // The crossover below the couplings has a smaller margin.
+                2 => assert!(
+                    pm.frequency < 1.0 && (0.0..30.0).contains(&pm.degrees),
+                    "{what}"
+                ),
+                // Unstable at low frequencies.
+                _ => assert!(pm.degrees < 0.0, "{what}"),
+            }
+            // From a gain above 0 dB, on the slope of the couplings: only the upper crossover.
+            if couplings <= 2 {
+                let upper = response(decade(50, 0.7, 1e7), t);
+                assert!(upper.db()[0] > 0.0);
+                let pm = upper.phase_margin().unwrap();
+                assert_close(&what, pm.degrees, expected.degrees, 0.1);
+            }
+        }
+    }
+
+    /// Loops with integrators start at -90° for each, and their zeros bring the phase back.
+    #[test]
+    fn test_margins_of_integrators() {
+        let w = TAU * 1e3;
+        for integrators in 1..=3 {
+            for pole_before_zero in [false, true] {
+                // K / s^n with n - 1 zeros a decade below the crossover at about 1 kHz, and a pole a
+                // decade above it. Optionally a lag at low frequencies, which puts the start just
+                // below -180° for two integrators.
+                let t = |s: Complex| {
+                    let zeros =
+                        (1..integrators).fold(real(1.0), |t, _| t * (pole(s, 0.1 * w) * real(0.1)));
+                    let x = s / real(w);
+                    let t = (0..integrators).fold(zeros / pole(s, 10.0 * w), |t, _| t / x);
+                    if pole_before_zero {
+                        t * pole(s, 0.02 * w) / pole(s, 0.019 * w)
+                    } else {
+                        t
+                    }
+                };
+                for start in [0.1, 10.0] {
+                    let t = response(decade(50, start, 1e7), t);
+                    let pm = t.phase_margin().unwrap();
+                    let at = pm.frequency / 1e3;
+                    let expected = 90.0
+                        - f64::from(integrators - 1) * (0.1 / at).atan().to_degrees()
+                        - (at / 10.0).atan().to_degrees();
+                    let what = format!("{integrators} integrators from {start} Hz");
+                    assert_close(&what, pm.degrees, expected, 0.2);
+                }
+            }
+        }
+    }
+
+    /// The sign of the margins is that of the stability: three equal poles oscillate at A = 8.
+    #[test]
+    fn test_margins_of_unstable_loops() {
+        let p = TAU * 1e3;
+        for a in [1.5, 4.0, 7.9, 8.1, 20.0, 1e3, 1e5] {
+            let loop_gain = |s: Complex| real(a) / (pole(s, p) * pole(s, p) * pole(s, p));
+            let t = response(decade(100, 1.0, 1e7), loop_gain);
+            let (pm, gm) = (t.phase_margin().unwrap(), t.gain_margin().unwrap());
+            assert_eq!(pm.degrees > 0.0, a < 8.0, "{a}: {pm:?}");
+            assert_eq!(gm.db > 0.0, a < 8.0, "{a}: {gm:?}");
+            // Near the limit, every margin is near 0.
+            if (a - 8.0f64).abs() < 0.2 {
+                assert!(pm.degrees.abs() < 1.0 && gm.db.abs() < 0.2);
+                assert!(t.modulus_margin().distance < 0.02);
+            }
+            // Coupled by a capacitor, it is as unstable.
+            let coupled = response(decade(100, 1e-4, 1e7), |s| {
+                loop_gain(s) * (s / real(0.1)) / pole(s, 0.1)
+            });
+            let coupled = coupled.phase_margin().unwrap();
+            assert!(coupled.degrees <= pm.degrees + 0.1, "{a}: {coupled:?}");
+            assert_eq!(coupled.degrees > 0.0, a < 8.0, "{a}: {coupled:?}");
+        }
+    }
+
+    /// The arguments of `loop_gain` swapped (1 / T), and the wrong sign (-T).
+    #[test]
+    fn test_margins_of_wrong_loop_gains() {
+        let p = TAU * 1e3;
+        let loop_gain = |s: Complex| real(5.0) / (pole(s, p) * pole(s, p) * pole(s, p));
+        let frequency = || decade(50, 1.0, 1e6);
+        let t = response(frequency(), loop_gain);
+        let inverse = response(frequency(), |s| real(1.0) / loop_gain(s));
+        // The distance from ±180° is the same, not the 180° and more of 180° plus the phase.
+        assert_close(
+            "pm",
+            inverse.phase_margin().unwrap().degrees,
+            t.phase_margin().unwrap().degrees,
+            1e-6,
+        );
+        let (gm, inverse_gm) = (t.gain_margin().unwrap(), inverse.gain_margin().unwrap());
+        assert_close("gm", inverse_gm.db, -gm.db, 1e-6);
+
+        // Positive feedback with a gain above 1 at DC latches.
+        for a in [5.0, 100.0] {
+            for rest in [real(1.0), Complex { re: 1.0, im: 1e-9 }] {
+                let t = response(frequency(), |s| real(-a) * rest / pole(s, p));
+                let pm = t.phase_margin().unwrap();
+                assert!(pm.degrees < 0.0, "{pm:?}");
+            }
+        }
+    }
+
+    /// Gains in dB and phases in degrees, at 1, 10, 100, ... Hz.
+    fn points(points: &[(f64, f64)]) -> FrequencyResponse {
+        let frequency = (0..points.len() as i32).map(|i| 10f64.powi(i)).collect();
+        let values = points.iter().map(|(db, degrees)| {
+            let (r, phase) = (10f64.powf(db / 20.0), degrees.to_radians());
+            Complex {
+                re: r * phase.cos(),
+                im: r * phase.sin(),
+            }
+        });
+        FrequencyResponse::new(frequency, values.collect()).unwrap()
+    }
+
+    /// Only a phase that crosses -180° with a gain above 0 dB goes around -1.
+    #[test]
+    fn test_margins_around_minus_one() {
+        // A resonance above 0 dB after the delay of the loop has turned the phase below 0 dB.
+        let t = points(&[
+            (20.0, -90.0),
+            (-20.0, -130.0),
+            (-20.0, -250.0),
+            (-20.0, -350.0),
+            (10.0, -380.0),
+            (-30.0, -440.0),
+        ]);
+        let pm = t.phase_margin().unwrap();
+        assert_close("pm", pm.degrees, 70.0, 1e-6);
+        // Above 0 dB on the way down to -250°, and no way back.
+        let t = points(&[(20.0, -90.0), (10.0, -220.0), (-20.0, -250.0)]);
+        assert_close("pm", t.phase_margin().unwrap().degrees, -50.0, 1e-6);
+        // Conditionally stable: down to -220° and back, above 0 dB.
+        let t = points(&[
+            (60.0, -90.0),
+            (40.0, -220.0),
+            (20.0, -140.0),
+            (-20.0, -120.0),
+        ]);
+        assert_close("pm", t.phase_margin().unwrap().degrees, 50.0, 1e-6);
+        assert!(t.gain_margin().unwrap().db < -20.0);
+        // A phase turning up past +180°, of a loop above 0 dB at its low end.
+        let t = points(&[(20.0, -10.0), (25.0, 100.0), (10.0, 220.0), (-10.0, 220.0)]);
+        assert_close("pm", t.phase_margin().unwrap().degrees, -40.0, 1e-6);
     }
 
     /// The distance of T from -1 against the minimum solved for, or found on a dense grid.

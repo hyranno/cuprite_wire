@@ -166,7 +166,10 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   (`ac=1`) counts as set (`PULSE( 0 1 0 0 0 0 0 0 ) AC 1`). cuprite_wire writes what KiCad means:
   the values up to `tw` and `0 1` whenever neither `per` nor `np` is given.
 - ngspice 44.2 reads `0` for `tr`, `tf`, `pw`, `per` of `PULSE` as their defaults (`tstep`,
-  `tstop`), and accepts the eighth `np`.
+  `tstop`), and accepts the eighth `np`. `per` 0 with `np` 1 is a single pulse, also in ngspice 46.
+  `Waveform::Pulse` therefore refuses 0 and writes an infinite `period` as `0 1`. With an infinite
+  `width` it writes `PWL( td y1 td+tr y2 )` instead, as a PWL source keeps its last value in every
+  version: `pw` 0 is a default too (`tstop` in 44.2), which may change as that of `per` did.
 - Numbers get the SI prefixes converted (`1M` -> `1Meg`) but not the RKM code (`4k7` stays), as for
   other `Sim.Params`; `PWL` values are converted one by one, and `{...}` expressions are kept.
 - The noise and random types (`WHITENOISE` -> `TRNOISE( rms dt 0 0 0 0 0 )`, `PINKNOISE`,
@@ -309,6 +312,7 @@ since it can run analyses in sequence and write machine-readable output:
 set filetype=ascii
 set wr_singlescale              $ one shared x column
 set wr_vecnames                 $ header line with vector names
+set numdgt=15                   $ 16 digits instead of 9
 ac dec 10 1 1Meg
 meas ac f3db WHEN vdb("/out")=-3
 wrdata ac.txt vdb("/out") vp("/out")
@@ -434,6 +438,9 @@ Verified with ngspice 44.2:
   To measure a current elsewhere, insert a 0 V source in series.
 - `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
   the first being the scale (time/frequency); paths are relative to the working directory.
+- `wrdata` writes 9 digits by default, so that the times of a 100 ps edge at 100 ms are all the same.
+  `set numdgt=15` gives 16 digits (one before the point), and files about 1.4 times as large. It also
+  applies to `print`, not to `meas`.
 - With `wr_singlescale`, `wrdata` after `op` writes the first vector of the plot (a node voltage) as
   the scale column, before the requested vectors.
 - The header of `wrdata` keeps the case of the expression but drops the quotes (`v("/OUT")` is

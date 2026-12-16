@@ -247,14 +247,15 @@ fn test_transient_with_derating_and_window() {
         [("/r1", Quantity::Power), ("/r2", Quantity::Power)]
     );
     let text = report.to_string();
-    assert!(
-        text.starts_with(
-            "stress: 2 of 4 quantities over their limits (derating 0.04)\n\
-             error: R1 (/r1): power 0.005 W on average is 5 % of the rating 0.1 W (peak 0.01 W \
-             at 0.00125 s), limit 0.004 W\n"
-        ),
-        "{text}"
+    // Which of the equal peaks of the sine is the highest depends on the last digits.
+    let at = report.get("/r1", Quantity::Power).unwrap().peak_at.unwrap();
+    let expected = format!(
+        "stress: 2 of 4 quantities over their limits (derating 0.04)\n\
+         error: R1 (/r1): power 0.005 W on average is 5 % of the rating 0.1 W (peak 0.01 W at \
+         {:.4} s), limit 0.004 W\n",
+        Sig(at)
     );
+    assert!(text.starts_with(&expected), "{text}");
 }
 
 /// Each point of a DC sweep is a steady state: the power is compared at its peak. Up to 5 V across

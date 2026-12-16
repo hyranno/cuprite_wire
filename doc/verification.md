@@ -245,10 +245,11 @@ makes a response from other values, with the same checks.
 ### 2.2 Stability margins
 
 `phase_margin`, `gain_margin` and `modulus_margin` read the response as the loop gain `T` of a
-negative feedback loop, the `T` of `1 + T`, which starts near 0° at low frequencies:
+negative feedback loop, the `T` of `1 + T`:
 
-- the **phase margin** is 180° plus the phase where `|T|` crosses 0 dB;
-- the **gain margin** is how far `|T|` is below 0 dB where the phase crosses -180°;
+- the **phase margin** is how far the phase is from ±180° where `|T|` crosses 0 dB, negative if `T` has
+  gone around -1 before;
+- the **gain margin** is how far `|T|` is below 0 dB where the phase crosses ±180°;
 - the **modulus margin** (or vector margin) is the smallest distance `|1 + T|` of `T` from -1, where
   the loop would oscillate. Its inverse is how much the loop amplifies a disturbance at worst:
   0.5 is a common minimum, for a factor of 2.
@@ -256,6 +257,22 @@ negative feedback loop, the `T` of `1 + T`, which starts near 0° at low frequen
 If the gain or the phase crosses more than once, the smallest margin is returned with its
 frequency. A margin is `None` when its crossing is not within the analysis: a loop with one or two
 poles never reaches -180°, so it has no gain margin. Run the analysis well past the crossover.
+
+A negative phase margin is an unstable loop, if `T` is stable on its own:
+
+- `T` goes around -1 where its phase crosses ±180° with `|T|` above 0 dB and does not come back. Below
+  0 dB, such as with the delay of a loop far beyond the crossover, it does no harm.
+- The phase alone does not tell how often it has turned: -180° of two integrators and +180° look the
+  same. If `|T|` starts above 0 dB, the slope of the gain at the lowest frequencies decides, so start
+  the analysis where the loop is still simple: below its poles and zeros, but for integrators and
+  coupling capacitors. A crossover below the first frequency is not seen.
+- A loop coupled by capacitors has a crossover at low frequencies as well, if the analysis starts below
+  it. The smallest margin may be that one.
+- With the wrong sign of `T` (`transfer` instead of `loop_gain`), the feedback is positive at DC and the
+  margin is negative. With the arguments of `loop_gain` swapped (1 / `T`), the gain margin has the
+  wrong sign, while the phase margin is the distance from ±180° and does not show it.
+- A conditionally stable loop, whose phase goes past -180° and back above 0 dB, has a positive phase
+  margin and a negative gain margin: a lower gain makes it oscillate.
 
 The phase and gain margins each look at one frequency. A loop can pass close to -1 between the two,
 such as with the resonance of a wire or of an output filter beyond the crossover, so assert the
