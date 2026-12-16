@@ -218,9 +218,10 @@ fn corner_frequency() {
 The global label `GND` is the SPICE ground. The local label `OUT` names the output net, so the
 deck can probe it as `/OUT`. The sources exist only in the bench, so they never reach the board.
 
-From here, tests can also run transient analyses, measure rise times and overshoot, vary the
-parts over their tolerances (corners and Monte Carlo), and check that no part goes beyond its
-ratings: see [`verification.md`](verification.md).
+From here, tests can also run transient analyses, measure rise times, overshoot and distortion,
+vary the parts over their tolerances (corners and Monte Carlo), compare the results with the limits
+of a specification, and check that no part goes beyond its ratings: see
+[`verification.md`](verification.md).
 
 ## 6. The board
 
@@ -348,7 +349,7 @@ format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#
 | generate parts from KiCad or vendor libraries | [`kicad_part_macro.md`](kicad_part_macro.md), [`spice_part_macro.md`](spice_part_macro.md) |
 | configure ERC or understand a violation | [`erc.md`](erc.md) |
 | write test benches, analyses and simulator settings | [`spice_netlist_usage.md`](spice_netlist_usage.md) |
-| measure waveforms, tolerances, ratings and snapshots in tests | [`verification.md`](verification.md) |
+| measure waveforms, check tolerances, limits and ratings, and compare snapshots in tests | [`verification.md`](verification.md) |
 | look at the circuit as a drawing | [`schematic.md`](schematic.md) |
 | simulate digital I/O with IBIS models | [`ibis_part_macro.md`](ibis_part_macro.md), [`ibis.md`](ibis.md) |
 | run firmware models against the circuit | [`cosimulation.md`](cosimulation.md), [`web.md`](web.md) |
