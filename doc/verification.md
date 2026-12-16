@@ -4,10 +4,10 @@ This document explains how to check a circuit in tests: how to measure the wavef
 responses and noise that simulations give and assert on the measurements (sections 1-3), how to
 choose the standard values of parts (section 4), how to give parts tolerances and simulate the
 circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them
-(section 6), how to check that no part is stressed beyond its ratings (section 7), and how to
-review the changes of a netlist with snapshots (section 8). The simulations build on test benches
-and the typed analyses of [Exporting a SPICE netlist and simulating](spice_netlist_usage.md)
-(section 3); read that first.
+and compare the results with the limits of a specification (section 6), how to check that no part is
+stressed beyond its ratings (section 7), and how to review the changes of a netlist with snapshots
+(section 8). The simulations build on test benches and the typed analyses of
+[Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 
 These tests check the circuit, not its layout: the parasitics of traces, coupling between parts and
 radiation are not simulated unless the test bench adds them ("What is not simulated" in section 3.6
@@ -27,7 +27,7 @@ no warnings unless the test installs a logger, so assert that there are none
 | 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
 | 5.1 Absolute tolerances | `bias::tests::reference_over_tolerances`: the reference over its divider and the offset voltage of its op-amp |
 | 6.1 Worst corners | `filter::tests::cutoff_over_tolerances`: the cutoff over 1 % resistors and 5 % capacitors, against random samples |
-| 5, 6, 6.2. Tolerances, corners, limits | `preamp::tests::limits_over_tolerances`: the gain and the input noise over 1 % resistors and -40 °C to 85 °C |
+| 5, 6, 6.2 Tolerances, samples, limits | `preamp::tests::limits_over_tolerances`: the limits of the gain and the input noise over 1 % resistors and -40 °C to 85 °C |
 | 7. Ratings and stress | `preamp::tests::stress_when_clipping`: the parts within 90 % of their ratings with the output clipping |
 | 8. Snapshots | `tests::board_snapshot`: the board against `board.snapshot` |
 
@@ -112,9 +112,9 @@ an error (`SimulationError::Analysis`).
 - **Sines**: `phasor(f).norm()` is the amplitude (the peak value, not RMS) of `A cos(2πft + φ)` and
   `phasor(f).phase()` its `φ`. It is measured over the last whole periods in the signal, without
   the average and the straight line between the values at their ends (a slow drift). The
-  signal must have at least one period, or it is an error. Other frequencies cancel out if the periods measured are also whole periods of
-  theirs: choose `f` so that a switching frequency is a multiple of it, and end the signal between
-  two edges of a switching waveform. Take 50 points per period or more (`Tran::with_max_step`): the
+  signal must have at least one period, or it is an error. Other frequencies cancel out if the
+  periods measured are also whole periods of theirs: choose `f` so that a switching frequency is a
+  multiple of it, and end the signal between two edges of a switching waveform. Take 50 points per period or more (`Tran::with_max_step`): the
   lines between 10 points per period cut the amplitude by 3 %, between 50 by 0.1 %.
 - **Harmonics**: `phasor` at a multiple of a frequency gives a harmonic only if the signal is
   whole periods of the *fundamental* (cut it with `window`). Whole periods of the harmonic alone are
@@ -377,7 +377,7 @@ reaches out of the analysis, or is empty, is `SimulationError::Analysis`.
 
 ngspice prints its own integral, `onoise_total` and `inoise_total`, by integrating the noise of
 each element that way and adding them up, while `integrated_output` integrates their sum, so the
-two differ a little where the noise of elements with different slopes meets (fewer the more points
+two differ a little where the noise of elements with different slopes meets (less with more points
 per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
 one analysis, and keeps the results read one way, from `wrdata` files (1.4). The whole-band kT/C
 noise of an RC low-pass needs the analysis to run from well below to well above its corner.

@@ -43,11 +43,12 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes.
   The simulation covers the circuit, not the layout: parasitics of traces and coupling between parts
   are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3.6).
-- **Verification.** Tests measure what the simulations give (rise times, overshoot, gains,
-  bandwidths, stability margins, noise), run them over the tolerances of the parts (corners and
-  Monte Carlo), check that no part goes beyond its ratings, and check the values of parts against
-  the E series. A committed snapshot of the netlist shows each change of the circuit in the diff
-  of a pull request.
+- **Verification.** Tests measure what the simulations give (rise times, overshoot, distortion,
+  gains, bandwidths, stability margins, noise), run them over the tolerances of the parts (corners
+  and Monte Carlo), and compare them with the limits of a specification in a report that shows the
+  margins left. They also check that no part goes beyond its ratings, and the values of parts
+  against the E series. A committed snapshot of the netlist shows each change of the circuit in the
+  diff of a pull request.
 - **KiCad netlist.** The board is exported as a KiCad S-expression netlist (`.net`) that pcbnew
   imports directly. The output is deterministic. A bill of materials is written as CSV in the
   format of KiCad's BOM export.
@@ -57,7 +58,7 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
 [`examples/sensor_frontend/`](examples/sensor_frontend/) shows this on a small board: an analog front end made of
-subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances, stress),
+subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances and limits, stress),
 checked as a whole, drawn, and exported to pcbnew. IBIS models and co-simulation have examples of
 their own ([Documentation](#documentation)).
 
@@ -123,7 +124,7 @@ program or shim with this note.
 | [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
-| [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo; ratings and stress; netlist snapshots and their differences |
+| [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
 | [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers |
 | [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |
