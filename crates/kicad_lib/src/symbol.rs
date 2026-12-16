@@ -99,6 +99,17 @@ pub struct Pin {
     pub hidden: bool,
 }
 
+/// A pin position in library coordinates (mm with at most 4 decimals), as an exact key.
+pub type Position = (i64, i64);
+
+impl Pin {
+    /// [`Pin::at`] as an exact key, to find the pins at the same position.
+    pub fn position(&self) -> Position {
+        let key = |coordinate: f64| (coordinate * 1e4).round() as i64;
+        (key(self.at.0), key(self.at.1))
+    }
+}
+
 /// A symbol with its `extends` resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
@@ -138,15 +149,9 @@ impl Symbol {
     /// stacked pins in the schematic, so they are connected inside the part.
     /// (These are pin numbers; the pads of a stacked pin notation are not listed here.)
     pub fn stacked_pins(&self) -> Vec<Vec<String>> {
-        let mut groups: BTreeMap<(u32, i64, i64), Vec<String>> = BTreeMap::new();
+        let mut groups: BTreeMap<(u32, Position), Vec<String>> = BTreeMap::new();
         for pin in &self.pins {
-            // Library coordinates are in mm with at most 4 decimals.
-            let key = (
-                pin.unit,
-                (pin.at.0 * 1e4).round() as i64,
-                (pin.at.1 * 1e4).round() as i64,
-            );
-            let group = groups.entry(key).or_default();
+            let group = groups.entry((pin.unit, pin.position())).or_default();
             if !group.contains(&pin.number) {
                 group.push(pin.number.clone());
             }
@@ -159,6 +164,11 @@ impl Symbol {
         groups
     }
 }
+
+/// The properties that a derived symbol takes from its parent if its own are empty. KiCad does so
+/// for every property; the others stay empty here, since the derived symbol may differ in them from
+/// its parent (an empty `Footprint` is an error when it is used, not the package of the parent).
+const INHERITED_IF_EMPTY: [&str; 2] = ["Datasheet", "Description"];
 
 /// A parsed symbol library.
 #[derive(Debug, Clone)]
@@ -211,7 +221,8 @@ impl SymbolLib {
             chain.push(base);
         }
 
-        // Properties: from the base, overridden from parent to child.
+        // Properties: from the base, overridden from parent to child. An empty datasheet or
+        // description of a child does not override, as in KiCad.
         let mut properties: Vec<(String, String)> = Vec::new();
         for symbol in chain.iter().rev() {
             for property in symbol.children("property") {
@@ -219,6 +230,7 @@ impl SymbolLib {
                     continue;
                 };
                 match properties.iter_mut().find(|(k, _)| k == key) {
+                    Some(_) if value.is_empty() && INHERITED_IF_EMPTY.contains(&key) => {}
                     Some(entry) => entry.1 = value.to_string(),
                     None => properties.push((key.to_string(), value.to_string())),
                 }
@@ -501,6 +513,30 @@ mod tests {
         assert_eq!(symbol.units, ["A", "PWR"]);
         assert!(!symbol.in_bom);
         assert!(lib.symbol("NONE").is_err());
+    }
+
+    #[test]
+    fn test_extends_empty_properties() {
+        let lib = SymbolLib::parse(
+            r#"(kicad_symbol_lib
+  (symbol "A"
+    (property "Footprint" "Lib:A") (property "Datasheet" "https://example.com/a.pdf")
+    (property "Description" "base") (property "MPN" "A-1"))
+  (symbol "B" (extends "A")
+    (property "Footprint" "") (property "Datasheet" "") (property "Description" "")
+    (property "MPN" ""))
+  (symbol "C" (extends "B") (property "Datasheet" "~")))"#,
+        )
+        .unwrap();
+        let b = lib.symbol("B").unwrap();
+        assert_eq!(b.property("Datasheet"), Some("https://example.com/a.pdf"));
+        assert_eq!(b.property("Description"), Some("base"));
+        // The derived symbol may be in another package: no footprint is an error later.
+        assert_eq!(b.property("Footprint"), Some(""));
+        assert_eq!(b.property("MPN"), Some(""));
+        let c = lib.symbol("C").unwrap();
+        assert_eq!(c.property("Datasheet"), Some("~"));
+        assert_eq!(c.property("Description"), Some("base"));
     }
 
     #[test]

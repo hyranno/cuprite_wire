@@ -136,8 +136,6 @@ pub(super) fn suggestions(pins: &[&PartPin], ports: &[&str]) -> String {
     )
 }
 
-/// A name for matching pins and ports: uppercase, without `~{}/#` and a trailing `_N` / `_B` / `N` / `B`
-/// (active-low markers); `+` and `-` are kept.
 /// Up to 8 of `candidates` that look like `name`: one contains the other, or they differ in at
 /// most 2 characters, after [`normalize`].
 pub(crate) fn similar_names<'a>(
@@ -157,6 +155,8 @@ pub(crate) fn similar_names<'a>(
         .collect()
 }
 
+/// A name for matching pins and ports: uppercase, without `~{}/#` and a trailing `_N` / `_B` / `N` / `B`
+/// (active-low markers); `+` and `-` are kept.
 pub(super) fn normalize(name: &str) -> String {
     let upper: String = name
         .chars()

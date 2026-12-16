@@ -310,6 +310,7 @@ fn test_diff_and_series() {
 [Diff Pin] inv_pin vdiff tdelay_typ tdelay_min tdelay_max
 1 2 0.2 1n NA 2n
 3 4 NA
+5 6 -0.1 NA -1n NA
 [Series Pin Mapping] pin_2 model_name function_table_group
 2 1 term
 5 6 switch g1
@@ -342,8 +343,21 @@ Vds = 1.0
     approx(tdelay.typ, 1e-9);
     assert_eq!(tdelay.min, None);
     approx(tdelay.get(Corner::Max), 2e-9);
+    approx(d.threshold(), 0.2);
+    // `NA` as tdelay_min is 0, not the typical value.
+    for (corner, delay) in [(Corner::Typ, 1e-9), (Corner::Min, 0.0), (Corner::Max, 2e-9)] {
+        approx(d.delay(corner), delay);
+    }
     let d = c.diff_pin("4").unwrap();
     assert_eq!((d.vdiff, d.tdelay), (None, None));
+    approx(d.threshold(), 0.2);
+    approx(d.delay(Corner::Max), 0.0);
+    // Without tdelay_typ, the other delays still count, and the sign of vdiff does not.
+    let d = c.diff_pin("5").unwrap();
+    approx(d.threshold(), 0.1);
+    for (corner, delay) in [(Corner::Typ, 0.0), (Corner::Min, -1e-9), (Corner::Max, 0.0)] {
+        approx(d.delay(corner), delay);
+    }
 
     let m = c.series_pin_mapping("1", "2").unwrap();
     assert_eq!((m.pin1.as_str(), m.model.as_str()), ("2", "term"));
@@ -415,6 +429,11 @@ fn test_errors() {
             "[Component] c\n[Component] c\n",
             3,
             "duplicate [Component] c",
+        ),
+        (
+            "[Component] c\n[Package]\nR_pkg 0.1 NA NA\n[Package]\nL_pkg 1n NA NA\n",
+            5,
+            "duplicate [Package]",
         ),
         ("[Component] c\n[Pin]\n1 A\n", 4, "a row of [Pin] needs"),
         (

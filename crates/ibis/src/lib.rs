@@ -223,12 +223,34 @@ pub struct DiffPin {
     pub pin: String,
     /// The inverting pin.
     pub inv_pin: String,
-    /// The differential voltage threshold of a receiver, in volts (`None` for `NA`): the input
-    /// is high above `vdiff` and low below `-vdiff`.
+    /// The differential voltage threshold of a receiver, in volts (`None` for `NA`), as written:
+    /// [`DiffPin::threshold`] is the one to use.
     pub vdiff: Option<f64>,
-    /// The delay of the inverting pin after the non-inverting one when driving, in seconds
-    /// (`None` when `tdelay_typ` is `NA` or absent).
+    /// The delay of the non-inverting pin after the inverting one when driving, in seconds (negative
+    /// if the non-inverting pin switches first), as written but for a `tdelay_typ` of `NA`, which is
+    /// 0. `None` when all three are `NA` or absent. [`DiffPin::delay`] is the one to use.
     pub tdelay: Option<TypMinMax<f64>>,
+}
+
+impl DiffPin {
+    /// The threshold that the specification assumes for a receiver when `vdiff` is `NA`, in volts.
+    pub const DEFAULT_VDIFF: f64 = 0.2;
+
+    /// The differential voltage threshold of a receiver, in volts: the input is high above it and low
+    /// below its negative. It is `vdiff` without its sign, or [`DiffPin::DEFAULT_VDIFF`] for `NA`.
+    pub fn threshold(&self) -> f64 {
+        self.vdiff.map_or(Self::DEFAULT_VDIFF, f64::abs)
+    }
+
+    /// The delay of the non-inverting pin after the inverting one at the corner when driving, in
+    /// seconds. As the specification says, `NA` is 0 as `tdelay_typ` and `tdelay_min`, and the
+    /// typical delay as `tdelay_max`.
+    pub fn delay(&self, corner: Corner) -> f64 {
+        self.tdelay.map_or(0.0, |t| match corner {
+            Corner::Min => t.min.unwrap_or(0.0),
+            _ => t.get(corner),
+        })
+    }
 }
 
 /// A row of `[Series Pin Mapping]`: a `Series` or `Series_switch` model between two pins.
@@ -497,6 +519,23 @@ impl ModelType {
             Input | Io | IoOpenDrain | IoOpenSink | IoOpenSource => Some((0.8, 2.0)),
             _ => None,
         }
+    }
+
+    /// Whether a model of the type receives: `Input*` and `I/O*`.
+    pub fn is_receiver(self) -> bool {
+        use ModelType::*;
+        matches!(
+            self,
+            Input
+                | Io
+                | IoOpenDrain
+                | IoOpenSink
+                | IoOpenSource
+                | InputEcl
+                | IoEcl
+                | InputDiff
+                | IoDiff
+        )
     }
 
     const NAMES: [(&str, ModelType); 21] = [

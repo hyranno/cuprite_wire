@@ -265,7 +265,11 @@ impl<'a> Parser<'a> {
                     let value = typ_min_max(&s.values, s.line, &s.name, parse_optional)?;
                     set_once(field, &s, value)?;
                 }
-                self.components[c].package = package;
+                let component = &mut self.components[c];
+                if component.package != Package::default() {
+                    return Err(Error::new(b.line, format!("duplicate {}", b.keyword)));
+                }
+                component.package = package;
                 Ok(())
             }
             "pin" => self.pins(c, b),
@@ -327,8 +331,8 @@ impl<'a> Parser<'a> {
                 pin: pin.to_string(),
                 inv_pin: inv_pin.to_string(),
                 vdiff,
-                tdelay: delays[0].map(|typ| TypMinMax {
-                    typ,
+                tdelay: delays.iter().any(Option::is_some).then(|| TypMinMax {
+                    typ: delays[0].unwrap_or(0.0),
                     min: delays[1],
                     max: delays[2],
                 }),

@@ -99,10 +99,10 @@ impl Definition {
                 ".subckt" => depth += 1,
                 ".ends" => depth = depth.saturating_sub(1),
                 ".param" if depth == 1 => names.extend(
-                    tokenize(&statement.text)[1..]
-                        .iter()
-                        .filter_map(|token| token.split_once('='))
-                        .map(|(name, _)| name.to_string()),
+                    param_assignments(&tokenize(&statement.text)[1..])
+                        .into_iter()
+                        .filter(|assignment| !assignment.is_function())
+                        .map(|assignment| assignment.target),
                 ),
                 _ => {}
             }
@@ -254,7 +254,7 @@ impl<'a> Parser<'a> {
             ".ends" => self.ends(&tokens)?,
             _ if !self.open.is_empty() => {}
             ".model" => self.model(statement, &tokens)?,
-            ".param" => self.param(&tokens),
+            ".param" => self.param(&tokens)?,
             ".func" => self.func(statement, &tokens)?,
             ".include" | ".inc" => {
                 let path = tokens
@@ -335,18 +335,23 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn param(&mut self, tokens: &[String]) {
-        for token in &tokens[1..] {
-            if let Some((name, _)) = token.split_once('=') {
-                self.lib.definitions.push(Definition {
-                    name: name.to_string(),
-                    kind: DefinitionKind::Param,
-                    text: format!(".param {token}\n"),
-                    section: self.section.clone(),
-                    encrypted: false,
-                });
+    fn param(&mut self, tokens: &[String]) -> Result<(), String> {
+        for assignment in param_assignments(&tokens[1..]) {
+            let Assignment { target, value } = &assignment;
+            if value.ends_with(|c| OPERATORS.contains(c)) {
+                return Err(format!(
+                    "the value of `.param {target}` ends with an operator: `{value}`"
+                ));
             }
+            self.lib.definitions.push(Definition {
+                name: assignment.name().to_string(),
+                kind: DefinitionKind::Param,
+                text: format!(".param {target}={value}\n"),
+                section: self.section.clone(),
+                encrypted: false,
+            });
         }
+        Ok(())
     }
 
     fn func(&mut self, statement: &Statement, tokens: &[String]) -> Result<(), String> {
@@ -458,21 +463,23 @@ impl SpiceLib {
     /// PSpice functions are translated only inside `.subckt`, where vendor models put them).
     fn collect_hints(&mut self, text: &str, scope: &HintScope) {
         let text = text.to_ascii_lowercase();
+        // The condition of ngspice's `.if (...)` is not a call (`.elseif` does not look like one).
+        let text = text.strip_prefix(".if").unwrap_or(&text);
         for (function, what) in [("if", "IF("), ("stp", "STP(")] {
-            if calls(&text, function) {
+            if calls(text, function) {
                 self.hint(Dialect::Pspice, what, scope);
             }
         }
-        if calls_limit(&text) {
+        if calls_limit(text) {
             self.hint(Dialect::Pspice, LIMIT, scope);
         }
         for (op, what) in [('&', "&"), ('|', "|")] {
-            if single(&text, op) {
+            if single(text, op) {
                 self.hint(Dialect::Pspice, what, scope);
             }
         }
         for (function, what) in [("uplim", "uplim("), ("dnlim", "dnlim(")] {
-            if calls(&text, function) {
+            if calls(text, function) {
                 self.hint(Dialect::Ltspice, what, scope);
             }
         }
@@ -822,6 +829,70 @@ fn tokenize(text: &str) -> Vec<String> {
     tokens
 }
 
+/// The characters of the operators in an expression.
+const OPERATORS: &str = "+-*/^<>=!&|?:";
+
+/// An assignment of a `.param` statement.
+struct Assignment {
+    /// The name of the parameter, or of a function with its arguments (`f(a, b)`).
+    target: String,
+    /// The value, as written but for the whitespace.
+    value: String,
+}
+
+impl Assignment {
+    fn new(token: &str) -> Option<Self> {
+        let (target, value) = token.split_once('=')?;
+        let name = target.split('(').next().unwrap_or_default();
+        // Not the comparisons `a>=b`, `a!=b` and `a==b`.
+        let is_name = !name.is_empty()
+            && !name.contains(|c: char| OPERATORS.contains(c) || ",(){}'\"".contains(c));
+        let is_target = is_name && (name == target || target.ends_with(')'));
+        (is_target && !value.starts_with('=')).then(|| Assignment {
+            target: target.to_string(),
+            value: value.to_string(),
+        })
+    }
+
+    fn name(&self) -> &str {
+        self.target.split('(').next().unwrap_or_default()
+    }
+
+    fn is_function(&self) -> bool {
+        self.target.contains('(')
+    }
+}
+
+/// The assignments in the tokens after `.param`. As in ngspice, the value of one goes on to the next
+/// (`a = 1k + 2k b = 3`), and a comma may separate them.
+fn param_assignments(tokens: &[String]) -> Vec<Assignment> {
+    let mut assignments: Vec<Assignment> = Vec::new();
+    // The tokens before the first assignment: the start of `f(a, b) = ...`.
+    let mut start = String::new();
+    for token in tokens {
+        if assignments.is_empty() {
+            start.push_str(token);
+            if let Some(assignment) = Assignment::new(&start).or_else(|| Assignment::new(token)) {
+                assignments.push(assignment);
+            } else {
+                start.push(' ');
+            }
+        } else if let Some(assignment) = Assignment::new(token) {
+            assignments.push(assignment);
+        } else if let Some(last) = assignments.last_mut() {
+            last.value.push(' ');
+            last.value.push_str(token);
+        }
+    }
+    for assignment in &mut assignments {
+        let value = assignment
+            .value
+            .trim_end_matches(|c: char| c == ',' || c.is_whitespace());
+        assignment.value.truncate(value.len());
+    }
+    assignments
+}
+
 /// Parses the tokens after `.subckt NAME`.
 fn subckt_header(tokens: &[String]) -> DefinitionKind {
     #[derive(PartialEq)]
@@ -1078,6 +1149,70 @@ R1 a b 1k
     }
 
     #[test]
+    fn test_param_statements() {
+        let params = |text: &str| -> Vec<(String, String)> {
+            SpiceLib::parse(text)
+                .unwrap()
+                .definitions
+                .into_iter()
+                .map(|d| (d.name, d.text))
+                .collect()
+        };
+        for (text, expected) in [
+            // ngspice reads the value up to the next assignment, with or without spaces.
+            (".param r = 1k + 2k", &[("r", ".param r=1k + 2k\n")][..]),
+            (
+                ".param y = 1 + 2 x = y * 3\n+ z={y}",
+                &[
+                    ("y", ".param y=1 + 2\n"),
+                    ("x", ".param x=y * 3\n"),
+                    ("z", ".param z={y}\n"),
+                ],
+            ),
+            (
+                ".param a=1, b = max(a, 2)",
+                &[("a", ".param a=1\n"), ("b", ".param b=max(a, 2)\n")],
+            ),
+            // Comparisons are not assignments.
+            (
+                ".param x = a >= b ? 1 : 2 y = a == b z = c != d w = a <= b",
+                &[
+                    ("x", ".param x=a >=b ? 1 : 2\n"),
+                    ("y", ".param y=a== b\n"),
+                    ("z", ".param z=c !=d\n"),
+                    ("w", ".param w=a <=b\n"),
+                ],
+            ),
+            (".param x = y + z==w", &[("x", ".param x=y + z==w\n")]),
+            (".param params: x=3", &[("x", ".param x=3\n")]),
+            // A function.
+            (
+                ".param f(a, b) = a * b x = f(2, 3)",
+                &[("f", ".param f(a, b)=a * b\n"), ("x", ".param x=f(2, 3)\n")],
+            ),
+        ] {
+            assert_eq!(params(text), pairs(expected), "{text}");
+        }
+        for text in [
+            ".param a=1\n.param x = 1 +",
+            ".param a=1\n.param x = 2 * y = 3",
+        ] {
+            let error = SpiceLib::parse(text).unwrap_err().to_string();
+            assert!(
+                error.starts_with("line 2: the value of `.param x` ends with an operator"),
+                "{error}"
+            );
+        }
+        let lib =
+            SpiceLib::parse(".subckt s a b\n.param x = 1 + y >= 2 z = 3\n.param f(a)=a\n.ends")
+                .unwrap();
+        assert_eq!(
+            lib.definitions[0].instance_params(),
+            Some(vec!["x".to_string(), "z".to_string()])
+        );
+    }
+
+    #[test]
     fn test_comment_markers_in_quotes_and_braces() {
         assert_eq!(
             strip_comment(".include \"a;b.lib\" ; c"),
@@ -1215,6 +1350,18 @@ R1 a b 1k
             ]
         );
         assert!(!calls("ifx(1)", "if") && !calls("dif(1)", "if") && calls("a+if (1)", "if"));
+
+        // `.if (` is a statement of ngspice, not PSpice's function.
+        let hints = |text: &str| SpiceLib::parse(text).unwrap().hints.len();
+        assert_eq!(
+            hints(
+                ".subckt s a b\n.if (x == 1)\nR1 a b 1\n.ELSEIF (x == 2)\nR1 a b 2\n.endif\n.ends"
+            ),
+            0
+        );
+        assert_eq!(hints(".IF(x)\n.param y=1\n.endif"), 0);
+        assert_eq!(hints(".if (if(x, 1, 0))\n.endif"), 1);
+        assert_eq!(hints(".elseif (if(x, 1, 0))\n.endif"), 1);
 
         // Each definition and section has its own hints; a statement outside them has none.
         let lib = SpiceLib::parse(

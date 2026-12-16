@@ -94,19 +94,31 @@ pub(super) fn dependencies(
 }
 
 /// Names that a definition may refer to: the words of its text after the keyword and its own name.
-/// Names may contain `+` and `-` (`IN+`), which are also operators, so both forms are returned.
+/// Names may contain characters that are also operators (`IN+`, `CORE/NS`), so a word is returned as
+/// it is, split at the operators but `+` and `-`, and split at those too.
 pub(super) fn referenced_names(text: &str) -> impl Iterator<Item = &str> {
+    fn parts<'a>(
+        word: &'a str,
+        separators: &'static [char],
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        let split = word.contains(separators);
+        std::iter::once(word)
+            .chain(split.then(|| word.split(separators)).into_iter().flatten())
+            .filter(|part| !part.is_empty())
+    }
     text.lines()
         .filter(|line| !line.trim_start().starts_with('*'))
         .map(strip_comment)
-        .flat_map(|line| {
-            line.split(|c: char| c.is_whitespace() || "(),={}'\"*/<>&|?:!^;".contains(c))
-        })
+        .flat_map(|line| line.split(|c: char| c.is_whitespace() || "(),={}'\"".contains(c)))
         .filter(|word| !word.is_empty())
         .skip(2)
         .flat_map(|word| {
-            std::iter::once(word).chain(word.split(['+', '-']).filter(|w| !w.is_empty()))
+            parts(
+                word,
+                &['*', '/', '<', '>', '&', '|', '?', ':', '!', '^', ';'],
+            )
         })
+        .flat_map(|word| parts(word, &['+', '-']))
 }
 
 #[cfg(test)]
@@ -122,5 +134,22 @@ mod tests {
         for comment in ["other", "third", "fourth"] {
             assert!(!names.contains(&comment), "{names:?}");
         }
+    }
+
+    #[test]
+    fn test_referenced_names_with_operators() {
+        // A name may have characters that are operators in an expression.
+        let names: Vec<&str> =
+            referenced_names(".subckt TOP/NS a b\nX1 a b CORE/NS k={g*VREF}\nD1 a b D:1-X\n.ends")
+                .collect();
+        for name in ["CORE/NS", "CORE", "g", "VREF", "D:1-X"] {
+            assert!(names.contains(&name), "{name} in {names:?}");
+        }
+        // Not its own name, nor a part of it.
+        for name in ["TOP/NS", "TOP", ".subckt"] {
+            assert!(!names.contains(&name), "{name} in {names:?}");
+        }
+        let names: Vec<&str> = referenced_names(".func lim(x) {min(x,VMAX)}").collect();
+        assert_eq!(names, ["x", "min", "x", "VMAX"]);
     }
 }

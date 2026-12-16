@@ -151,7 +151,9 @@ with the same nickname.
   writes it. An invalid notation (such as `[1-` or `[A1-B2]`) is an error, where KiCad keeps it as
   one pad number and warns in ERC.
 - Symbols derived with `extends` take the pins of their base symbol and its properties overridden
-  by their own.
+  by their own. An empty `Datasheet` or `Description` of the derived symbol does not override. KiCad
+  treats every empty field so, but here an empty `Footprint` stays empty, and is an error unless
+  `footprint` is given: the derived symbol may be another package than its base.
 - Every pin number must be a pad of the footprint. **Footprint pads without a symbol pin** (exposed
   pads, shields) are an error unless listed in `extra_pads`: an exposed pad that is forgotten is
   left unconnected. A listed pad becomes a pin (ID: its number, or the name given with `pins`) of
