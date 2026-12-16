@@ -1,4 +1,6 @@
-//! Numbers and values as written in SPICE netlists.
+//! Numbers and values as written in SPICE netlists and in reports.
+
+use std::fmt;
 
 /// Formats a number for SPICE: plain decimal for moderate magnitudes, exponent form otherwise.
 ///
@@ -12,6 +14,34 @@ pub fn spice_number(value: f64) -> String {
         format!("{value}")
     } else {
         format!("{value:e}")
+    }
+}
+
+/// A number written with significant digits (the precision), in exponent form when large or small.
+pub(crate) struct Sig(pub(crate) f64);
+
+impl fmt::Display for Sig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = f.precision().unwrap_or(4);
+        let x = self.0;
+        let magnitude = if x == 0.0 {
+            0
+        } else {
+            x.abs().log10().floor() as i32
+        };
+        if (-3..6).contains(&magnitude) {
+            let decimals = (digits as i32 - 1 - magnitude).max(0) as usize;
+            let text = format!("{x:.decimals$}");
+            // Trailing zeros of the decimals say nothing.
+            let text = if text.contains('.') {
+                text.trim_end_matches('0').trim_end_matches('.')
+            } else {
+                &text
+            };
+            f.write_str(text)
+        } else {
+            write!(f, "{x:.*e}", digits.saturating_sub(1))
+        }
     }
 }
 

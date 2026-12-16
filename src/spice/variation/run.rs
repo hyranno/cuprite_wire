@@ -223,9 +223,19 @@ impl<T> SampleResults<T> {
 
 /// `metric` of the result of `sample`, which must not be NaN.
 pub(super) fn checked(metric: f64, sample: &Sample, caller: &panic::Location<'_>) -> f64 {
+    checked_as("the metric", metric, sample, caller)
+}
+
+/// [`checked`] for the metric called `name` in the message.
+pub(super) fn checked_as(
+    name: &str,
+    metric: f64,
+    sample: &Sample,
+    caller: &panic::Location<'_>,
+) -> f64 {
     assert!(
         !metric.is_nan(),
-        "the metric is NaN for sample {sample} (checked at {caller})"
+        "{name} is NaN for sample {sample} (checked at {caller})"
     );
     metric
 }

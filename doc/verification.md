@@ -25,9 +25,9 @@ no warnings unless the test installs a logger, so assert that there are none
 | 2. Frequency responses | `preamp::tests::gain_and_high_pass`, `filter::tests::frequency_response`: gains and -3 dB corners |
 | 3. Noise | `preamp::tests::input_noise`: the input-referred density and the output noise in the pass band |
 | 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
-| 5, 6. Tolerances, corners | `preamp::tests::gain_over_tolerances`: the gain over 1 % resistors and -40 °C to 85 °C |
 | 5.1 Absolute tolerances | `bias::tests::reference_over_tolerances`: the reference over its divider and the offset voltage of its op-amp |
 | 6.1 Worst corners | `filter::tests::cutoff_over_tolerances`: the cutoff over 1 % resistors and 5 % capacitors, against random samples |
+| 5, 6, 6.2. Tolerances, corners, limits | `preamp::tests::limits_over_tolerances`: the gain and the input noise over 1 % resistors and -40 °C to 85 °C |
 | 7. Ratings and stress | `preamp::tests::stress_when_clipping`: the parts within 90 % of their ratings with the output clipping |
 | 8. Snapshots | `tests::board_snapshot`: the board against `board.snapshot` |
 
@@ -563,7 +563,7 @@ assert!(*low > 20.6, "{low} dB at {sample}");
 | `threads(n)` | the number of threads, `available_parallelism` by default |
 | `run(&netlist, closure)` | the closure on each `SpiceDeck`, returning `SampleResults` or the first `SampleError` |
 | `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its adjustments |
-| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)`, and `sensitivities(metric)`, `worst_corners(metric)` (section 6.1) |
+| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)`, and `sensitivities(metric)`, `worst_corners(metric)` (section 6.1), `limits()` (section 6.2) |
 | `Stats` | `min`, `max`, `mean`, `std_dev` (n - 1), `quantile(q)` (linear between the sorted values), `count` |
 
 The corners are the extremes when the result moves one way with each value, as it does for most
@@ -599,7 +599,7 @@ error (`SampleError`, whose `Display` shows the sample), and does not start the 
 panic in the closure is raised again with the sample in its message. To look at one sample alone,
 take its deck with `sample.deck(&netlist)`: the varied netlist with its `.temp`, which can be
 written and run with `ngspice -b` (or kept with `CUPRITE_WIRE_KEEP_RUNS`). A NaN metric in
-`lowest_by`, `highest_by` or `stats` panics, naming the sample.
+`lowest_by`, `highest_by`, `stats` or `limits` panics, naming the sample.
 
 If a few samples fail because ngspice does not converge, run the deck with `run_retrying` in the
 closure ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
@@ -662,6 +662,53 @@ Run Monte Carlo samples as well, and check that none is outside the worst corner
 let random = Samples::monte_carlo(&netlist, 200, 1).run(&netlist, simulate)?;
 assert!(random.stats(|r| r.gain).min() >= lowest.gain);
 ```
+
+### 6.2 Limits of several metrics
+
+A row of `assert!` stops at the first one that fails, and says nothing when all pass, not even that
+one is close to its limit. `limits()` compares each metric with its limits and reports all of them:
+
+```rust
+let results = Samples::nominal()
+    .chain(Samples::corners(&netlist))
+    .chain(Samples::monte_carlo(&netlist, 100, 1))
+    .with_temperatures([-40.0, 25.0, 85.0])
+    .run(&netlist, simulate)?;
+let report = results
+    .limits()
+    .at_least("gain", "dB", 20.6, |r| r.gain)
+    .within("cutoff", "Hz", 1000.0..=1250.0, |r| r.cutoff)
+    .report();
+assert!(report.passed(), "{report}");
+println!("{report}"); // the margins, with `cargo test -- --nocapture`
+```
+
+```text
+limits: 1 of 2 metrics outside (315 samples; 97/100 Monte Carlo draws within all limits)
+  metric  limits           nominal       lowest  highest  margin  draws
+  gain    >= 20.6 dB       20.82         20.66   20.98    0.06    100/100
+  cutoff  1000 .. 1250 Hz  1118 .. 1121  1012    1262     -12     97/100
+error: cutoff is 1262 Hz at #1 (corner) at -40 °C: /c1 value ×0.95, /r1 value ×0.99
+```
+
+| Item | Meaning |
+|---|---|
+| `at_least(name, unit, low, metric)`, `at_most(name, unit, high, metric)`, `within(name, unit, low..=high, metric)` | a metric with its limits, which are allowed values themselves; the unit is `""` for a ratio |
+| `report()` | the `LimitReport` |
+| `LimitReport` | `passed()`, `items()`, `violations()`, `get(name)`, `samples()`, `draws()`; its `Display` is the table, then the sample of each value outside |
+| `LimitItem` | `name`, `unit`, `low`, `high`, `nominal`, `lowest` and `lowest_at` (the sample), `highest` and `highest_at`, `draws`, `margin()`, `passed()` |
+
+- `passed()` is true only if every sample is within every limit, random ones too. The draws are there
+  to see how often a circuit would fail, not to accept some failures.
+- `draws` counts the Monte Carlo samples only, because a corner has no probability. A draw is
+  one circuit: it passes if it does at every temperature. The `draws()` of the report are those within
+  all the limits at once, which may be fewer than for any metric alone.
+- `nominal` needs `Samples::nominal()` among the samples, and is a range over the temperatures.
+- With too many tolerances for `corners`, chain `nominal()` and the Monte Carlo samples to the
+  `worst_corners` of each metric (section 6.1), and run them together:
+  `Samples::nominal().with_temperatures(...).chain(one.worst_corners(|r| r.gain))`.
+- The names must differ, and a limit must be a finite number. A metric may be infinite, such as a gain
+  margin without a crossing that the closure replaced with `f64::INFINITY`.
 
 ## 7. Ratings and stress
 

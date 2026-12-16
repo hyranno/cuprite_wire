@@ -550,7 +550,21 @@ the text of a `Value` field.
   paths by whole names, because `starts_with("/amp")` also takes `/amplifier`, and panics for a
   path without its first `/`, which would match nothing.
 - **Statistics are small and plain**: min, max, mean, the standard deviation with n - 1 and
-  quantiles linear between the sorted values. Yield and histograms are left to the test.
+  quantiles linear between the sorted values. Histograms are left to the test.
+- **The limits of several metrics are checked together** (`SampleResults::limits`). Yield used to be
+  left to the test as well, but a test of several metrics then was a row of `assert!`, which hides
+  the metrics after the first failure, and the margins when it passes: a circuit whose random
+  samples are often close to a limit looked like any other. The report has the form of
+  `StressReport`, but lists every metric, as its purpose is to see the margins.
+- **The number of draws within the limits does not decide whether the check passes.** A limit is
+  for every sample; accepting a part of them would need the number of draws to support it, and
+  nothing has asked for it yet. Only Monte Carlo samples are counted, as corners have no
+  probability, and the samples of a draw at several temperatures are one circuit, recognized by the
+  seed and the number of the draw.
+- **The limits are methods of a builder that has the results**, not values in a list
+  (`check(&[Limit::at_least(...)])`): the compiler does not infer the type of the closures in such a
+  list, so each would need its argument type written out. Results of several runs cannot be joined:
+  samples are chained before the run instead, and the closure may run several analyses.
 
 ## 8. Ratings and the stress check (`spice::stress`)
 
@@ -666,12 +680,12 @@ the text of a `Value` field.
 
 The results of the verification modules are read through public fields, and those that may gain
 a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `ModulusMargin`, `Pair`,
-`StressItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a breaking change.
-The variant `SimulationError::Ngspice` is `#[non_exhaustive]` too, as only the library makes one. The
+`StressItem`, `LimitItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a
+breaking change. The variant `SimulationError::Ngspice` is `#[non_exhaustive]` too, as only the library makes one. The
 value pairs that are complete by definition stay exhaustive, so that they can be destructured
-and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }` and
-`Threshold { level, edge }`. Users do not construct results; inputs are made by constructors and
-builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).
+and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }`,
+`Threshold { level, edge }` and `Draws { passed, total }`. Users do not construct results; inputs are
+made by constructors and builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).
 
 The same question for the other public types:
 

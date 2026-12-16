@@ -12,6 +12,7 @@
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
 //! find the worst sample and the [`Stats`] of a result. With too many tolerances for all the corners,
 //! [`SampleResults::worst_corners`] finds the ones to run from the samples with one value changed.
+//! [`SampleResults::limits`] compares several metrics with their limits, in a [`LimitReport`].
 //!
 //! See the guide [Verifying a Circuit in Tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md).
 
@@ -19,10 +20,12 @@ use std::fmt;
 
 use crate::spice::spice_number;
 
+mod limits;
 mod run;
 mod samples;
 mod worst;
 
+pub use limits::{Draws, LimitCheck, LimitItem, LimitReport};
 pub use run::{SampleError, SampleResults, Stats};
 pub use samples::{MAX_CORNERS, Sample, Samples};
 pub use worst::Sensitivity;

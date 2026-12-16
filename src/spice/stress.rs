@@ -36,6 +36,7 @@ use crate::{
         measure::Signal,
         netlist::SimulatedPart,
         terminals::{DEVICES, Terminal},
+        value::Sig,
     },
     trace::Trace,
 };
@@ -863,34 +864,6 @@ impl fmt::Display for StressItem {
             write!(f, ", limit {:.4} {unit}", Sig(self.limit))?;
         }
         Ok(())
-    }
-}
-
-/// A number written with significant digits (the precision), in exponent form when large or small.
-struct Sig(f64);
-
-impl fmt::Display for Sig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let digits = f.precision().unwrap_or(4);
-        let x = self.0;
-        let magnitude = if x == 0.0 {
-            0
-        } else {
-            x.abs().log10().floor() as i32
-        };
-        if (-3..6).contains(&magnitude) {
-            let decimals = (digits as i32 - 1 - magnitude).max(0) as usize;
-            let text = format!("{x:.decimals$}");
-            // Trailing zeros of the decimals say nothing.
-            let text = if text.contains('.') {
-                text.trim_end_matches('0').trim_end_matches('.')
-            } else {
-                &text
-            };
-            f.write_str(text)
-        } else {
-            write!(f, "{x:.*e}", digits.saturating_sub(1))
-        }
     }
 }
 
