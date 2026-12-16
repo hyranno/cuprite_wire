@@ -31,6 +31,19 @@ const NUMBERS = 3;
 
 export const DEFAULT_CAPACITY = Object.freeze({ controls: 64, reads: 64, slots: 1024 });
 
+/**
+ * Assigns `values`, the pairs of a name and a value in order, to the controls `names` (their case
+ * does not matter): `assign(index, value)`. `report(text)` tells of a name that is not a control.
+ */
+export function assignControls(names, values, assign, report) {
+  const lower = names.map((name) => name.toLowerCase());
+  for (const [name, value] of values) {
+    const index = lower.indexOf(name.toLowerCase());
+    if (index < 0) report(`no control named ${name} (controls: ${names.join(', ')})`);
+    else assign(index, value);
+  }
+}
+
 /** The size of the memory for `capacity`, in bytes. */
 export function byteLength(capacity) {
   return INTS * 4 + 8 * (NUMBERS + capacity.controls + capacity.slots * (1 + capacity.reads));

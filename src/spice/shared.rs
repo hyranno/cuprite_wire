@@ -14,7 +14,7 @@
 
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::{CStr, CString, c_char, c_int, c_void},
     fs, io,
     marker::PhantomData,
@@ -101,9 +101,14 @@ impl SharedNgspice {
     /// The commands of the background thread (`bg_run`, `bg_halt`, ...) are not supported: the run
     /// would end, and the circuit be removed, while the analysis goes on.
     ///
+    /// A model of a co-simulation cannot run a deck with the library in its
+    /// [`step`](crate::spice::cosim::DeviceModel::step): the library is busy with the run the model
+    /// is in. In the same thread that is an error; a model waiting for another thread that runs one
+    /// waits forever. [`Ngspice`](crate::spice::Ngspice) can be used there.
+    ///
     /// # Errors
-    /// [`SimulationError::SharedLibrary`] if the library cannot be loaded or used or the deck has
-    /// a `bg_*` command,
+    /// [`SimulationError::SharedLibrary`] if the library cannot be loaded or used, the deck has
+    /// a `bg_*` command or the library is running a deck in this thread already,
     /// [`SimulationError::Ngspice`] if ngspice reports an error, and [`SimulationError::Io`] if
     /// the run directory cannot be prepared.
     pub fn run(&self, deck: &SpiceDeck) -> Result<Simulation, SimulationError> {
@@ -122,6 +127,13 @@ impl SharedNgspice {
                 "the control command {command:?} is not supported: a run waits for its commands, \
                  not for the background thread"
             )));
+        }
+        if RunLock::held_by_this_thread() {
+            return Err(SimulationError::SharedLibrary(
+                "the library is in a run of this thread already, and runs one deck at a time: a \
+                 model of a co-simulation cannot run another deck with it (`Ngspice` can)"
+                    .to_string(),
+            ));
         }
         let dir = prepare_run_dir(deck)?;
         // ngspice takes the rest of a command line as it is, quotes included.
@@ -142,7 +154,7 @@ impl SharedNgspice {
         fs::write(&deck_path, deck.for_shared_library(&dir))?;
 
         warn_user_spiceinit();
-        let running = lock(&RUNNING);
+        let running = RunLock::take();
         lock(&OUTPUT).clear();
         let loaded = Loaded::load(&self.library)?;
         EXITED.store(false, Ordering::SeqCst);
@@ -214,13 +226,18 @@ pub(crate) trait Session {
     /// A plot (the results of an analysis, e.g. `tran1`, `op1`) starts. `vectors` are the names of
     /// its vectors (node voltages are named by the node, in lowercase: `/out`, `xu1.d`), in the
     /// order of the values passed to [`Session::accepted`].
+    ///
+    /// It is called at the first point of the plot, after [`Session::prepare_plot`].
     fn begin_plot(&mut self, plot_type: &str, vectors: &[String]);
+    /// A plot is about to start: called before the operating point of the analysis is computed, with
+    /// the sources as they are then.
+    fn prepare_plot(&mut self, plot_type: &str);
     /// A point of the plot has been accepted. `values` are the real parts of the vectors.
     /// `breakpoint` asks ngspice to put a time point at the given time.
     fn accepted(&mut self, values: &[f64], breakpoint: &mut dyn FnMut(f64));
-    /// The value of the `EXTERNAL` voltage source `name` (in lowercase, with the path of its
-    /// subcircuit instance: `v.xu1.vd_pa0`) at `time`, which may be a trial time point that is
-    /// rejected later.
+    /// What to add to the DC value of the `EXTERNAL` voltage source `name` (in lowercase, with the
+    /// path of its subcircuit instance: `v.xu1.vd_pa0`) at `time`, which may be a trial time point
+    /// that is rejected later. Only a transient analysis asks for it: the others take the DC value.
     fn source(&mut self, name: &str, time: f64) -> f64;
 }
 
@@ -303,6 +320,37 @@ impl Simulator for SharedNgspice {
 
 /// Held during a run: the callbacks and the state of ngspice are global.
 static RUNNING: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// Whether this thread holds [`RUNNING`].
+    static RUNNING_HERE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The lock [`RUNNING`], known to the thread holding it.
+struct RunLock {
+    _running: MutexGuard<'static, ()>,
+}
+
+impl RunLock {
+    /// Whether [`RunLock::take`] would wait for this thread itself.
+    fn held_by_this_thread() -> bool {
+        RUNNING_HERE.get()
+    }
+
+    /// Waits for the runs of other threads.
+    fn take() -> Self {
+        let running = lock(&RUNNING);
+        RUNNING_HERE.set(true);
+        RunLock { _running: running }
+    }
+}
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        RUNNING_HERE.set(false);
+    }
+}
+
 /// The output of ngspice since it was last cleared, one line per call of [`send_char`].
 static OUTPUT: Mutex<String> = Mutex::new(String::new());
 /// Set by [`controlled_exit`].
@@ -573,7 +621,8 @@ unsafe extern "C" fn controlled_exit(
     0
 }
 
-/// A plot starts; its vectors are taken from its first point.
+/// A plot starts, before the operating point of its analysis; its vectors are taken from its first
+/// point.
 unsafe extern "C" fn send_init_data(
     info: *mut VecInfoAll,
     _id: c_int,
@@ -584,7 +633,10 @@ unsafe extern "C" fn send_init_data(
     }
     // SAFETY: ngspice passes a valid structure during the call.
     let plot_type = unsafe { c_string((*info).type_) };
-    Active::with(|active, _| active.pending_plot = Some(plot_type));
+    Active::with(|active, session| {
+        session.prepare_plot(&plot_type);
+        active.pending_plot = Some(plot_type);
+    });
     0
 }
 
@@ -629,7 +681,8 @@ unsafe extern "C" fn send_data(
     0
 }
 
-/// The value of an `EXTERNAL` voltage source; 0 without a session.
+/// The value of an `EXTERNAL` voltage source, which ngspice adds to its DC value; 0 without a
+/// session.
 unsafe extern "C" fn get_vsrc_data(
     voltage: *mut f64,
     time: f64,

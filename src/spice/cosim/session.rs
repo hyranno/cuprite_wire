@@ -38,6 +38,18 @@ impl OutputWaves {
         })
     }
 
+    /// The DC values of the drive and the enable source (`None` for a control) of a pin: what the pin
+    /// starts with. `None` for an input.
+    pub(super) fn dc_values(pin: &CosimPin) -> Option<(f64, Option<f64>)> {
+        Some(Self::initial(pin)?.values_at(0.0))
+    }
+
+    /// The voltages of the drive and the enable source (`None` for a control) at `time`.
+    fn values_at(&self, time: f64) -> (f64, Option<f64>) {
+        let enable = self.enable.as_ref().map(|enable| enable.value_at(time));
+        (self.drive.value_at(time), enable)
+    }
+
     /// Starts the change of the pin to `drive` at `time`; asks for time points at the ends of
     /// the edges.
     fn apply(&mut self, pin: &CosimPin, time: f64, drive: Drive, breakpoint: &mut dyn FnMut(f64)) {
@@ -202,11 +214,20 @@ pub(super) fn near_stop(time: f64, stop: f64) -> bool {
     time >= stop - stop * STOP_MARGIN
 }
 
+/// What an `EXTERNAL` source is of.
+struct SourceOf {
+    device: usize,
+    pin: usize,
+    source: StageSource,
+    /// Its DC value, which ngspice adds to the value given to it.
+    dc: f64,
+}
+
 /// The models of a run and the state of their devices.
 pub(crate) struct CosimSession<'m> {
     devices: Vec<DeviceRun<'m>>,
-    /// `EXTERNAL` source name -> (device, pin, source).
-    sources: HashMap<String, (usize, usize, StageSource)>,
+    /// By the name of the `EXTERNAL` source.
+    sources: HashMap<String, SourceOf>,
     /// The index of the `time` vector, in a transient analysis.
     time: Option<usize>,
     /// The time of the last accepted point of the transient analysis.
@@ -285,17 +306,19 @@ impl<'m> CosimSession<'m> {
                 .map(|pin| PinState::new(pin.clone()))
                 .collect();
             for (pin_index, pin) in pins.iter().enumerate() {
-                let sources_of_pin: &[StageSource] = if pin.pin.control.is_some() {
-                    &[StageSource::Drive]
-                } else if pin.pin.output.is_some() {
-                    &[StageSource::Drive, StageSource::Enable]
-                } else {
-                    &[]
+                let Some((drive, enable)) = OutputWaves::dc_values(&pin.pin) else {
+                    continue;
                 };
-                for &source in sources_of_pin {
+                let enable = enable.map(|dc| (StageSource::Enable, dc));
+                for (source, dc) in [(StageSource::Drive, drive)].into_iter().chain(enable) {
                     sources.insert(
                         CosimDevice::source_name(&instance.element, source, &pin.pin.name),
-                        (devices.len(), pin_index, source),
+                        SourceOf {
+                            device: devices.len(),
+                            pin: pin_index,
+                            source,
+                            dc,
+                        },
                     );
                 }
             }
@@ -361,8 +384,7 @@ impl CosimSession<'_> {
         time: f64,
     ) -> Option<(f64, Option<f64>)> {
         let waves = self.devices[device].pins[pin].waves.as_ref()?;
-        let enable = waves.enable.as_ref().map(|enable| enable.value_at(time));
-        Some((waves.drive.value_at(time), enable))
+        Some(waves.values_at(time))
     }
 
     /// Calls the model of the device `index` at `time`, lending it the pins of its peers.
@@ -431,9 +453,21 @@ impl CosimSession<'_> {
     }
 }
 
+/// Whether a plot of the type `plot_type` (`tran1`, `op1`) is of a transient analysis.
+fn is_transient(plot_type: &str) -> bool {
+    plot_type.to_ascii_lowercase().starts_with("tran")
+}
+
 impl Session for CosimSession<'_> {
+    fn prepare_plot(&mut self, plot_type: &str) {
+        // Before the operating point, for it to be that of the pins as they start.
+        if is_transient(plot_type) {
+            self.devices.iter_mut().for_each(DeviceRun::reset);
+        }
+    }
+
     fn begin_plot(&mut self, plot_type: &str, vectors: &[String]) {
-        let transient = plot_type.to_ascii_lowercase().starts_with("tran");
+        let transient = is_transient(plot_type);
         let index: HashMap<&str, usize> = vectors
             .iter()
             .enumerate()
@@ -465,11 +499,8 @@ impl Session for CosimSession<'_> {
                         .flatten()
                 })
                 .collect();
-            if transient {
-                device.reset();
-                if self.error.is_none() {
-                    self.error = device.missing_node();
-                }
+            if transient && self.error.is_none() {
+                self.error = device.missing_node();
             }
         }
     }
@@ -525,16 +556,23 @@ impl Session for CosimSession<'_> {
     }
 
     fn source(&mut self, name: &str, time: f64) -> f64 {
-        let Some(&(device, pin, source)) = self.sources.get(name) else {
+        let Some(&SourceOf {
+            device,
+            pin,
+            source,
+            dc,
+        }) = self.sources.get(name)
+        else {
             return 0.0;
         };
         let Some((drive, enable)) = self.output(device, pin, time) else {
             return 0.0;
         };
-        match source {
+        let value = match source {
             StageSource::Drive => drive,
             StageSource::Enable => enable.unwrap_or(0.0),
-        }
+        };
+        value - dc
     }
 }
 

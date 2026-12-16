@@ -391,6 +391,18 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
 
 - A voltage source `V1 a b DC 0 EXTERNAL` takes its value from `GetVSRCData(&value, time, name, ...)`.
   Inside a subcircuit the name has the instance path, in lowercase: `VPA0` in `XU1` is `v.xu1.vpa0`.
+  In a transient analysis, its operating point included, the DC value is added to it (`vsrcload.c`).
+  `op`, `dc` and `ac` do not call it and take the DC value alone. So the co-simulation writes what a
+  pin starts with as the DC value and gives the difference from it. Without `DC`, `op` would call it,
+  but then source stepping does not scale the source.
+- `SendInitData` comes before the operating point of a `tran`, and the first `SendData` after it: what
+  the sources give at time 0 has to be put back in `SendInitData`, or the operating point of a second
+  `tran` has the values the first one ended with.
+- **A switch (`S` with a model `SW`) is open in `ac`**, whatever its control voltage: `acan.c` loads
+  the devices with `MODEINITSMSIG` after the operating point, where `swload.c` takes the state from
+  `CKTstate1`, which the operating point does not fill. `op` is right. Reproduce with the CLI:
+  `Ve e 0 1`, `S1 out 0 e 0 m`, `.model m SW(vt=0.5 ron=50 roff=1e9)`, `Vs s 0 DC 1 AC 1`,
+  `R1 s out 50`: `op` gives `v(out)` = 0.5 V and `ac dec 1 10 100` a gain of 1.
 - `GetVSRCData` is called about twice per accepted point (Newton iterations and trial points), but
   never with a time before the last accepted point.
 - `SendInitData` is called when a plot starts, with its type (`op1`, `tran1`) and vectors;
@@ -414,8 +426,10 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
   leaves the table without the stop time and out of order: the run fails with `Timestep too
   small; time = 1, timestep = 0`. In the XSPICE build (libngspice) `CKTminBreak` is
   `10 * delmin`, `delmin` is `1e-11 * tmax`, and `tmax` is the step of `tran` or `(tstop - tstart)
-  / 50` if smaller (unless given or set by `.options minbreak` / `delmin`): `1e-13` s for
-  `tran 1m 1`. Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within it. Seen with ngspice 44.2,
+  / 50` if smaller: `1e-13` s for `tran 1m 1`. `.options minbreak` changes it for a `.tran` run with
+  `run` only: for a `tran` command the options are copied to a new task without it (`cktntask.c`), and
+  `TRANinit` sets `delmin` whatever the options. A build without XSPICE has `5e-5 * tmax` instead
+  ([`wasm.md`](wasm.md#1-building-libngspicea)). Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within it. Seen with ngspice 44.2,
   reproduced by `test_wake_just_before_stop` in `src/spice/cosim/tests.rs`; the table is handled in
   `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak` (`cktclrbk.c`), `DCtran` (`dctran.c`) and `TRANinit`
   (`traninit.c`). The co-simulation leaves out the breakpoints at, after or less than `1e-9 *

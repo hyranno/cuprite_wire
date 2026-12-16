@@ -185,8 +185,11 @@ fn wasm() -> Result<(), String> {
         Some(dir) => dir.into(),
         None => {
             let dir = root.join("target/ngspice-wasm/src/.libs");
-            if !dir.join("libngspice.a").is_file() {
-                run_command(&mut Command::new(root.join("tools/build_ngspice_wasm.sh")))?;
+            let script = root.join("tools/build_ngspice_wasm.sh");
+            let modified = |path: &Path| path.metadata().and_then(|data| data.modified()).ok();
+            // Built by the script as it is now: a change of it may be what is checked.
+            if modified(&dir.join("libngspice.a")) < modified(&script) {
+                run_command(&mut Command::new(script))?;
             }
             dir
         }

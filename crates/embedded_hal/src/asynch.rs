@@ -17,7 +17,7 @@ use cuprite_wire::spice::{
     SimulationError,
     cosim::{
         BenchIo, BenchResult, DeviceBench, DeviceIo, DeviceModel, DeviceModels,
-        peripherals::reached,
+        peripherals::wait_over,
     },
 };
 use embedded_hal::{
@@ -247,9 +247,10 @@ impl Board {
     /// Waits until the simulated time reaches `deadline`, asking for a time point there.
     async fn sleep_until(&self, deadline: f64) {
         let mut asked = false;
+        let start = self.time();
         poll_fn(|context| {
             let mut state = self.state.borrow_mut();
-            if reached(state.time, deadline) {
+            if wait_over(state.time, start, deadline) {
                 return Poll::Ready(());
             }
             if !asked {

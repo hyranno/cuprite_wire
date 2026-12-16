@@ -13,7 +13,7 @@
 //                                                  JavaScript error that stopped it, if any, and
 //                                                  the last lines of its stderr
 
-import { COUNT_MASK, HEAD, LAG, SHIFTED, SPEED, VERSION, WAKE, views } from './layout.js';
+import { COUNT_MASK, HEAD, LAG, SHIFTED, SPEED, VERSION, WAKE, assignControls, views } from './layout.js';
 
 /** The last lines of stderr kept for the end message. */
 const STDERR_LINES = 50;
@@ -57,11 +57,15 @@ async function run(createModule, { sab, capacity, args, values }, post) {
             `more than the capacity ${JSON.stringify(capacity)}`,
         );
       }
-      controls.forEach((name, index) => {
-        const value = values?.[name];
-        if (typeof value === 'number' && Number.isFinite(value)) initial[index] = value;
-        shared.controls[index] = initial[index];
-      });
+      assignControls(
+        controls,
+        values,
+        (index, value) => {
+          initial[index] = value;
+        },
+        (text) => post({ type: 'print', text, error: true }),
+      );
+      shared.controls.set(initial);
       post({ type: 'layout', controls, reads, interval });
     },
     speed: () => shared.numbers[SPEED],

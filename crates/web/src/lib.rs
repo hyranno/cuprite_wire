@@ -10,7 +10,7 @@ mod host;
 mod pace;
 
 use cuprite_wire::spice::{
-    cosim::{CosimDevice, DeviceIo, DeviceModel, PinIndex},
+    cosim::{CosimDevice, DeviceIo, DeviceModel, PinIndex, peripherals::Periodic},
     digital::InputCharacteristics,
 };
 
@@ -63,7 +63,8 @@ struct Control {
 ///
 /// [`ControlCharacteristics`]: cuprite_wire::spice::cosim::ControlCharacteristics
 pub struct WebPanel {
-    interval: f64,
+    /// Due at the read points.
+    timer: Periodic,
     controls: Vec<Control>,
     control_names: Vec<String>,
     /// All the pins, in order.
@@ -71,8 +72,6 @@ pub struct WebPanel {
     read_pins: Vec<PinIndex>,
     values: Vec<f64>,
     reads: Vec<f64>,
-    /// The index of the next read point.
-    next: u64,
     pacer: Pacer,
     host: Box<dyn Host>,
 }
@@ -112,14 +111,13 @@ impl WebPanel {
             .map(|name| device.pin_index(name))
             .collect();
         WebPanel {
-            interval,
+            timer: Periodic::new(interval, 0.0),
             values: controls.iter().map(|control| control.initial).collect(),
             reads: vec![0.0; read_names.len()],
             read_pins,
             controls,
             control_names,
             read_names,
-            next: 0,
             pacer: Pacer::new(DEFAULT_LAG_LIMIT),
             host,
         }
@@ -142,11 +140,10 @@ impl WebPanel {
 
     /// The read interval, in seconds.
     pub fn interval(&self) -> f64 {
-        self.interval
+        self.timer.period()
     }
 
     fn begin(&mut self) {
-        self.next = 0;
         self.pacer.reset();
         for (control, value) in self.controls.iter_mut().zip(&mut self.values) {
             control.applied = control.initial;
@@ -155,7 +152,7 @@ impl WebPanel {
         self.host.begin(
             &self.control_names,
             &self.read_names,
-            self.interval,
+            self.timer.period(),
             &mut self.values,
         );
     }
@@ -166,12 +163,10 @@ impl DeviceModel for WebPanel {
         if io.is_first_point() {
             self.begin();
         }
-        let time = io.time();
-        // The breakpoint may land a little before the multiple of the interval.
-        let tolerance = self.interval * 1e-6;
-        if time < self.next as f64 * self.interval - tolerance {
+        if !self.timer.due(io) {
             return;
         }
+        let time = io.time();
         self.pacer.pace(time, self.host.as_mut());
         for (read, &pin) in self.reads.iter_mut().zip(&self.read_pins) {
             *read = io.voltage(pin);
@@ -189,9 +184,6 @@ impl DeviceModel for WebPanel {
                 control.applied = value;
             }
         }
-        // Computed from the index rather than added up, so that the times do not drift.
-        self.next = ((time + tolerance) / self.interval).floor() as u64 + 1;
-        io.wake_at(self.next as f64 * self.interval);
     }
 }
 
