@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fmt, ops::RangeInclusive, panic::Location};
 
 use crate::spice::{
     value::Sig,
-    variation::{Sample, SampleResults, run::checked_as, samples::Origin},
+    variation::{Sample, SampleResults, Variation, run::checked_as, samples::Origin},
 };
 
 /// The limits of a specification on the results of samples, from [`SampleResults::limits`]: one
@@ -14,7 +14,7 @@ use crate::spice::{
 pub struct LimitCheck<'a, T> {
     results: &'a SampleResults<T>,
     items: Vec<LimitItem>,
-    all_limits: DrawCounter,
+    all_limits: DrawCounter<'a>,
 }
 
 impl<T> SampleResults<T> {
@@ -164,21 +164,29 @@ impl<T> LimitCheck<'_, T> {
     }
 }
 
-/// Whether each Monte Carlo draw, by its seed and number, passed at every temperature.
+/// Whether each Monte Carlo draw passed at every temperature: by its seed and number, with each of
+/// its variations. The same seed and number give other values for another netlist or selection of
+/// tolerances, which is another circuit.
 #[derive(Debug, Clone, Default)]
-struct DrawCounter(BTreeMap<(u64, usize), bool>);
+struct DrawCounter<'a>(BTreeMap<(u64, usize), Vec<(&'a Variation, bool)>>);
 
-impl DrawCounter {
-    fn add(&mut self, sample: &Sample, passed: bool) {
+impl<'a> DrawCounter<'a> {
+    fn add(&mut self, sample: &'a Sample, passed: bool) {
         if let Origin::MonteCarlo { seed, draw } = sample.origin() {
-            *self.0.entry((seed, draw)).or_insert(true) &= passed;
+            let variation = sample.variation();
+            let circuits = self.0.entry((seed, draw)).or_default();
+            match circuits.iter_mut().find(|(v, _)| *v == variation) {
+                Some((_, all_passed)) => *all_passed &= passed,
+                None => circuits.push((variation, passed)),
+            }
         }
     }
 
     fn count(&self) -> Option<Draws> {
+        let circuits = || self.0.values().flatten();
         (!self.0.is_empty()).then(|| Draws {
-            passed: self.0.values().filter(|passed| **passed).count(),
-            total: self.0.len(),
+            passed: circuits().filter(|(_, passed)| *passed).count(),
+            total: circuits().count(),
         })
     }
 }
@@ -561,6 +569,36 @@ error: high is 2 V at #2 (corner): /r value ×1.01"
             })
         );
         assert_eq!(report.items()[0].nominal, None);
+    }
+
+    /// The same seed and numbers with other tolerances are other circuits, also when chained; the
+    /// same draws chained twice are not.
+    #[test]
+    fn test_draws_of_other_tolerances() {
+        let netlist = netlist();
+        let wide = {
+            let mut circuit = CircuitBuilder::new();
+            let part = Resistor("1k").with_tolerance(Tolerance::percent(5.0));
+            let r = circuit.instantiate_part(Named("r", part));
+            circuit.label(r["1"], NetLabel::local("IN"));
+            circuit.label(r["2"], NetLabel::global("GND"));
+            spice_netlist(&circuit)
+        };
+        let samples = Samples::monte_carlo(&netlist, 2, 1)
+            .chain(Samples::monte_carlo(&wide, 2, 1))
+            .chain(Samples::monte_carlo(&netlist, 2, 1));
+        let report = results(samples, &[1.0, 1.0, 1.0, 9.0, 1.0, 1.0])
+            .limits()
+            .at_most("v", "V", 2.0, |v| *v)
+            .report();
+        let expected = Some(Draws {
+            passed: 3,
+            total: 4,
+        });
+        assert_eq!(
+            (report.draws(), report.items()[0].draws),
+            (expected, expected)
+        );
     }
 
     /// An infinite metric, such as a gain margin without a crossing, is a value like the others.

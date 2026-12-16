@@ -213,12 +213,7 @@ impl SpiceDeck {
     /// # Errors
     /// If no element uses the net, it is the ground, or its node cannot be probed.
     pub fn voltage(&self, net: &str) -> Result<Probe, ProbeError> {
-        let node = self.probed_node(net)?;
-        Ok(Probe {
-            expression: node_voltage(&node),
-            voltage: Some([Some(node), None]),
-            saved: false,
-        })
+        Ok(Probe::node_voltage(&self.probed_node(net)?))
     }
 
     /// The voltage of `p` against `n`, `v(<p>)-v(<n>)`. Either may be the ground.

@@ -7,6 +7,7 @@ V1 /IN 0 DC 1
 set filetype=ascii
 set wr_singlescale
 set wr_vecnames
+set numdgt=15
 op
 print all
 quit

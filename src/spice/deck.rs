@@ -17,11 +17,13 @@ use crate::spice::{
 };
 
 /// Front-end settings written at the start of the control block, so that `wrdata` writes
-/// a header line and one shared scale column ([`Simulation::table`] reads that form).
-const CONTROL_PREAMBLE: [&str; 3] = [
+/// a header line and one shared scale column ([`Simulation::table`] reads that form), with 16
+/// digits (the 9 digits of the default lose an edge of 100 ps at 100 ms).
+const CONTROL_PREAMBLE: [&str; 4] = [
     "set filetype=ascii",
     "set wr_singlescale",
     "set wr_vecnames",
+    "set numdgt=15",
 ];
 
 /// A [`SpiceNetlist`] with dot directives (`.options`, `.tran ...`) and a `.control` block.
@@ -132,8 +134,8 @@ impl SpiceDeck {
     /// Adds ngspice front-end commands to the `.control` block, e.g. `ac dec 10 1 1Meg`,
     /// `wrdata ac.txt vdb("/out")` or `meas ac f3db WHEN vdb("/out")=-3`.
     ///
-    /// The block starts with `set filetype=ascii`, `set wr_singlescale` and `set wr_vecnames`,
-    /// and ends with `quit`. Quote node names containing `/` or `-` in expressions: `v("/out")`.
+    /// The block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
+    /// `set numdgt=15`, and ends with `quit`. Quote node names containing `/` or `-` in expressions: `v("/out")`.
     /// Take the names of nodes from [`SpiceNetlist::node`], as for [`SpiceDeck::directive`].
     pub fn control<S: Into<String>>(mut self, commands: impl IntoIterator<Item = S>) -> Self {
         self.control.extend(commands.into_iter().map(Into::into));

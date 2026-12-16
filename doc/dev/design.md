@@ -86,7 +86,16 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   frequency; a parabola of `1 / |H|²` (exact at a resonance) was tried and extrapolates badly when
   the points are coarse, while the parabola in dB never overshot in the cases tried (second-order
   low-pass and band-pass, Q 2 to 30, 10 to 100 points per decade). The margins take the smallest
-  over all crossings, so a conditionally stable loop reports its worst crossing. `modulus_margin`
+  over all crossings, so a conditionally stable loop reports its worst crossing. The phase margin
+  follows the Nyquist criterion: a turn of the phase through ±180° counts if the gain is above 0 dB
+  there, and not below. `180° + phase` was used before, with the phase as `continuous_phase` gives it,
+  and is wrong by 360° for a loop coupled by capacitors (it starts at +90° for each) or one that starts
+  near ±180°. Folding the phase at each crossover into ±180° instead would pass an unstable loop at
+  -200° with a margin of 20°. The turn at the lowest frequency comes from the slope of the gain there
+  (90° for 20 dB per decade), or is 0 if the gain is below 0 dB. The phase at the highest gain was
+  considered for it, but a loop may have its highest gain at a resonance, where the phase is in the
+  middle of a turn. If the slope does not decide (the sign of `T` is wrong), the smaller margin
+  of the two turns is taken, so that the mistake does not pass. `modulus_margin`
   looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at the points. It
   is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
@@ -560,7 +569,8 @@ the text of a `Value` field.
   for every sample; accepting a part of them would need the number of draws to support it, and
   nothing has asked for it yet. Only Monte Carlo samples are counted, as corners have no
   probability, and the samples of a draw at several temperatures are one circuit, recognized by the
-  seed and the number of the draw.
+  seed, the number of the draw and its variation: chained samples may have the same seed for other
+  tolerances.
 - **The limits are methods of a builder that has the results**, not values in a list
   (`check(&[Limit::at_least(...)])`): the compiler does not infer the type of the closures in such a
   list, so each would need its argument type written out. Results of several runs cannot be joined:

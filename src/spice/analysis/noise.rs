@@ -6,6 +6,7 @@ use crate::spice::{
     SimulationError,
     analysis::{Analysis, FrequencySweep, Probe, Source, next_id, sealed},
     measure::range_within,
+    simulation::within_rounding,
 };
 
 /// A small-signal noise analysis,
@@ -53,11 +54,16 @@ impl Noise {
             Some([None, Some(n)]) => format!("v(0,{n})"),
             _ => panic!("the output of a noise analysis must be a voltage: {output}"),
         };
+        let sweep = FrequencySweep::new("a noise analysis", variation, points, start, stop);
+        assert!(
+            start < stop,
+            "a noise analysis needs a band to integrate the noise over, not only {start} Hz"
+        );
         Noise {
             id: next_id(),
             output,
             input: input.element().to_string(),
-            sweep: FrequencySweep::new("a noise analysis", variation, points, start, stop),
+            sweep,
         }
     }
 
@@ -66,7 +72,7 @@ impl Noise {
     ///
     /// # Panics
     /// If `output` is not a voltage, `points` is 0, `start` is not positive, or `stop` is not
-    /// finite or is below `start`.
+    /// finite or is not above `start` (ngspice integrates the noise from one to the other).
     #[track_caller]
     pub fn decade(output: &Probe, input: &Source, points: u32, start: f64, stop: f64) -> Self {
         Noise::new(output, input, "dec", points, start, stop)
@@ -85,7 +91,7 @@ impl Noise {
     ///
     /// # Panics
     /// If `output` is not a voltage, `points` is 0, `start` is negative, or `stop` is not finite
-    /// or is below `start`.
+    /// or is not above `start`.
     #[track_caller]
     pub fn linear(output: &Probe, input: &Source, points: u32, start: f64, stop: f64) -> Self {
         Noise::new(output, input, "lin", points, start, stop)
@@ -227,6 +233,7 @@ fn segment_integral(f: &[f64], s: &[f64], i: usize, a: f64, b: f64) -> f64 {
 
 /// The density at `x`, as the square root of the power between the points around it.
 fn density_at(f: &[f64], density: &[f64], x: f64) -> Option<f64> {
+    let x = within_rounding(x, *f.first()?, *f.last()?);
     if !(f.first()? <= &x && &x <= f.last()?) {
         return None;
     }
@@ -274,6 +281,17 @@ mod tests {
         );
     }
 
+    #[test]
+    #[should_panic(
+        expected = "a noise analysis needs a band to integrate the noise over, not only 1000 Hz"
+    )]
+    fn test_single_frequency() {
+        let input = Source {
+            element: "V1".into(),
+        };
+        Noise::linear(&Probe::node_voltage("/OUT"), &input, 1, 1e3, 1e3);
+    }
+
     /// A white density integrates to density × √bandwidth, on any scale and within a band.
     #[test]
     fn test_white_noise() {
@@ -288,6 +306,10 @@ mod tests {
         );
         assert_close(noise.output_density_at(500.0).unwrap(), 2e-9);
         assert_eq!(noise.output_density_at(5.0), None);
+        // The last frequency of an analysis may miss its stop by a rounding error.
+        let beyond = 10e3f64.next_up();
+        assert_close(noise.output_density_at(beyond).unwrap(), 2e-9);
+        assert!(noise.integrated_output(20.0..beyond).is_ok());
     }
 
     /// Flicker noise (power ∝ 1/f) integrates to s₀f₀ ln(b/a), a power law of slope -1 to

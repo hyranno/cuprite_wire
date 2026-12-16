@@ -25,6 +25,8 @@ on_each_simulator!(
     typed_transient_thd,
     typed_ac_measurements,
     typed_noise,
+    single_pulse_and_step,
+    short_edge_late_in_an_analysis,
     noise_input_without_ac,
     ac_without_source,
     ground_wire_between_boards,
@@ -179,7 +181,7 @@ fn typed_measurements(simulator: &dyn Simulator) {
             rise: 1e-9,
             fall: 1e-9,
             width: 5e-3,
-            period: 1.0,
+            period: f64::INFINITY,
         }),
     ));
     let (input, out) = (deck.voltage("/IN").unwrap(), deck.voltage("/OUT").unwrap());
@@ -234,6 +236,83 @@ fn typed_measurements(simulator: &dyn Simulator) {
         panic!("a decreasing scale is measured");
     };
     assert!(reason.contains("decreases from 1 to 0.5"), "{reason}");
+}
+
+/// The voltage over time of a source with `waveform` and a resistor.
+fn source_signal(
+    simulator: &dyn Simulator,
+    waveform: Waveform,
+    tran: crate::spice::analysis::Tran,
+) -> crate::spice::measure::Signal {
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_waveform(waveform));
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.connect(v[IndependentSource::P], r["1"]);
+    circuit.label(r["1"], NetLabel::local("IN"));
+    circuit.connect(v[IndependentSource::N], r["2"]);
+    circuit.label(r["2"], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let input = deck.voltage("/IN").unwrap();
+    let tran = tran.probe(&input);
+    let sim = simulator.run(&deck.analysis(&tran)).unwrap();
+    sim.result(&tran).unwrap().signal(&input).unwrap()
+}
+
+/// A pulse with an infinite period does not repeat, and one with an infinite width does not return,
+/// also after a multiple of the times of the pulse.
+fn single_pulse_and_step(simulator: &dyn Simulator) {
+    use crate::spice::{analysis::Tran, measure::Threshold};
+    for delay in [0.0, 1e-6] {
+        for width in [2e-6, f64::INFINITY] {
+            let waveform = Waveform::Pulse {
+                initial: 1.0,
+                pulsed: 3.0,
+                delay,
+                rise: 1e-7,
+                fall: 1e-7,
+                width,
+                period: f64::INFINITY,
+            };
+            let signal = source_signal(simulator, waveform, Tran::new(1e-7, 50e-6));
+            let rising = signal.crossings(Threshold::rising(2.0));
+            let falling = signal.crossings(Threshold::falling(2.0));
+            let near = |actual: f64, expected: f64| (actual - expected).abs() < 1e-9;
+            assert!(
+                rising.len() == 1 && near(rising[0], delay + 0.5e-7),
+                "{delay} {width}: {rising:?}"
+            );
+            if width.is_finite() {
+                assert!(
+                    falling.len() == 1 && near(falling[0], delay + width + 1.5e-7),
+                    "{delay} {width}: {falling:?}"
+                );
+            } else {
+                assert_eq!(falling, [] as [f64; 0]);
+            }
+            assert_eq!((signal.min().value, signal.max().value), (1.0, 3.0));
+            assert_eq!(
+                signal.final_value(),
+                if width.is_finite() { 1.0 } else { 3.0 }
+            );
+        }
+    }
+}
+
+/// The times are read with the digits for an edge of 100 ps at 100 ms.
+fn short_edge_late_in_an_analysis(simulator: &dyn Simulator) {
+    use crate::spice::{analysis::Tran, measure::Levels};
+    let step = Waveform::Pulse {
+        initial: 0.0,
+        pulsed: 1.0,
+        delay: 0.1,
+        rise: 100e-12,
+        fall: 100e-12,
+        width: f64::INFINITY,
+        period: f64::INFINITY,
+    };
+    let signal = source_signal(simulator, step, Tran::new(1e-3, 0.101));
+    let rise = signal.rise_time(Levels::absolute(0.1, 0.9)).unwrap();
+    assert!((rise - 80e-12).abs() < 1e-12, "{rise}");
 }
 
 /// The thermal noise of the RC filter: √(4kTR) at the input at any temperature, and kT/C at the
@@ -329,8 +408,8 @@ fn typed_analyses(simulator: &dyn Simulator) {
                 delay: 0.0,
                 rise: 1e-9,
                 fall: 1e-9,
-                width: 1.0,
-                period: 2.0,
+                width: f64::INFINITY,
+                period: f64::INFINITY,
             }),
     ));
     let out = deck.voltage("/OUT").unwrap();
@@ -553,7 +632,7 @@ fn simulator_settings(simulator: &dyn Simulator) {
         "{text}"
     );
     assert!(
-        text.contains("set wr_vecnames\noptran 0 0 0 1e-6 0.01 0.001\nop\n"),
+        text.contains("set numdgt=15\noptran 0 0 0 1e-6 0.01 0.001\nop\n"),
         "{text}"
     );
     let sim = simulator.run(&deck).unwrap();

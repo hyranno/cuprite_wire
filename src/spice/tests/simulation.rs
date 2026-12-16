@@ -59,8 +59,8 @@ fn simulate_transient(simulator: &dyn Simulator) {
         delay: 0.0,
         rise: 1e-9,
         fall: 1e-9,
-        width: 1.0,
-        period: 2.0,
+        width: f64::INFINITY,
+        period: f64::INFINITY,
     };
     let deck = deck_of(&rc_filter_bench(
         IndependentSource::voltage(0.0).with_waveform(step),

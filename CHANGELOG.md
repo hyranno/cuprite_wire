@@ -136,12 +136,30 @@ break the API).
 - **Breaking**: a run of `cuprite_wire_embedded_hal` panics if an output, a DAC or a PWM duty of its
   `Board` was set before the first run. `Firmware` drove it from time 0 and `AsyncFirmware` ignored
   it; set it in the closure making the task.
+- **Breaking**: a `rise`, `fall`, `width` or `period` of `Waveform::Pulse`, or a `frequency` of
+  `Waveform::Sin`, that is not above 0 panics: ngspice replaced 0 with a time of the analysis. An
+  infinite `period` is a single pulse, and an infinite `width` and `period` a step.
+  `doc/spice_netlist_usage.md` section 3.
+- **Breaking**: `Noise::decade`, `octave` and `linear` panic if `stop` is not above `start`: ngspice
+  had no band to integrate the noise over.
+- The results of typed analyses and `wrdata` have 16 digits instead of 9 (`set numdgt=15` in the
+  control block), which `print` writes to the log as well. The last point may be at the stop time but
+  for a rounding error, so values and windows at the ends of a result allow one.
 - An async SPI or I2C transaction of `cuprite_wire_embedded_hal` in which the chip changes the level
   of an output ends with the edge, 2 ns later with `OutputCharacteristics::cmos`. Others take the same
   time as before. `doc/cosimulation.md` section 4.3.
 
 ### Fixed
 
+- `FrequencyResponse::phase_margin` was wrong by 360° for a loop coupled by capacitors, for one whose
+  phase starts near ±180° (two integrators) and for one whose phase turns by 360° below 0 dB, and
+  `gain_margin` did not see a crossing of +180°. A loop whose `T` goes around -1 has a negative phase
+  margin. `doc/verification.md` section 2.2.
+- The edges of a waveform shorter than the 9 digits of a time, such as 100 ps at 100 ms, were read as
+  having no length.
+- `SampleResults::limits` counted Monte Carlo draws of the same seed and number as one circuit also
+  if they had other values, from other tolerances.
+- `Stats::quantile` was NaN next to an infinite value.
 - A `Firmware` made again on the same `Board` started with the outputs, DACs and PWM duties the one
   before it had left. It starts from power-on, as `AsyncFirmware` does in each analysis.
 - `AsyncFirmware` drops the future of the analysis before ahead of the next power-on, so that its

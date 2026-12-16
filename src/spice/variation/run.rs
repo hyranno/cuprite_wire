@@ -322,11 +322,12 @@ impl Stats {
         let position = q * (self.sorted.len() - 1) as f64;
         let i = position.floor() as usize;
         match self.sorted.get(i + 1) {
-            Some(next) => {
+            // An infinite value has no difference to another one.
+            Some(next) if position > i as f64 && *next != self.sorted[i] => {
                 let value = self.sorted[i];
                 value + (next - value) * (position - i as f64)
             }
-            None => self.sorted[i],
+            _ => self.sorted[i],
         }
     }
 }
@@ -529,6 +530,11 @@ mod tests {
         assert_eq!(stats.quantile(0.5), 2.5);
         assert_eq!(stats.quantile(1.0), 4.0);
         assert!((stats.quantile(0.9) - 3.7).abs() < 1e-12);
+        // Infinite values, such as a gain margin without a crossing.
+        let inf = f64::INFINITY;
+        let infinite = Stats::new(vec![-inf, -inf, 1.0, 2.0, inf, inf, inf]);
+        let quantiles = [0.0, 0.1, 2.0 / 6.0, 0.5, 0.6, 0.75, 1.0].map(|q| infinite.quantile(q));
+        assert_eq!(quantiles, [-inf, -inf, 1.0, 2.0, inf, inf, inf]);
         let one = Stats::new(vec![5.0]);
         assert_eq!((one.std_dev(), one.quantile(0.3)), (0.0, 5.0));
         assert_eq!(
