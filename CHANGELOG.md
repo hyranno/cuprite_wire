@@ -60,6 +60,10 @@ break the API).
   `SampleResults::sensitivities` lists how much each value changes the metric (`Sensitivity`), the
   largest first.
   `doc/verification.md` section 6.1.
+- `SampleResults::limits` compares several metrics with their limits over the samples, with a
+  `LimitReport` of every one of them: the nominal, lowest and highest values, the margin left and how
+  many of the Monte Carlo draws are within the limits. Printed, it is a table, with the samples of the
+  values outside. `doc/verification.md` section 6.2.
 - `Samples::from_variations` makes samples from `Variation`s of your own, to run in parallel like the
   others.
 - `SpiceNetlist::retain_tolerances` leaves out tolerances, e.g. those of the test bench, from the

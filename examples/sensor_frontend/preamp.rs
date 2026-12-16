@@ -131,34 +131,47 @@ mod tests {
         assert_near("output noise (uV rms)", rms * 1e6, 4.5, 0.3);
     }
 
-    /// The gain at 1 kHz stays within 11 ± 2 % over the tolerances of the gain resistors and
-    /// from -40 °C to 85 °C.
+    /// The gain at 1 kHz stays within 11 ± 2 %, and the noise referred to the input below
+    /// 14 nV/sqrt(Hz), over the tolerances of the gain resistors and from -40 °C to 85 °C.
     #[test]
-    fn gain_over_tolerances() {
+    fn limits_over_tolerances() {
+        struct Response {
+            gain: f64,
+            noise: f64,
+        }
         let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
         let netlist = bench.netlist();
-        let samples = Samples::corners(&netlist).with_temperatures([-40.0, 25.0, 85.0]);
+        let samples = Samples::nominal()
+            .chain(Samples::corners(&netlist))
+            .chain(Samples::monte_carlo(&netlist, 20, 1))
+            .with_temperatures([-40.0, 25.0, 85.0]);
         let results = samples
             .run(&netlist, |deck| {
                 let out = deck.voltage("/OUT")?;
                 let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
-                let sim = deck.analysis(&ac).run()?;
+                let noise = Noise::decade(&out, &deck.source("/input")?, 10, 100.0, 10e3);
+                let sim = deck.analysis(&ac).analysis(&noise).run()?;
                 assert_no_warnings(&sim);
                 let response = sim.result(&ac)?.response(&out)?;
-                let gain = response
-                    .gain_at(1e3)
-                    .ok_or("1 kHz is outside the analysis")?;
-                Ok::<_, SampleFailure>(10f64.powf(gain.db / 20.0))
+                let gain = response.gain_at(1e3).ok_or("1 kHz is outside the AC")?;
+                let density = sim.result(&noise)?.input_density_at(1e3);
+                Ok::<_, SampleFailure>(Response {
+                    gain: 10f64.powf(gain.db / 20.0),
+                    noise: density.ok_or("1 kHz is outside the noise")? * 1e9,
+                })
             })
             .unwrap_or_else(|error| panic!("{error}"));
-        let (sample, low) = results.lowest_by(|gain| *gain);
-        assert!(*low > 11.0 * 0.98, "gain {low} at {sample}");
-        let (sample, high) = results.highest_by(|gain| *gain);
-        assert!(*high < 11.0 * 1.02, "gain {high} at {sample}");
+        let report = results
+            .limits()
+            .within("gain", "", 11.0 * 0.98..=11.0 * 1.02, |r| r.gain)
+            .at_most("input noise", "nV/sqrt(Hz)", 14.0, |r| r.noise)
+            .report();
+        assert!(report.passed(), "{report}");
+        println!("{report}"); // the margins, with `cargo test -- --nocapture`
         // The ends: 1 + 99k / 10.1k and 1 + 101k / 9.9k.
-        let stats = results.stats(|gain| *gain);
-        assert_near("lowest gain", stats.min(), 1.0 + 99.0 / 10.1, 0.01);
-        assert_near("highest gain", stats.max(), 1.0 + 101.0 / 9.9, 0.01);
+        let gain = report.get("gain").unwrap();
+        assert_near("lowest gain", gain.lowest, 1.0 + 99.0 / 10.1, 0.01);
+        assert_near("highest gain", gain.highest, 1.0 + 101.0 / 9.9, 0.01);
     }
 
     /// A 10 mV amplitude input gives 110 mV around the reference (this also fails if the
