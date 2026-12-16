@@ -259,7 +259,7 @@ Observed with KiCad 10.0 on the `ecc83` demo (a three-unit valve) and on a copy 
 - Each placed unit has its own copies of the unit-0 pins (and of a pin repeated in several
   units), so each copy is a candidate and the smallest name wins as usual: `U1A-...` for letters.
 - cuprite_wire keeps one pin per pad with the **lowest** unit of a repeated pin
-  (`KicadPinInfo::unit`), and treats a unit-0 pin as a candidate in every unit. A pin repeated in
+  (`KicadPinInfo::unit`), and treats a unit-0 pin as a candidate in every placed unit. A pin repeated in
   units 1 and 2 is therefore only judged in unit 1; KiCad would also consider unit 2, which only
   matters if its name is shared in unit 1 but not in unit 2 (none of the 17 symbols of the KiCad
   10 libraries with pins repeated in some units have that). A stacked pin in KiCad 10's notation
@@ -287,8 +287,8 @@ Observed with KiCad 10.0 (`kicad-cli sch export netlist`) on the demos `ecc83/ec
 
 A flagged net of several pins without a label is named `unconnected-(...)` instead of `Net-(...)`
 (e.g. `unconnected-(R1-Pad2)` for R1 pad 2 and U1 pin `-`, whose name would otherwise be
-`Net-(U1--)`), whichever pin the flag is on. cuprite_wire keeps the `Net-(...)` name: the net is
-an ERC error anyway, and the rule picking the pin was not worked out.
+`Net-(U1--)`), whichever pin the flag is on. cuprite_wire keeps the `Net-(...)` name: ERC
+reports the net anyway, and the rule picking the pin was not worked out.
 
 `tools/compare_kicad_cli_netlist.py` places a no-connect flag on every pin whose type has the
 suffix, so the golden `multi_pin_ic.net` checks the suffix against kicad-cli.

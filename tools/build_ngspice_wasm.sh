@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds ngspice as a static library for wasm32-unknown-emscripten (libngspice.a), to link into a
 # Rust program using `SharedNgspice` in WebAssembly. See doc/dev/wasm.md for the reasons of each
-# step and doc/spice_netlist_usage.md for linking it.
+# step (section 1) and for linking it (section 2).
 #
 # Usage: tools/build_ngspice_wasm.sh [--klu] [SOURCE_DIR [BUILD_DIR]]
 #

@@ -356,7 +356,8 @@ impl IndependentSource {
     /// # Panics
     /// If a number of `waveform` is not finite (but for the width and the period of a
     /// [`Waveform::Pulse`]), a time of a pulse but the delay or the frequency of a sine is not above
-    /// 0, or the points of `Pwl` are none or not in increasing time.
+    /// 0, the width of a pulse is infinite but not its period, or the points of `Pwl` are none or
+    /// not in increasing time.
     #[track_caller]
     pub fn with_waveform(mut self, waveform: Waveform) -> Self {
         self.waveform = Some(waveform);

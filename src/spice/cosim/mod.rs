@@ -14,7 +14,8 @@
 //! - [`DeviceBench`] runs the same models without a circuit and without ngspice, to test their logic
 //!   in many cases, for a time or until a condition is true.
 //!
-//! [`peripherals`] has models of common peripherals (ADC, PWM, periodic tasks) to build models with.
+//! [`peripherals`] has models of common peripherals (ADC, DAC, PWM, periodic tasks) to build models
+//! with.
 //!
 //! [`OutputCharacteristics`]: crate::spice::digital::OutputCharacteristics
 //! [`InputCharacteristics`]: crate::spice::digital::InputCharacteristics
@@ -157,7 +158,8 @@ mod sealed {
 /// [`InputCharacteristics`] and the output methods for a pin without [`OutputCharacteristics`]
 /// (a control is set with [`DeviceIo::set_voltage`] only).
 /// After a panic in a model, the analysis runs to its end without calling the models, with the
-/// outputs of all devices released (high impedance), and `run_with` resumes the panic when it ends.
+/// outputs of all devices back at the levels they start with, and `run_with` resumes the panic when
+/// it ends.
 ///
 /// [`InputCharacteristics`]: crate::spice::digital::InputCharacteristics
 /// [`OutputCharacteristics`]: crate::spice::digital::OutputCharacteristics

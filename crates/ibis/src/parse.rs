@@ -49,8 +49,8 @@ enum Context {
     Top,
     Component(usize),
     Model(usize),
-    /// In a scope that is skipped as a whole (`[Submodel]`, `[Model Selector]`, ...), whose
-    /// keywords may have the names of model keywords.
+    /// In a scope that is skipped as a whole ([`SKIPPED_SCOPES`]) or after a `[Model Selector]`,
+    /// where keywords may have the names of model keywords.
     Skipped,
 }
 

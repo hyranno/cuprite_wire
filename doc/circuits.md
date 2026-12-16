@@ -289,7 +289,7 @@ or on each [board](boards.md#1-boards) (`supply/R1`).
   same pad) and `no_connect` pins do not count as sharing the name, as in KiCad. For a part with
   several units (`KicadPartInfo::units`), a pin written by its name gets the reference of its
   unit (`Net-(U1B-OUT)`), only the pins of that unit (and those of every unit) count for a shared
-  name, and a pin of every unit is a candidate in each unit. Pins written by their
+  name, and a pin of every unit is a candidate in each placed unit. Pins written by their
   name alone are preferred, and among them the smallest name in string order (not natural order:
   `Net-(R10-Pad1)` before `Net-(R9-Pad1)`); the pin type does not matter. A net of a single pin is
   `unconnected-(...)`. Pins of parts without KiCad information are used only if no pin has it,
@@ -318,7 +318,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `InvalidName` | empty name or label, `#` in an explicit name, or `{` or a control character in an explicit name or label; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
 | `ForeignNode` | a node created by another builder (section 3) |
-| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels`, in the keys of `Part::extra_pin_types` or in `Part::unit_pins` |
+| `DuplicatePinId` / `UnknownPinId` | duplicate pin IDs; unknown pin IDs in internal connections, in `Part::global_labels`, in the keys of `Part::extra_pin_types`, in `Part::unit_pins` or in `Part::schematic_symbols` |
 | `DuplicatePinType` | a pin with a type both in its KiCad pin information and in `Part::extra_pin_types` |
 | `DuplicateUnitPin` | a pin in more than one unit of `Part::unit_pins`, or with more than one role |
 | `UnitRoleCollision` | a role name in `Part::unit_pins` that is the pin ID of a pin common to every unit |

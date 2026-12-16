@@ -830,7 +830,7 @@ mod tests {
                 "unconnected-(D1A-SUB-Pad3): 3 SUB",
             ]
         );
-        // With both, the first of the duplicate pins is written, as before.
+        // With both, the first of the duplicate pins is written.
         assert!(nets(&[1, 2]).contains(&"Net-(D1A-K): 6 K".to_string()));
     }
 

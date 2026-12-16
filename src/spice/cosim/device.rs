@@ -355,7 +355,7 @@ mod tests {
         let _ = CosimDevice::new("mcu").input("GND", InputCharacteristics::cmos(3.3));
     }
 
-    /// The node of the pin `d_p` is not the drive node of the output `p` (both were `d_p`).
+    /// The node of the pin `d_p` is not the drive node of the output `p`.
     #[test]
     fn test_internal_nodes_apart_from_pins() {
         let device = CosimDevice::new("mcu")

@@ -46,7 +46,7 @@ there is one place to look for them.
 
 ## 2. Typed analyses and probes
 
-`spice::analysis` writes `op`, `tran`, `dc` and `ac` with the vectors to record (`Probe`), and
+`spice::analysis` writes `op`, `tran`, `dc`, `ac` and `noise` with the vectors to record (`Probe`), and
 reads their results without file or column names. The string commands of `SpiceDeck::control`
 stay, and both go into the `.control` block in the order they are added, so `meas`, `let`,
 `setplot` and analyses not covered by types can be mixed in.
@@ -133,11 +133,15 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   with a few points on straight lines (a square wave written by hand) is refused too, although it
   would be exact: nothing tells it from a sine with too few points.
 - The result types are `OpResult` (`get -> f64`), `SweepResult` for `tran` and `dc` (`scale`,
-  `get -> &[f64]`, `interpolate`) and `AcResult` (`frequency`, `get -> &[Complex]`). Asking for a
-  probe the analysis does not record is a `SimulationError::Analysis`, so tests can use `?`.
+  `get -> &[f64]`, `interpolate`), `AcResult` (`frequency`, `get -> &[Complex]`) and `NoiseResult`
+  (the noise densities and their integrals). Asking for a probe the analysis does not record is a
+  `SimulationError::Analysis`, so tests can use `?`.
 - `Tran` writes `tran <step> <stop> [<start> [<max step>]] [uic]`: a maximum step without a start
   writes a start of 0, since the arguments are positional. A `Dc` sweeps one source; a nested
   sweep (`dc V1 ... V2 ...`) would need a two-dimensional result and is left out until needed.
+- `Noise` takes no probes: ngspice gives the density of the one output and of the input only.
+  `NoiseResult` integrates the densities in Rust instead of reading `onoise_total`, so any band can
+  be integrated without another run and the result stays on the path of `wrdata`.
 - The `Analysis` trait is sealed: the identity, the command and the reading of the columns are
   internal, and new analyses are added in the crate.
 - `Probe::expression()` gives the ngspice expression (`v("/OUT")`, `v("/IN")-v("/OUT")`, `i(V1)`)
@@ -778,8 +782,10 @@ checks were considered and left out.
 - **Warnings are values of the result they are about**, and are logged as well:
   `Netlist::warnings`, `SpiceNetlist::warnings`, `Simulation::warnings`, `KicadBom::warnings`,
   `IbisBuffer::notes`. A test can assert that there are none, and a program without a logger can
-  still read them. Two are only logged: an `Ac` analysis that is 0 everywhere, and a `.spiceinit`
-  that `SharedNgspice` may read, which is about the process and not about a result.
+  still read them. Three are only logged: an `Ac` analysis that is 0 everywhere; a `.spiceinit`
+  that `SharedNgspice` may read, which is about the process and not about a result; and
+  `Sim.Params` of an IBIS symbol that choose the corner of each parameter, as the constructor of
+  the part returns no result to carry a warning.
 - **The warnings of the models of a co-simulation are in the same list as those of ngspice**
   (`DeviceIo::warn`), so that a test that asserts that there are none finds both. The session adds the
   device and the time, after it has compared the message with those before: a model called at every

@@ -775,8 +775,7 @@ pub struct Slope {
 /// A keyword or subparameter the parser does not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
-    /// The keyword with its brackets (`[Rising Waveform]`) or the subparameter
-    /// (`C_comp_pullup`), as written.
+    /// The keyword with its brackets (`[Test Load]`) or the subparameter, as written.
     pub name: String,
     /// The line number (1-based).
     pub line: usize,
