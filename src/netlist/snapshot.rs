@@ -34,7 +34,7 @@ use std::{
     str::FromStr,
 };
 
-use crate::{naming::natural_cmp, netlist::Netlist};
+use crate::{kicad::part::non_empty, naming::natural_cmp, netlist::Netlist};
 
 /// The first line of a snapshot: the format and its version.
 const HEADER: &str = "# cuprite_wire netlist snapshot 1";
@@ -160,13 +160,11 @@ impl Netlist {
                     if let Some(symbol) = &info.lib_source {
                         add("symbol", symbol.to_string());
                     }
-                    // KiCad treats `~` as empty.
-                    let text = |text: &Option<String>| text.clone().filter(|t| t != "~");
-                    if let Some(datasheet) = text(&info.datasheet) {
-                        add("datasheet", datasheet);
+                    if let Some(datasheet) = non_empty(&info.datasheet) {
+                        add("datasheet", datasheet.to_string());
                     }
-                    if let Some(description) = text(&info.description) {
-                        add("description", description);
+                    if let Some(description) = non_empty(&info.description) {
+                        add("description", description.to_string());
                     }
                     for (flag, set) in [
                         ("dnp", info.flags.dnp),

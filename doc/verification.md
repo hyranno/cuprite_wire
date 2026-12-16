@@ -176,6 +176,17 @@ In a co-simulation, the warnings of the models follow those of ngspice, each wit
 time: `the device "eeprom" at 1.2e-3 s: ...`. The same check finds them
 ([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2).
 
+**Switches in `ac` and `noise`.** ngspice takes every switch (`S` and `W` elements) as open in the
+small-signal analyses `ac`, `noise`, `pz` and `sp`, also one that is closed at the operating point, so
+that the gain is wrong without a message. `Simulation::warnings()` has a warning for it, with the names
+of the switches: ``ngspice takes a switch as open in `ac`, ...: s1, s.xu2.s1`` (the second is `S1` in the
+model of `XU2`). They are those of `VoltageSwitch`, of the outputs of a `CosimDevice`, of a
+`DigitalDriver` that uses `HiZ`, and those in the models of the parts. If the switch should be closed,
+put a resistor of its on-resistance in its place in the test bench, or measure the response in a
+transient analysis ([section 2.4](#24-frequency-responses-without-an-ac-analysis)), where switches are
+right. If it is open anyway, allow the warning as above. A PSpice model with a `VSWITCH` or an
+`ISWITCH` is right in these analyses, and gives none.
+
 The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
 

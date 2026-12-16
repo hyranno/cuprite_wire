@@ -656,6 +656,11 @@ fn test_other_analyses_see_initial_levels() {
             .analysis(&ac)
             .run_with(DeviceModels::new().with("mcu", &mut SetAll))
             .unwrap();
+        let warnings = sim.warnings();
+        assert!(
+            matches!(warnings, [warning] if warning.contains("takes a switch as open in `ac`")),
+            "{warnings:?}"
+        );
         let values = sim.result(&op).unwrap();
         near(
             "op",

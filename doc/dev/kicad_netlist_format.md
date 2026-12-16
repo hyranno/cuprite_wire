@@ -98,7 +98,7 @@ Write one `comp` per component (i.e. per reference designator).
 | `value` | recommended | Becomes the footprint's Value. Eeschema writes `"~"` when empty. |
 | `footprint` | effectively required | `Library:Footprint` (LIB_ID). Must exist in pcbnew's footprint library table to be placed. If empty, the component is reported as having no footprint assigned. A malformed LIB_ID is a read error. |
 | `datasheet`, `description` | optional | The symbol's `Datasheet` / `Description` fields. Eeschema omits them when empty, and a `~` datasheet too (KiCad 10.0: `F2` of `demos/openair-max/Battery-Holder.kicad_sch`, a `Device:Fuse` with `~`). |
-| `fields` / `field` | optional | `(field (name "NAME") "VALUE")`; the value is omitted when empty. pcbnew imports them as footprint fields. |
+| `fields` / `field` | optional | `(field (name "NAME") "VALUE")`; the value is omitted when empty. pcbnew imports them as footprint fields, except `Reference`, `Value` and `Footprint` (compared exactly), which it drops for `ref`, `value` and `footprint` (`board_netlist_updater.cpp` of KiCad 10, read for reference only). |
 | `libsource` | optional | Only `lib` / `part` / `description` children are allowed (any other child is a read error). Serves as the key to match `libparts`. |
 | `property` | optional | `(property (name "NAME") (value "VALUE"))`. Some are value-less flags (see below). |
 | `sheetpath` | recommended | `names` is the human-readable hierarchical path; `tstamps` is the hierarchical path of UUIDs (separated by `/`, with a trailing `/`). Both are `"/"` at the root. |

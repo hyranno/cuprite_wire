@@ -70,8 +70,14 @@ error: a rating must be finite and positive
 99 |         ratings: { voltage: 0.0 },
    |                             ^^^
 
-error: `ratings` needs a part simulated by SPICE elements (not `spice: none`, `spice: excluded` or `ibis`)
-   --> tests/ui/options.rs:109:18
+error: pcbnew ignores a field named `Value`; give it with `value`
+   --> tests/ui/options.rs:109:56
     |
-109 |         ratings: { power: 0.1 },
+109 |         fields: { "value" => "a field like any other", "Value" => "10k" },
+    |                                                        ^^^^^^^
+
+error: `ratings` needs a part simulated by SPICE elements (not `spice: none`, `spice: excluded` or `ibis`)
+   --> tests/ui/options.rs:119:18
+    |
+119 |         ratings: { power: 0.1 },
     |                  ^^^^^^^^^^^^^^

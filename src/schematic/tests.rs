@@ -341,6 +341,24 @@ fn test_supply_names() {
     }
 }
 
+/// The symbol has the name of the net, which is not that of the first label attached.
+#[test]
+fn test_supply_with_several_names() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.label(r["1"], NetLabel::global("VDD"));
+    circuit.label(r["1"], NetLabel::global("+5V"));
+    circuit.label(r["2"], NetLabel::global("GND"));
+    circuit.label(r["2"], NetLabel::global("AGND"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let names: Vec<_> = netlist.nets.iter().map(|net| net.name.as_str()).collect();
+    assert_eq!(names, ["+5V", "AGND"]);
+    assert_eq!(
+        supplies(&netlist.to_schematic()),
+        [("vcc", "+5V"), ("gnd", "AGND")]
+    );
+}
+
 #[test]
 fn test_json_escape() {
     assert_eq!(

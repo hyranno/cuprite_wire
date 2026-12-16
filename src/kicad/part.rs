@@ -59,7 +59,8 @@ pub struct KicadPartInfo {
     pub pins: BTreeMap<String, KicadPinInfo>,
     /// The schematic symbol the part corresponds to, if any.
     pub lib_source: Option<LibId>,
-    /// Additional fields imported into the footprint.
+    /// Additional fields imported into the footprint. `Reference`, `Value` and `Footprint` are an
+    /// error ([`ReservedFieldName`](crate::error::CircuitErrorKind::ReservedFieldName)).
     pub fields: Vec<(String, String)>,
     /// The flags of the component.
     pub flags: PartFlags,
@@ -103,6 +104,11 @@ pub enum PinInfoProblem {
         /// The unit of the entry.
         unit: u32,
     },
+}
+
+/// A text of a symbol, `None` if it is empty: KiCad treats `~` as empty.
+pub(crate) fn non_empty(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|text| !matches!(*text, "" | "~"))
 }
 
 impl KicadPartInfo {

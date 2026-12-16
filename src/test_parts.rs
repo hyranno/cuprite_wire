@@ -265,6 +265,37 @@ pub fn dual_comparator() -> CustomPart {
     }
 }
 
+/// Two diodes in series like `Diode:BAT54SDW`, as a [`CustomPart`]: the cathode of unit 1 (`k`) and
+/// the anode of unit 2 (`a`) are on pad 6 (duplicate pins), and the pin `sub` is common to both.
+pub fn series_diodes() -> CustomPart {
+    let pins = [
+        ("a1", "1", "A", 1),
+        ("k", "6", "K", 1),
+        ("a", "6", "A", 2),
+        ("k2", "2", "K", 2),
+        ("sub", "3", "SUB", 0),
+    ];
+    CustomPart {
+        ref_prefix: "D",
+        pin_ids: pins.iter().map(|pin| pin.0).collect(),
+        internal_connections: vec![vec!["k", "a"]],
+        unit_pins: vec![vec![("A", "a1"), ("K", "k")], vec![("A", "a"), ("K", "k2")]],
+        kicad: Some(KicadPartInfo {
+            pins: pins
+                .into_iter()
+                .map(|(id, pad, name, unit)| {
+                    let info = KicadPinInfo::new(pad, Some(name), PinType::Passive);
+                    (id.to_string(), info.with_unit(unit))
+                })
+                .collect(),
+            units: vec!["A".into(), "B".into()],
+            ..CustomPart::valid().kicad.unwrap()
+        }),
+        spice: None,
+        ..CustomPart::valid()
+    }
+}
+
 /// A part whose information is given directly, for testing invalid definitions.
 #[derive(Debug, Clone)]
 pub struct CustomPart {

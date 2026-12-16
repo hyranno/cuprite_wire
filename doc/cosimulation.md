@@ -116,7 +116,8 @@ impl DeviceModel for Sram {
   before each transient analysis is computed with these levels. The other analyses (`op`, `ac`, `dc`)
   do not call the models and see these levels too, not those a transient analysis before them ended
   with. In an `ac` analysis only a control is as in its operating point: ngspice takes the switch of
-  an output as open there, so the output does not load its node.
+  an output as open there (and in `noise`), so the output does not load its node. The run gives a
+  warning for it ([`verification.md`](verification.md#15-warnings-of-a-run) section 1.5).
 - With `uic` (`Tran::with_uic`, for a circuit whose operating point does not converge), ngspice
   gives no point at time 0: the first point is one small time step after it (0.1 ns for
   `tran 10n 1.1u uic`), where the voltages have moved from the initial ones by this step. The models

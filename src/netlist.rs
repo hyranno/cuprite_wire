@@ -103,6 +103,12 @@ impl Component {
         !self.unplaced_pins.contains(pin_id)
     }
 
+    /// The electrical type of the pin `pin_id` for ERC: passive if it has none in
+    /// [`Component::pin_types`].
+    pub(crate) fn pin_type(&self, pin_id: &str) -> PinType {
+        (self.pin_types.get(pin_id).copied()).unwrap_or(PinType::Passive)
+    }
+
     /// The name of the unit `unit` (from 1): its name in KiCad, or the letters `A`, `B`, ...
     pub(crate) fn unit_name(&self, unit: u32) -> String {
         self.kicad
@@ -266,8 +272,8 @@ pub struct Net {
     /// for a local one, `board:NAME` for a global one on a
     /// [board](crate::circuit::CircuitBuilder::instantiate_board)), or, for nets without labels,
     /// after one of its pins like KiCad (`Net-(R1-Pad2)`, or `unconnected-(U1-NC-Pad7)` for a
-    /// single pin). `/` in the label and in the instance names on the path is escaped as `{slash}`,
-    /// as KiCad does ([`NetLabel`]).
+    /// single pin), a placed one ([`Component::is_pin_placed`]) if it has any. `/` in
+    /// the label and in the instance names on the path is escaped as `{slash}`, as KiCad does ([`NetLabel`]).
     pub name: String,
     /// Sorted by component, then by pin ID.
     pub nodes: Vec<NetNode>,
@@ -659,6 +665,9 @@ fn distinct_names(labels: &[&NodeLabel]) -> Vec<String> {
 /// As KiCad does, a pin written by its name alone is preferred to one written with the pad,
 /// and among those the smallest name in string order (not natural order) is chosen.
 ///
+/// The pins and units that are not placed ([`Component::is_pin_placed`]), which KiCad does not have
+/// in its schematic, name only the nets without a placed pin.
+///
 /// References are written as they are: the only `/` in one is after the name of a board
 /// (`Net-(supply/R1-Pad2)`), whose own `/` are escaped, as the prefix has none (`check_ref_prefix`).
 ///
@@ -669,6 +678,15 @@ fn unnamed_net_name(
     components: &[Component],
     kicad_infos: &[Option<&KicadPartInfo>],
 ) -> String {
+    let placed: Vec<&NetNode> = nodes
+        .iter()
+        .filter(|node| components[node.component].is_pin_placed(&node.pin_id))
+        .collect();
+    let nodes = if placed.is_empty() {
+        nodes.iter().collect()
+    } else {
+        placed
+    };
     let unconnected = nodes.len() == 1;
     let prefix = if unconnected { "unconnected" } else { "Net" };
     nodes
@@ -678,7 +696,7 @@ fn unnamed_net_name(
         .map(|(_, name)| name)
         .unwrap_or_else(|| {
             // `nodes` is sorted, so the first node is the smallest.
-            let node = &nodes[0];
+            let node = nodes[0];
             let ref_name = &components[node.component].ref_name;
             format!("{prefix}-({ref_name}-{})", escape_name(&node.pin_id))
         })
@@ -699,7 +717,8 @@ fn net_name_candidates(
     let Some(pin) = info.pins.get(&node.pin_id) else {
         return Vec::new();
     };
-    let ref_name = &components[node.component].ref_name;
+    let component = &components[node.component];
+    let ref_name = &component.ref_name;
     let pad = format!("Pad{}", escape_name(&pin.pad));
     let name = pin
         .name
@@ -711,7 +730,18 @@ fn net_name_candidates(
     // (unit, suffix of the reference): unit 0 stands for the single unit.
     let units: Vec<(u32, &str)> = match (info.unit_count(), pin.unit) {
         (1, _) => vec![(0, "")],
-        (_, 0) => (1..).zip(info.units.iter().map(String::as_str)).collect(),
+        (_, 0) => {
+            let all = (1..).zip(info.units.iter().map(String::as_str));
+            let unplaced = component.unplaced_units();
+            let placed: Vec<_> = (all.clone())
+                .filter(|(unit, _)| !unplaced.contains(unit))
+                .collect();
+            if placed.is_empty() {
+                all.collect()
+            } else {
+                placed
+            }
+        }
         (_, unit) => vec![(unit, &info.units[unit as usize - 1])],
     };
     units
@@ -1011,6 +1041,38 @@ mod tests {
             .map(|label| label.scope.to_string())
             .collect();
         assert_eq!(scopes, vec!["/", "/first/"]);
+    }
+
+    /// As in KiCad, which has only the placed units in its schematic, a net is named after a pin of
+    /// a placed unit. A net with no such pin keeps a name of its own.
+    #[test]
+    fn test_unplaced_units_do_not_name_nets() {
+        let names = |units: &[u32]| -> Vec<String> {
+            let mut circuit = CircuitBuilder::<()>::new();
+            let d = circuit.shared_part(crate::test_parts::series_diodes());
+            for &unit in units {
+                circuit.place_unit(&d, unit);
+            }
+            let netlist = circuit.build(&()).to_netlist().unwrap();
+            netlist.nets.into_iter().map(|net| net.name).collect()
+        };
+        assert_eq!(
+            names(&[2]),
+            [
+                "unconnected-(D1A-A-Pad1)",
+                "unconnected-(D1B-A-Pad6)",
+                "unconnected-(D1B-K-Pad2)",
+                "unconnected-(D1B-SUB-Pad3)",
+            ]
+        );
+        let all = [
+            "Net-(D1A-K)",
+            "unconnected-(D1A-A-Pad1)",
+            "unconnected-(D1A-SUB-Pad3)",
+            "unconnected-(D1B-K-Pad2)",
+        ];
+        assert_eq!(names(&[1, 2]), all);
+        assert_eq!(names(&[]), all);
     }
 
     #[test]

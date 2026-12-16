@@ -12,7 +12,7 @@ use crate::spice::{
     Ngspice, Simulation, SimulationError, Simulator, SpiceNetlist,
     analysis::{Analysis, AnalysisCommand},
     options::{Optran, SimOptions},
-    retry, spice_number,
+    retry, spice_number, switches,
     terminals::initial_voltages,
 };
 
@@ -135,7 +135,10 @@ impl SpiceDeck {
     /// `wrdata ac.txt vdb("/out")` or `meas ac f3db WHEN vdb("/out")=-3`.
     ///
     /// The block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
-    /// `set numdgt=15`, and ends with `quit`. Quote node names containing `/` or `-` in expressions: `v("/out")`.
+    /// `set numdgt=15`, and ends with `quit`. With an analysis in which ngspice takes switches as
+    /// open (`ac`, `noise`, `pz`, `sp`), it also writes the expanded circuit into a file
+    /// (`listing e`), from which [`Simulation::warnings`] tells whether there are any.
+    /// Quote node names containing `/` or `-` in expressions: `v("/out")`.
     /// Take the names of nodes from [`SpiceNetlist::node`], as for [`SpiceDeck::directive`].
     pub fn control<S: Into<String>>(mut self, commands: impl IntoIterator<Item = S>) -> Self {
         self.control.extend(commands.into_iter().map(Into::into));
@@ -312,32 +315,54 @@ impl SpiceDeck {
             })
     }
 
-    /// The transient analyses in the order they run: the `tran` commands of the control block and
-    /// the `.tran` directives where they run (without control commands, or at a `run` command).
+    /// The transient analyses in the order they run.
     #[cfg(feature = "shared-ngspice")]
     pub(crate) fn transients(&self) -> Vec<TransientCommand> {
-        let directives: Vec<TransientCommand> = self
-            .directives
-            .iter()
+        self.analyses_run(
+            |line| TransientCommand::parse(line, ".tran"),
+            |line| TransientCommand::parse(line, "tran"),
+        )
+    }
+
+    /// The analyses the deck runs in which ngspice takes switches as open ([`switches::ANALYSES`]),
+    /// each once.
+    pub(crate) fn small_signal_analyses(&self) -> Vec<&'static str> {
+        let named = |word: &str| {
+            (switches::ANALYSES.into_iter()).find(|name| word.eq_ignore_ascii_case(name))
+        };
+        let mut analyses = self.analyses_run(
+            |line| named(first_word(line).strip_prefix('.')?),
+            |line| named(first_word(line)),
+        );
+        analyses.sort_unstable();
+        analyses.dedup();
+        analyses
+    }
+
+    /// The analyses in the order they run: what `command` reads of the commands of the control
+    /// block, and `directive` of the directives where they run (without control commands, or at a
+    /// `run` command).
+    fn analyses_run<T: Copy>(
+        &self,
+        directive: impl Fn(&str) -> Option<T>,
+        command: impl Fn(&str) -> Option<T>,
+    ) -> Vec<T> {
+        let directives: Vec<T> = (self.directives.iter())
             .flat_map(|directives| directives.lines())
-            .filter_map(|line| TransientCommand::parse(line, ".tran"))
+            .filter_map(directive)
             .collect();
         if self.control.is_empty() {
             return directives;
         }
-        let mut transients = Vec::new();
+        let mut analyses = Vec::new();
         for line in self.control.iter().flat_map(|commands| commands.lines()) {
-            if let Some(tran) = TransientCommand::parse(line, "tran") {
-                transients.push(tran);
-            } else if line
-                .split_whitespace()
-                .next()
-                .is_some_and(|word| word.eq_ignore_ascii_case("run"))
-            {
-                transients.extend(&directives);
+            if let Some(analysis) = command(line) {
+                analyses.push(analysis);
+            } else if first_word(line).eq_ignore_ascii_case("run") {
+                analyses.extend(&directives);
             }
         }
-        transients
+        analyses
     }
 
     #[cfg(feature = "shared-ngspice")]
@@ -346,17 +371,28 @@ impl SpiceDeck {
     /// control block does not end with `quit` (which would make the library exit).
     pub(crate) fn for_shared_library(&self, dir: &Path) -> String {
         let mut text = String::new();
-        self.write(&mut text, |command| output_in(command, dir), false)
-            .expect("writing to a String does not fail");
+        let listing = spice_path(&dir.join(switches::LISTING_FILE));
+        self.write(
+            &mut text,
+            |command| output_in(command, dir),
+            &listing,
+            false,
+        )
+        .expect("writing to a String does not fail");
         text
     }
 
+    /// Writes the deck, with `command` applied to the commands of the control block. The expanded
+    /// circuit is listed into `listing` if [`switches::warning`] needs it.
     fn write<'a>(
         &'a self,
         f: &mut impl fmt::Write,
         command: impl Fn(&'a str) -> Cow<'a, str>,
+        listing: &str,
         quit: bool,
     ) -> fmt::Result {
+        let listing =
+            (!self.small_signal_analyses().is_empty()).then(|| switches::listing_command(listing));
         self.netlist.fmt_body(f)?;
         for directive in &self.directives {
             writeln!(f, "{directive}")?;
@@ -368,10 +404,13 @@ impl SpiceDeck {
             writeln!(f, ".control")?;
             // Without control commands, the analyses of the directives run after `optran`.
             let run = self.control.is_empty().then_some("run");
-            for line in CONTROL_PREAMBLE
-                .iter()
-                .copied()
-                .chain(self.optran.as_deref())
+            for line in CONTROL_PREAMBLE {
+                writeln!(f, "{line}")?;
+            }
+            if let Some(listing) = listing {
+                writeln!(f, "{listing}")?;
+            }
+            for line in (self.optran.as_deref().into_iter())
                 .chain(self.control.iter().map(String::as_str))
                 .chain(run)
             {
@@ -381,9 +420,17 @@ impl SpiceDeck {
                 writeln!(f, "quit")?;
             }
             writeln!(f, ".endc")?;
+        } else if let Some(listing) = listing {
+            // The analyses of the directives run after the block, as without one.
+            writeln!(f, ".control\n{listing}\n.endc")?;
         }
         writeln!(f, ".end")
     }
+}
+
+/// The first word of a line, empty if it has none.
+fn first_word(line: &str) -> &str {
+    line.split_whitespace().next().unwrap_or_default()
 }
 
 #[cfg(feature = "shared-ngspice")]
@@ -411,7 +458,7 @@ fn output_in<'a>(command: &'a str, dir: &Path) -> Cow<'a, str> {
 
 impl fmt::Display for SpiceDeck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write(f, Cow::Borrowed, true)
+        self.write(f, Cow::Borrowed, switches::LISTING_FILE, true)
     }
 }
 

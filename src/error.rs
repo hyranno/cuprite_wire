@@ -280,6 +280,16 @@ pub enum CircuitErrorKind {
         /// The text.
         text: String,
     },
+    /// A field of the part is named `Reference`, `Value` or `Footprint`, which pcbnew ignores: it
+    /// takes them from the component itself. Set them with
+    /// [`PartExt::with_value`](crate::parts::PartExt::with_value) and
+    /// [`PartExt::with_footprint`](crate::parts::PartExt::with_footprint).
+    ReservedFieldName {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The name of the field.
+        name: String,
+    },
     /// The part has no SPICE information.
     SpiceUnsupported {
         /// Reference designator of the part.
@@ -524,6 +534,17 @@ impl fmt::Display for CircuitErrorKind {
                 write!(
                     f,
                     "{ref_name}: KiCad would cut the text {text:?} at its NUL character"
+                )
+            }
+            CircuitErrorKind::ReservedFieldName { ref_name, name } => {
+                let instead = match name.as_str() {
+                    "Value" => "set the value with `with_value`",
+                    "Footprint" => "set the footprint with `with_footprint`",
+                    _ => "references are numbered by the circuit",
+                };
+                write!(
+                    f,
+                    "{ref_name}: pcbnew ignores a field named {name:?}: {instead}"
                 )
             }
             CircuitErrorKind::SpiceUnsupported { ref_name } => {

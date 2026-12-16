@@ -194,7 +194,11 @@ pub trait PartExt: Sized {
         part
     }
     /// The part with the field `name` set to `value` (replaced, or appended if the part has no
-    /// such field).
+    /// such field). The value and the footprint are not fields here: a field named `Value`,
+    /// `Footprint` or `Reference` is the error
+    /// [`ReservedFieldName`](crate::error::CircuitErrorKind::ReservedFieldName) of
+    /// [`Netlist::to_kicad`](crate::netlist::Netlist::to_kicad), as pcbnew ignores it. Use
+    /// [`PartExt::with_value`] and [`PartExt::with_footprint`].
     fn with_field(self, name: impl Into<String>, value: impl Into<String>) -> Overridden {
         let mut part = self.into_overridden();
         set_field(&mut part.overrides.fields, name.into(), value.into());

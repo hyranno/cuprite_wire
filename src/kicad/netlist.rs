@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     erc::ErcMark,
     error::{CircuitError, CircuitErrorKind, CircuitErrors},
-    kicad::{KicadPartInfo, LibId, PartFlags, PinInfoProblem},
+    kicad::{KicadPartInfo, LibId, PartFlags, PinInfoProblem, part::non_empty},
     naming::unit_uuid,
     netlist::{Component, Net, Netlist},
     sexpr::SExpr,
@@ -189,8 +189,7 @@ impl Netlist {
 
 /// The component written into the netlist, `None` without a footprint.
 fn kicad_component(component: &Component, info: &KicadPartInfo) -> Option<KicadComponent> {
-    // KiCad treats `~` as empty.
-    let text = |text: &Option<String>| text.clone().filter(|t| t != "~").unwrap_or_default();
+    let text = |text: &Option<String>| non_empty(text).unwrap_or_default().to_string();
     Some(KicadComponent {
         ref_name: component.ref_name.clone(),
         value: component.part.value(),
@@ -209,18 +208,24 @@ fn kicad_component(component: &Component, info: &KicadPartInfo) -> Option<KicadC
     })
 }
 
-/// The pins on a pad of an earlier pin of the component (duplicate pins, connected inside the
-/// part). They are left out: KiCad writes one node per pad, with the first pin's name and type.
+/// The placed pins on a pad of an earlier placed pin of the component (duplicate pins, connected
+/// inside the part). They are left out: KiCad writes one node per pad, with the first pin's name
+/// and type.
 fn duplicate_pins<'a>(component: &'a Component, info: &KicadPartInfo) -> HashSet<&'a str> {
     let mut pads = HashSet::new();
     component
         .pins
         .ids()
         .iter()
+        .filter(|id| component.is_pin_placed(id))
         .filter(|id| !pads.insert(&info.pins[*id].pad))
         .map(String::as_str)
         .collect()
 }
+
+/// The fields pcbnew drops from the `fields` of a component, comparing the names exactly: it takes
+/// them from `ref`, `value` and `footprint`.
+const RESERVED_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
 
 /// Returns the KiCad information of a component if it can be exported.
 fn check_component<'a>(
@@ -276,7 +281,17 @@ fn check_component<'a>(
                 text: text.clone(),
             })
             .collect::<Vec<_>>();
-        footprint.into_iter().chain(pins).chain(nul).collect()
+        let reserved = (info.fields.iter())
+            .filter(|(name, _)| RESERVED_FIELDS.contains(&name.as_str()))
+            .map(|(name, _)| CircuitErrorKind::ReservedFieldName {
+                ref_name: ref_name(),
+                name: name.clone(),
+            });
+        (footprint.into_iter())
+            .chain(pins)
+            .chain(reserved)
+            .chain(nul)
+            .collect()
     };
     component.checked_info(
         component.kicad.as_ref(),
@@ -776,6 +791,84 @@ mod tests {
                 (5, "unconnected-(U1-Pad6)", vec!["6"]),
                 (6, "unconnected-(U1-Pad8)", vec!["8"]),
             ]
+        );
+    }
+
+    /// A pad that a pin of a unit that is not placed shares with one of a placed unit is written with
+    /// the placed pin, and the net is named after that one.
+    #[test]
+    fn test_duplicate_pin_of_unplaced_unit() {
+        // Each net as `<name>: <pad> <pin name>`.
+        let nets = |units: &[u32]| -> Vec<String> {
+            let mut c = CircuitBuilder::new();
+            let d = c.shared_part(test_parts::series_diodes());
+            for &unit in units {
+                c.place_unit(&d, unit);
+            }
+            (export(&c).nets.iter())
+                .map(|net| {
+                    let nodes: Vec<_> = (net.nodes.iter())
+                        .map(|node| format!("{} {}", node.pad, node.pin_function.as_ref().unwrap()))
+                        .collect();
+                    format!("{}: {}", net.name, nodes.join(", "))
+                })
+                .collect()
+        };
+        assert_eq!(
+            nets(&[2]),
+            [
+                "unconnected-(D1B-A-Pad6): 6 A",
+                "unconnected-(D1B-K-Pad2): 2 K",
+                "unconnected-(D1B-SUB-Pad3): 3 SUB",
+            ]
+        );
+        assert_eq!(
+            nets(&[1]),
+            [
+                "unconnected-(D1A-A-Pad1): 1 A",
+                "unconnected-(D1A-K-Pad6): 6 K",
+                "unconnected-(D1A-SUB-Pad3): 3 SUB",
+            ]
+        );
+        // With both, the first of the duplicate pins is written, as before.
+        assert!(nets(&[1, 2]).contains(&"Net-(D1A-K): 6 K".to_string()));
+    }
+
+    /// pcbnew ignores fields named like the reference, value and footprint of the component.
+    #[test]
+    fn test_reserved_field_names() {
+        use crate::parts::PartExt;
+        let mut c = CircuitBuilder::new();
+        c.instantiate_part(
+            Resistor("1k")
+                .with_field("Value", "2k")
+                .with_field("Footprint", "A:B")
+                .with_field("Reference", "R7"),
+        );
+        // pcbnew compares the names exactly: these are fields like any other.
+        c.instantiate_part(
+            Resistor("1k")
+                .with_field("value", "2k")
+                .with_field("Datasheet", "x")
+                .with_field("Value 2", "y")
+                .with_value("2k"),
+        );
+        let errors = c.build(&()).to_netlist().unwrap().to_kicad().unwrap_err();
+        let kinds: Vec<_> = errors.errors.iter().map(|e| e.kind.clone()).collect();
+        assert_eq!(
+            kinds,
+            ["Value", "Footprint", "Reference"].map(|name| {
+                CircuitErrorKind::ReservedFieldName {
+                    ref_name: "R1".into(),
+                    name: name.into(),
+                }
+            })
+        );
+        assert!(
+            (errors.to_string()).contains(
+                "R1: pcbnew ignores a field named \"Value\": set the value with `with_value`"
+            ),
+            "{errors}"
         );
     }
 

@@ -100,6 +100,16 @@ cuprite_wire::kicad_part! {
     }
 }
 
+// pcbnew takes the value from the component.
+cuprite_wire::kicad_part! {
+    struct ReservedField {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        fields: { "value" => "a field like any other", "Value" => "10k" },
+    }
+}
+
 cuprite_wire::kicad_part! {
     struct RatingsNotSimulated {
         symbol: "test:R",

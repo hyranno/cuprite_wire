@@ -127,6 +127,12 @@ break the API).
   your own: it allows for the rounding of a time point as `reached`, but never for more than a
   thousandth of the wait. `doc/cosimulation.md` section 3.
 
+- `Simulation::warnings` has a warning if the circuit has a switch (`S` or `W`, also in the model of a
+  part) and the deck an `ac`, `noise`, `pz` or `sp` analysis: ngspice takes the switch as open there, also
+  if it is closed at the operating point, and gave a wrong gain without a message. A deck with such an
+  analysis writes the expanded circuit into a file of the run directory for it (`listing e`).
+  `doc/verification.md` section 1.5.
+
 ### Changed
 
 - **Breaking**: a `Variation` has an `Adjustment` for each value, a `Factor` or an `Offset`.
@@ -155,6 +161,13 @@ break the API).
   is 0.2 V for a pair that receives, which was `None`, and the `tdelay` at the minimum corner is 0,
   which was the typical one. `DiffPin::threshold` and `DiffPin::delay` of `cuprite_wire_ibis` give
   them.
+- **Breaking**: a field named `Reference`, `Value` or `Footprint` (`with_field`,
+  `KicadPartInfo::fields`) is the error `ReservedFieldName` of `to_kicad`, and a compile error in the
+  `fields` of `kicad_part!`: pcbnew ignored it. Use `with_value` and `with_footprint`.
+- The automatic name of a net comes from a placed pin: the units of a shared part that are not placed
+  no longer name a net that has another pin, as in KiCad. Such a net may have another name in the KiCad
+  and SPICE netlists and in a snapshot (`Net-(U1B-V+)` for `Net-(U1A-V+)`).
+  `unconnected-(...)` counts the placed pins only.
 - The results of typed analyses and `wrdata` have 16 digits instead of 9 (`set numdgt=15` in the
   control block), which `print` writes to the log as well. The last point may be at the stop time but
   for a rounding error, so values and windows at the ends of a result allow one.
@@ -217,6 +230,12 @@ break the API).
 - `CosimClient`: the names of the values set before the run did not match in another case, and an
   unknown one was not reported. A `start()` in `onSample` or `onFrame` mixed the readings of the two
   runs or was stopped at once, and after a `stop()` there the rest of the readings were still passed.
+- A pad that a pin of a unit that is not placed shares with one of a placed unit (the common pad of two
+  diodes, such as `Diode:BAT54SDW`) was missing in the KiCad netlist.
+- The supply symbols of a schematic had the name of the first global label attached to the net, not the
+  name of the net, if it has several.
+- A `datasheet` or `description` of `Some("")` is left out of a snapshot, as `~` is, and a KiCad pin name
+  of `Some("")` out of the boxes of a schematic.
 
 ## [0.6.0] - 2026-12-14
 
