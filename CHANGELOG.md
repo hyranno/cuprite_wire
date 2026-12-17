@@ -10,6 +10,11 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
+  projects, and how to check that no model gets into a published crate.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
