@@ -13,6 +13,7 @@ use cuprite_wire_kicad_lib::spice_lib::{SpiceLib, instance_args};
 use crate::{
     parts::PartPins,
     spice::{
+        library::{LibraryModel, ModelLibrary},
         stress::Ratings,
         variation::{Parameter, Tolerance, set_tolerance},
     },
@@ -186,6 +187,9 @@ pub struct SpiceElement {
     /// The parameters of the subcircuit of an `X` element that its arguments may set, if known
     /// (see [`SpiceElement::with_declared_params`]).
     pub declared_params: Option<Vec<String>>,
+    /// The library with the model named by the arguments, read when the SPICE netlist is made
+    /// ([`SpiceElement::from_library`]). The nodes are then in the order of [`LibraryModel::ports`].
+    pub library: Option<LibraryModel>,
 }
 
 impl SpiceElement {
@@ -202,7 +206,56 @@ impl SpiceElement {
             args: args.into(),
             models: Vec::new(),
             declared_params: None,
+            library: None,
         }
+    }
+
+    /// An element of a model of a library that is read only when the SPICE netlist is made, e.g. a
+    /// vendor's model that may not be redistributed: everything else (the KiCad netlist, ERC, the
+    /// bill of materials) works without the file. `args` is the name of the model, followed by any
+    /// parameters (`AMP GAIN=2`), and `pins` maps the pin IDs of the part to the ports of the
+    /// `.subckt` by name, in any order.
+    ///
+    /// ```
+    /// use cuprite_wire::spice::{SpiceElement, SpicePartInfo};
+    ///
+    /// let spice = SpicePartInfo::element(SpiceElement::from_library(
+    ///     "${VENDOR_MODELS}/ti/OPAx189.LIB",
+    ///     "OPAx189",
+    ///     [("3", "IN+"), ("2", "IN-"), ("8", "VCC"), ("4", "VEE"), ("1", "OUT")],
+    /// ));
+    /// ```
+    ///
+    /// The element is an `X` element; for a `.model`, whose ports are the terminals of the device
+    /// (`A K`, `C B E`, `D G S [B]`, `D G S`), give the device with [`SpiceElement::with_device`].
+    ///
+    /// [`Netlist::to_spice`](crate::netlist::Netlist::to_spice) reads the library with the files it
+    /// includes, and makes the same checks as the part macros: a port without a pin, an unknown
+    /// port or parameter, a model ngspice cannot read. Its dialect is detected unless given
+    /// ([`ModelLibrary::pspice`]). A missing file is the error
+    /// [`SpiceLibraryMissing`](crate::error::CircuitErrorKind::SpiceLibraryMissing), and a model that
+    /// cannot be used [`InvalidSpiceModel`](crate::error::CircuitErrorKind::InvalidSpiceModel).
+    pub fn from_library<P: Into<String>, Q: Into<String>>(
+        library: impl Into<ModelLibrary>,
+        args: impl Into<String>,
+        pins: impl IntoIterator<Item = (P, Q)>,
+    ) -> Self {
+        let (nodes, ports): (Vec<String>, Vec<String>) = pins
+            .into_iter()
+            .map(|(pin, port)| (pin.into(), port.into()))
+            .unzip();
+        SpiceElement {
+            library: Some(LibraryModel::new(library.into(), ports)),
+            ..SpiceElement::new('X', nodes, args)
+        }
+    }
+
+    /// Sets the device letter (see [`SpiceElement::device`]): `D`, `Q`, `M` or `J` for an element of
+    /// a `.model` of a library ([`SpiceElement::from_library`]). Another device than that of the
+    /// model is an error when the SPICE netlist is made.
+    pub fn with_device(mut self, device: char) -> Self {
+        self.device = device;
+        self
     }
 
     /// Sets the suffix appended to the element name (see [`SpiceElement::suffix`]).
@@ -289,6 +342,15 @@ impl SpiceElement {
         }
         if let Some(reason) = check_args(&self.args) {
             invalid(format!("arguments {:?} {reason}", self.args));
+        }
+        if let Some(library) = &self.library
+            && library.ports.len() != self.nodes.len()
+        {
+            invalid(format!(
+                "{} nodes for {} ports of the library model",
+                self.nodes.len(),
+                library.ports.len()
+            ));
         }
         for model in &self.models {
             match model {

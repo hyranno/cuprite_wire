@@ -1,6 +1,6 @@
 //! Tests of the exported netlists and the errors of the export.
 
-use super::{check_golden, rc_filter_bench};
+use super::{check_golden, errors_of, rc_filter_bench};
 use crate::{
     circuit::{CircuitBuilder, Named, Node},
     error::{CircuitErrorKind, CircuitWarningKind},
@@ -559,22 +559,6 @@ fn test_golden_kicad_pair() {
         "kicad_pair.cir",
         &netlist.to_spice().unwrap().with_title("kicad_pair"),
     );
-}
-
-/// The errors of the SPICE netlist of `part` (with the pins `1` and `2`) from `IN` to `GND`.
-fn errors_of(part: impl crate::circuit::IntoPart) -> Vec<String> {
-    let mut circuit = CircuitBuilder::new();
-    let nodes = circuit.instantiate_part(part);
-    circuit.label(nodes["1"], NetLabel::local("IN"));
-    circuit.label(nodes["2"], NetLabel::global("GND"));
-    match circuit.build(&()).to_netlist().unwrap().to_spice() {
-        Ok(_) => Vec::new(),
-        // Without the part in error, nothing is on the ground.
-        Err(errors) => (errors.errors.iter().map(|e| &e.kind))
-            .filter(|kind| **kind != CircuitErrorKind::GroundMissing)
-            .map(|kind| kind.to_string())
-            .collect(),
-    }
 }
 
 #[test]

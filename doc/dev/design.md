@@ -36,9 +36,21 @@ there is one place to look for them.
   `SpiceOptions` may serve several test benches, of which some lack the net.
 - A SPICE parameter the subcircuit does not have (`UnknownSpiceParam`) is an error, as it already is
   in the `params` option of the macros: it never has an effect. `to_spice` reads the inline
-  definitions, but no included library, so that it does not depend on files; the macros, which
-  read the library anyway, write its parameters into the element
+  definitions, but no library of `ModelSource::include`, so that it does not depend on files; the
+  macros, which read the library anyway, write its parameters into the element
   (`SpiceElement::with_declared_params`). Where the parameters are not known, nothing is reported.
+- **A library that may be missing is read by `to_spice`** (`SpiceElement::from_library`,
+  `src/spice/library.rs`), as the rest of a circuit needs nothing from it.
+  - The element keeps the port of each node by name, as their order is known only from the file.
+    `to_spice` turns it into an ordinary element with a `ModelSource::Include` before everything
+    else, so that the tolerances, ratings, parameters and warnings have one kind of element.
+  - It is a field of the element and not a kind of `ModelSource`, which is what is written into
+    the deck and always has a dialect; here the dialect may be unknown until the file is read.
+  - The checks are those of the macros (`binding::bind_deferred` of `cuprite_wire_kicad_lib`), with the
+    options of the API in the messages.
+  - A missing file is an error, never a simulation with something else in its place.
+  - The device of a `.model` is given and compared, not taken from the file: what the part is must
+    not depend on whether the file is there (the symbol of a diode in a schematic).
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
   warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by

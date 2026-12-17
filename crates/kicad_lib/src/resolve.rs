@@ -157,7 +157,8 @@ impl Resolver {
 
     /// Resolves a `Sim.Library` value: expands `${VAR}` and makes relative paths absolute.
     /// `${KIPRJMOD}`, the project directory for KiCad, is the directory relative paths are
-    /// resolved against (`sim_library_dir`, or the manifest directory).
+    /// resolved against (`sim_library_dir`, or the manifest directory). Without one, as at run
+    /// time, relative paths stay relative, and `${KIPRJMOD}` is an environment variable.
     ///
     /// # Errors
     ///
@@ -170,7 +171,7 @@ impl Resolver {
         let expanded = text_var::expand(value, |name| {
             if is_symbol_dir_var(name) {
                 Ok(Some(self.symbol_dir().to_string_lossy().into_owned()))
-            } else if name == "KIPRJMOD" {
+            } else if name == "KIPRJMOD" && !base.as_os_str().is_empty() {
                 Ok(Some(base.to_string_lossy().into_owned()))
             } else {
                 self.var(name).map(Some).ok_or_else(|| {
@@ -300,6 +301,12 @@ mod tests {
             PathBuf::from("/crate/spice/d.lib")
         );
         assert!(resolver.sim_library_path("${NONE}/d.lib").is_err());
+        // Without a directory, it is not the root.
+        assert!(
+            Resolver::new("", |_| None)
+                .sim_library_path("${KIPRJMOD}/d.lib")
+                .is_err()
+        );
         assert_eq!(
             resolver.env_vars,
             ["KICAD10_SYMBOL_DIR", "KICAD9_SYMBOL_DIR", "MODELS", "NONE"]

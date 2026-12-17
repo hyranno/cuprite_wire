@@ -19,7 +19,7 @@ use crate::{
     netlist::{Component, Netlist},
     parts::{Overridden, PartOverrides},
     spice::{
-        ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
+        ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem, library,
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
         terminals::{self, Names, Terminal},
@@ -1133,19 +1133,24 @@ impl Elements {
 
 /// Returns the SPICE information of a component if it can be exported.
 fn check_component(component: &Component, errors: &mut Vec<CircuitError>) -> Option<SpicePartInfo> {
-    let check = |info: &SpicePartInfo| {
-        let problems = info.check(&component.pins);
-        problems
+    let check = |info: &SpicePartInfo| -> Vec<_> {
+        info.check(&component.pins)
             .into_iter()
             .map(|problem| problem_kind(problem, component.ref_name.clone()))
             .collect()
     };
-    component.checked_info(
-        component.part.spice(),
-        |ref_name| CircuitErrorKind::SpiceUnsupported { ref_name },
-        check,
-        errors,
-    )
+    let unsupported = |ref_name| CircuitErrorKind::SpiceUnsupported { ref_name };
+    let info = component.checked_info(component.part.spice(), unsupported, check, errors)?;
+    let SpicePartInfo::Elements { elements, .. } = &info else {
+        return Some(info);
+    };
+    if elements.iter().all(|element| element.library.is_none()) {
+        return Some(info);
+    }
+    let (info, problems) = library::resolve(info, &component.ref_name, &component.pins);
+    let resolved = problems.is_empty().then_some(&info);
+    let problems = resolved.map_or(problems, check);
+    component.checked_info(Some(info), unsupported, |_| problems, errors)
 }
 
 fn problem_kind(problem: SpiceProblem, ref_name: String) -> CircuitErrorKind {

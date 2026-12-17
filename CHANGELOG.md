@@ -12,6 +12,13 @@ break the API).
 
 ### Added
 
+- `SpiceElement::from_library` is an element of a SPICE library that is read only when the SPICE
+  netlist is made, with the pins mapped to the ports by name. ERC, the KiCad netlist, the BOM and
+  the schematic need no file, so a part with a vendor's model that may not be redistributed can be
+  shared. The path may have environment variables, and `to_spice` makes the checks the macros
+  make. A missing library is the error `SpiceLibraryMissing` (those of all the parts are reported
+  at once), and a model that does not fit `InvalidSpiceModel`. `ModelLibrary` gives the dialect
+  where it is not to be detected, and `SpiceElement::with_device` the device of a `.model`.
 - `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
   projects, and how to check that no model gets into a published crate.
 
