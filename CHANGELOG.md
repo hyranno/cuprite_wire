@@ -42,7 +42,8 @@ break the API).
 - `device` in `spice_part!` and in the `sim` block, the device a `.model` must be, and `ports` in
   `spice_part!`, the ports as the pins in the order given. A deferred or external library needs them.
 - `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
-  projects, and how to check that no model gets into a published crate.
+  projects, and how to check that no model gets into a published crate. Section 7.6: the steps of
+  publishing a crate of such parts and of using one.
 
 ### Changed
 

@@ -62,7 +62,9 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   expects, TI's TPS3899DL transient model and LMx58/LM2904 model, checked with ngspice 44.2. CI does
   not even compile `tests/vendor_models.rs` and `tests/vendor_ibis.rs` (their macros read the
   files), so a change of an API they use breaks them unnoticed: run both after such a change
-  (`--features vendor-models,ibis`).
+  (`--features vendor-models,ibis`). Their parts name the libraries by path and not with `external`,
+  because they test what the macros generate from a library they read. `tests/external_parts/`
+  tests the rest with files of this project.
 - **Compile errors of the macros**: `tests/kicad_part_errors.rs` (trybuild, `tests/ui/*.stderr`)
   and, with the feature `ibis`, `tests/ibis_part_errors.rs` (`tests/ui/ibis/*.stderr`); regenerate
   the messages with `TRYBUILD=overwrite cargo test --test kicad_part_errors` and

@@ -258,6 +258,16 @@ writes the path of the library into the code and the deck. `sim_model: inline` c
 definitions into your code. Give the path with an environment variable
 (`library: "${VENDOR_MODELS}/TPS3899DL01.lib"`) to keep it out of the source.
 
+Which form of `library` to use depends on who builds the part:
+
+| The part is for | `library` | Who needs the model |
+|---|---|---|
+| one project, or a few of your own | `"${VENDOR_MODELS}/..."` (section 7.1) | everyone who builds it |
+| the same, where some builds are without the model | `deferred("${VENDOR_MODELS}/...")` (section 7.3) | those who simulate it |
+| others, in a published crate | `external { ... }` (section 7.4) | those who simulate it, with a command to get it |
+
+Section 7.6 has the steps of publishing a crate with such parts and of using one.
+
 ### 7.1 Sharing parts between your own projects
 
 Parts with vendor models can be kept in a crate of their own and used by several projects as a git
@@ -458,6 +468,66 @@ they are looked up. Install it with `cargo install cargo-cuprite`, and run it in
   macro, and an `ExternalLibrary` made in Rust code cannot be read this way, and are reported as a
   warning. Declare the library in `Cargo.toml` as well, with the same `files`. Declarations in code a
   build script generates are not found.
+
+### 7.6 Publishing and using a crate of parts
+
+**To publish** a crate with parts whose models are not in it:
+
+1. Download the model, and print its hashes: `cargo cuprite hash <file>`.
+2. Declare the library in the part (section 7.4). Give a `page` as well as a `url`, as it is where the
+   terms of use are and what is left when the URL changes.
+3. Put the model in its place: `cargo cuprite add <file>`, or `cargo cuprite fetch` to try the `url` as
+   others will.
+4. Build and test with `CUPRITE_WIRE_REQUIRE_MODELS=1`, so that the mapping is checked against the model.
+   This also compiles the parts again that were compiled before the model was there.
+5. Build once without the models, as the users and docs.rs do: without `CUPRITE_WIRE_REQUIRE_MODELS`, and
+   with `CUPRITE_WIRE_MODELS_DIR` set to an empty directory (an absolute path). `cargo package` with
+   this setting checks the package itself.
+6. Check that no model is in the package (section 7.2), and say in the documentation of the crate which
+   parts need `cargo cuprite fetch` to be simulated.
+
+In CI, run `cargo cuprite fetch --yes` before step 4 if the terms of the vendor allow it, and keep the
+models out of artifacts and caches that others can read. Tests that make a SPICE netlist of
+the parts fail without the models; those of ERC, the KiCad netlist and netlist snapshots do not.
+
+**To use** such a crate, add it as any other dependency. The models are needed only to simulate:
+
+1. `cargo cuprite models` lists what the project needs and where it is from.
+2. `cargo cuprite fetch` downloads what has a `url`. Get the rest from the pages it shows, and give the files
+   to `cargo cuprite add`.
+3. Run the simulation. Nothing has to be compiled again.
+
+**A model of your own beside the vendor's** lets others simulate a circuit without getting anything.
+Give it under another name, so that which one is simulated is always visible, and let the
+subcircuits that contain the part take it as a parameter:
+
+```rust
+impl Opa189 {
+    /// With an ideal op-amp instead of TI's model: the gain only, without limits of the output.
+    pub fn ideal() -> impl Part + Clone {
+        let element = SpiceElement::new('E', ["6", "4", "3", "2"], "1e5");
+        Opa189::new().with_spice(SpicePartInfo::element(element).with_unused_pins(["1", "5", "7", "8"]))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Follower<P> {
+    pub op_amp: P,
+}
+
+impl<P: Part + Clone + 'static> SubcircuitGenerator for Follower<P> {
+    type Options = ();
+    type Interface = FollowerPorts;
+    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: FollowerPorts) {
+        let u = c.instantiate_part(self.op_amp.clone());
+        // ...
+    }
+}
+
+// In a test bench:
+circuit.instantiate_subcircuit(Follower { op_amp: Opa189::new() });     // TI's model
+circuit.instantiate_subcircuit(Follower { op_amp: Opa189::ideal() });
+```
 
 ## 8. Verifying
 
