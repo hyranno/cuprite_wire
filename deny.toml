@@ -18,7 +18,7 @@ allow = [
     "Zlib",
 ]
 # The certificates of Mozilla as data, with a permissive license for data. Only a build of
-# cargo-cuprite for Android or WebAssembly would have them.
+# cargo-cuprite for WebAssembly would have them, where it is of no use: it runs cargo.
 exceptions = [{ crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] }]
 
 [bans]
