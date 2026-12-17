@@ -1,0 +1,21 @@
+[package]
+name = "external_parts"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Test of cuprite_wire: a crate of parts with models that are not in it"
+
+[dependencies]
+cuprite_wire.workspace = true
+
+# The hashes are those of the files in crates/kicad_lib/tests/fixtures/models.
+[package.metadata.cuprite_wire.models.vsup01]
+url = "https://example.com/vsup01.zip"
+page = "https://example.com/vsup01"
+entry = "vsup01.lib"
+
+[package.metadata.cuprite_wire.models.vsup01.files]
+"vsup01.lib" = "6e46b00ab136e57218b5d162bbc45afe81a8aad5e5d94fda3b545ab3fad3572e"
+"vsup01_aux.lib" = "40b9f01918d34a5273aff056e754fc22edd0e13a20b317930aba9459d4dad201"

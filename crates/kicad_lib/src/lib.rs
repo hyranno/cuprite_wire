@@ -17,6 +17,7 @@
 )]
 
 pub mod binding;
+pub mod deferred;
 pub mod footprint;
 pub mod ibis_part;
 pub mod naming;

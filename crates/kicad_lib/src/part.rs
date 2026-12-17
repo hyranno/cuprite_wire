@@ -741,9 +741,9 @@ fn given_ports(
         }
         return Ok(Some(ports.clone()));
     }
-    if !options.model.deferred {
+    let Some(deferred) = options.model.library.deferred() else {
         return Ok(None);
-    }
+    };
     let library = OptionKey::Model {
         element: 0,
         field: BindingField::Library,
@@ -762,7 +762,8 @@ fn given_ports(
         }
         None => {
             // To copy, if the library is there.
-            let info = binding::deferred_model(&options.model, resolver).map_err(model_error)?;
+            let info =
+                binding::deferred_model(&options.model, deferred, resolver).map_err(model_error)?;
             let add = match info {
                 Some(info) if info.model_type.is_some() => format!("`device: {}`", info.sim_device),
                 Some(info) => format!("`ports: {:?}`", info.ports),
@@ -780,7 +781,10 @@ fn given_ports(
 
 /// An error if a deferred library would have to be copied into the code.
 fn check_deferred(models: &[ModelBinding], common: &CommonOptions) -> Result<(), PartError> {
-    match models.iter().position(|model| model.deferred) {
+    match models
+        .iter()
+        .position(|model| model.library.deferred().is_some())
+    {
         Some(element) if common.sim_model == ModelMode::Inline => err(
             OptionKey::Model {
                 element,
@@ -847,6 +851,8 @@ fn check_symbol(symbol: &Symbol) -> Result<(), Error> {
 mod tests {
     use super::*;
     use crate::{
+        binding::LibraryRef,
+        deferred::{DeferredLibrary, ExternalLibrary, MODELS_DIR_ENV},
         sim::{Args, ElementDef},
         spice_lib::Dialect,
         test_util::{fixture_resolver, strings},
@@ -1399,16 +1405,25 @@ mod tests {
 
     /// `${MODELS}` is the directory of the models (`present`), or not set.
     fn env_resolver(present: bool, require: &'static str) -> Resolver {
-        let fixtures = resolver().manifest_dir;
-        let models = fixtures.join("models").to_string_lossy().into_owned();
-        let mut resolver = Resolver::new(fixtures, move |name| match name {
+        let models = resolver().manifest_dir.join("models");
+        let models = models.to_string_lossy().into_owned();
+        var_resolver(move |name| match name {
             "MODELS" if present => Some(models.clone()),
             binding::REQUIRE_MODELS_ENV => Some(require.to_string()),
             _ => None,
-        });
+        })
+    }
+
+    /// [`resolver`] with the environment variables `env`.
+    fn var_resolver(env: impl Fn(&str) -> Option<String> + 'static) -> Resolver {
+        let mut resolver = Resolver::new(resolver().manifest_dir, env);
         resolver.symbol_dir = Some("symbols".into());
         resolver.footprint_dir = Some("footprints".into());
         resolver
+    }
+
+    fn deferred(path: &str) -> LibraryRef {
+        LibraryRef::Deferred(DeferredLibrary::Path(path.into()))
     }
 
     fn deferred_vsup() -> PartOptions {
@@ -1419,8 +1434,7 @@ mod tests {
         model.pins.reverse();
         model.pins[0].1 = "reset_b".into();
         model.name = "vsup01".into();
-        model.library = "${MODELS}/vsup01.lib".into();
-        model.deferred = true;
+        model.library = deferred("${MODELS}/vsup01.lib");
         opts.sim = vec![model];
         opts
     }
@@ -1489,10 +1503,10 @@ mod tests {
         };
         // What is known without the library is checked without it.
         let without = |change: &dyn Fn(&mut ModelBinding)| error(&with(change), false, "");
-        let (field, message) = without(&|m| m.library = "models/vsup01.lib".into());
+        let (field, message) = without(&|m| m.library = deferred("models/vsup01.lib"));
         assert_eq!(field, BindingField::Library);
         assert!(message.contains("is relative"), "{message}");
-        let (field, _) = without(&|m| m.library = "${MODELS/vsup01.lib".into());
+        let (field, _) = without(&|m| m.library = deferred("${MODELS/vsup01.lib"));
         assert_eq!(field, BindingField::Library);
         let (field, _) = without(&|m| m.name = "VSUP01 VTH=1".into());
         assert_eq!(field, BindingField::Name);
@@ -1529,6 +1543,91 @@ mod tests {
         assert!(message.contains("`dialect: pspice`"), "{message}");
     }
 
+    const VSUP: (&str, &str) = (
+        "vsup01.lib",
+        "6e46b00ab136e57218b5d162bbc45afe81a8aad5e5d94fda3b545ab3fad3572e",
+    );
+    const VSUP_AUX: (&str, &str) = (
+        "vsup01_aux.lib",
+        "40b9f01918d34a5273aff056e754fc22edd0e13a20b317930aba9459d4dad201",
+    );
+
+    /// An external library is generated from its declaration, and checked if its files are there.
+    #[test]
+    fn test_external_library() {
+        let dir = std::env::temp_dir().join(format!("cuprite_external_{}", std::process::id()));
+        let load = |library: &ExternalLibrary, require: &'static str| {
+            let mut opts = deferred_vsup();
+            opts.sim[0].library = LibraryRef::Deferred(DeferredLibrary::External(library.clone()));
+            let models = dir.to_string_lossy().into_owned();
+            let mut resolver = var_resolver(move |name| match name {
+                MODELS_DIR_ENV => Some(models.clone()),
+                binding::REQUIRE_MODELS_ENV => Some(require.to_string()),
+                _ => None,
+            });
+            load_part(&opts, &mut resolver).map_err(|e| {
+                assert!(matches!(
+                    e.key,
+                    OptionKey::Model {
+                        field: BindingField::Library,
+                        ..
+                    }
+                ));
+                e.error.message
+            })
+        };
+        let library = ExternalLibrary::new([VSUP, VSUP_AUX])
+            .with_entry("vsup01.lib")
+            .with_url("https://example.com/vsup.zip")
+            .with_page("https://example.com/vsup");
+        let part = load(&library, "").unwrap();
+        let fields = &part.kicad.as_ref().unwrap().fields;
+        let path = format!("${{CUPRITE_WIRE_MODELS_DIR}}/{}/vsup01.lib", library.key());
+        assert!(fields.contains(&("Sim.Library".to_string(), path)));
+        let files = dir.join(library.key());
+        assert!(load(&library, "1").unwrap_err().ends_with(&format!(
+            "there is no vsup01.lib, vsup01_aux.lib in {}; get it from https://example.com/vsup.zip \
+             (see https://example.com/vsup), and put it there",
+            files.display()
+        )));
+        // A wrong declaration is an error without the files.
+        assert!(load(&ExternalLibrary::new([VSUP]), "").is_err());
+
+        let fixtures = resolver().manifest_dir.join("models");
+        let put = |library: &ExternalLibrary, name: &str| {
+            let dir = dir.join(library.key());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(fixtures.join(name), dir.join(name)).unwrap();
+        };
+        put(&library, "vsup01.lib");
+        put(&library, "vsup01_aux.lib");
+        assert_eq!(load(&library, "1").unwrap(), part);
+
+        // A file that is not the one declared is as good as none.
+        std::fs::write(files.join("vsup01_aux.lib"), "* another version\n").unwrap();
+        assert_eq!(load(&library, "").unwrap(), part);
+        let message = load(&library, "1").unwrap_err();
+        assert!(
+            message.contains("vsup01_aux.lib has the SHA-256"),
+            "{message}"
+        );
+
+        // An include that is not declared, with what to add.
+        let alone = ExternalLibrary::new([VSUP]).with_page("https://example.com/vsup");
+        assert!(load(&alone, "").is_ok());
+        put(&alone, "vsup01.lib");
+        put(&alone, "vsup01_aux.lib");
+        let message = load(&alone, "").unwrap_err();
+        assert!(
+            message.ends_with(&format!(
+                "add it to `files`: {:?} => {:?}",
+                VSUP_AUX.0, VSUP_AUX.1
+            )),
+            "{message}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn test_deferred_spice_part() {
         let load = |opts: &SpicePartOptions, present| {
@@ -1540,8 +1639,7 @@ mod tests {
                 ..Default::default()
             },
             model: ModelBinding {
-                library: "${MODELS}/vsup01.lib".into(),
-                deferred: true,
+                library: deferred("${MODELS}/vsup01.lib"),
                 name: "VSUP01".into(),
                 ..Default::default()
             },
@@ -1563,7 +1661,7 @@ mod tests {
         let ids: Vec<_> = part.pins.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["VDD", "GND", "SENSE", "reset_n", "CTR", "CTS"]);
         // Also for a library that is read, whose nodes are in its order.
-        opts.model.deferred = false;
+        opts.model.library = "${MODELS}/vsup01.lib".into();
         let read = load(&opts, true).unwrap();
         assert_eq!(read.pins, part.pins);
         let SpiceDef::Elements(Elements { elements, .. }) = &read.spice else {
@@ -1573,7 +1671,7 @@ mod tests {
             elements[0].nodes,
             strings(&["CTR", "CTS", "GND", "reset_n", "SENSE", "VDD"])
         );
-        opts.model.deferred = true;
+        opts.model.library = deferred("${MODELS}/vsup01.lib");
 
         opts.ports = Some(strings(&["VDD", "GND", "SENSE", "RESET_B", "CTR"]));
         let (key, text) = message(&opts, true);
@@ -1584,7 +1682,7 @@ mod tests {
 
         // A `.model` needs its device, which has the ports.
         opts.common.pins.clear();
-        opts.model.library = "${MODELS}/clamp.lib".into();
+        opts.model.library = deferred("${MODELS}/clamp.lib");
         opts.model.name = "clamp".into();
         opts.ports = None;
         assert!(message(&opts, true).1.ends_with("add `device: D`"));

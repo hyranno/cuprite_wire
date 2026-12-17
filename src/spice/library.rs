@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use cuprite_wire_kicad_lib::{
-    binding::{self, DialectOption, ModelBinding, PartPin},
+    binding::{self, DialectOption, LibraryRef, ModelBinding, PartPin},
+    deferred::{DeferredLibrary, ExternalLibrary, Unavailable},
     resolve::Resolver,
     sim::ElementDef,
 };
@@ -22,9 +23,11 @@ use crate::{
 /// `[env]` section of `.cargo/config.toml` for `cargo run` and `cargo test`. It must be absolute,
 /// as the directory a program runs in changes: start a path in your crate with
 /// `concat!(env!("CARGO_MANIFEST_DIR"), "/...")`.
+///
+/// [`ModelLibrary::external`] is a library declared with where to get it instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelLibrary {
-    path: String,
+    library: DeferredLibrary,
     /// `None` to detect it.
     dialect: Option<SpiceDialect>,
 }
@@ -33,14 +36,49 @@ impl ModelLibrary {
     /// The library at `path` (see [`ModelLibrary`]), whose dialect is detected from what it uses.
     pub fn new(path: impl Into<String>) -> Self {
         ModelLibrary {
-            path: path.into(),
+            library: DeferredLibrary::Path(path.into()),
             dialect: None,
         }
     }
 
-    /// The path as given, with its variables.
-    pub fn path(&self) -> &str {
-        &self.path
+    /// A library given by where to get it and the SHA-256 of its files, instead of where it is. Its
+    /// files are looked up in the directory of models (see [`ExternalLibrary`]), and nothing is
+    /// downloaded: a missing file is the error
+    /// [`SpiceLibraryMissing`](crate::error::CircuitErrorKind::SpiceLibraryMissing), which says
+    /// where to get it, and another one than that declared
+    /// [`InvalidSpiceModel`](crate::error::CircuitErrorKind::InvalidSpiceModel).
+    ///
+    /// ```
+    /// use cuprite_wire::spice::{ExternalLibrary, ModelLibrary, SpiceElement};
+    ///
+    /// let library = ExternalLibrary::new([(
+    ///     "OPAx189.LIB",
+    ///     "e7ca1f9b0da954be5dc92d28b902e2fa6b46ca1026214c8a6334357712c935e5",
+    /// )])
+    /// .with_url("https://www.ti.com/lit/zip/SBOMAE9")
+    /// .with_page("https://www.ti.com/product/OPA2189");
+    /// let element = SpiceElement::from_library(
+    ///     ModelLibrary::external(library).pspice(),
+    ///     "OPAx189",
+    ///     [("3", "IN+"), ("2", "IN-"), ("8", "VCC"), ("4", "VEE"), ("1", "OUT")],
+    /// );
+    /// ```
+    pub fn external(library: ExternalLibrary) -> Self {
+        ModelLibrary {
+            library: DeferredLibrary::External(library),
+            dialect: None,
+        }
+    }
+
+    /// The path as given, with its variables; for an external library, its path in
+    /// `${CUPRITE_WIRE_MODELS_DIR}`.
+    pub fn path(&self) -> String {
+        self.library.path()
+    }
+
+    /// The declaration of an external library; `None` for a path.
+    pub fn declaration(&self) -> Option<&ExternalLibrary> {
+        self.library.external()
     }
 
     /// The dialect given for the library; `None` if it is detected.
@@ -77,6 +115,12 @@ impl ModelLibrary {
 impl From<&str> for ModelLibrary {
     fn from(path: &str) -> Self {
         ModelLibrary::new(path)
+    }
+}
+
+impl From<ExternalLibrary> for ModelLibrary {
+    fn from(library: ExternalLibrary) -> Self {
+        ModelLibrary::external(library)
     }
 }
 
@@ -154,32 +198,28 @@ fn resolve_element(
     let missing = |reason: String| CircuitErrorKind::SpiceLibraryMissing {
         ref_name: ref_name.to_string(),
         model: name.to_string(),
-        library: library.path.clone(),
+        library: library.path(),
         reason,
     };
     let invalid = |reason: String| CircuitErrorKind::InvalidSpiceModel {
         ref_name: ref_name.to_string(),
         model: name.to_string(),
-        library: library.path.clone(),
+        library: library.path(),
         reason,
     };
     let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
     let path = resolver
-        .deferred_library_path(&library.path)
-        .map_err(|e| missing(e.message))?;
-    if !path.is_absolute() {
-        return Err(invalid(format!(
-            "the path {} is not absolute (start a path in your crate with \
-             `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/...\")`)",
-            path.display()
-        )));
-    }
-    if !path.is_file() {
-        return Err(missing(format!("there is no file {}", path.display())));
-    }
+        .deferred_library(&library.library)
+        .map_err(|e| match e {
+            Unavailable::Missing(reason) => missing(reason),
+            Unavailable::Invalid(reason) if library.library.is_relative() => invalid(format!(
+                "{reason} (start a path in your crate with \
+                 `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/...\")`)"
+            )),
+            Unavailable::Invalid(reason) => invalid(reason),
+        })?;
     let binding = ModelBinding {
-        library: library.path.clone(),
-        deferred: true,
+        library: LibraryRef::Deferred(library.library.clone()),
         name: name.to_string(),
         pins: element
             .nodes

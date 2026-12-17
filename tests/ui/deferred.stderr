@@ -1,4 +1,4 @@
-error: environment variable TEST_UNSET_MODELS in "${TEST_UNSET_MODELS}/vsup01.lib" is not set; if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")`, which is read when the SPICE netlist is made
+error: environment variable TEST_UNSET_MODELS in "${TEST_UNSET_MODELS}/vsup01.lib" is not set; if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")` or `library: external { ... }`, which is read when the SPICE netlist is made
  --> tests/ui/deferred.rs:5:18
   |
 5 |         library: "${TEST_UNSET_MODELS}/vsup01.lib",
@@ -53,8 +53,8 @@ error: expected `D` or `NPN` or `PNP` or `NMOS` or `PMOS` or `NJFET` or `PJFET`
 77 |         device: DIODE,
    |                 ^^^^^
 
-error: expected the path of a library (`"..."`), or `deferred("${VAR}/...")` for one that may be missing
+error: expected the path of a library (`"..."`), or for one that may be missing `deferred("${VAR}/...")`, `external { ... }` or `external("name")`
   --> tests/ui/deferred.rs:83:18
    |
-83 |         library: external("vsup01"),
-   |                  ^^^^^^^^
+83 |         library: missing("vsup01"),
+   |                  ^^^^^^^

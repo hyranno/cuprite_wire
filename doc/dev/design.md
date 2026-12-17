@@ -63,6 +63,21 @@ there is one place to look for them.
   - Whether the checks were made is not visible in the result, hence `CUPRITE_WIRE_REQUIRE_MODELS`.
   - NPN and PNP, or the channels of a FET, are told apart only when a macro reads the library: the
     element has the letter (`Q`), and the simulation uses the model as it is.
+- **An external library is a deferred one that is declared** (`external { ... }`, `ExternalLibrary`,
+  `crates/kicad_lib/src/deferred.rs`): where to get it and the hashes of its files, instead of a path.
+  - The hashes are those of the files and not of the archive they come in: vendors pack the same file
+    anew, and a file extracted by hand is as good.
+  - The directory of the files is named after `files` alone (`ExternalLibrary::key`), so that crates
+    share them wherever they say to get them from. **Changing how the key is made loses the files
+    everyone has.**
+  - A file with another hash is never used, and an include that is not declared is an error: what
+    was checked by the author of the part then holds for everyone. In a macro, another hash is as good as
+    no file, since it says nothing about the part; `to_spice` reports it.
+  - A declaration belongs in the macro, where the rest of the part is. `Cargo.toml`
+    (`external("name")`) is for declarations several parts share. `cargo package` keeps
+    `[package.metadata]`, and the macro tracks the file, as cargo does not rebuild for this table.
+  - Nothing is downloaded by a build or a simulation: it would fail on docs.rs and offline, and give
+    nobody a chance to read the terms of the vendor.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
   warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by

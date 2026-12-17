@@ -8,6 +8,7 @@ use std::{
 
 use crate::{
     Error,
+    deferred::ExternalLibrary,
     resolve::Resolver,
     spice_lib::{Definition, SpiceLib, strip_comment},
 };
@@ -19,8 +20,13 @@ pub(super) type LibFile = (Arc<SpiceLib>, Option<String>, PathBuf);
 /// keep growing (`.include sub/self.lib` with `sub` a link to `.`).
 pub(super) const MAX_LIBRARY_FILES: usize = 256;
 
-/// Reads a library and the files it includes, each with the section that is read.
-pub(super) fn read_library(path: &Path, resolver: &mut Resolver) -> Result<Vec<LibFile>, Error> {
+/// Reads a library and the files it includes, each with the section that is read. Those of an
+/// `external` library must be declared.
+pub(super) fn read_library(
+    path: &Path,
+    external: Option<&ExternalLibrary>,
+    resolver: &mut Resolver,
+) -> Result<Vec<LibFile>, Error> {
     let mut libs = Vec::new();
     let mut queue = vec![(path.to_path_buf(), None::<String>)];
     let mut seen = BTreeSet::new();
@@ -37,6 +43,9 @@ pub(super) fn read_library(path: &Path, resolver: &mut Resolver) -> Result<Vec<L
                 "{} includes more than {MAX_LIBRARY_FILES} files; do the includes loop?",
                 path.display()
             )));
+        }
+        if let Some(external) = external {
+            external.check_declared(&file, path)?;
         }
         let lib = resolver.spice_lib(&file)?;
         if let Some(section) = &section

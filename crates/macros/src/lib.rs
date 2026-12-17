@@ -7,6 +7,7 @@
 
 #![warn(clippy::format_push_string)]
 
+mod external;
 mod ibis;
 mod input;
 mod interface;
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 
 use cuprite_wire_kicad_lib::{
     binding::DialectOption,
+    deferred::{DeferredLibrary, ExternalLibrary},
     part::{KicadDef, OptionKey, PartDef, PartError, load_part, load_spice_part},
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
@@ -71,7 +73,7 @@ use quote::{format_ident, quote};
 /// See the guide [Generating parts from KiCad libraries](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_part_macro.md) for details.
 #[proc_macro]
 pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let input = syn::parse_macro_input!(input as input::PartInput);
+    let mut input = syn::parse_macro_input!(input as input::PartInput);
     let mut resolver = match resolver(input.sim_library_dir.as_ref()) {
         Ok(resolver) => resolver,
         Err(error) => return error.to_compile_error().into(),
@@ -81,6 +83,10 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         .footprint_dir
         .as_ref()
         .map(|s| PathBuf::from(s.value()));
+    if let Err(error) = external::resolve_named(&input.named, &mut input.options.sim, &mut resolver)
+    {
+        return output(&input.header, Err(error), &resolver).into();
+    }
     let result = load_part(&input.options, &mut resolver);
     expand(
         &input.header,
@@ -110,10 +116,10 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// | Key | Value | Default |
 /// |---|---|---|
-/// | `library` | the library file, relative to the crate, or `${VAR}/...`; `deferred("${VAR}/...")` if it may be missing until the SPICE netlist is made | |
+/// | `library` | the library file, relative to the crate, or `${VAR}/...`; `deferred("${VAR}/...")`, `external { url, page, files: { "name" => "SHA-256" }, entry }` or `external("name")` (declared in `Cargo.toml`) if it may be missing until the SPICE netlist is made | |
 /// | `name` | the `.subckt` or `.model` | |
-/// | `device` | `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`: the device of a `.model`; needed with `deferred` | that of the model |
-/// | `ports` | `["IN+", ...]`: the ports of the `.subckt`, which are the pins; needed with `deferred` | those in the library |
+/// | `device` | `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`: the device of a `.model`; needed with `deferred` and `external` | that of the model |
+/// | `ports` | `["IN+", ...]`: the ports of the `.subckt`, which are the pins; needed with `deferred` and `external` | those in the library |
 /// | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names |
 /// | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
 /// | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt` | the model's defaults |
@@ -126,11 +132,18 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// See the guide [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) for details.
 #[proc_macro]
 pub fn spice_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let input = syn::parse_macro_input!(input as input::SpicePartInput);
+    let mut input = syn::parse_macro_input!(input as input::SpicePartInput);
     let mut resolver = match resolver(None) {
         Ok(resolver) => resolver,
         Err(error) => return error.to_compile_error().into(),
     };
+    if let Err(error) = external::resolve_named(
+        &input.named,
+        std::slice::from_mut(&mut input.options.model),
+        &mut resolver,
+    ) {
+        return output(&input.header, Err(error), &resolver).into();
+    }
     let result = load_spice_part(&input.options, &mut resolver);
     let name = OptionKey::Model {
         element: 0,
@@ -611,10 +624,14 @@ fn deferred_tokens(
     args: &TokenStream,
     krate: &TokenStream,
 ) -> Option<TokenStream> {
-    let (library, dialect) = element.models.iter().find_map(|model| match model {
-        ModelDef::Deferred { library, dialect } => Some((library, dialect)),
-        _ => None,
-    })?;
+    let (library, dialect) = element.deferred()?;
+    let library = match library {
+        DeferredLibrary::Path(path) => quote!(new(#path)),
+        DeferredLibrary::External(library) => {
+            let library = external_tokens(library, krate);
+            quote!(external(#library))
+        }
+    };
     let dialect = match dialect {
         DialectOption::Auto => None,
         DialectOption::Given(Dialect::Ngspice) => Some(quote!(.ngspice())),
@@ -627,11 +644,22 @@ fn deferred_tokens(
     let device = (device != 'X').then(|| quote!(.with_device(#device)));
     Some(quote! {
         #krate::spice::SpiceElement::from_library(
-            #krate::spice::ModelLibrary::new(#library) #dialect,
+            #krate::spice::ModelLibrary::#library #dialect,
             #args,
             [#((#nodes, #ports)),*],
         ) #device
     })
+}
+
+fn external_tokens(library: &ExternalLibrary, krate: &TokenStream) -> TokenStream {
+    let (names, hashes): (Vec<_>, Vec<_>) = library.files().iter().cloned().unzip();
+    let url = library.url().map(|url| quote!(.with_url(#url)));
+    let page = library.page().map(|page| quote!(.with_page(#page)));
+    let entry = library.entry();
+    let entry = (names.len() > 1).then(|| quote!(.with_entry(#entry)));
+    quote! {
+        #krate::spice::ExternalLibrary::new([#((#names, #hashes)),*]) #url #page #entry
+    }
 }
 
 /// Documentation appended to the user's: where the part comes from, its pins and its model.
@@ -848,7 +876,7 @@ impl PartDoc<'_> {
     /// A model from a library.
     fn model(&mut self, element: &ElementDef) {
         let info = element.info.as_ref().unwrap();
-        let deferred = element.is_deferred();
+        let deferred = element.deferred();
         let kind = match &info.model_type {
             Some(model_type) => format!("`.model` of type `{model_type}`"),
             None if element.device != 'X' => format!("`.model` of a `{}`", info.sim_device),
@@ -863,12 +891,23 @@ impl PartDoc<'_> {
             "SPICE model{suffix}: {kind} `{}` in `{}`{}.",
             info.name,
             info.path.display(),
-            if deferred {
+            if deferred.is_some() {
                 ", which is read when the SPICE netlist is made and may be missing until then"
             } else {
                 ""
             }
         ));
+        if let Some((DeferredLibrary::External(library), _)) = deferred {
+            let link = |label: &str, url: Option<&str>| url.map(|url| format!("{label} <{url}>"));
+            let sources: Vec<String> = [
+                link("download", library.url()),
+                link("page", library.page()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            self.paragraph(format!("Where to get it: {}.", sources.join(", ")));
+        }
         self.paragraph(format!(
             "Dialect: {} ({}).",
             info.dialect.as_str(),

@@ -33,6 +33,11 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
   nodes follow the `.subckt` order rather than the pin numbers, and simulates the supervisor in the
   PSpice mode: swapping two pins in the mapping changes the result, and without the PSpice mode
   ngspice rejects the model.
+- **Models that may be missing**: `tests/deferred_models.rs` uses the same parts with and without
+  their library. `tests/external_parts/` is a crate of parts with the model declared in its
+  `Cargo.toml` or in the macros; its test uses them as another crate would, without the files, with
+  them, and with a changed one. It is a crate of its own because `external("name")` reads the
+  `Cargo.toml` of the crate.
 - **XSPICE code models**: `tests/xspice_models.rs` simulates a counter made of a `d_state` machine
   in a `.subckt` (`crates/kicad_lib/tests/fixtures/models/xspice/`), whose state file is named by
   a relative path, made absolute by `sim_model: inline`.
