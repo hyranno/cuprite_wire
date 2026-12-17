@@ -426,7 +426,8 @@ fn from_spice(component: &Component) -> Option<SchematicSymbol> {
     };
     let pins: BTreeSet<&str> = component.pins.ids().iter().map(String::as_str).collect();
     let nodes: BTreeSet<&str> = element.nodes.iter().map(String::as_str).collect();
-    let [top, bottom] = element.nodes.as_slice() else {
+    let in_terminal_order = element.nodes_by_terminal();
+    let [top, bottom] = in_terminal_order.as_slice() else {
         return None;
     };
     if nodes != pins || pins.len() != 2 {

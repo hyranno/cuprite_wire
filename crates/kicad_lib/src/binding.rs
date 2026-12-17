@@ -230,6 +230,40 @@ pub fn bind(
     })
 }
 
+/// Binds `binding` to its library model, read when the deck is made ([`ModelMode::Deferred`]): the
+/// element with the pins in the order of the ports. The model must be one `.include` can give. That
+/// every pin of `pins` is used is not checked.
+///
+/// # Errors
+///
+/// As [`bind`].
+pub fn bind_deferred(
+    binding: &ModelBinding,
+    pins: &[PartPin],
+    resolver: &mut Resolver,
+) -> Result<ElementDef, Error> {
+    let options = BindOptions {
+        pins: PartPins::Given(pins),
+        strict: true,
+        internal_connections: &[],
+        mode: ModelMode::Deferred,
+    };
+    match bind_one(binding, &options, resolver) {
+        Ok((element, _)) => Ok(element),
+        Err(e) => Err(e.error),
+    }
+}
+
+impl ModelMode {
+    /// How to give the dialect, for messages.
+    fn dialect_option(self, dialect: Dialect) -> String {
+        match self {
+            ModelMode::Include | ModelMode::Inline => format!("`dialect: {}`", dialect.as_str()),
+            ModelMode::Deferred => format!("`ModelLibrary::{}`", dialect.as_str()),
+        }
+    }
+}
+
 /// An error about an option of a binding, and the entry of the option it is about, if one.
 #[derive(Debug)]
 pub(crate) struct FieldError {
@@ -304,11 +338,12 @@ fn bind_one(
         &model.what,
     )?;
     let args = instance_args(&found.name, &model, &binding.params)?;
-    let (dialect, dialect_reason) = choose_dialect(binding.dialect, &libs, &dependencies)?;
+    let (dialect, dialect_reason) =
+        choose_dialect(binding.dialect, options.mode, &libs, &dependencies)?;
     let models = match options.mode {
-        ModelMode::Include => {
-            check_includes(&libs, dialect)?;
-            check_relative_files(&found, &files)?;
+        ModelMode::Include | ModelMode::Deferred => {
+            check_includes(&libs, dialect, options.mode)?;
+            check_relative_files(&found, &files, options.mode)?;
             vec![ModelDef::Include(path.clone())]
         }
         ModelMode::Inline => {
@@ -426,7 +461,11 @@ fn used_by(definition: &Definition, found: &Definition) -> String {
 
 /// An error for a file named by a relative path in an included library: ngspice would open it
 /// relative to the directory it runs in.
-fn check_relative_files(found: &Definition, files: &[Vec<ModelFile>]) -> Result<(), FieldError> {
+fn check_relative_files(
+    found: &Definition,
+    files: &[Vec<ModelFile>],
+    mode: ModelMode,
+) -> Result<(), FieldError> {
     let Some(file) = files
         .iter()
         .flatten()
@@ -440,18 +479,21 @@ fn check_relative_files(found: &Definition, files: &[Vec<ModelFile>]) -> Result<
     } else {
         format!(" in {}", file.definition)
     };
+    let path = file.path.display();
+    let instead = if mode == ModelMode::Deferred {
+        format!("write an absolute path in the library ({path})")
+    } else {
+        format!(
+            "use `sim_model: inline` (the path is made absolute: {path}), or write an absolute path in \
+             the library"
+        )
+    };
     Err(fail(
         BindingField::Library,
         format!(
             "model {}{in_definition} ({}, used by {}) names its {} by the relative path {:?}, which \
-             ngspice resolves against the directory it runs in; use `sim_model: inline` (the path is \
-             made absolute: {}), or write an absolute path in the library",
-            reference.model,
-            reference.model_type,
-            found.name,
-            reference.param,
-            reference.path,
-            file.path.display()
+             ngspice resolves against the directory it runs in; {instead}",
+            reference.model, reference.model_type, found.name, reference.param, reference.path,
         ),
     ))
 }
@@ -743,6 +785,7 @@ pub fn check_param_value(name: &str, value: &str) -> Result<(), Error> {
 /// translates a definition only when it is used, so the others do not matter.
 fn choose_dialect(
     option: DialectOption,
+    mode: ModelMode,
     libs: &[LibFile],
     used: &[(Definition, PathBuf)],
 ) -> Result<(Dialect, String), FieldError> {
@@ -791,12 +834,13 @@ fn choose_dialect(
             BindingField::Dialect,
             format!(
                 "the library uses `LIMIT(x, lo, hi)` (line {} of {}), which ngspice reads only in its \
-                 PSpice mode: with `dialect: {}` it would be 0 or a random value, without an error; \
-                 use `dialect: pspice`, or define `.func limit(x, lo, hi) {{min(max(x, lo), hi)}}` in \
+                 PSpice mode: with {} it would be 0 or a random value, without an error; \
+                 use {}, or define `.func limit(x, lo, hi) {{min(max(x, lo), hi)}}` in \
                  the subcircuit",
                 hint.line,
                 file.file_name().unwrap_or_default().to_string_lossy(),
-                dialect.as_str()
+                mode.dialect_option(dialect),
+                mode.dialect_option(Dialect::Pspice),
             ),
         ));
     }
@@ -820,9 +864,11 @@ fn choose_dialect(
                     BindingField::Dialect,
                     format!(
                         "the library has both PSpice constructs ({}) and LTspice constructs ({}); \
-                         give the dialect with `dialect: pspice` or `dialect: ltspice`",
+                         give the dialect with {} or {}",
                         describe(&pspice),
-                        describe(&ltspice)
+                        describe(&ltspice),
+                        mode.dialect_option(Dialect::Pspice),
+                        mode.dialect_option(Dialect::Ltspice),
                     ),
                 ));
             }
@@ -831,7 +877,13 @@ fn choose_dialect(
 }
 
 /// An error if ngspice cannot read the includes of an included library in `dialect`.
-fn check_includes(libs: &[LibFile], dialect: Dialect) -> Result<(), FieldError> {
+fn check_includes(libs: &[LibFile], dialect: Dialect, mode: ModelMode) -> Result<(), FieldError> {
+    let (or_inline, instead_of_section) = match mode {
+        ModelMode::Deferred => ("", "use a library without sections"),
+        ModelMode::Include | ModelMode::Inline => {
+            (" or `sim_model: inline`", "use `sim_model: inline`")
+        }
+    };
     let includes = libs
         .iter()
         .flat_map(|(lib, section, _)| lib.includes(section.as_deref()));
@@ -841,8 +893,9 @@ fn check_includes(libs: &[LibFile], dialect: Dialect) -> Result<(), FieldError> 
                 BindingField::Dialect,
                 format!(
                     "the library includes {:?} with `.LIB`, which ngspice reads only in its PSpice mode; \
-                     use `dialect: pspice` or `sim_model: inline`",
-                    include.path
+                     use {}{or_inline}",
+                    include.path,
+                    mode.dialect_option(Dialect::Pspice),
                 ),
             ));
         }
@@ -853,7 +906,7 @@ fn check_includes(libs: &[LibFile], dialect: Dialect) -> Result<(), FieldError> 
                 BindingField::Dialect,
                 format!(
                     "the library reads section {section} of {:?} with `.lib`, which ngspice's PSpice mode \
-                     does not support; use `sim_model: inline`",
+                     does not support; {instead_of_section}",
                     include.path
                 ),
             ));

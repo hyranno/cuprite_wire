@@ -1,0 +1,238 @@
+//! Models of libraries read when the SPICE netlist is made ([`SpiceElement::from_library`]).
+
+use std::path::PathBuf;
+
+use cuprite_wire_kicad_lib::{
+    binding::{self, DialectOption, ModelBinding, PartPin},
+    resolve::Resolver,
+    sim::ElementDef,
+};
+
+use crate::{
+    error::CircuitErrorKind,
+    parts::PartPins,
+    spice::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo},
+};
+
+/// A SPICE library that is read when the SPICE netlist is made, and that may be missing until then
+/// (see [`SpiceElement::from_library`]).
+///
+/// It is made from a path (`&str` or `String`). The path may have environment variables
+/// (`${VENDOR_MODELS}/amp.lib`), read when the SPICE netlist is made: cargo also sets those of the
+/// `[env]` section of `.cargo/config.toml` for `cargo run` and `cargo test`. It must be absolute,
+/// as the directory a program runs in changes: start a path in your crate with
+/// `concat!(env!("CARGO_MANIFEST_DIR"), "/...")`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelLibrary {
+    path: String,
+    /// `None` to detect it.
+    dialect: Option<SpiceDialect>,
+}
+
+impl ModelLibrary {
+    /// The library at `path` (see [`ModelLibrary`]), whose dialect is detected from what it uses.
+    pub fn new(path: impl Into<String>) -> Self {
+        ModelLibrary {
+            path: path.into(),
+            dialect: None,
+        }
+    }
+
+    /// The path as given, with its variables.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The dialect given for the library; `None` if it is detected.
+    pub fn dialect(&self) -> Option<SpiceDialect> {
+        self.dialect
+    }
+
+    /// Gives the dialect of the library, instead of detecting it.
+    #[must_use]
+    pub fn with_dialect(mut self, dialect: SpiceDialect) -> Self {
+        self.dialect = Some(dialect);
+        self
+    }
+
+    /// Gives ngspice's own dialect, instead of detecting it.
+    #[must_use]
+    pub fn ngspice(self) -> Self {
+        self.with_dialect(SpiceDialect::Ngspice)
+    }
+
+    /// Gives PSpice's dialect (see [`ModelSource::pspice`]), instead of detecting it.
+    #[must_use]
+    pub fn pspice(self) -> Self {
+        self.with_dialect(SpiceDialect::Pspice)
+    }
+
+    /// Gives LTspice's dialect (see [`ModelSource::ltspice`]), instead of detecting it.
+    #[must_use]
+    pub fn ltspice(self) -> Self {
+        self.with_dialect(SpiceDialect::Ltspice)
+    }
+}
+
+impl From<&str> for ModelLibrary {
+    fn from(path: &str) -> Self {
+        ModelLibrary::new(path)
+    }
+}
+
+impl From<String> for ModelLibrary {
+    fn from(path: String) -> Self {
+        ModelLibrary::new(path)
+    }
+}
+
+/// A model of a library that has not been read: the library, and the ports the nodes of the element
+/// are connected to. The name of the model is the first word of [`SpiceElement::args`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LibraryModel {
+    /// The library.
+    pub library: ModelLibrary,
+    /// The port of the model for each of [`SpiceElement::nodes`].
+    pub ports: Vec<String>,
+}
+
+impl LibraryModel {
+    pub(crate) fn new(library: ModelLibrary, ports: Vec<String>) -> Self {
+        LibraryModel { library, ports }
+    }
+}
+
+impl SpiceElement {
+    /// The nodes in the order of the terminals of a diode (`A K`) if they are given by name for a
+    /// library that has not been read, else as they are.
+    pub(crate) fn nodes_by_terminal(&self) -> Vec<String> {
+        let mut nodes = self.nodes.clone();
+        if let Some(library) = &self.library
+            && self.device == 'D'
+            && (library.ports.first())
+                .is_some_and(|port| port.eq_ignore_ascii_case("K") || port == "2")
+        {
+            nodes.reverse();
+        }
+        nodes
+    }
+}
+
+/// `info` of the part `ref_name` with the models of its libraries read: the nodes in the order of the
+/// ports, and the library as a [`ModelSource::Include`]. The problems of all the elements, which
+/// are left as they are.
+pub(crate) fn resolve(
+    mut info: SpicePartInfo,
+    ref_name: &str,
+    pins: &PartPins,
+) -> (SpicePartInfo, Vec<CircuitErrorKind>) {
+    let mut problems = Vec::new();
+    if let SpicePartInfo::Elements { elements, .. } = &mut info {
+        for element in elements {
+            if let Err(problem) = resolve_element(element, ref_name, pins) {
+                problems.push(problem);
+            }
+        }
+    }
+    (info, problems)
+}
+
+fn resolve_element(
+    element: &mut SpiceElement,
+    ref_name: &str,
+    pins: &PartPins,
+) -> Result<(), CircuitErrorKind> {
+    let Some(LibraryModel { library, ports }) = &element.library else {
+        return Ok(());
+    };
+    let args = element.args.trim();
+    let (name, params) = match args.split_once(char::is_whitespace) {
+        Some((name, params)) => (name, params.trim_start()),
+        None => (args, ""),
+    };
+    let missing = |reason: String| CircuitErrorKind::SpiceLibraryMissing {
+        ref_name: ref_name.to_string(),
+        model: name.to_string(),
+        library: library.path.clone(),
+        reason,
+    };
+    let invalid = |reason: String| CircuitErrorKind::InvalidSpiceModel {
+        ref_name: ref_name.to_string(),
+        model: name.to_string(),
+        library: library.path.clone(),
+        reason,
+    };
+    let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
+    let path = resolver
+        .sim_library_path(&library.path)
+        .map_err(|e| missing(e.message))?;
+    if !path.is_absolute() {
+        return Err(invalid(format!(
+            "the path {} is not absolute (start a path in your crate with \
+             `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/...\")`)",
+            path.display()
+        )));
+    }
+    if !path.is_file() {
+        return Err(missing(format!("there is no file {}", path.display())));
+    }
+    let binding = ModelBinding {
+        library: library.path.clone(),
+        name: name.to_string(),
+        pins: element
+            .nodes
+            .iter()
+            .cloned()
+            .zip(ports.iter().cloned())
+            .collect(),
+        dialect: library
+            .dialect
+            .map_or(DialectOption::Auto, DialectOption::Given),
+        ..ModelBinding::default()
+    };
+    // The pin IDs of hand-written parts are often the names of the pins.
+    let part_pins: Vec<PartPin> = pins
+        .ids()
+        .iter()
+        .map(|id| PartPin {
+            id: id.clone(),
+            name: Some(id.clone()),
+        })
+        .collect();
+    let ElementDef {
+        device,
+        nodes,
+        dialect,
+        info,
+        ..
+    } = binding::bind_deferred(&binding, &part_pins, &mut resolver)
+        .map_err(|e| invalid(e.message))?;
+    if device != element.device {
+        return Err(invalid(match device {
+            'X' => format!(
+                "it is a subcircuit, which is an X element and not {} (see `SpiceElement::with_device`)",
+                element.device
+            ),
+            _ => format!(
+                "it is a .model, which is a {device} element and not {} (give it with \
+                 `SpiceElement::with_device({device:?})`)",
+                element.device
+            ),
+        }));
+    }
+    let info = info.expect("a model of a library has its information");
+    element.args = [info.name.as_str(), params]
+        .join(" ")
+        .trim_end()
+        .to_string();
+    element.nodes = nodes;
+    element
+        .models
+        .push(ModelSource::include(path).with_dialect(dialect));
+    if element.declared_params.is_none() {
+        element.declared_params = info.instance_params;
+    }
+    element.library = None;
+    Ok(())
+}

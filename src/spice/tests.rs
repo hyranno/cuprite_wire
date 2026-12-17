@@ -4,6 +4,7 @@
 
 use crate::{
     circuit::{CircuitBuilder, Named},
+    error::CircuitErrorKind,
     naming::NetLabel,
     spice::{IndependentSource, SpiceElement, SpicePartInfo},
     test_parts::{self, Capacitor, CustomPart, Resistor, rc_filter},
@@ -37,6 +38,7 @@ mod analysis;
 mod devices;
 mod digital;
 mod export;
+mod library;
 #[cfg(feature = "shared-ngspice")]
 mod shared;
 mod simulation;
@@ -53,6 +55,22 @@ pub(super) fn rc_filter_bench(source: IndependentSource) -> CircuitBuilder {
     circuit.label(v[IndependentSource::P], NetLabel::local("IN"));
     circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
     circuit
+}
+
+/// The errors of the SPICE netlist of `part` (with the pins `1` and `2`) from `IN` to `GND`.
+fn errors_of(part: impl crate::circuit::IntoPart) -> Vec<String> {
+    let mut circuit = CircuitBuilder::new();
+    let nodes = circuit.instantiate_part(part);
+    circuit.label(nodes["1"], NetLabel::local("IN"));
+    circuit.label(nodes["2"], NetLabel::global("GND"));
+    match circuit.build(&()).to_netlist().unwrap().to_spice() {
+        Ok(_) => Vec::new(),
+        // Without the part in error, nothing is on the ground.
+        Err(errors) => (errors.errors.iter().map(|e| &e.kind))
+            .filter(|kind| **kind != CircuitErrorKind::GroundMissing)
+            .map(|kind| kind.to_string())
+            .collect(),
+    }
 }
 
 /// A window comparator written for PSpice (`IF` and `&` work only in ngspice's PSpice mode).

@@ -23,9 +23,9 @@ use cuprite_wire::{
     circuit::CircuitBuilder,
     kicad_part,
     naming::NetLabel,
-    parts::Part,
+    parts::{Part, PartExt},
     spice::{
-        IndependentSource, SpiceDeck, SpiceDialect, SpicePartInfo, Waveform,
+        IndependentSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, Waveform,
         analysis::{Op, Tran},
     },
     spice_part,
@@ -143,6 +143,34 @@ fn test_tps3899_symbol() {
     };
     assert_eq!(elements[0].nodes, ["1", "2", "3", "6", "5", "4"]);
     assert_eq!(elements[0].models[0].dialect(), SpiceDialect::Pspice);
+}
+
+/// The library read when the SPICE netlist is made gives the same deck as the macro.
+#[test]
+fn test_tps3899_from_library() {
+    let deck = |part: Box<dyn Part>| {
+        let mut c = CircuitBuilder::new();
+        let u = c.instantiate_part(part);
+        c.label(u["3"], NetLabel::global("GND"));
+        deck_of(&c).to_string()
+    };
+    let element = SpiceElement::from_library(
+        "${CUPRITE_VENDOR_MODELS_DIR}/TPS3899DL_PSPICE_TRANS.lib",
+        "TPS3899DL_TRANS",
+        [
+            ("1", "CTR"),
+            ("2", "CTS"),
+            ("3", "GND"),
+            ("4", "VDD"),
+            ("5", "SENSE"),
+            ("6", "RESET_B"),
+        ],
+    );
+    let read_later = Tps3899Symbol::new().with_spice(SpicePartInfo::element(element));
+    assert_eq!(
+        deck(Box::new(read_later)),
+        deck(Box::new(Tps3899Symbol::new()))
+    );
 }
 
 /// Both units of the LM358 work as followers. Without `rshunt`, ngspice's operating point fails

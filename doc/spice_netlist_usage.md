@@ -71,6 +71,32 @@ fn spice(&self) -> Option<SpicePartInfo> {
     Models written for PSpice or LTspice are marked with `.pspice()` / `.ltspice()`
     (`ModelSource::include(path).pspice()`), so that ngspice reads them in its compatibility
     mode (section 5).
+- `SpiceElement::from_library(library, args, pins)` is an element of a model library that is **read
+  when the SPICE netlist is made**. Use it where the file may be missing, such as a vendor's model
+  that may not be redistributed: ERC, the KiCad netlist, the BOM and the schematic work without it.
+
+  ```rust
+  fn spice(&self) -> Option<SpicePartInfo> {
+      Some(SpicePartInfo::element(SpiceElement::from_library(
+          "${VENDOR_MODELS}/ti/OPAx189.LIB",
+          "OPAx189",                      // the model, followed by any parameters
+          [("3", "IN+"), ("2", "IN-"), ("8", "VCC"), ("4", "VEE"), ("1", "OUT")],
+      )))
+  }
+  ```
+
+  - Each pin ID is mapped to a port **by name**, in any order; the order of the nodes comes from the
+    `.subckt` line.
+  - The path is absolute, after its environment variables (`${VAR}`) are replaced when the program
+    runs. cargo sets those in `[env]` of `.cargo/config.toml` for `cargo run` and `cargo test`, but
+    not for a program started without it.
+  - The dialect is detected ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
+    section 4), or given: `ModelLibrary::new(path).pspice()`.
+  - For a `.model`, give the device (`.with_device('Q')`); the ports are its terminals (`A K`,
+    `C B E`, `D G S [B]`, `D G S`).
+  - `to_spice` makes the checks of the macros
+    ([`spice_part_macro.md`](spice_part_macro.md#3-checks-and-errors) section 3). A file that code
+    models read must be named by an absolute path in the library.
 - **Every pin must be used**: by an element, or connected inside the part (`internal_connections()`)
   to a pin that is. Pins intentionally left out of the model are listed with `with_unused_pins`;
   others are reported as `SpicePinUnmapped`, which catches mistakes in the pin mapping.
@@ -513,7 +539,9 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression; or on one where it has no effect: 0 with a tolerance in percent, or a first value replaced by a parameter such as `r=2k`; or an absolute one makes the value of an `R`, `C` or `L` element 0 or changes its sign ([`verification.md`](verification.md#5-tolerances) section 5) |
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
-| `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros, or with `SpiceElement::with_declared_params` |
+| `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |
+| `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). Those of all the parts are reported at once |
+| `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, or ngspice cannot read it |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
@@ -531,7 +559,8 @@ with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#
 section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or
 the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it
 to 0 (a random value in a parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice
-model with `.pspice()`. Included libraries are not read by `to_spice`; the part macros check them
+model with `.pspice()`. Libraries of `ModelSource::include` are not read by `to_spice`; the part
+macros check them
 ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
 section 4).
 

@@ -315,6 +315,33 @@ pub enum CircuitErrorKind {
         /// The parameters of the subcircuit.
         known: Vec<String>,
     },
+    /// The library of a SPICE model of the part is missing, e.g. a vendor's model that has not been
+    /// downloaded. Only the SPICE netlist needs it
+    /// ([`SpiceElement::from_library`](crate::spice::SpiceElement::from_library)).
+    SpiceLibraryMissing {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The name of the model.
+        model: String,
+        /// The library as given for the part, with its variables.
+        library: String,
+        /// Where it was looked for, or the variable that is not set.
+        reason: String,
+    },
+    /// The model of a library read when the SPICE netlist is made cannot be used for the part: the
+    /// library does not define it, its ports are not those the pins are mapped to, or ngspice
+    /// cannot read it
+    /// ([`SpiceElement::from_library`](crate::spice::SpiceElement::from_library)).
+    InvalidSpiceModel {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The name of the model.
+        model: String,
+        /// The library as given for the part, with its variables.
+        library: String,
+        /// What is wrong with the model.
+        reason: String,
+    },
     /// A tolerance of the part is on a value its SPICE elements do not have as a number, or one
     /// where it has no effect: 0 with a tolerance in percent, or a first value that a parameter
     /// (`r=2k`) replaces; or it would make the value of an `R`, `C` or `L` element 0 or change its
@@ -569,6 +596,24 @@ impl fmt::Display for CircuitErrorKind {
                     write!(f, " (its parameters are {})", known.join(", "))
                 }
             }
+            CircuitErrorKind::SpiceLibraryMissing {
+                ref_name,
+                model,
+                library,
+                reason,
+            } => write!(
+                f,
+                "{ref_name}: the library {library:?} of the SPICE model {model} is missing: {reason}"
+            ),
+            CircuitErrorKind::InvalidSpiceModel {
+                ref_name,
+                model,
+                library,
+                reason,
+            } => write!(
+                f,
+                "{ref_name}: the SPICE model {model} of {library:?} cannot be used: {reason}"
+            ),
             CircuitErrorKind::InvalidTolerance { ref_name, reason }
             | CircuitErrorKind::InvalidRating { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")

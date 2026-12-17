@@ -114,6 +114,9 @@ pub enum ModelMode {
     Include,
     /// Copy the definitions into the deck.
     Inline,
+    /// `.include` the library file, which is read when the deck is made and not by a macro
+    /// (`SpiceElement::from_library`).
+    Deferred,
 }
 
 pub struct SimInput<'a> {

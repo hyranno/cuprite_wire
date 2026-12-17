@@ -10,6 +10,7 @@ pub mod devices;
 pub mod digital;
 #[cfg(feature = "ibis")]
 pub mod ibis;
+mod library;
 pub mod measure;
 pub mod netlist;
 pub mod options;
@@ -29,6 +30,7 @@ pub mod variation;
 pub mod xspice;
 
 pub use deck::SpiceDeck;
+pub use library::{LibraryModel, ModelLibrary};
 pub use netlist::{GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
 pub use options::SimOptions;
 pub use part::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem};
