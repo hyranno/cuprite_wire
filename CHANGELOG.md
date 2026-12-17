@@ -19,8 +19,18 @@ break the API).
   make. A missing library is the error `SpiceLibraryMissing` (those of all the parts are reported
   at once), and a model that does not fit `InvalidSpiceModel`. `ModelLibrary` gives the dialect
   where it is not to be detected, and `SpiceElement::with_device` the device of a `.model`.
+- `library: deferred("${VAR}/...")` in `spice_part!` and in the `sim` block of `kicad_part!` is a
+  library that may be missing when the part is compiled: the macro generates the same part either
+  way, with `SpiceElement::from_library`, and checks the model if it is there. With the environment
+  variable `CUPRITE_WIRE_REQUIRE_MODELS` set, a missing one is a compile error.
+- `device` in `spice_part!` and in the `sim` block, the device a `.model` must be, and `ports` in
+  `spice_part!`, the ports as the pins in the order given. A deferred library needs them.
 - `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
   projects, and how to check that no model gets into a published crate.
+
+### Changed
+
+- The compile error of a SPICE library that is missing suggests `deferred`.
 
 ## [0.7.0] - 2026-12-16
 

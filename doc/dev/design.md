@@ -51,6 +51,18 @@ there is one place to look for them.
   - A missing file is an error, never a simulation with something else in its place.
   - The device of a `.model` is given and compared, not taken from the file: what the part is must
     not depend on whether the file is there (the symbol of a diode in a schematic).
+- **A macro generates the same with and without a deferred library** (`library: deferred("...")`,
+  `binding::bind_one`): the element is made from what the macro is given alone, and a library that is
+  there is only read to check it. Otherwise the netlists and snapshots would differ between machines,
+  and a part compiled without the library would have to be rebuilt once it is there, which cargo does
+  not do for a file that did not exist.
+  - Deferring is asked for, not what happens when a library is missing: a macro cannot give a warning on
+    stable Rust, so a misspelled path would go unnoticed until a SPICE netlist is made.
+  - A relative path is refused rather than resolved against the crate, which would put an absolute
+    path of the machine into the netlist.
+  - Whether the checks were made is not visible in the result, hence `CUPRITE_WIRE_REQUIRE_MODELS`.
+  - NPN and PNP, or the channels of a FET, are told apart only when a macro reads the library: the
+    element has the letter (`Q`), and the simulation uses the model as it is.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
   warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by

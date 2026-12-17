@@ -20,8 +20,8 @@ use std::{fmt::Write, path::PathBuf};
 use crate::{
     Error,
     binding::{
-        BindOptions, ModelBinding, ModelInfo, PartPin, PartPins, bind, check_param_value,
-        map_ports, model_device,
+        BindOptions, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins, bind,
+        check_param_value, map_ports, model_device,
     },
     resolve::Resolver,
     spice_lib::Dialect,
@@ -71,6 +71,11 @@ pub struct ElementDef {
 }
 
 impl ElementDef {
+    /// Whether the library of the model is read when the deck is made.
+    pub fn is_deferred(&self) -> bool {
+        (self.models.iter()).any(|model| matches!(model, ModelDef::Deferred { .. }))
+    }
+
     /// The port of the library model the pin `id` is connected to, written by `show`, with the
     /// suffix of the element if the part has several (`PORT (A)`).
     pub fn port_of(&self, id: &str, show: impl Fn(&str) -> String) -> Option<String> {
@@ -104,6 +109,11 @@ pub enum ModelDef {
         name: String,
         text: String,
     },
+    /// The library of the element, as given, which is read when the deck is made.
+    Deferred {
+        library: String,
+        dialect: DialectOption,
+    },
 }
 
 /// How library models are referred to.
@@ -114,8 +124,9 @@ pub enum ModelMode {
     Include,
     /// Copy the definitions into the deck.
     Inline,
-    /// `.include` the library file, which is read when the deck is made and not by a macro
-    /// (`SpiceElement::from_library`).
+    /// `.include` the library file, which is read when the deck is made
+    /// (`SpiceElement::from_library`): that of a deferred [`ModelBinding`], whatever the mode of the
+    /// part is.
     Deferred,
 }
 

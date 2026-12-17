@@ -47,8 +47,10 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 
 | Key | Value | Default |
 |---|---|---|
-| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables) | required |
+| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")` if it may be missing (section 7.3) | required |
 | `name` | the `.subckt` or `.model` (case-insensitive) | required |
+| `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`. An error if the model is another one | that of the model; required for a `.model` with `deferred` |
+| `ports` | `["IN+", ...]`: the ports of the model, all of them, which are the pins in this order | those in the library; required for a `.subckt` with `deferred` |
 | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names, as written in the library |
 | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
 | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt` | the model's defaults |
@@ -68,7 +70,7 @@ all of them. `kicad()` returns `None`, and
 
 | Key | Value | Default |
 |---|---|---|
-| `library`, `name` | as for `spice_part!`; relative paths are relative to `sim_library_dir` | required |
+| `library`, `name`, `device` | as for `spice_part!`; relative paths are relative to `sim_library_dir` | required |
 | `pins` | `{ "1" => "CTR", ... }`: symbol pin number (or extra pad) => port | none |
 | `unused` | `["7"]`: pins not connected to the model | none |
 | `params`, `dialect` | as for `spice_part!` | |
@@ -280,7 +282,8 @@ VENDOR_MODELS = { value = "hardware/vendor", relative = true }   # relative to t
   to the `Cargo.toml` of `--manifest-path`. Run from outside the project, the build stops with
   `environment variable VENDOR_MODELS in ... is not set`.
 - A variable already set in the shell takes precedence, unless the entry has `force = true`.
-- Every build of the project needs the model, also when only the netlist or ERC is used.
+- Every build of the project needs the model, also when only the netlist or ERC is used, unless the
+  library is deferred (section 7.3).
 
 Give the version of `cuprite_wire` in the crate of the parts (`cuprite_wire = "0.7.0"`), not `git`
 and `rev`. To use an unreleased commit, replace it in the project, for all its dependencies at once:
@@ -306,6 +309,53 @@ cargo package --list
 `.gitignore` is not enough: cargo applies it only once the `Cargo.toml` is tracked by git, so in a new
 repository an ignored model is packaged. Keep the models outside the crate, or exclude their
 directory in `Cargo.toml` (`exclude = ["/models/"]`).
+
+### 7.3 Parts that work without the model
+
+With `library: deferred("...")`, the library is read when the SPICE netlist is made. Until then it may
+be missing: the part compiles, and ERC, the KiCad netlist, the BOM and the schematic work. So a crate
+with the part can be published, and only those who simulate it have to get the model.
+
+```rust
+kicad_part! {
+    pub struct Opa2189 {
+        symbol: "Amplifier_Operational:OPA2189xD",
+        sim: [
+            { library: deferred("${VENDOR_MODELS}/ti/OPAx189.LIB"), name: "OPAx189", suffix: "A",
+              pins: { "3" => "IN+", "2" => "IN-", "8" => "VCC", "4" => "VEE", "1" => "OUT" } },
+            { library: deferred("${VENDOR_MODELS}/ti/OPAx189.LIB"), name: "OPAx189", suffix: "B",
+              pins: { "5" => "IN+", "6" => "IN-", "8" => "VCC", "4" => "VEE", "7" => "OUT" } },
+        ],
+    }
+}
+
+spice_part! {
+    pub struct Opax189Model {
+        library: deferred("${VENDOR_MODELS}/ti/OPAx189.LIB"),
+        name: "OPAx189",
+        ports: ["IN+", "IN-", "VCC", "VEE", "OUT"],   // the pins, as the library may be missing
+    }
+}
+```
+
+- `to_spice` reports a missing library as the error `SpiceLibraryMissing` (all of them at once), and
+  never simulates something else in its place.
+- **The path** starts with an environment variable (or is absolute). It is looked up where the
+  program runs, so a path relative to the crate is a compile error. The variable is read when the
+  program runs, and for the checks below when it is compiled: set it in `[env]` (section 7.1).
+- **What is generated does not depend on whether the library is there**, so netlists and snapshots
+  are the same on every machine, and nothing has to be rebuilt once the library is. `Sim.Library` in
+  the netlist is the path as written, whose variables KiCad replaces as well. What only the library
+  tells is therefore given in the macro: `ports` (for `spice_part!`), and `device` for a `.model`.
+- **Checks**: if the library is there when the part is compiled, all the checks of section 3 are made,
+  and leaving out `ports` or `device` gives what to write. Without it, the macro still checks
+  that every pin is mapped or `unused` and no port is mapped twice, and `to_spice` makes the others.
+- Set `CUPRITE_WIRE_REQUIRE_MODELS=1` where the libraries must be there, such as your own CI: a missing
+  one is then a compile error, so that the checks are not skipped unnoticed. It also applies to the
+  dependencies.
+- `sim_model: inline` cannot be used, as it would copy the model into the code.
+- Hand-written parts use `SpiceElement::from_library`
+  ([`spice_netlist_usage.md`](spice_netlist_usage.md#2-defining-parts) section 2).
 
 ## 8. Verifying
 

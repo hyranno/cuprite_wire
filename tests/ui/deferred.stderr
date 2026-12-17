@@ -1,0 +1,60 @@
+error: environment variable TEST_UNSET_MODELS in "${TEST_UNSET_MODELS}/vsup01.lib" is not set; if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")`, which is read when the SPICE netlist is made
+ --> tests/ui/deferred.rs:5:18
+  |
+5 |         library: "${TEST_UNSET_MODELS}/vsup01.lib",
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the path "models/vsup01.lib" of a deferred library is relative, but the library is looked up when the program runs, in another directory; start it with an environment variable (`deferred("${VENDOR_MODELS}/...")`)
+  --> tests/ui/deferred.rs:13:18
+   |
+13 |         library: deferred("models/vsup01.lib"),
+   |                  ^^^^^^^^
+
+error: the pins of the part must not depend on a deferred library: add `ports: ["CTR", "CTS", "GND", "RESET_B", "SENSE", "VDD"]`
+  --> tests/ui/deferred.rs:22:18
+   |
+22 |         library: deferred("${TEST_MODELS}/vsup01.lib"),
+   |                  ^^^^^^^^
+
+error: subcircuit VSUP01 has no port "RESET"; its ports are CTR CTS GND RESET_B SENSE VDD
+  --> tests/ui/deferred.rs:31:38
+   |
+31 |         ports: ["CTR", "CTS", "GND", "RESET", "SENSE", "VDD"],
+   |                                      ^^^^^^^
+
+error: pins not mapped to the model: 6 (~{RESET_N}); map them in `pins`, or declare them with `unused: ["6"]`
+       pins and ports:
+         1 (CTR)          => CTR
+         2 (CTS)          => CTS
+         3 (GND)          => GND
+         4 (VDD)          => VDD
+         5 (SENSE)        => SENSE
+         6 (~{RESET_N})   => -
+  --> tests/ui/deferred.rs:42:19
+   |
+42 |             pins: { "1" => "CTR", "2" => "CTS", "3" => "GND", "4" => "VDD", "5" => "SENSE" },
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `sim_model: inline` copies the model into the code, but a deferred library is read only when the SPICE netlist is made; leave out `sim_model`
+  --> tests/ui/deferred.rs:51:22
+   |
+51 |             library: deferred("${TEST_UNSET_MODELS}/clamp.lib"),
+   |                      ^^^^^^^^
+
+error: model clamp has the type "d"; use `device: D`, not NPN
+  --> tests/ui/deferred.rs:67:21
+   |
+67 |             device: NPN,
+   |                     ^^^
+
+error: expected `D` or `NPN` or `PNP` or `NMOS` or `PMOS` or `NJFET` or `PJFET`
+  --> tests/ui/deferred.rs:77:17
+   |
+77 |         device: DIODE,
+   |                 ^^^^^
+
+error: expected the path of a library (`"..."`), or `deferred("${VAR}/...")` for one that may be missing
+  --> tests/ui/deferred.rs:83:18
+   |
+83 |         library: external("vsup01"),
+   |                  ^^^^^^^^

@@ -15,6 +15,7 @@ mod kicad_ibis;
 use std::path::PathBuf;
 
 use cuprite_wire_kicad_lib::{
+    binding::DialectOption,
     part::{KicadDef, OptionKey, PartDef, PartError, load_part, load_spice_part},
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
@@ -59,7 +60,7 @@ use quote::{format_ident, quote};
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
 /// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
-/// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, pins: { "1" => "PORT" }, unused, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
+/// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }` | the `Sim.*` fields |
 /// | `sim_model` | `include` or `inline` (copy model definitions into the code) | `include` |
 /// | `fields` | `{ "MPN" => "..." }`: fields of the footprint (not `Value`, `Footprint`, `Reference`, which pcbnew ignores) | none |
@@ -109,8 +110,10 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///
 /// | Key | Value | Default |
 /// |---|---|---|
-/// | `library` | the library file, relative to the crate, or `${VAR}/...` | |
+/// | `library` | the library file, relative to the crate, or `${VAR}/...`; `deferred("${VAR}/...")` if it may be missing until the SPICE netlist is made | |
 /// | `name` | the `.subckt` or `.model` | |
+/// | `device` | `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`: the device of a `.model`; needed with `deferred` | that of the model |
+/// | `ports` | `["IN+", ...]`: the ports of the `.subckt`, which are the pins; needed with `deferred` | those in the library |
 /// | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names |
 /// | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
 /// | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt` | the model's defaults |
@@ -583,6 +586,8 @@ fn element_tokens(element: &ElementDef, krate: &TokenStream) -> TokenStream {
         ModelDef::Inline { name, text } => {
             quote!(.with_model(#krate::spice::ModelSource::inline(#name, #text) #dialect))
         }
+        // The library of the element (`new`).
+        ModelDef::Deferred { .. } => TokenStream::new(),
     });
     let suffix = &element.suffix;
     let suffix = (!suffix.is_empty()).then(|| quote!(.with_suffix(#suffix)));
@@ -592,9 +597,41 @@ fn element_tokens(element: &ElementDef, krate: &TokenStream) -> TokenStream {
         .and_then(|info| info.instance_params.as_ref())
         .filter(|_| included)
         .map(|params| quote!(.with_declared_params::<&str>([#(#params),*])));
-    quote! {
-        #krate::spice::SpiceElement::new(#device, [#(#nodes),*], #args) #suffix #(#models)* #params
-    }
+    let new = match deferred_tokens(element, &args, krate) {
+        Some(new) => new,
+        None => quote!(#krate::spice::SpiceElement::new(#device, [#(#nodes),*], #args)),
+    };
+    quote!(#new #suffix #(#models)* #params)
+}
+
+/// An element of a library that is read when the SPICE netlist is made, if it is one: the nodes by the
+/// names of their ports.
+fn deferred_tokens(
+    element: &ElementDef,
+    args: &TokenStream,
+    krate: &TokenStream,
+) -> Option<TokenStream> {
+    let (library, dialect) = element.models.iter().find_map(|model| match model {
+        ModelDef::Deferred { library, dialect } => Some((library, dialect)),
+        _ => None,
+    })?;
+    let dialect = match dialect {
+        DialectOption::Auto => None,
+        DialectOption::Given(Dialect::Ngspice) => Some(quote!(.ngspice())),
+        DialectOption::Given(Dialect::Pspice) => Some(quote!(.pspice())),
+        DialectOption::Given(Dialect::Ltspice) => Some(quote!(.ltspice())),
+    };
+    let nodes = &element.nodes;
+    let ports = &element.info.as_ref()?.ports;
+    let device = element.device;
+    let device = (device != 'X').then(|| quote!(.with_device(#device)));
+    Some(quote! {
+        #krate::spice::SpiceElement::from_library(
+            #krate::spice::ModelLibrary::new(#library) #dialect,
+            #args,
+            [#((#nodes, #ports)),*],
+        ) #device
+    })
 }
 
 /// Documentation appended to the user's: where the part comes from, its pins and its model.
@@ -811,8 +848,10 @@ impl PartDoc<'_> {
     /// A model from a library.
     fn model(&mut self, element: &ElementDef) {
         let info = element.info.as_ref().unwrap();
+        let deferred = element.is_deferred();
         let kind = match &info.model_type {
             Some(model_type) => format!("`.model` of type `{model_type}`"),
+            None if element.device != 'X' => format!("`.model` of a `{}`", info.sim_device),
             None => "`.subckt`".to_string(),
         };
         let suffix = if element.suffix.is_empty() {
@@ -821,9 +860,14 @@ impl PartDoc<'_> {
             format!(" (element {})", element.suffix)
         };
         self.paragraph(format!(
-            "SPICE model{suffix}: {kind} `{}` in `{}`.",
+            "SPICE model{suffix}: {kind} `{}` in `{}`{}.",
             info.name,
-            info.path.display()
+            info.path.display(),
+            if deferred {
+                ", which is read when the SPICE netlist is made and may be missing until then"
+            } else {
+                ""
+            }
         ));
         self.paragraph(format!(
             "Dialect: {} ({}).",

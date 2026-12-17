@@ -34,13 +34,13 @@ error: `name: "NAME"` is required
 48 |     struct NoName {
    |            ^^^^^^
 
-error: unknown key `unused`; expected one of: library, name, value, ref_prefix, pins, internal_connections, params, dialect, sim_model, ratings
+error: unknown key `unused`; expected one of: library, name, value, ref_prefix, device, ports, pins, internal_connections, params, dialect, sim_model, ratings
   --> tests/ui/spice_part.rs:57:9
    |
 57 |         unused: ["CTR"],
    |         ^^^^^^
 
-error: unknown key `suffix`; expected one of: library, name, value, ref_prefix, pins, internal_connections, params, dialect, sim_model, ratings
+error: unknown key `suffix`; expected one of: library, name, value, ref_prefix, device, ports, pins, internal_connections, params, dialect, sim_model, ratings
   --> tests/ui/spice_part.rs:65:9
    |
 65 |         suffix: 5,
