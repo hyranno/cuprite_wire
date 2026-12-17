@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release a new version of the cuprite_wire workspace crates (cuprite_wire, cuprite_wire_macros, cuprite_wire_kicad_lib, cuprite_wire_embedded_hal, cuprite_wire_ibis, cuprite_wire_web) to crates.io and GitHub. Use when preparing or performing a release - version bump, goldens, CHANGELOG, package checks, the release PR and the tag - or when checking the public API against the previous release.
+description: Release a new version of the cuprite_wire workspace crates (cuprite_wire, cuprite_wire_macros, cuprite_wire_kicad_lib, cuprite_wire_embedded_hal, cuprite_wire_ibis, cuprite_wire_web, cargo-cuprite) to crates.io and GitHub. Use when preparing or performing a release - version bump, goldens, CHANGELOG, package checks, the release PR and the tag - or when checking the public API against the previous release.
 ---
 
 # Releasing cuprite_wire
@@ -72,6 +72,7 @@ exhaustive enum). In the sandbox, `/usr/local/cargo/config` cannot be read, so g
 CARGO_HOME=$TMPDIR/cargo-home cargo semver-checks --workspace --exclude cuprite_wire_kicad_lib
 ```
 
+`cargo-cuprite` has no library, so it is skipped.
 Exclude a crate that has never been published (`--exclude <crate>`; otherwise it fails with
 "not found in registry"). Proc-macro crates are skipped. Before 1.0, "requires new major
 version" means a minor bump.
@@ -82,10 +83,13 @@ version" means a minor bump.
   be read and packaging fails. Package a clean copy instead (needs the network, about a minute):
   ```bash
   rm -rf $TMPDIR/pkg && mkdir -p $TMPDIR/pkg && git archive HEAD | tar -x -C $TMPDIR/pkg
-  cd $TMPDIR/pkg && git init -q && git add -A && git commit -qm pkg && cargo package --workspace
+  cd $TMPDIR/pkg && git init -q && git add -A && git commit -qm pkg && cargo package --workspace --exclude external_parts
   ```
+  `external_parts` (`tests/external_parts`, not published) reads fixtures outside its package.
 - **Tag push**: a tag ruleset restricts tag creation, and the required status checks rejected
   the first push. The user pushes the tag.
+- **`cargo-cuprite` is new after 0.7.0**: its first publish is by hand (next item). It needs
+  `cuprite_wire_kicad_lib` of the same version, so push the tag first.
 - **A crate never published before**: crates.io trusted publishing cannot do the first publish
   (403), and the user can publish only that crate by hand: the other crates accept only trusted
   publishing (403 "New versions of this crate can only be published using Trusted Publishing").
