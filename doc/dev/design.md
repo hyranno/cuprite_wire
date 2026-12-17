@@ -78,6 +78,9 @@ there is one place to look for them.
     `[package.metadata]`, and the macro tracks the file, as cargo does not rebuild for this table.
   - Nothing is downloaded by a build or a simulation: it would fail on docs.rs and offline, and give
     nobody a chance to read the terms of the vendor.
+  - There is no way to replace the models of a whole circuit at once (an option of `to_spice`, a cargo
+    feature). `with_spice` and a subcircuit that takes the part say at the place of the part what is
+    simulated; a feature would be on for everyone as soon as one dependency asks for it.
 - **`cargo-cuprite` gets the external libraries** (`crates/cargo_cuprite`), in a crate of its own so
   that its HTTP, TLS and zip dependencies are not those of every project.
   - It finds the declarations without a build: those in `Cargo.toml` with the reader of the macros
