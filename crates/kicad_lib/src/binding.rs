@@ -26,6 +26,7 @@ use {diagnostics::normalize, library::MAX_LIBRARY_FILES};
 
 use crate::{
     Error,
+    deferred::DeferredLibrary,
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, ModelMode},
     spice_lib::{
@@ -42,15 +43,42 @@ pub enum DialectOption {
     Given(Dialect),
 }
 
+/// Where the library of a model is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LibraryRef {
+    /// `${VAR}/...` or a path relative to the base of model libraries, read by the macro.
+    Path(String),
+    /// The library is read when the deck is made, and may be missing until then: the element is made
+    /// from the binding alone ([`ModelMode::Deferred`]), so that it does not depend on whether the
+    /// file is there.
+    Deferred(DeferredLibrary),
+}
+
+impl LibraryRef {
+    pub fn deferred(&self) -> Option<&DeferredLibrary> {
+        match self {
+            LibraryRef::Path(_) => None,
+            LibraryRef::Deferred(library) => Some(library),
+        }
+    }
+}
+
+impl Default for LibraryRef {
+    fn default() -> Self {
+        LibraryRef::Path(String::new())
+    }
+}
+
+impl From<&str> for LibraryRef {
+    fn from(path: &str) -> Self {
+        LibraryRef::Path(path.to_string())
+    }
+}
+
 /// A library model and how the pins of a part are connected to it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelBinding {
-    /// `${VAR}/...` or a path relative to the base of model libraries.
-    pub library: String,
-    /// The library is read when the deck is made, and may be missing until then: the element is made
-    /// from the binding alone ([`ModelMode::Deferred`]), so that it does not depend on whether the
-    /// file is there. The path must not be relative.
-    pub deferred: bool,
+    pub library: LibraryRef,
     /// The name of the `.subckt` or `.model`.
     pub name: String,
     /// Pin of the part (a pin number for KiCad parts) => port of the `.subckt`, or terminal of the
@@ -317,10 +345,10 @@ fn bind_one(
     options: &BindOptions,
     resolver: &mut Resolver,
 ) -> Result<(ElementDef, Vec<String>), FieldError> {
-    if !binding.deferred {
+    let Some(library) = binding.library.deferred() else {
         return bind_read(binding, options, resolver);
-    }
-    if deferred_library_exists(&binding.library, resolver)? {
+    };
+    if deferred_library_exists(library, resolver)? {
         let (element, _) = bind_read(binding, options, resolver)?;
         let info = element
             .info
@@ -335,7 +363,7 @@ fn bind_one(
             ));
         }
     }
-    bind_unread(binding, options)
+    bind_unread(binding, library, options)
 }
 
 /// The environment variable that makes a missing deferred library an error of the macros.
@@ -343,27 +371,34 @@ pub const REQUIRE_MODELS_ENV: &str = "CUPRITE_WIRE_REQUIRE_MODELS";
 
 /// Whether the deferred library is there now, for the macros to check the model. An error if it can
 /// never be, or if [`REQUIRE_MODELS_ENV`] is set and it is not.
-fn deferred_library_exists(library: &str, resolver: &mut Resolver) -> Result<bool, FieldError> {
+fn deferred_library_exists(
+    library: &DeferredLibrary,
+    resolver: &mut Resolver,
+) -> Result<bool, FieldError> {
     let fail = |message| Err(fail(BindingField::Library, message));
-    if let Err(e) = crate::text_var::expand(library, |_| Ok(None)) {
+    let path = library.path();
+    let checked = match library {
+        DeferredLibrary::Path(path) => crate::text_var::expand(path, |_| Ok(None)).map(|_| ()),
+        DeferredLibrary::External(library) => library.check().map_err(|e| e.error),
+    };
+    if let Err(e) = checked {
         return fail(e.message);
     }
-    if !library.starts_with("${") && Path::new(library).is_relative() {
+    if library.is_relative() {
         return fail(format!(
-            "the path {library:?} of a deferred library is relative, but the library is looked up when \
+            "the path {path:?} of a deferred library is relative, but the library is looked up when \
              the program runs, in another directory; start it with an environment variable \
              (`deferred(\"${{VENDOR_MODELS}}/...\")`)"
         ));
     }
-    let missing = match resolver.deferred_library_path(library) {
-        Ok(path) if path.is_relative() => format!("the path {} is not absolute", path.display()),
-        Ok(path) if path.is_file() => return Ok(true),
-        Ok(path) => format!("there is no file {}", path.display()),
-        Err(e) => e.message,
+    // Files that are not those declared do not tell whether the part is right.
+    let missing = match resolver.deferred_library(library) {
+        Ok(_) => return Ok(true),
+        Err(e) => e.into_message(),
     };
     if resolver.flag(REQUIRE_MODELS_ENV) {
         return fail(format!(
-            "the deferred library {library:?} is missing, and {REQUIRE_MODELS_ENV} is set: {missing}"
+            "the deferred library {path:?} is missing, and {REQUIRE_MODELS_ENV} is set: {missing}"
         ));
     }
     Ok(false)
@@ -373,6 +408,7 @@ fn deferred_library_exists(library: &str, resolver: &mut Resolver) -> Result<boo
 /// The result does not depend on whether the library is there.
 fn bind_unread(
     binding: &ModelBinding,
+    library: &DeferredLibrary,
     options: &BindOptions,
 ) -> Result<(ElementDef, Vec<String>), FieldError> {
     let name = &binding.name;
@@ -443,12 +479,12 @@ fn bind_unread(
         nodes,
         args: Args::Fixed(args),
         models: vec![ModelDef::Deferred {
-            library: binding.library.clone(),
+            library: library.clone(),
             dialect: binding.dialect,
         }],
         dialect,
         info: Some(ModelInfo {
-            path: PathBuf::from(&binding.library),
+            path: PathBuf::from(library.path()),
             name: name.clone(),
             model_type: None,
             sim_device: model.sim_device,
@@ -462,9 +498,10 @@ fn bind_unread(
     Ok((element, unmapped_pins))
 }
 
-/// The model of `binding`, which is deferred, if its library is there.
+/// The model of `binding`, whose library is the deferred `library`, if it is there.
 pub(crate) fn deferred_model(
     binding: &ModelBinding,
+    library: &DeferredLibrary,
     resolver: &mut Resolver,
 ) -> Result<Option<ModelInfo>, BindingError> {
     let options = BindOptions {
@@ -473,7 +510,7 @@ pub(crate) fn deferred_model(
         internal_connections: &[],
         mode: ModelMode::Deferred,
     };
-    let model = match deferred_library_exists(&binding.library, resolver) {
+    let model = match deferred_library_exists(library, resolver) {
         Ok(false) => return Ok(None),
         Ok(true) => bind_read(binding, &options, resolver),
         Err(e) => Err(e),
@@ -491,7 +528,8 @@ pub(crate) fn deferred_model(
 
 /// How to write a library that may be missing, for the errors of one that is.
 const DEFERRED_HINT: &str = "if it may be missing, as a model that may not be redistributed, use \
-    `library: deferred(\"${VAR}/...\")`, which is read when the SPICE netlist is made";
+    `library: deferred(\"${VAR}/...\")` or `library: external { ... }`, which is read when the SPICE \
+    netlist is made";
 
 /// The path of the library of `binding`. The macros suggest a deferred library where it is missing.
 fn library_path(
@@ -499,10 +537,14 @@ fn library_path(
     options: &BindOptions,
     resolver: &mut Resolver,
 ) -> Result<PathBuf, Error> {
-    if binding.deferred {
-        return resolver.deferred_library_path(&binding.library);
-    }
-    let path = resolver.sim_library_path(&binding.library);
+    let path = match &binding.library {
+        LibraryRef::Path(path) => resolver.sim_library_path(path),
+        LibraryRef::Deferred(library) => {
+            return resolver
+                .deferred_library(library)
+                .map_err(|e| Error::new(e.into_message()));
+        }
+    };
     let missing = match &path {
         Ok(path) if path.is_file() => return Ok(path.clone()),
         Ok(path) => Error::new(format!("SPICE library not found ({})", path.display())),
@@ -522,13 +564,11 @@ fn bind_read(
     resolver: &mut Resolver,
 ) -> Result<(ElementDef, Vec<String>), FieldError> {
     use BindingField::Library;
-    let mode = if binding.deferred {
-        ModelMode::Deferred
-    } else {
-        options.mode
-    };
+    let deferred = binding.library.deferred();
+    let mode = deferred.map_or(options.mode, |_| ModelMode::Deferred);
     let path = library_path(binding, options, resolver).map_err(|e| (Library, e))?;
-    let libs = read_library(&path, resolver).map_err(|e| (Library, e))?;
+    let external = deferred.and_then(DeferredLibrary::external);
+    let libs = read_library(&path, external, resolver).map_err(|e| (Library, e))?;
     let (found, file) = find_definition(&binding.name, &path, &libs)?;
     let model = model_of(&found)?;
     check_device(binding.device, &model)?;
@@ -1691,7 +1731,7 @@ suggested from the names (not applied; check them against the datasheet):
             std::fs::write(dir.join(format!("l{i}.lib")), text).unwrap();
         }
         let binding = ModelBinding {
-            library: dir.join("l0.lib").to_string_lossy().into_owned(),
+            library: LibraryRef::Path(dir.join("l0.lib").to_string_lossy().into_owned()),
             name: "clamp".into(),
             pins: pairs(&[("1", "A"), ("2", "K")]),
             ..Default::default()

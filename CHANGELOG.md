@@ -23,14 +23,20 @@ break the API).
   library that may be missing when the part is compiled: the macro generates the same part either
   way, with `SpiceElement::from_library`, and checks the model if it is there. With the environment
   variable `CUPRITE_WIRE_REQUIRE_MODELS` set, a missing one is a compile error.
+- `library: external { url, page, files: { "name" => "SHA-256" }, entry }` in the same places, and
+  `ExternalLibrary` for `SpiceElement::from_library`, declare where to get such a library and what its
+  files are, instead of a path. The files are looked up in `$CUPRITE_WIRE_MODELS_DIR`, or the cache
+  directory of the user, and only used if their hashes match; the error of a missing one says where to
+  get it. `external("name")` takes a declaration from `[package.metadata.cuprite_wire.models.name]` in
+  `Cargo.toml`, for several parts with the same library. Nothing is downloaded.
 - `device` in `spice_part!` and in the `sim` block, the device a `.model` must be, and `ports` in
-  `spice_part!`, the ports as the pins in the order given. A deferred library needs them.
+  `spice_part!`, the ports as the pins in the order given. A deferred or external library needs them.
 - `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
   projects, and how to check that no model gets into a published crate.
 
 ### Changed
 
-- The compile error of a SPICE library that is missing suggests `deferred`.
+- The compile error of a SPICE library that is missing suggests `deferred` and `external`.
 
 ## [0.7.0] - 2026-12-16
 

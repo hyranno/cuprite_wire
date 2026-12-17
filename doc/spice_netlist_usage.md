@@ -92,6 +92,15 @@ fn spice(&self) -> Option<SpicePartInfo> {
   - The path is absolute, after its environment variables (`${VAR}`) are replaced when the program
     runs. cargo sets those in `[env]` of `.cargo/config.toml` for `cargo run` and `cargo test`, but
     not for a program started without it.
+  - Instead of a path, an `ExternalLibrary` declares where to get the library and the SHA-256 of its
+    files, which are looked up in the directory of models
+    ([`spice_part_macro.md`](spice_part_macro.md#74-declaring-where-to-get-the-model) section 7.4):
+
+    ```rust
+    ExternalLibrary::new([("OPAx189.LIB", "e7ca1f9b...")])   // the whole hash
+        .with_url("https://www.ti.com/lit/zip/SBOMAE9")
+        .with_page("https://www.ti.com/product/OPA2189")
+    ```
   - The dialect is detected ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
     section 4), or given: `ModelLibrary::new(path).pspice()`.
   - For a `.model`, give the device (`.with_device('Q')`); the ports are its terminals (`A K`,
@@ -542,8 +551,8 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |
-| `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). Those of all the parts are reported at once |
-| `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, or ngspice cannot read it |
+| `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). For an `ExternalLibrary`, it says where to get it. Those of all the parts are reported at once |
+| `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, ngspice cannot read it, or a file of an `ExternalLibrary` is not the one declared |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |

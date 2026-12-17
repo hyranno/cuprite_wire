@@ -23,6 +23,7 @@ use crate::{
         BindOptions, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins, bind,
         check_param_value, map_ports, model_device,
     },
+    deferred::DeferredLibrary,
     resolve::Resolver,
     spice_lib::Dialect,
     symbol::Symbol,
@@ -71,9 +72,12 @@ pub struct ElementDef {
 }
 
 impl ElementDef {
-    /// Whether the library of the model is read when the deck is made.
-    pub fn is_deferred(&self) -> bool {
-        (self.models.iter()).any(|model| matches!(model, ModelDef::Deferred { .. }))
+    /// The library of the model if it is read when the deck is made, and the dialect given for it.
+    pub fn deferred(&self) -> Option<(&DeferredLibrary, DialectOption)> {
+        self.models.iter().find_map(|model| match model {
+            ModelDef::Deferred { library, dialect } => Some((library, *dialect)),
+            _ => None,
+        })
     }
 
     /// The port of the library model the pin `id` is connected to, written by `show`, with the
@@ -109,9 +113,9 @@ pub enum ModelDef {
         name: String,
         text: String,
     },
-    /// The library of the element, as given, which is read when the deck is made.
+    /// The library of the element, which is read when the deck is made.
     Deferred {
-        library: String,
+        library: DeferredLibrary,
         dialect: DialectOption,
     },
 }
@@ -560,7 +564,7 @@ fn library_model(
     let symbol = input.symbol;
     let pins = parse_sim_pins(symbol.property("Sim.Pins").unwrap_or_default())?;
     let binding = ModelBinding {
-        library: library.to_string(),
+        library: library.into(),
         name: name.to_string(),
         pins,
         params,

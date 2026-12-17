@@ -47,10 +47,10 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 
 | Key | Value | Default |
 |---|---|---|
-| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")` if it may be missing (section 7.3) | required |
+| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")` (section 7.3), `external { ... }` or `external("name")` (section 7.4) if it may be missing | required |
 | `name` | the `.subckt` or `.model` (case-insensitive) | required |
-| `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`. An error if the model is another one | that of the model; required for a `.model` with `deferred` |
-| `ports` | `["IN+", ...]`: the ports of the model, all of them, which are the pins in this order | those in the library; required for a `.subckt` with `deferred` |
+| `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`. An error if the model is another one | that of the model; required for a `.model` with `deferred` or `external` |
+| `ports` | `["IN+", ...]`: the ports of the model, all of them, which are the pins in this order | those in the library; required for a `.subckt` with `deferred` or `external` |
 | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names, as written in the library |
 | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
 | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt` | the model's defaults |
@@ -283,7 +283,7 @@ VENDOR_MODELS = { value = "hardware/vendor", relative = true }   # relative to t
   `environment variable VENDOR_MODELS in ... is not set`.
 - A variable already set in the shell takes precedence, unless the entry has `force = true`.
 - Every build of the project needs the model, also when only the netlist or ERC is used, unless the
-  library is deferred (section 7.3).
+  library is deferred (sections 7.3 and 7.4).
 
 Give the version of `cuprite_wire` in the crate of the parts (`cuprite_wire = "0.7.0"`), not `git`
 and `rev`. To use an unreleased commit, replace it in the project, for all its dependencies at once:
@@ -356,6 +356,77 @@ spice_part! {
 - `sim_model: inline` cannot be used, as it would copy the model into the code.
 - Hand-written parts use `SpiceElement::from_library`
   ([`spice_netlist_usage.md`](spice_netlist_usage.md#2-defining-parts) section 2).
+
+### 7.4 Declaring where to get the model
+
+`deferred` leaves it to the user of the part to find the right file. For a part others use, declare the
+library instead: where to get it, and what its files are.
+
+```rust
+kicad_part! {
+    pub struct Opa189 {
+        symbol: "Amplifier_Operational:OPA189xD",
+        sim: {
+            library: external {
+                url: "https://www.ti.com/lit/zip/SBOMAE9",
+                page: "https://www.ti.com/product/OPA2189",
+                files: {
+                    "OPAx189.LIB" => "e7ca1f9b0da954be5dc92d28b902e2fa6b46ca1026214c8a6334357712c935e5",
+                },
+            },
+            name: "OPAx189",
+            pins: { "3" => "IN+", "2" => "IN-", "7" => "VCC", "4" => "VEE", "6" => "OUT" },
+            unused: ["1", "5", "8"],
+        },
+    }
+}
+```
+
+| Key | Value |
+|---|---|
+| `url` | where the library, or an archive with it, can be downloaded directly (`https://`) |
+| `page` | the page to get it from, or with its terms of use. `url`, `page` or both are required |
+| `files` | `{ "name" => "SHA-256", ... }`: the library and every file it includes, with their hashes (`sha256sum`, or `Get-FileHash` on Windows) |
+| `entry` | the file with the model, if there are several files |
+
+It works as `deferred` (section 7.3), with these differences:
+
+- **The files** are looked up in `<directory of models>/<hash of files>/<name>`. The directory of
+  models is the environment variable `CUPRITE_WIRE_MODELS_DIR` (an absolute path), or else in the cache
+  directory of the user:
+
+  | System | Directory of models |
+  |---|---|
+  | Linux | `$XDG_CACHE_HOME/cuprite_wire/models`, or `~/.cache/cuprite_wire/models` |
+  | macOS | `~/Library/Caches/cuprite_wire/models` |
+  | Windows | `%LOCALAPPDATA%\cuprite_wire\models` |
+
+  Crates declaring the same files share them, and several versions of a library can be there at once.
+- **Nothing is downloaded** by the macros or by `to_spice`. The error `SpiceLibraryMissing` says which
+  files are missing, where to get them and the directory to put them into.
+- **Only the declared files are used.** A file with another hash, such as a new version from the
+  vendor, is the error `InvalidSpiceModel` when the SPICE netlist is made. A macro takes it as missing:
+  the checks are left out, unless `CUPRITE_WIRE_REQUIRE_MODELS` is set. Including a file that is not in
+  `files` is an error which shows the line to add.
+- `Sim.Library` in the netlist is `${CUPRITE_WIRE_MODELS_DIR}/<hash of files>/<name>`. To simulate with
+  KiCad, set the variable in its "Configure Paths" dialog.
+
+**For several parts**, such as the two halves of a dual op-amp or the packages of a device, declare
+the library once in the `Cargo.toml` of the crate of the parts, with the same keys, and give its name:
+
+```toml
+[package.metadata.cuprite_wire.models.opa2189]
+url = "https://www.ti.com/lit/zip/SBOMAE9"
+page = "https://www.ti.com/product/OPA2189"
+files = { "OPAx189.LIB" = "e7ca1f9b0da954be5dc92d28b902e2fa6b46ca1026214c8a6334357712c935e5" }
+```
+
+```rust
+library: external("opa2189"),
+// library: external("opa2189/OPAx189.LIB"),   // another file than `entry`
+```
+
+Hand-written parts give an `ExternalLibrary` to `SpiceElement::from_library`.
 
 ## 8. Verifying
 

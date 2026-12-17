@@ -286,9 +286,10 @@ For a `VDMOS`, give the capacitances and the body diode in the model: see
 
 Unlike `Sim.Pins`, every pin must be mapped, listed in `unused`, or connected inside the part to a
 mapped pin. A list of models with suffixes (`sim: [{ ..., suffix: "A" }, ...]`) uses a
-single-amplifier model for each unit. `library: deferred("${VAR}/...")` is a library that may be missing
-until the SPICE netlist is made
-([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) section 7.3). See [`spice_part_macro.md`](spice_part_macro.md) for the keys,
+single-amplifier model for each unit. `library: deferred("${VAR}/...")` and
+`library: external { ... }` are libraries that may be missing until the SPICE netlist is made
+([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) sections 7.3 and
+7.4). See [`spice_part_macro.md`](spice_part_macro.md) for the keys,
 the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
 
 **IBIS models** (feature `ibis`). A symbol with `Sim.Device IBIS` is a pin (or a differential

@@ -80,7 +80,7 @@ cuprite_wire::spice_part! {
 
 cuprite_wire::spice_part! {
     struct UnknownKeyword {
-        library: external("vsup01"),
+        library: missing("vsup01"),
         name: "VSUP01",
     }
 }

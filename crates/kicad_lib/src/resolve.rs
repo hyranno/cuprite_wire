@@ -2,6 +2,7 @@
 //! the macro can make the compiler track it.
 
 use std::{
+    any::TypeId,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
@@ -12,6 +13,10 @@ use cuprite_wire_ibis::IbisFile;
 
 use crate::{
     Error,
+    deferred::{
+        DeferredLibrary, ExternalLibrary, MODELS_DIR_ENV, Unavailable, default_models_dir,
+        sha256_hex,
+    },
     footprint::Footprint,
     spice_lib::{self, SpiceLib},
     symbol::SymbolLib,
@@ -175,15 +180,106 @@ impl Resolver {
         self.library_path(value, Some(&base))
     }
 
-    /// Resolves the path of a library that is read when the program runs, as it is then: what the
-    /// options of a macro give does not count, so relative paths stay relative, and `${KIPRJMOD}`
-    /// is an environment variable.
+    /// Reads a text file (`what`, for the error if it does not exist).
     ///
     /// # Errors
     ///
-    /// If a variable in the value is not set.
-    pub fn deferred_library_path(&mut self, value: &str) -> Result<PathBuf, Error> {
+    /// If the file is not found, cannot be read or is not UTF-8.
+    pub fn text_file(&mut self, path: &Path, what: &str) -> Result<Arc<String>, Error> {
+        self.load(path, || what.to_string(), utf8)
+    }
+
+    /// The path of a library that is read when the program runs. It is there, and its files are
+    /// those declared if it is an [`ExternalLibrary`].
+    ///
+    /// # Errors
+    ///
+    /// If it is not there, or cannot be used.
+    pub fn deferred_library(&mut self, library: &DeferredLibrary) -> Result<PathBuf, Unavailable> {
+        let path = match library {
+            DeferredLibrary::External(library) => return self.external_library(library),
+            DeferredLibrary::Path(path) => self
+                .deferred_library_path(path)
+                .map_err(|e| Unavailable::Missing(e.message))?,
+        };
+        if path.is_relative() {
+            return Err(Unavailable::Invalid(format!(
+                "the path {} is not absolute",
+                path.display()
+            )));
+        }
+        if !path.is_file() {
+            return Err(Unavailable::Missing(format!(
+                "there is no file {}",
+                path.display()
+            )));
+        }
+        Ok(path)
+    }
+
+    /// Resolves the path of a library that is read when the program runs, as it is then: what the
+    /// options of a macro give does not count, so relative paths stay relative, and `${KIPRJMOD}`
+    /// is an environment variable.
+    fn deferred_library_path(&mut self, value: &str) -> Result<PathBuf, Error> {
         self.library_path(value, None)
+    }
+
+    /// The path of `library` in the directory of models, with all its files compared with their
+    /// hashes.
+    fn external_library(&mut self, library: &ExternalLibrary) -> Result<PathBuf, Unavailable> {
+        library
+            .check()
+            .map_err(|e| Unavailable::Invalid(e.error.message))?;
+        let dir = self.models_dir()?.join(library.key());
+        let (mut missing, mut changed) = (Vec::new(), Vec::new());
+        for (name, expected) in library.files() {
+            let path = self.track(&dir.join(name));
+            if !path.is_file() {
+                missing.push(name.as_str());
+                continue;
+            }
+            let actual = cached(&path, |bytes| Ok(Sha256Hex(sha256_hex(&bytes))))
+                .map_err(|e| Unavailable::Invalid(e.context(path.display()).message))?;
+            if actual.0 != *expected {
+                changed.push(format!(
+                    "{name} has the SHA-256 {}, not {expected}",
+                    actual.0
+                ));
+            }
+        }
+        let dir_shown = dir.display();
+        let how = library.how_to_get();
+        if !changed.is_empty() {
+            return Err(Unavailable::Invalid(format!(
+                "the files in {dir_shown} are not those declared: {}; {how}",
+                changed.join(", ")
+            )));
+        }
+        if !missing.is_empty() {
+            return Err(Unavailable::Missing(format!(
+                "there is no {} in {dir_shown}; {how}, and put it there",
+                missing.join(", ")
+            )));
+        }
+        Ok(dir.join(library.entry()))
+    }
+
+    /// The directory the files of [`ExternalLibrary`]s are kept in.
+    fn models_dir(&mut self) -> Result<PathBuf, Unavailable> {
+        match self.var(MODELS_DIR_ENV).map(PathBuf::from) {
+            Some(dir) if dir.is_relative() => Err(Unavailable::Invalid(format!(
+                "the path {} in {MODELS_DIR_ENV} is not absolute",
+                dir.display()
+            ))),
+            Some(dir) => Ok(dir),
+            None => {
+                default_models_dir(std::env::consts::OS, |name| self.var(name)).ok_or_else(|| {
+                    Unavailable::Missing(format!(
+                        "{MODELS_DIR_ENV} is not set, and the user has no cache directory"
+                    ))
+                })
+            }
+        }
     }
 
     /// `value` with its variables expanded, relative to `base`.
@@ -234,6 +330,9 @@ impl Resolver {
     }
 }
 
+/// The SHA-256 of a file, as [`sha256_hex`] writes it.
+struct Sha256Hex(String);
+
 /// KiCad files are UTF-8.
 fn utf8(bytes: Vec<u8>) -> Result<String, Error> {
     String::from_utf8(bytes).map_err(|_| Error::new("the file is not valid UTF-8"))
@@ -256,21 +355,22 @@ fn normalize(path: &Path) -> PathBuf {
 
 type Entry = (SystemTime, u64, Arc<dyn std::any::Any + Send + Sync>);
 
-/// Parses each file once per process (the macro runs many times in one compiler process).
-/// An entry is reused only while the file's modification time and size are unchanged, since
-/// the process may outlive edits to the file (e.g. in rust-analyzer).
+/// Parses each file once per process and type of the result (the macro runs many times in one
+/// compiler process). An entry is reused only while the file's modification time and size are
+/// unchanged, since the process may outlive edits to the file (e.g. in rust-analyzer).
 fn cached<T: Send + Sync + 'static>(
     path: &Path,
     parse: impl FnOnce(Vec<u8>) -> Result<T, Error>,
 ) -> Result<Arc<T>, Error> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, TypeId), Entry>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
+    let key = (path.to_path_buf(), TypeId::of::<T>());
     let metadata = std::fs::metadata(path).map_err(|e| Error::new(e.to_string()))?;
     let stamp = (
         metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
         metadata.len(),
     );
-    if let Some((modified, len, value)) = cache.lock().unwrap().get(path)
+    if let Some((modified, len, value)) = cache.lock().unwrap().get(&key)
         && (*modified, *len) == stamp
         && let Ok(value) = value.clone().downcast::<T>()
     {
@@ -281,7 +381,7 @@ fn cached<T: Send + Sync + 'static>(
     cache
         .lock()
         .unwrap()
-        .insert(path.to_path_buf(), (stamp.0, stamp.1, value.clone()));
+        .insert(key, (stamp.0, stamp.1, value.clone()));
     Ok(value)
 }
 

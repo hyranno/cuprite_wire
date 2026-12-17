@@ -1,0 +1,53 @@
+error: where to get the library is missing: give `url` (a direct download), `page`, or both
+ --> tests/ui/external.rs:6:18
+  |
+6 |         library: external {
+  |                  ^^^^^^^^
+
+error: `files: { "name" => "SHA-256" }` is required in `external`
+  --> tests/ui/external.rs:16:18
+   |
+16 |         library: external { url: "https://example.com/a.zip" },
+   |                  ^^^^^^^^
+
+error: "http://example.com/a.zip" is not an https:// URL
+  --> tests/ui/external.rs:25:18
+   |
+25 |             url: "http://example.com/a.zip",
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: "ba7816bf" is not a SHA-256 (64 hexadecimal digits)
+  --> tests/ui/external.rs:39:17
+   |
+39 |                 "b.lib" => "ba7816bf",
+   |                 ^^^^^^^^^^^^^^^^^^^^^
+
+error: the file name "../a.lib" is not a path inside the directory of the library
+  --> tests/ui/external.rs:52:22
+   |
+52 |             files: { "../a.lib" => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the library has several files; give the one with the model as `entry`: "a.lib", "b.lib"
+  --> tests/ui/external.rs:61:18
+   |
+61 |         library: external {
+   |                  ^^^^^^^^
+
+error: unknown key `sha256`; expected one of: url, page, files, entry
+  --> tests/ui/external.rs:75:29
+   |
+75 |         library: external { sha256: "ba7816bf" },
+   |                             ^^^^^^
+
+error: Cargo.toml does not declare the model "vsup01"; add [package.metadata.cuprite_wire.models.vsup01] with `url` or `page`, and `files`
+  --> tests/ui/external.rs:85:31
+   |
+85 |             library: external("vsup01"),
+   |                               ^^^^^^^^
+
+error: the pins of the part must not depend on a deferred library: add `ports: ["IN", "OUT", ...]`, the ports of the .subckt, or the `device` of a .model
+  --> tests/ui/external.rs:95:18
+   |
+95 |         library: external {
+   |                  ^^^^^^^^

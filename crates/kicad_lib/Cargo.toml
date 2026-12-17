@@ -11,3 +11,5 @@ description = "Reads KiCad symbol and footprint libraries and SPICE model librar
 
 [dependencies]
 cuprite_wire_ibis.workspace = true
+# The hashes of the files of external model libraries (src/deferred.rs).
+sha2 = { version = "0.11.3", default-features = false }

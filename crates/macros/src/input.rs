@@ -1,7 +1,8 @@
 //! Parsing the input of `kicad_part!` and `spice_part!`.
 
 use cuprite_wire_kicad_lib::{
-    binding::{BindingField, DEVICE_NAMES, DialectOption, ModelBinding},
+    binding::{BindingField, DEVICE_NAMES, DialectOption, LibraryRef, ModelBinding},
+    deferred::DeferredLibrary,
     part::{CommonOptions, FootprintOption, OptionKey, PartOptions, SpiceOption, SpicePartOptions},
     sim::{
         ModelMode, Value,
@@ -15,6 +16,8 @@ use syn::{
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
+
+use crate::external::{self, Named};
 
 /// `#[attrs] vis struct Name`
 pub struct Header {
@@ -117,6 +120,8 @@ pub struct PartInput {
     pub symbol_dir: Option<LitStr>,
     pub footprint_dir: Option<LitStr>,
     pub sim_library_dir: Option<LitStr>,
+    /// The libraries of `options.sim` declared in `Cargo.toml`.
+    pub named: Vec<Named>,
     pub ratings: Option<RatingsInput>,
     pub spans: Spans,
 }
@@ -125,6 +130,8 @@ pub struct PartInput {
 pub struct SpicePartInput {
     pub header: Header,
     pub options: SpicePartOptions,
+    /// The library of `options.model` if it is declared in `Cargo.toml`.
+    pub named: Vec<Named>,
     pub ratings: Option<RatingsInput>,
     pub spans: Spans,
 }
@@ -283,6 +290,7 @@ impl Parse for PartInput {
         };
         let (mut symbol_dir, mut footprint_dir, mut sim_library_dir) = (None, None, None);
         let mut ratings = None;
+        let mut named = Vec::new();
         let mut spans = Spans::default();
         let mut sim_spans = Spans::default();
         let content;
@@ -335,7 +343,7 @@ impl Parse for PartInput {
                         Some((OptionKey::Spice, Vec::new()))
                     }
                     KicadPartKey::Kicad(KicadKey::Sim) => {
-                        options.sim = sim_block(content, &mut sim_spans)?;
+                        options.sim = sim_block(content, &mut named, &mut sim_spans)?;
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::Ibis) => {
@@ -368,6 +376,7 @@ impl Parse for PartInput {
             symbol_dir,
             footprint_dir,
             sim_library_dir,
+            named,
             ratings,
             spans,
         })
@@ -385,6 +394,7 @@ impl Parse for SpicePartInput {
             ..Default::default()
         };
         let mut spans = Spans::default();
+        let mut named = Vec::new();
         let mut ratings = None;
         let content;
         braced!(content in input);
@@ -409,7 +419,7 @@ impl Parse for SpicePartInput {
                         None
                     }
                     SpicePartKey::Model(field) => {
-                        let entries = model_key(field, content, &mut options.model)?;
+                        let entries = model_key(field, content, 0, &mut options.model, &mut named)?;
                         Some((OptionKey::Model { element: 0, field }, entries))
                     }
                 };
@@ -421,6 +431,7 @@ impl Parse for SpicePartInput {
         Ok(SpicePartInput {
             header,
             options,
+            named,
             ratings,
             spans,
         })
@@ -428,7 +439,11 @@ impl Parse for SpicePartInput {
 }
 
 /// `sim: { ... }` or `sim: [{ ... }, ...]`.
-fn sim_block(input: ParseStream, spans: &mut Spans) -> syn::Result<Vec<ModelBinding>> {
+fn sim_block(
+    input: ParseStream,
+    named: &mut Vec<Named>,
+    spans: &mut Spans,
+) -> syn::Result<Vec<ModelBinding>> {
     let mut bindings = Vec::new();
     let mut one = |input: ParseStream| -> syn::Result<()> {
         let element = bindings.len();
@@ -445,7 +460,7 @@ fn sim_block(input: ParseStream, spans: &mut Spans) -> syn::Result<Vec<ModelBind
             ],
             block,
             |field, content, _| {
-                let entries = model_key(field, content, &mut binding)?;
+                let entries = model_key(field, content, element, &mut binding, named)?;
                 Ok(Some((OptionKey::Model { element, field }, entries)))
             },
             spans,
@@ -624,16 +639,21 @@ fn common_key(
     })
 }
 
-/// Parses an option of a model (`spice_part!` and the `sim` block); returns the places of its
-/// entries.
+/// Parses an option of the model `element` (`spice_part!` and the `sim` block); returns the places of
+/// its entries. A library declared in `Cargo.toml` is added to `named`.
 fn model_key(
     field: BindingField,
     content: ParseStream,
+    element: usize,
     binding: &mut ModelBinding,
+    named: &mut Vec<Named>,
 ) -> syn::Result<Vec<Place>> {
     let mut entries = Vec::new();
     match field {
-        BindingField::Library => (binding.library, binding.deferred) = library(content)?,
+        BindingField::Library => match library(content)? {
+            Library::Given(library) => binding.library = library,
+            Library::Named(name) => named.push(Named { element, name }),
+        },
         BindingField::Name => binding.name = content.parse::<LitStr>()?.value(),
         BindingField::Pins => (binding.pins, entries) = string_map(content)?,
         BindingField::Unused => (binding.unused, entries) = string_list(content)?,
@@ -656,24 +676,43 @@ fn model_key(
     Ok(entries)
 }
 
-/// `"path"`, or `deferred("path")`: the path of a library, and whether it is deferred.
-fn library(input: ParseStream) -> syn::Result<(String, bool)> {
+/// The library of a model.
+enum Library {
+    Given(LibraryRef),
+    /// The name of a declaration in `Cargo.toml`.
+    Named(LitStr),
+}
+
+/// `"path"`, `deferred("path")`, `external { ... }` or `external("name")`.
+fn library(input: ParseStream) -> syn::Result<Library> {
     if input.peek(LitStr) {
-        return Ok((input.parse::<LitStr>()?.value(), false));
+        let path = input.parse::<LitStr>()?.value();
+        return Ok(Library::Given(LibraryRef::Path(path)));
     }
-    let expected = "expected the path of a library (`\"...\"`), or `deferred(\"${VAR}/...\")` for one \
-                    that may be missing";
+    let expected = "expected the path of a library (`\"...\"`), or for one that may be missing \
+                    `deferred(\"${VAR}/...\")`, `external { ... }` or `external(\"name\")`";
     let keyword: Ident = input
         .parse()
         .map_err(|e| syn::Error::new(e.span(), expected))?;
-    if keyword != "deferred" || !input.peek(syn::token::Paren) {
-        return Err(syn::Error::new(keyword.span(), expected));
+    let text = |message| -> syn::Result<LitStr> {
+        let content;
+        parenthesized!(content in input);
+        let text = content.parse::<LitStr>()?;
+        end_of(&content, message)?;
+        Ok(text)
+    };
+    let deferred = |library| Library::Given(LibraryRef::Deferred(library));
+    if keyword == "deferred" && input.peek(syn::token::Paren) {
+        let path = text("unexpected tokens after the path")?.value();
+        Ok(deferred(DeferredLibrary::Path(path)))
+    } else if keyword == "external" && input.peek(syn::token::Paren) {
+        Ok(Library::Named(text("unexpected tokens after the name")?))
+    } else if keyword == "external" && input.peek(syn::token::Brace) {
+        let library = external::block(input, keyword.span())?;
+        Ok(deferred(DeferredLibrary::External(library)))
+    } else {
+        Err(syn::Error::new(keyword.span(), expected))
     }
-    let content;
-    parenthesized!(content in input);
-    let path = content.parse::<LitStr>()?.value();
-    end_of(&content, "unexpected tokens after the path")?;
-    Ok((path, true))
 }
 
 pub(crate) fn end(input: ParseStream) -> syn::Result<()> {
@@ -715,10 +754,10 @@ fn string_list(input: ParseStream) -> syn::Result<(Vec<String>, Vec<Place>)> {
 }
 
 /// The pairs of a map.
-type Pairs = Vec<(String, String)>;
+pub(crate) type Pairs = Vec<(String, String)>;
 
 /// `{ "a" => "b", ... }` with distinct keys, with the places of the entries.
-fn string_map(input: ParseStream) -> syn::Result<(Pairs, Vec<Place>)> {
+pub(crate) fn string_map(input: ParseStream) -> syn::Result<(Pairs, Vec<Place>)> {
     let entries = entries(input)?;
     let places = entries
         .iter()
