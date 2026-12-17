@@ -256,6 +256,57 @@ writes the path of the library into the code and the deck. `sim_model: inline` c
 definitions into your code. Give the path with an environment variable
 (`library: "${VENDOR_MODELS}/TPS3899DL01.lib"`) to keep it out of the source.
 
+### 7.1 Sharing parts between your own projects
+
+Parts with vendor models can be kept in a crate of their own and used by several projects as a git
+(or path) dependency. A relative path does not work there: it is relative to the crate of the
+parts, which for a git dependency is a checkout made by cargo. Use an environment variable in the
+crate of the parts, and set it in each project.
+
+```rust
+// The crate of the parts
+library: "${VENDOR_MODELS}/ti/OPAx189.LIB",
+```
+
+```toml
+# .cargo/config.toml of the project
+[env]
+VENDOR_MODELS = { value = "hardware/vendor", relative = true }   # relative to the directory of .cargo
+```
+
+- The variable applies to the macros in the dependencies too, and the deck includes the file of the
+  project.
+- cargo looks for `.cargo/config.toml` in the directory it is run in and the ones above, not next
+  to the `Cargo.toml` of `--manifest-path`. Run from outside the project, the build stops with
+  `environment variable VENDOR_MODELS in ... is not set`.
+- A variable already set in the shell takes precedence, unless the entry has `force = true`.
+- Every build of the project needs the model, also when only the netlist or ERC is used.
+
+Give the version of `cuprite_wire` in the crate of the parts (`cuprite_wire = "0.7.0"`), not `git`
+and `rev`. To use an unreleased commit, replace it in the project, for all its dependencies at once:
+
+```toml
+# Cargo.toml of the project
+[patch.crates-io]
+cuprite_wire = { git = "https://github.com/hyranno/cuprite_wire", rev = "..." }
+```
+
+If the crate of the parts named a commit itself, a project using another one would have two
+versions of `cuprite_wire`, and the parts of one are not parts for the other (`the trait bound ...
+is not satisfied`).
+
+### 7.2 Before publishing a crate
+
+Check that no vendor model is in the package:
+
+```sh
+cargo package --list
+```
+
+`.gitignore` is not enough: cargo applies it only once the `Cargo.toml` is tracked by git, so in a new
+repository an ignored model is packaged. Keep the models outside the crate, or exclude their
+directory in `Cargo.toml` (`exclude = ["/models/"]`).
+
 ## 8. Verifying
 
 How the model handling is tested is described in [`doc/dev/verifying.md`](dev/verifying.md).

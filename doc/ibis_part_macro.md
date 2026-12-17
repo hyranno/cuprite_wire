@@ -112,3 +112,5 @@ IBIS files of vendors usually restrict redistribution like their SPICE models
 ([`spice_part_macro.md`](spice_part_macro.md#7-licenses-of-vendor-models) section 7). `ibis_part!`
 writes only the path into the code, and nothing of the file is copied: give it with an environment
 variable (`library: "${VENDOR_MODELS}/mcu.ibs"`) to keep vendor files out of the repository.
+Sharing such parts between projects, and what to check before publishing a crate, are the same as
+for SPICE models (sections 7.1 and 7.2 there).
