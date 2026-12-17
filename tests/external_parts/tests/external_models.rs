@@ -85,7 +85,7 @@ fn test_external_models() {
     let files = |library: &ExternalLibrary| dir.join(library.key());
     let clamp_message = format!(
         "D1: the library {:?} of the SPICE model clamp is missing: there is no clamp.lib in {}; get \
-         it from the page https://example.com/clamp, and put it there",
+         it from the page https://example.com/clamp, and put it there (`cargo cuprite add <file>` puts it there)",
         clamp.path(),
         files(&clamp).display()
     );
@@ -93,7 +93,8 @@ fn test_external_models() {
     assert!(missing.contains(&clamp_message), "{missing:?}");
     assert!(
         missing[1].ends_with(
-            "get it from https://example.com/vsup01.zip (see https://example.com/vsup01), and put it there"
+            "get it from https://example.com/vsup01.zip (see https://example.com/vsup01), and put it there \
+             (`cargo cuprite fetch` does both)"
         ),
         "{missing:?}"
     );
@@ -164,7 +165,8 @@ fn ibis_files(dir: &std::path::Path) {
         missing,
         [format!(
             "U1: the library {:?} of the SPICE model Board pin 1 is missing: there is no \
-             kicad_ibis.ibs in {}; get it from the page https://example.com/board, and put it there",
+             kicad_ibis.ibs in {}; get it from the page https://example.com/board, and put it there \
+             (`cargo cuprite add <file>` puts it there)",
             board.path(),
             place.display()
         )]

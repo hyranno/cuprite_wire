@@ -99,6 +99,43 @@ pub struct ExternalError {
     pub error: Error,
 }
 
+/// The keys of a declaration, in a macro and in `Cargo.toml`.
+pub const EXTERNAL_KEYS: &[(&str, ExternalField)] = &[
+    ("url", ExternalField::Url),
+    ("page", ExternalField::Page),
+    ("files", ExternalField::Files),
+    ("entry", ExternalField::Entry),
+];
+
+/// What a declaration of an [`ExternalLibrary`] says, before it is checked.
+#[derive(Debug, Clone, Default)]
+pub struct Declaration {
+    pub url: Option<String>,
+    pub page: Option<String>,
+    pub files: Vec<(String, String)>,
+    pub entry: Option<String>,
+}
+
+impl Declaration {
+    /// # Errors
+    ///
+    /// Those of [`ExternalLibrary::check`].
+    pub fn library(self) -> Result<ExternalLibrary, ExternalError> {
+        let mut library = ExternalLibrary::new(self.files);
+        if let Some(url) = self.url {
+            library = library.with_url(url);
+        }
+        if let Some(page) = self.page {
+            library = library.with_page(page);
+        }
+        if let Some(entry) = self.entry {
+            library = library.with_entry(entry);
+        }
+        library.check()?;
+        Ok(library)
+    }
+}
+
 impl ExternalLibrary {
     /// A library of `files`, each with its SHA-256 in hexadecimal digits: the library and all the
     /// files it includes. A name may have directories (`models/inner.lib`), which are those the

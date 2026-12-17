@@ -9,7 +9,13 @@ keywords = ["kicad", "spice", "circuit-design", "parser"]
 categories = ["simulation", "science", "parser-implementations"]
 description = "Reads KiCad symbol and footprint libraries and SPICE model libraries for cuprite_wire"
 
+[features]
+# Reads the models declared in a Cargo.toml (src/manifest.rs), for the macros and cargo-cuprite.
+manifest = ["dep:toml"]
+
 [dependencies]
 cuprite_wire_ibis.workspace = true
 # The hashes of the files of external model libraries (src/deferred.rs).
 sha2 = { version = "0.11.3", default-features = false }
+# The models declared in Cargo.toml (src/manifest.rs).
+toml = { version = "1.2.3", default-features = false, features = ["parse", "std"], optional = true }

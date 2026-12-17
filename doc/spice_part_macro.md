@@ -386,7 +386,7 @@ kicad_part! {
 |---|---|
 | `url` | where the library, or an archive with it, can be downloaded directly (`https://`) |
 | `page` | the page to get it from, or with its terms of use. `url`, `page` or both are required |
-| `files` | `{ "name" => "SHA-256", ... }`: the library and every file it includes, with their hashes (`sha256sum`, or `Get-FileHash` on Windows) |
+| `files` | `{ "name" => "SHA-256", ... }`: the library and every file it includes, with their hashes (`cargo cuprite hash <file>` prints them, section 7.5) |
 | `entry` | the file with the model, if there are several files |
 
 It works as `deferred` (section 7.3), with these differences:
@@ -402,7 +402,8 @@ It works as `deferred` (section 7.3), with these differences:
   | Windows | `%LOCALAPPDATA%\cuprite_wire\models` |
 
   Crates declaring the same files share them, and several versions of a library can be there at once.
-- **Nothing is downloaded** by the macros or by `to_spice`. The error `SpiceLibraryMissing` says which
+- **Nothing is downloaded** by the macros or by `to_spice`, only by `cargo cuprite fetch` (section
+  7.5). The error `SpiceLibraryMissing` says which
   files are missing, where to get them and the directory to put them into.
 - **Only the declared files are used.** A file with another hash, such as a new version from the
   vendor, is the error `InvalidSpiceModel` when the SPICE netlist is made. A macro takes it as missing:
@@ -430,6 +431,33 @@ Hand-written parts give an `ExternalLibrary` to `SpiceElement::from_library`.
 
 IBIS files can be deferred and declared in the same way
 ([`ibis_part_macro.md`](ibis_part_macro.md#5-files-that-may-be-missing) section 5).
+
+### 7.5 Getting the models
+
+The cargo subcommand `cargo-cuprite` puts the files of the declared libraries (SPICE and IBIS) where
+they are looked up. Install it with `cargo install cargo-cuprite`, and run it in the project:
+
+| Command | What it does |
+|---|---|
+| `cargo cuprite models` | lists the models the project and its dependencies declare, whether they are there, where to get them and which crates use them |
+| `cargo cuprite fetch [name]...` | downloads the missing ones, or those named: the name in `Cargo.toml`, a file or a crate. It shows where from and asks first; `--yes` does not ask (for CI) |
+| `cargo cuprite add <path>...` | takes the declared files from files, directories and zip archives you downloaded |
+| `cargo cuprite hash <file>...` | prints the lines for `files` of a declaration, for a zip archive those of the files in it; with `--toml`, the lines for `Cargo.toml` |
+
+- Read the vendor's terms of use before downloading. A library with only a `page`, and one whose
+  vendor asks for a login, has to be downloaded with a browser and given to `add`.
+- Files are recognized by their hashes, whatever they are called and in whatever archive they are.
+  If none has the declared hash, the command fails and shows the hash of the file with the same
+  name: the vendor has probably published a new version, which the author of the part has to check.
+- Only `https://` URLs are downloaded, up to 256 MiB, and zip archives unpacked. Extract other
+  archives yourself and give the directory to `add`.
+- `CUPRITE_WIRE_MODELS_DIR` may be set in `[env]` of `.cargo/config.toml` (section 7.1): the command
+  reads it there, as cargo sets it only for builds and for the programs it runs.
+- **The declarations are read without compiling the crates**, those of optional dependencies too. A
+  declaration with a value that is not a string literal, such as the argument of a `macro_rules!`
+  macro, and an `ExternalLibrary` made in Rust code cannot be read this way, and are reported as a
+  warning. Declare the library in `Cargo.toml` as well, with the same `files`. Declarations in code a
+  build script generates are not found.
 
 ## 8. Verifying
 

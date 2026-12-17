@@ -20,6 +20,8 @@ pub mod binding;
 pub mod deferred;
 pub mod footprint;
 pub mod ibis_part;
+#[cfg(feature = "manifest")]
+pub mod manifest;
 pub mod naming;
 pub mod part;
 pub mod resolve;

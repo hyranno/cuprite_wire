@@ -107,8 +107,9 @@ review, not rules.
   checks out each commit in the working tree.
 - `cargo semver-checks --workspace --exclude cuprite_wire_kicad_lib` compares the public API with
   the latest release on crates.io and reports breaking changes (before 1.0, "major" means the
-  minor version). `cuprite_wire_kicad_lib` is exempt from semver; exclude a crate that has never
-  been published, too. It checks with all the features enabled.
+  minor version). `cuprite_wire_kicad_lib` is exempt from semver, and `cargo-cuprite` has no
+  library, so it is skipped; exclude a crate that has never been published, too. It checks with all
+  the features enabled.
 
 Some hits were looked at and left as they are:
 

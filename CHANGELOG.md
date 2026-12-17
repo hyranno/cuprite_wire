@@ -1,8 +1,8 @@
 # Changelog
 
 All notable changes to the crates of this workspace (`cuprite_wire`, `cuprite_wire_macros`,
-`cuprite_wire_kicad_lib`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis` and `cuprite_wire_web`)
-are documented in this file. The crates are released together with the same version.
+`cuprite_wire_kicad_lib`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis`, `cuprite_wire_web` and
+`cargo-cuprite`) are documented in this file. The crates are released together with the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (before 1.0, a minor version may
@@ -28,7 +28,11 @@ break the API).
   files are, instead of a path. The files are looked up in `$CUPRITE_WIRE_MODELS_DIR`, or the cache
   directory of the user, and only used if their hashes match; the error of a missing one says where to
   get it. `external("name")` takes a declaration from `[package.metadata.cuprite_wire.models.name]` in
-  `Cargo.toml`, for several parts with the same library. Nothing is downloaded.
+  `Cargo.toml`, for several parts with the same library. Builds and simulations download nothing.
+- The new crate `cargo-cuprite` is a cargo subcommand that gets these libraries.
+  `cargo cuprite models` lists those the project and its dependencies declare, `fetch` downloads the
+  missing ones after asking, `add` takes them from files and archives downloaded by hand, and `hash`
+  prints the hashes for a declaration. `doc/spice_part_macro.md` section 7.5.
 - `deferred` and `external` for the IBIS file of `ibis_part!` and of the `ibis` block of `kicad_part!`.
   Without the file, the part of `kicad_part!` still works for everything but the SPICE netlist: its
   `new` does not read the file and returns the part, not a `Result`. The buffers of `ibis_part!`

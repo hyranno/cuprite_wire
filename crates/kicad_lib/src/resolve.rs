@@ -249,15 +249,20 @@ impl Resolver {
         }
         let dir_shown = dir.display();
         let how = library.how_to_get();
+        let command = if library.url().is_some() {
+            "`cargo cuprite fetch` does both"
+        } else {
+            "`cargo cuprite add <file>` puts it there"
+        };
         if !changed.is_empty() {
             return Err(Unavailable::Invalid(format!(
-                "the files in {dir_shown} are not those declared: {}; {how}",
+                "the files in {dir_shown} are not those declared: {}; {how}, and put it there ({command})",
                 changed.join(", ")
             )));
         }
         if !missing.is_empty() {
             return Err(Unavailable::Missing(format!(
-                "there is no {} in {dir_shown}; {how}, and put it there",
+                "there is no {} in {dir_shown}; {how}, and put it there ({command})",
                 missing.join(", ")
             )));
         }
@@ -265,7 +270,11 @@ impl Resolver {
     }
 
     /// The directory the files of [`ExternalLibrary`]s are kept in.
-    fn models_dir(&mut self) -> Result<PathBuf, Unavailable> {
+    ///
+    /// # Errors
+    ///
+    /// If it is not known, or not absolute.
+    pub fn models_dir(&mut self) -> Result<PathBuf, Unavailable> {
         match self.var(MODELS_DIR_ENV).map(PathBuf::from) {
             Some(dir) if dir.is_relative() => Err(Unavailable::Invalid(format!(
                 "the path {} in {MODELS_DIR_ENV} is not absolute",

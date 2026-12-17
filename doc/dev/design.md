@@ -78,6 +78,19 @@ there is one place to look for them.
     `[package.metadata]`, and the macro tracks the file, as cargo does not rebuild for this table.
   - Nothing is downloaded by a build or a simulation: it would fail on docs.rs and offline, and give
     nobody a chance to read the terms of the vendor.
+- **`cargo-cuprite` gets the external libraries** (`crates/cargo_cuprite`), in a crate of its own so
+  that its HTTP, TLS and zip dependencies are not those of every project.
+  - It finds the declarations without a build: those in `Cargo.toml` with the reader of the macros
+    (`cuprite_wire_kicad_lib::manifest`), and those in macros in the tokens of the sources. Asking the
+    compiled program would need each crate to register its parts, and a program that builds. What the
+    tokens do not tell is a warning.
+  - It looks at all the crates that depend on `cuprite_wire`, also through another crate, with all
+    features; for a dependency, only at its library.
+  - Cargo does not set `[env]` of `.cargo/config.toml` for its subcommands (checked with cargo 1.100),
+    so the command reads it: otherwise it would put the files where no build looks. It takes the
+    nearest entry; `include` and `--config` of cargo are not supported.
+  - The certificates are those of the system, for networks with a proxy that has its own. The crypto
+    provider is `aws-lc-rs`, as rustls deprecates `ring`.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
   warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by
