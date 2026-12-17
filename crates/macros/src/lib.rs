@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use cuprite_wire_kicad_lib::{
     binding::DialectOption,
     deferred::{DeferredLibrary, ExternalLibrary},
+    ibis_part::IbisLibrary,
     part::{KicadDef, OptionKey, PartDef, PartError, load_part, load_spice_part},
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
@@ -29,7 +30,8 @@ use quote::{format_ident, quote};
 /// Generates a part type (a struct implementing `Part`) from a KiCad symbol and footprint.
 ///
 /// The libraries are read at compile time; the generated code does not read them at run time,
-/// except an IBIS file (`Sim.Device IBIS` or the `ibis` block), which `new` reads again.
+/// except an IBIS file (`Sim.Device IBIS` or the `ibis` block), which `new` reads again, and libraries
+/// that may be missing (`deferred` and `external`).
 ///
 /// ```ignore
 /// cuprite_wire::kicad_part! {
@@ -63,7 +65,7 @@ use quote::{format_ident, quote};
 /// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
 /// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
-/// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }` | the `Sim.*` fields |
+/// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }`; `library` as in `spice_part!` | the `Sim.*` fields |
 /// | `sim_model` | `include` or `inline` (copy model definitions into the code) | `include` |
 /// | `fields` | `{ "MPN" => "..." }`: fields of the footprint (not `Value`, `Footprint`, `Reference`, which pcbnew ignores) | none |
 /// | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5, rms_current: 0.2 }`: maximum ratings for the stress check (`cuprite_wire::spice::stress`) | none |
@@ -86,6 +88,12 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     if let Err(error) = external::resolve_named(&input.named, &mut input.options.sim, &mut resolver)
     {
         return output(&input.header, Err(error), &resolver).into();
+    }
+    if let (Some(name), Some(source)) = (&input.named_ibis, &mut input.options.ibis) {
+        match external::declared(name, &mut resolver) {
+            Ok(library) => source.library = library,
+            Err(error) => return output(&input.header, Err(error), &resolver).into(),
+        }
     }
     let result = load_part(&input.options, &mut resolver);
     expand(
@@ -177,17 +185,19 @@ pub fn spice_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// ```
 ///
 /// The file is read at compile time to check the component, the pins, the models and that they
-/// can be simulated at every corner; the generated code reads it again at run time.
+/// can be simulated at every corner; the generated code reads it again at run time. With a
+/// `library` that may be missing (`deferred` and `external`, as in `spice_part!`), the checks are made
+/// if it is there, and `component` is required.
 ///
 /// See the guide [Parts from IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis_part_macro.md) for details.
 #[proc_macro]
 pub fn ibis_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let input = syn::parse_macro_input!(input as ibis::IbisPartInput);
+    let mut input = syn::parse_macro_input!(input as ibis::IbisPartInput);
     let mut resolver = match resolver(None) {
         Ok(resolver) => resolver,
         Err(error) => return error.to_compile_error().into(),
     };
-    ibis::expand(&input, &mut resolver).into()
+    ibis::expand(&mut input, &mut resolver).into()
 }
 
 /// Implements `Interface` for a struct with one type parameter whose fields all have that type,
@@ -625,13 +635,7 @@ fn deferred_tokens(
     krate: &TokenStream,
 ) -> Option<TokenStream> {
     let (library, dialect) = element.deferred()?;
-    let library = match library {
-        DeferredLibrary::Path(path) => quote!(new(#path)),
-        DeferredLibrary::External(library) => {
-            let library = external_tokens(library, krate);
-            quote!(external(#library))
-        }
-    };
+    let library = library_tokens(library, krate);
     let dialect = match dialect {
         DialectOption::Auto => None,
         DialectOption::Given(Dialect::Ngspice) => Some(quote!(.ngspice())),
@@ -644,11 +648,22 @@ fn deferred_tokens(
     let device = (device != 'X').then(|| quote!(.with_device(#device)));
     Some(quote! {
         #krate::spice::SpiceElement::from_library(
-            #krate::spice::ModelLibrary::#library #dialect,
+            #library #dialect,
             #args,
             [#((#nodes, #ports)),*],
         ) #device
     })
+}
+
+/// The `ModelLibrary` of `library`.
+pub(crate) fn library_tokens(library: &DeferredLibrary, krate: &TokenStream) -> TokenStream {
+    match library {
+        DeferredLibrary::Path(path) => quote!(#krate::spice::ModelLibrary::new(#path)),
+        DeferredLibrary::External(library) => {
+            let library = external_tokens(library, krate);
+            quote!(#krate::spice::ModelLibrary::external(#library))
+        }
+    }
 }
 
 fn external_tokens(library: &ExternalLibrary, krate: &TokenStream) -> TokenStream {
@@ -698,16 +713,28 @@ impl PartDoc<'_> {
         if let Some(def) = self.ibis {
             let source = &def.source;
             let inner = source.inner();
+            let (version, read) = match &def.part.library {
+                IbisLibrary::File { ibis_ver, .. } => (
+                    format!(" (IBIS {ibis_ver})"),
+                    "The file is read again by `new`.",
+                ),
+                IbisLibrary::Deferred(_) => (
+                    String::new(),
+                    "The file is read when the SPICE netlist is made and may be missing until then.",
+                ),
+            };
             self.paragraph(format!(
-                "IBIS model: {} of the pin `{}` of the component `{}` in `{}` (IBIS {}), \
-                 simulated by `{}`. The file is read again by `new`.",
+                "IBIS model: {} of the pin `{}` of the component `{}` in `{}`{version}, \
+                 simulated by `{}`. {read}",
                 inner.description,
                 source.pin,
                 def.part.component,
-                def.part.path.display(),
-                def.part.ibis_ver,
+                def.part.library.path(),
                 inner.name,
             ));
+            if let Some(sources) = def.part.library.deferred().and_then(where_to_get) {
+                self.paragraph(sources);
+            }
         }
         for element in self.models.clone() {
             self.model(element);
@@ -897,16 +924,8 @@ impl PartDoc<'_> {
                 ""
             }
         ));
-        if let Some((DeferredLibrary::External(library), _)) = deferred {
-            let link = |label: &str, url: Option<&str>| url.map(|url| format!("{label} <{url}>"));
-            let sources: Vec<String> = [
-                link("download", library.url()),
-                link("page", library.page()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            self.paragraph(format!("Where to get it: {}.", sources.join(", ")));
+        if let Some(sources) = deferred.and_then(|(library, _)| where_to_get(library)) {
+            self.paragraph(sources);
         }
         self.paragraph(format!(
             "Dialect: {} ({}).",
@@ -922,6 +941,20 @@ impl PartDoc<'_> {
             self.paragraph(format!("Parameters and defaults: {}.", params.join(", ")));
         }
     }
+}
+
+/// Where to get a library, for the documentation, if it is declared.
+pub(crate) fn where_to_get(library: &DeferredLibrary) -> Option<String> {
+    let library = library.external()?;
+    let link = |label: &str, url: Option<&str>| url.map(|url| format!("{label} <{url}>"));
+    let sources: Vec<String> = [
+        link("download", library.url()),
+        link("page", library.page()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Some(format!("Where to get it: {}.", sources.join(", ")))
 }
 
 /// `1`, `1 and 2`, `1, 2 and 3`.

@@ -428,6 +428,9 @@ library: external("opa2189"),
 
 Hand-written parts give an `ExternalLibrary` to `SpiceElement::from_library`.
 
+IBIS files can be deferred and declared in the same way
+([`ibis_part_macro.md`](ibis_part_macro.md#5-files-that-may-be-missing) section 5).
+
 ## 8. Verifying
 
 How the model handling is tested is described in [`doc/dev/verifying.md`](dev/verifying.md).

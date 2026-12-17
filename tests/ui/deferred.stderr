@@ -1,4 +1,4 @@
-error: environment variable TEST_UNSET_MODELS in "${TEST_UNSET_MODELS}/vsup01.lib" is not set; if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")` or `library: external { ... }`, which is read when the SPICE netlist is made
+error: environment variable TEST_UNSET_MODELS in "${TEST_UNSET_MODELS}/vsup01.lib" is not set; if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")` or `library: external { ... }`, which is read when the program runs
  --> tests/ui/deferred.rs:5:18
   |
 5 |         library: "${TEST_UNSET_MODELS}/vsup01.lib",

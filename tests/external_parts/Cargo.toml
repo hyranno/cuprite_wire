@@ -10,6 +10,9 @@ description = "Test of cuprite_wire: a crate of parts with models that are not i
 [dependencies]
 cuprite_wire.workspace = true
 
+[features]
+ibis = ["cuprite_wire/ibis"]
+
 # The hashes are those of the files in crates/kicad_lib/tests/fixtures/models.
 [package.metadata.cuprite_wire.models.vsup01]
 url = "https://example.com/vsup01.zip"
@@ -19,3 +22,7 @@ entry = "vsup01.lib"
 [package.metadata.cuprite_wire.models.vsup01.files]
 "vsup01.lib" = "6e46b00ab136e57218b5d162bbc45afe81a8aad5e5d94fda3b545ab3fad3572e"
 "vsup01_aux.lib" = "40b9f01918d34a5273aff056e754fc22edd0e13a20b317930aba9459d4dad201"
+
+[package.metadata.cuprite_wire.models.board]
+page = "https://example.com/board"
+files = { "kicad_ibis.ibs" = "d975ae3566e5a5945a7472d3dca528b8650c09f2047b714a1fd6417cc1024ff6" }

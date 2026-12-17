@@ -349,6 +349,14 @@ let tx = McuTx::new(Corner::Typ, DigitalSequence::new(Level::Low).at(5e-9, Level
 
   The block replaces the symbol's `Sim.*` fields, and the part's KiCad fields carry the model as
   KiCad 10 writes it (`Sim.Device IBIS`, `Sim.Type` `DCDRIVER` or `DEVICE`, `Sim.Library`, ...).
+- **A file that may be missing** is given in the block with `library: deferred("${VAR}/...")`,
+  `external { ... }` or `external("name")`
+  ([`ibis_part_macro.md`](ibis_part_macro.md#5-files-that-may-be-missing) section 5), and `component` is
+  then required. Only the SPICE netlist needs the file, so the generated type differs:
+  - `new(corner)` and `new(corner, sequence)` do not read it, and return the part itself, not a `Result`.
+  - `to_spice` reports a missing file as `SpiceLibraryMissing`, and a model that cannot be used, such as a
+    driver that cannot play a level of the sequence, as `InvalidSpiceModel`.
+  - `buffer()` returns a `Result`, as it reads the file, and `library()` takes the place of `LIBRARY`.
 
 ## 5. Rebuilds and errors
 

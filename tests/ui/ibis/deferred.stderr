@@ -1,0 +1,29 @@
+error: the path "models/ibis_part.ibs" of a deferred library is relative, but the library is looked up when the program runs, in another directory; start it with an environment variable (`deferred("${VENDOR_MODELS}/...")`)
+ --> tests/ui/ibis/deferred.rs:6:18
+  |
+6 |         library: deferred("models/ibis_part.ibs"),
+  |                  ^^^^^^^^
+
+error: the part must not depend on a deferred library: add `component: "..."`
+  --> tests/ui/ibis/deferred.rs:13:12
+   |
+13 |     struct NoComponent {
+   |            ^^^^^^^^^^^
+
+error: component `Chip` has no pin `TX`; pins are named by number: the signal `TX` is on the pin `3`
+  --> tests/ui/ibis/deferred.rs:24:23
+   |
+24 |         pins: { tx => "TX" },
+   |                       ^^^^
+
+error: `library` is the name of the function returning the library
+  --> tests/ui/ibis/deferred.rs:33:17
+   |
+33 |         pins: { library => "3" },
+   |                 ^^^^^^^
+
+error: Cargo.toml does not declare the model "chip"; add [package.metadata.cuprite_wire.models.chip] with `url` or `page`, and `files`
+  --> tests/ui/ibis/deferred.rs:39:27
+   |
+39 |         library: external("chip"),
+   |                           ^^^^^^

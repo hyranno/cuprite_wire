@@ -12,7 +12,6 @@ use crate::{
         self, ElementDef, Elements, ModelMode, SimInput, SpiceDef, Value,
         ibis::{IbisDef, IbisField, IbisSource, ibis_def},
     },
-    spice_lib::spice_path,
     symbol::{ElectricalType, Symbol},
     text_var,
 };
@@ -478,7 +477,7 @@ fn ibis_fields(def: &IbisDef) -> Vec<(String, String)> {
             "Sim.Type",
             if source.driver { "DCDRIVER" } else { "DEVICE" }.to_string(),
         ),
-        ("Sim.Library", spice_path(&def.part.path)),
+        ("Sim.Library", def.part.library.path()),
         ("Sim.Name", def.part.component.clone()),
         ("Sim.Ibis.Pin", source.pin.clone()),
     ];
@@ -1319,7 +1318,10 @@ mod tests {
             fields,
             &vec![
                 ("Sim.Device".to_string(), "SUBCKT".to_string()),
-                ("Sim.Library".to_string(), spice_path(&lib)),
+                (
+                    "Sim.Library".to_string(),
+                    crate::spice_lib::spice_path(&lib)
+                ),
                 ("Sim.Name".to_string(), "VSUP01".to_string()),
                 (
                     "Sim.Pins".to_string(),

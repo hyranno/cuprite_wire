@@ -1,4 +1,4 @@
-//! A crate of parts whose SPICE models are not in it, as one that is published would be: they are
+//! A crate of parts whose SPICE and IBIS models are not in it, as one that is published would be: they are
 //! declared in its `Cargo.toml` or in the macros. It compiles without them;
 //! `tests/external_models.rs` uses it as another crate would.
 
@@ -46,5 +46,39 @@ spice_part! {
         },
         name: "clamp",
         device: D,
+    }
+}
+
+#[cfg(feature = "ibis")]
+kicad_part! {
+    /// A driver with the IBIS file declared in `Cargo.toml`.
+    pub struct Driver {
+        symbol: "test:IBIS_LEGACY",
+        footprint: none,
+        ibis: { library: external("board"), component: "Board", pin: "1", driver: true },
+        symbol_dir: "../../crates/kicad_lib/tests/fixtures/symbols",
+    }
+}
+
+#[cfg(feature = "ibis")]
+cuprite_wire::ibis_part! {
+    /// The same file for a test bench.
+    pub struct Board {
+        library: external("board"),
+        component: "Board",
+        pins: { tx => "1" },
+    }
+}
+
+#[cfg(feature = "ibis")]
+cuprite_wire::ibis_part! {
+    /// Another file, declared here.
+    pub struct Chip {
+        library: external {
+            url: "https://example.com/ibis_part.ibs",
+            files: { "ibis_part.ibs" => "af0c4ab82536d94509c39904c72f1a9717bce8df0769b0d3d6d450c7fc7a44c6" },
+        },
+        component: "Chip",
+        pins: { tx => "3" },
     }
 }

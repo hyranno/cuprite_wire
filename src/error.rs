@@ -315,13 +315,13 @@ pub enum CircuitErrorKind {
         /// The parameters of the subcircuit.
         known: Vec<String>,
     },
-    /// The library of a SPICE model of the part is missing, e.g. a vendor's model that has not been
-    /// downloaded. Only the SPICE netlist needs it
+    /// The library of a SPICE model of the part, or its IBIS file, is missing, e.g. a vendor's model
+    /// that has not been downloaded. Only the SPICE netlist needs it
     /// ([`SpiceElement::from_library`](crate::spice::SpiceElement::from_library)).
     SpiceLibraryMissing {
         /// Reference designator of the part.
         ref_name: String,
-        /// The name of the model.
+        /// The name of the model; for an IBIS file, the component and the pin.
         model: String,
         /// The library as given for the part, with its variables.
         library: String,
@@ -329,13 +329,13 @@ pub enum CircuitErrorKind {
         reason: String,
     },
     /// The model of a library read when the SPICE netlist is made cannot be used for the part: the
-    /// library does not define it, its ports are not those the pins are mapped to, or ngspice
-    /// cannot read it
+    /// library does not define it, its ports are not those the pins are mapped to, ngspice cannot
+    /// read it, or a pin of an IBIS file cannot be simulated as asked for
     /// ([`SpiceElement::from_library`](crate::spice::SpiceElement::from_library)).
     InvalidSpiceModel {
         /// Reference designator of the part.
         ref_name: String,
-        /// The name of the model.
+        /// The name of the model; for an IBIS file, the component and the pin.
         model: String,
         /// The library as given for the part, with its variables.
         library: String,

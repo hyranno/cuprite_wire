@@ -110,6 +110,10 @@ name = "kicad_part_ibis"
 required-features = ["ibis"]
 
 [[test]]
+name = "deferred_ibis"
+required-features = ["ibis"]
+
+[[test]]
 name = "device_bench"
 required-features = ["shared-ngspice"]
 

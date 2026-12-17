@@ -10,6 +10,7 @@
 use super::{SimFields, map_pins};
 use crate::{
     Error,
+    binding::LibraryRef,
     ibis_part::{
         IbisPartDef, IbisPartKey, IbisPartOptions, IbisPinField, IbisPinKind, IbisPinOption,
         load_ibis_part,
@@ -23,7 +24,7 @@ use crate::{
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IbisSource {
     /// The IBIS file, as `Sim.Library`.
-    pub library: String,
+    pub library: LibraryRef,
     /// The `[Component]`; `None` for the only one of the file.
     pub component: Option<String>,
     /// The pin (of a pair, either pin).
@@ -41,40 +42,51 @@ impl IbisSource {
     pub fn inner(&self) -> IbisInner {
         const SINGLE: [&str; 2] = ["GND", "IN/OUT"];
         const DIFF: [&str; 3] = ["GND", "+", "-"];
-        let (name, buffer, kicad_pins, pins, description): (_, _, &[&str], &[&str], _) =
-            match (self.diff, self.driver) {
-                (false, true) => (
-                    "IbisDriver",
-                    "IbisBuffer",
-                    &SINGLE,
-                    &["GND", "OUT"],
-                    "the driver",
-                ),
-                (false, false) => (
-                    "IbisReceiver",
-                    "IbisBuffer",
-                    &SINGLE,
-                    &["GND", "IN"],
-                    "the receiver",
-                ),
-                (true, true) => (
-                    "IbisDiffDriver",
-                    "IbisDiffBuffer",
-                    &DIFF,
-                    &["GND", "P", "N"],
-                    "the differential driver",
-                ),
-                (true, false) => (
-                    "IbisDiffReceiver",
-                    "IbisDiffBuffer",
-                    &DIFF,
-                    &["GND", "P", "N"],
-                    "the differential receiver",
-                ),
-            };
+        let (name, buffer, deferred, kicad_pins, pins, description): (
+            _,
+            _,
+            _,
+            &[&str],
+            &[&str],
+            _,
+        ) = match (self.diff, self.driver) {
+            (false, true) => (
+                "IbisDriver",
+                "IbisBuffer",
+                "driver",
+                &SINGLE,
+                &["GND", "OUT"],
+                "the driver",
+            ),
+            (false, false) => (
+                "IbisReceiver",
+                "IbisBuffer",
+                "receiver",
+                &SINGLE,
+                &["GND", "IN"],
+                "the receiver",
+            ),
+            (true, true) => (
+                "IbisDiffDriver",
+                "IbisDiffBuffer",
+                "diff_driver",
+                &DIFF,
+                &["GND", "P", "N"],
+                "the differential driver",
+            ),
+            (true, false) => (
+                "IbisDiffReceiver",
+                "IbisDiffBuffer",
+                "diff_receiver",
+                &DIFF,
+                &["GND", "P", "N"],
+                "the differential receiver",
+            ),
+        };
         IbisInner {
             name,
             buffer,
+            deferred,
             kicad_pins,
             pins,
             description,
@@ -94,6 +106,8 @@ pub struct IbisInner {
     pub name: &'static str,
     /// What its `buffer()` returns.
     pub buffer: &'static str,
+    /// The function of `spice::ibis::__kicad` making it of a buffer that may be missing.
+    pub deferred: &'static str,
     /// KiCad's model pins.
     pub kicad_pins: &'static [&'static str],
     /// The pin constants of the type, in the order of `kicad_pins`.
@@ -102,7 +116,7 @@ pub struct IbisInner {
     pub description: &'static str,
 }
 
-/// The IBIS model of a part, checked.
+/// The IBIS model of a part, checked if its file is there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IbisDef {
     pub source: IbisSource,
@@ -209,13 +223,16 @@ pub(super) fn from_fields(
     };
 
     let source = IbisSource {
-        library: library.to_string(),
+        library: library.into(),
         component: fields.model_name.map(str::to_string),
         pin: pin.to_string(),
         model: field("Sim.Ibis.Model").map(str::to_string),
         diff,
         driver,
     };
+    // Without the suggestion of a deferred file, which a field cannot be.
+    let path = resolver.sim_library_path(library)?;
+    resolver.ibis_file(&path)?;
     let mut def = ibis_def(symbol, source, resolver).map_err(|(_, e)| e)?;
     def.stimulus = stimulus;
     def.corner_params = corner_params;
@@ -258,6 +275,7 @@ pub fn ibis_def(
             },
             pin: source.pin.clone(),
             model: source.model.clone(),
+            driver: source.driver,
         }],
     };
     let part = load_ibis_part(&options, resolver).map_err(|e| {
@@ -268,21 +286,14 @@ pub fn ibis_def(
                 field: IbisPinField::Model,
                 ..
             } => IbisField::Model,
+            IbisPartKey::Pin {
+                field: IbisPinField::Driver,
+                ..
+            } => IbisField::Driver,
             IbisPartKey::Pin { .. } => IbisField::Pin,
         };
         (field, e.error)
     })?;
-    if source.driver
-        && let Some(buffer) = part.pins[0].buffers.iter().find(|b| !b.driver)
-    {
-        return Err((
-            IbisField::Driver,
-            Error::new(format!(
-                "pin `{}` has the model `{}` ({}), which does not drive; receive it instead",
-                buffer.pin, buffer.model, buffer.model_type
-            )),
-        ));
-    }
     let (nodes, unused_pins) =
         map_pins(symbol, source.kicad_pins()).map_err(|e| (IbisField::Symbol, e))?;
     Ok(IbisDef {

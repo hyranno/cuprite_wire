@@ -9,14 +9,20 @@ use cuprite_wire_ibis::{
     spice::{Parasitics, series_subcircuit, subcircuit},
 };
 
-use crate::{Error, binding::similar_names, resolve::Resolver};
+use crate::{
+    Error,
+    binding::{LibraryRef, deferred_library_exists, existing_library, similar_names},
+    deferred::DeferredLibrary,
+    resolve::Resolver,
+    spice_lib::spice_path,
+};
 
 /// What `ibis_part!` asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IbisPartOptions {
-    /// The IBIS file, as for `spice_part!` (relative to the crate, absolute, or with `${VAR}`).
-    pub library: String,
-    /// The `[Component]`; `None` for the only one of the file.
+    /// The IBIS file, as for `spice_part!`.
+    pub library: LibraryRef,
+    /// The `[Component]`; `None` for the only one of the file, which must not be deferred then.
     pub component: Option<String>,
     /// The functions to generate, in order.
     pub pins: Vec<IbisPinOption>,
@@ -32,6 +38,8 @@ pub struct IbisPinOption {
     pub pin: String,
     /// The model chosen from the `[Model Selector]` of the pin (of both pins of a pair).
     pub model: Option<String>,
+    /// The models must drive, not only receive.
+    pub driver: bool,
 }
 
 /// What a function returns.
@@ -65,6 +73,7 @@ pub enum IbisPinField {
     /// The second pin of a series model.
     Pin2,
     Model,
+    Driver,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,27 +82,58 @@ pub struct IbisPartError {
     pub error: Error,
 }
 
-/// The checked part.
+/// The part, checked if its file is there. With a deferred file, it does not depend on whether it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IbisPartDef {
-    /// The absolute path of the file, which is read again at run time.
-    pub path: PathBuf,
+    /// The file, which is read (again) at run time.
+    pub library: IbisLibrary,
     pub component: String,
-    pub manufacturer: Option<String>,
-    /// `[IBIS Ver]` and `[File Rev]`.
-    pub ibis_ver: String,
-    pub file_rev: Option<String>,
     pub pins: Vec<IbisPinDef>,
 }
 
-/// A checked function.
+/// The IBIS file of a part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IbisLibrary {
+    /// A file that has been read.
+    File {
+        /// The absolute path.
+        path: PathBuf,
+        /// `[Manufacturer]` of the component.
+        manufacturer: Option<String>,
+        /// `[IBIS Ver]` and `[File Rev]`.
+        ibis_ver: String,
+        file_rev: Option<String>,
+    },
+    /// A file that may be missing.
+    Deferred(DeferredLibrary),
+}
+
+impl IbisLibrary {
+    /// The path as written into netlists and the documentation.
+    pub fn path(&self) -> String {
+        match self {
+            IbisLibrary::File { path, .. } => spice_path(path),
+            IbisLibrary::Deferred(library) => library.path(),
+        }
+    }
+
+    pub fn deferred(&self) -> Option<&DeferredLibrary> {
+        match self {
+            IbisLibrary::File { .. } => None,
+            IbisLibrary::Deferred(library) => Some(library),
+        }
+    }
+}
+
+/// A function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IbisPinDef {
     pub option: IbisPinOption,
     /// The pins and their buffers: one for a pin, the non-inverting then the inverting pin of
-    /// a pair; empty for a series model.
+    /// a pair; empty for a series model, and if the file is deferred.
     pub buffers: Vec<BufferDef>,
-    /// The series model: of a series entry, or between the pins of a pair.
+    /// The series model: of a series entry, or between the pins of a pair. `None` if the file is
+    /// deferred.
     pub series: Option<String>,
 }
 
@@ -114,7 +154,8 @@ pub struct BufferDef {
 
 const CORNERS: [Corner; 3] = [Corner::Typ, Corner::Min, Corner::Max];
 
-/// Reads the file and checks the pins asked for.
+/// Reads the file and checks the pins asked for. A deferred file is only read for the checks, if it
+/// is there.
 ///
 /// # Errors
 ///
@@ -125,9 +166,48 @@ pub fn load_ibis_part(
     resolver: &mut Resolver,
 ) -> Result<IbisPartDef, IbisPartError> {
     let at = |key| move |error: Error| IbisPartError { key, error };
-    let path = resolver
-        .sim_library_path(&options.library)
-        .map_err(at(IbisPartKey::Library))?;
+    let library = match &options.library {
+        LibraryRef::Path(path) => {
+            let path =
+                existing_library(path, "IBIS file", resolver).map_err(at(IbisPartKey::Library))?;
+            return check_file(options, path, resolver);
+        }
+        LibraryRef::Deferred(library) => library,
+    };
+    let checked = if deferred_library_exists(library, resolver).map_err(at(IbisPartKey::Library))? {
+        let path = resolver
+            .deferred_library(library)
+            .map_err(|e| at(IbisPartKey::Library)(Error::new(e.into_message())))?;
+        Some(check_file(options, path, resolver)?)
+    } else {
+        None
+    };
+    let Some(component) = &options.component else {
+        let name = checked.map_or("...".to_string(), |part| part.component);
+        return Err(at(IbisPartKey::Component)(Error::new(format!(
+            "the part must not depend on a deferred library: add `component: {name:?}`"
+        ))));
+    };
+    Ok(IbisPartDef {
+        library: IbisLibrary::Deferred(library.clone()),
+        component: component.clone(),
+        pins: (options.pins.iter())
+            .map(|option| IbisPinDef {
+                option: option.clone(),
+                buffers: Vec::new(),
+                series: None,
+            })
+            .collect(),
+    })
+}
+
+/// Reads the file at `path` and checks the pins asked for.
+fn check_file(
+    options: &IbisPartOptions,
+    path: PathBuf,
+    resolver: &mut Resolver,
+) -> Result<IbisPartDef, IbisPartError> {
+    let at = |key| move |error: Error| IbisPartError { key, error };
     let file = resolver
         .ibis_file(&path)
         .map_err(at(IbisPartKey::Library))?;
@@ -140,11 +220,13 @@ pub fn load_ibis_part(
         .map(|(index, option)| check_pin(&file, component, option, index))
         .collect::<Result<_, _>>()?;
     Ok(IbisPartDef {
-        path,
+        library: IbisLibrary::File {
+            path,
+            manufacturer: component.manufacturer.clone(),
+            ibis_ver: file.header.ibis_ver.clone(),
+            file_rev: file.header.file_rev.clone(),
+        },
         component: component.name.clone(),
-        manufacturer: component.manufacturer.clone(),
-        ibis_ver: file.header.ibis_ver.clone(),
-        file_rev: file.header.file_rev.clone(),
         pins,
     })
 }
@@ -242,6 +324,17 @@ fn check_pin(
                 return Err(error(IbisPinField::Pin, explain(file, component, &e)));
             }
         }
+    }
+    if option.driver
+        && let Some(buffer) = buffers.iter().find(|b| !b.driver)
+    {
+        return Err(error(
+            IbisPinField::Driver,
+            Error::new(format!(
+                "pin `{}` has the model `{}` ({}), which does not drive; receive it instead",
+                buffer.pin, buffer.model, buffer.model_type
+            )),
+        ));
     }
     Ok(IbisPinDef {
         option: option.clone(),
@@ -403,6 +496,7 @@ mod tests {
             kind,
             pin: pin.into(),
             model: model.map(Into::into),
+            driver: false,
         }
     }
 
@@ -445,12 +539,21 @@ mod tests {
             &mut resolver,
         )
         .unwrap();
-        assert!(part.path.ends_with("tests/fixtures/models/ibis_part.ibs"));
-        assert!(part.path.is_absolute());
-        assert_eq!(resolver.files, std::slice::from_ref(&part.path));
+        let IbisLibrary::File {
+            path,
+            manufacturer,
+            file_rev,
+            ..
+        } = &part.library
+        else {
+            panic!("{:?}", part.library);
+        };
+        assert!(path.ends_with("tests/fixtures/models/ibis_part.ibs"));
+        assert!(path.is_absolute());
+        assert_eq!(resolver.files, std::slice::from_ref(path));
         assert_eq!(part.component, "Chip");
-        assert_eq!(part.manufacturer.as_deref(), Some("Example Corp."));
-        assert_eq!(part.file_rev.as_deref(), Some("1.2"));
+        assert_eq!(manufacturer.as_deref(), Some("Example Corp."));
+        assert_eq!(file_rev.as_deref(), Some("1.2"));
         let models = |i: usize| -> Vec<(&str, &str)> {
             part.pins[i]
                 .buffers
@@ -495,10 +598,38 @@ mod tests {
         let (key, message) = error(&opts);
         assert_eq!(key, IbisPartKey::Library);
         assert!(message.starts_with("IBIS file not found ("), "{message}");
+        assert!(message.contains("deferred("), "{message}");
         opts.library = "models/amp.lib".into();
         let (key, message) = error(&opts);
         assert_eq!(key, IbisPartKey::Library);
         assert!(message.contains("amp.lib: "), "{message}");
+    }
+
+    /// A deferred file is checked if it is there, and the part is the same either way.
+    #[test]
+    fn test_deferred() {
+        let resolver = |models: Option<&'static str>| {
+            Resolver::new("/crate", move |name| {
+                models.filter(|_| name == "MODELS").map(str::to_string)
+            })
+        };
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/models");
+        let load = |models, component: Option<&str>, p: &str| {
+            let mut options = options(component, vec![pin("f", IbisPinKind::Single, p, None)]);
+            let library = DeferredLibrary::Path("${MODELS}/ibis_part.ibs".into());
+            options.library = LibraryRef::Deferred(library);
+            load_ibis_part(&options, &mut resolver(models))
+        };
+        let part = load(None, Some("Chip"), "3").unwrap();
+        assert_eq!(part.library.path(), "${MODELS}/ibis_part.ibs");
+        assert!(part.pins[0].buffers.is_empty());
+        assert_eq!(load(Some(fixtures), Some("Chip"), "3").unwrap(), part);
+        assert!(load(None, Some("Chip"), "TX").is_ok());
+        let e = load(Some(fixtures), Some("Chip"), "TX").unwrap_err();
+        assert_eq!(e.key, pin_key(0, IbisPinField::Pin));
+        let e = load(None, None, "3").unwrap_err();
+        assert_eq!(e.key, IbisPartKey::Component);
+        assert!(e.error.message.contains("add `component: \"...\"`"));
     }
 
     #[test]

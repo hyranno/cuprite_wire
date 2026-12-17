@@ -81,6 +81,21 @@ impl ModelLibrary {
         self.library.external()
     }
 
+    /// Where the library is now.
+    pub(crate) fn locate(&self) -> Result<PathBuf, Unavailable> {
+        let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
+        let path = resolver.deferred_library(&self.library);
+        path.map_err(|e| match e {
+            Unavailable::Invalid(reason) if self.library.is_relative() => {
+                Unavailable::Invalid(format!(
+                    "{reason} (start a path in your crate with \
+                     `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/...\")`)"
+                ))
+            }
+            e => e,
+        })
+    }
+
     /// The dialect given for the library; `None` if it is detected.
     pub fn dialect(&self) -> Option<SpiceDialect> {
         self.dialect
@@ -139,11 +154,32 @@ pub struct LibraryModel {
     pub library: ModelLibrary,
     /// The port of the model for each of [`SpiceElement::nodes`].
     pub ports: Vec<String>,
+    /// Set if the part reads the library itself, as those of IBIS files do, and could not.
+    failure: Option<Failure>,
+}
+
+/// Why a part could not read the model of its library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Failure {
+    /// The model, for the error.
+    model: String,
+    error: Unavailable,
 }
 
 impl LibraryModel {
     pub(crate) fn new(library: ModelLibrary, ports: Vec<String>) -> Self {
-        LibraryModel { library, ports }
+        LibraryModel {
+            library,
+            ports,
+            failure: None,
+        }
+    }
+
+    /// The model `model` that the part could not read: the error when the SPICE netlist is made.
+    #[cfg(feature = "ibis")]
+    pub(crate) fn failed(mut self, model: String, error: Unavailable) -> Self {
+        self.failure = Some(Failure { model, error });
+        self
     }
 }
 
@@ -187,7 +223,12 @@ fn resolve_element(
     ref_name: &str,
     pins: &PartPins,
 ) -> Result<(), CircuitErrorKind> {
-    let Some(LibraryModel { library, ports }) = &element.library else {
+    let Some(LibraryModel {
+        library,
+        ports,
+        failure,
+    }) = &element.library
+    else {
         return Ok(());
     };
     let args = element.args.trim();
@@ -195,6 +236,7 @@ fn resolve_element(
         Some((name, params)) => (name, params.trim_start()),
         None => (args, ""),
     };
+    let name = failure.as_ref().map_or(name, |failure| &failure.model);
     let missing = |reason: String| CircuitErrorKind::SpiceLibraryMissing {
         ref_name: ref_name.to_string(),
         model: name.to_string(),
@@ -207,17 +249,15 @@ fn resolve_element(
         library: library.path(),
         reason,
     };
+    let path = match failure {
+        Some(failure) => Err(failure.error.clone()),
+        None => library.locate(),
+    }
+    .map_err(|e| match e {
+        Unavailable::Missing(reason) => missing(reason),
+        Unavailable::Invalid(reason) => invalid(reason),
+    })?;
     let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
-    let path = resolver
-        .deferred_library(&library.library)
-        .map_err(|e| match e {
-            Unavailable::Missing(reason) => missing(reason),
-            Unavailable::Invalid(reason) if library.library.is_relative() => invalid(format!(
-                "{reason} (start a path in your crate with \
-                 `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/...\")`)"
-            )),
-            Unavailable::Invalid(reason) => invalid(reason),
-        })?;
     let binding = ModelBinding {
         library: LibraryRef::Deferred(library.library.clone()),
         name: name.to_string(),

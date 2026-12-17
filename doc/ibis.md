@@ -80,7 +80,10 @@ let io = IbisBuffer::of_pin_model(&ibs, "MCU", "14", "IO_8MA", Corner::Typ)?;
 - For a pin naming a `[Model Selector]`, `of_pin` takes its default (first) model and
   `IbisBuffer::of_pin_model(&file, component, pin, model, corner)` one of the others
   (`file.model_selector(name)` lists them with their descriptions).
-- The errors (`IbisBufferError`) are `Read` (the file), `Lookup` (no such component, pin, model
+- `read_library` reads a file that may be missing, given by a path with environment variables or by an
+  `ExternalLibrary`, which says where to get it
+  ([`ibis_part_macro.md`](ibis_part_macro.md#5-files-that-may-be-missing) section 5).
+- The errors (`IbisBufferError`) are `Read` (the file), `Missing` (a file of `read_library`), `Lookup` (no such component, pin, model
   or pair, with what the file has) and `Subcircuit` (the model cannot be simulated).
 
 ## 3. Corners and models

@@ -551,8 +551,8 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |
-| `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). For an `ExternalLibrary`, it says where to get it. Those of all the parts are reported at once |
-| `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, ngspice cannot read it, or a file of an `ExternalLibrary` is not the one declared |
+| `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). For an `ExternalLibrary`, it says where to get it. Also for the IBIS file of a part of `kicad_part!`. Those of all the parts are reported at once |
+| `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, ngspice cannot read it, a file of an `ExternalLibrary` is not the one declared, or an IBIS model cannot drive the levels given |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
