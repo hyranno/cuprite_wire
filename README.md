@@ -40,7 +40,8 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   `embedded-hal` traits (`cuprite_wire_embedded_hal`), and Verilog designs run in the circuit
   through XSPICE (built with Verilator). A co-simulation can also run in a web page, built for
   WebAssembly, with controls the page changes while the circuit runs (`cuprite_wire_web`). Vendor
-  models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes.
+  models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes;
+  those that may not be redistributed are declared by the parts and downloaded with `cargo cuprite`.
   The simulation covers the circuit, not the layout: parasitics of traces and coupling between parts
   are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3.6).
 - **Verification.** Tests measure what the simulations give (rise times, overshoot, distortion,
@@ -121,7 +122,7 @@ program or shim with this note.
 | [`doc/boards.md`](doc/boards.md) | a product of several boards: wiring, ERC and simulation of the whole, a netlist per board |
 | [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew |
 | [`doc/kicad_part_macro.md`](doc/kicad_part_macro.md) | generating parts from KiCad symbols and footprints |
-| [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
+| [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects, vendor models that are not in the crate (`cargo-cuprite`) |
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
 | [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences |

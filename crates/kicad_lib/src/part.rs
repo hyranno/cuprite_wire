@@ -1589,7 +1589,7 @@ mod tests {
         let files = dir.join(library.key());
         assert!(load(&library, "1").unwrap_err().ends_with(&format!(
             "there is no vsup01.lib, vsup01_aux.lib in {}; get it from https://example.com/vsup.zip \
-             (see https://example.com/vsup), and put it there",
+             (see https://example.com/vsup), and put it there (`cargo cuprite fetch` does both)",
             files.display()
         )));
         // A wrong declaration is an error without the files.

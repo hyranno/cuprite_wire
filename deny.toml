@@ -17,6 +17,9 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+# The certificates of Mozilla as data, with a permissive license for data. Only a build of
+# cargo-cuprite for Android or WebAssembly would have them.
+exceptions = [{ crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] }]
 
 [bans]
 wildcards = "deny"

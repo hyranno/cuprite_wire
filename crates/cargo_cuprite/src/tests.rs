@@ -1,0 +1,298 @@
+use std::cell::RefCell;
+
+use super::*;
+use crate::{
+    project::Package,
+    test_util::{TempDir, zip},
+};
+
+const AMP: &[u8] = b".subckt amp 1 2\n.ends\n";
+const AUX: &[u8] = b"* aux\n";
+const DIODE: &[u8] = b".model d1 D\n";
+
+/// A crate `parts` whose `Cargo.toml` declares `amp` (two files in an archive) and `page` (with only a
+/// page), and whose source declares `amp` again and `d1.lib` in the same archive.
+fn project(dir: &TempDir) -> Vec<Package> {
+    let hashes = |text: &str| {
+        text.replace("AMP", &sha256_hex(AMP))
+            .replace("AUX", &sha256_hex(AUX))
+            .replace("DIODE", &sha256_hex(DIODE))
+    };
+    let manifest = hashes(
+        r#"
+[package.metadata.cuprite_wire.models.amp]
+url = "https://example.com/get/models.zip?v=1"
+page = "https://example.com/amp"
+files = { "amp.lib" = "AMP", "sub/aux.lib" = "AUX" }
+
+[package.metadata.cuprite_wire.models.page]
+page = "https://example.com/page"
+files = { "page.lib" = "AUX" }
+"#,
+    );
+    let source = hashes(
+        r#"
+spice_part! { struct Amp { library: external {
+    url: "https://example.com/get/models.zip?v=1",
+    page: "https://example.com/amp",
+    files: { "sub/aux.lib" => "AUX", "amp.lib" => "AMP" },
+    entry: "amp.lib",
+} } }
+spice_part! { struct Diode { library: external {
+    url: "https://example.com/get/models.zip?v=1",
+    files: { "d1.lib" => "DIODE" },
+} } }
+spice_part! { struct Bad { library: external { url: URL } } }
+"#,
+    );
+    vec![Package {
+        name: "parts".into(),
+        version: "1.0.0".into(),
+        manifest: dir.write("parts/Cargo.toml", manifest.as_bytes()),
+        sources: [(dir.write("parts/src/lib.rs", source.as_bytes()).parent())
+            .unwrap()
+            .to_path_buf()]
+        .into(),
+    }]
+}
+
+fn store(dir: &TempDir) -> Store {
+    let models = dir.path().join("models").to_str().unwrap().to_string();
+    Store::with_env(move |name| (name == "CUPRITE_WIRE_MODELS_DIR").then(|| models.clone()))
+        .unwrap()
+}
+
+/// Runs `run` on the project in `dir`; returns its result and what it printed.
+fn with_app(
+    dir: &TempDir,
+    run: impl FnOnce(&mut App) -> Result<(), String>,
+) -> (Result<(), String>, String) {
+    let (models, unreadable) = models::collect(&project(dir)).unwrap();
+    assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+    assert!(
+        unreadable[0].starts_with("parts 1.0.0, src/lib.rs:12: `url` cannot be read"),
+        "{unreadable:?}"
+    );
+    let mut out = Vec::new();
+    let result = run(&mut App {
+        models,
+        store: store(dir),
+        out: &mut out,
+    });
+    (result, String::from_utf8(out).unwrap())
+}
+
+fn archive() -> Vec<u8> {
+    zip(&[
+        ("readme.txt", b"hello"),
+        ("v1/AMP.LIB", AMP),
+        ("v1/aux.lib", AUX),
+        ("d1.lib", DIODE),
+    ])
+}
+
+/// Runs `fetch` with `content` for every URL; returns the URLs too.
+fn fetch(
+    dir: &TempDir,
+    names: &[&str],
+    content: &Result<Vec<u8>, String>,
+) -> (Result<(), String>, String, Vec<String>) {
+    let urls = RefCell::new(Vec::new());
+    let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+    let (result, out) = with_app(dir, |app| {
+        app.fetch(
+            &names,
+            &|url| {
+                urls.borrow_mut().push(url.to_string());
+                content.clone()
+            },
+            &mut |_| Ok(true),
+        )
+    });
+    (result, out, urls.into_inner())
+}
+
+#[test]
+fn test_fetch() {
+    let dir = TempDir::new();
+    let (result, out, urls) = fetch(&dir, &["amp", "d1.lib"], &Ok(archive()));
+    result.unwrap();
+    assert_eq!(
+        urls,
+        ["https://example.com/get/models.zip?v=1"],
+        "one download"
+    );
+    assert!(
+        out.contains(
+            "get it from https://example.com/get/models.zip?v=1 (see https://example.com/amp)"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("amp (amp.lib, sub/aux.lib): put into"),
+        "{out}"
+    );
+    let (result, out) = with_app(&dir, |app| {
+        let amp = app.store.dir_of(&app.models[0]);
+        assert_eq!(std::fs::read(amp.join("sub/aux.lib")).unwrap(), AUX);
+        assert_eq!(std::fs::read_dir(&amp).unwrap().count(), 2, "nothing else");
+        app.list()
+    });
+    result.unwrap();
+    for expected in [
+        "\namp (amp.lib, sub/aux.lib): there\n",
+        "\n  used by parts 1.0.0 (amp in Cargo.toml, src/lib.rs:2)\n",
+        "\npage (page.lib): missing\n  get it from the page https://example.com/page\n",
+        "\nd1.lib: there\n",
+    ] {
+        assert!(out.contains(expected), "{expected:?} in {out}");
+    }
+    // Nothing is downloaded again; what has only a page has to be downloaded by hand.
+    let (result, _, urls) = fetch(&dir, &[], &Ok(archive()));
+    let message = result.unwrap_err();
+    assert!(urls.is_empty());
+    assert!(
+        message.starts_with("1 model still missing\npage (page.lib):"),
+        "{message}"
+    );
+    assert!(message.contains("from https://example.com/page, then run `cargo cuprite add <file>`"));
+    let (result, out, _) = fetch(&dir, &["amp"], &Ok(archive()));
+    result.unwrap();
+    assert_eq!(out, "all the models are there\n");
+}
+
+#[test]
+fn test_fetch_failures() {
+    let dir = TempDir::new();
+    let failed = |names: &[&str], content| fetch(&dir, names, &content).0.unwrap_err();
+    // A new version of a file: the hashes are shown.
+    let content = zip(&[("v2/amp.lib", b"new"), ("aux.lib", AUX)]);
+    let message = failed(&["amp"], Ok(content));
+    let (old, new) = (sha256_hex(AMP), sha256_hex(b"new"));
+    let expected = format!("amp.lib with the SHA-256 {old} is not there (v2/amp.lib has {new})");
+    assert!(message.contains(&expected), "{message}");
+    assert!(!message.contains("aux.lib with"), "{message}");
+    let message = failed(
+        &["amp"],
+        Ok(b"\n<!DOCTYPE html><title>Log in</title>".to_vec()),
+    );
+    assert!(message.contains("gave a web page"), "{message}");
+    let message = failed(&["parts"], Err("no network".into()));
+    assert!(message.starts_with("3 models still missing"), "{message}");
+    assert!(message.contains("no network"), "{message}");
+    let message = failed(&["opa"], Ok(Vec::new()));
+    assert!(message.contains("is called \"opa\""), "{message}");
+    // Not confirmed.
+    let (result, _) = with_app(&dir, |app| {
+        app.fetch(&[], &|_| panic!("downloaded"), &mut |question| {
+            assert!(question.contains("Download 2 models into "), "{question}");
+            Ok(false)
+        })
+    });
+    assert_eq!(result.unwrap_err(), "nothing was downloaded");
+}
+
+#[test]
+fn test_add() {
+    let dir = TempDir::new();
+    let add = |path: PathBuf| with_app(&dir, |app| app.add(&[path]));
+    // One of the two files of `amp`.
+    let (result, _) = add(dir.write("downloads/my.lib", AMP));
+    let message = result.unwrap_err();
+    assert!(
+        message.starts_with("1 model still not complete\namp (amp.lib, sub/aux.lib): sub/aux.lib"),
+        "{message}"
+    );
+    // The other, which is `page.lib` too, in a directory.
+    dir.write("downloads/sub/aux.lib", AUX);
+    let (result, out) = add(dir.path().join("downloads"));
+    result.unwrap();
+    assert_eq!(out.lines().count(), 3, "{out}");
+    let (result, _) = add(dir.write("models.zip", &archive()));
+    result.unwrap();
+    with_app(&dir, |app| {
+        for model in &app.models {
+            app.store.check(model).unwrap();
+        }
+        Ok(())
+    })
+    .0
+    .unwrap();
+    let (result, _) = add(dir.write("other.lib", b"other"));
+    assert!(result.unwrap_err().starts_with("no file is one"));
+}
+
+#[test]
+fn test_changed_file() {
+    let dir = TempDir::new();
+    let path = with_path(&dir);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"something else").unwrap();
+    let (_, out) = with_app(&dir, |app| app.list());
+    assert!(out.contains("\nd1.lib: not usable\n"), "{out}");
+    fetch(&dir, &["d1.lib"], &Ok(DIODE.to_vec())).0.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), DIODE);
+}
+
+/// The path of `d1.lib`.
+fn with_path(dir: &TempDir) -> PathBuf {
+    let (models, _) = models::collect(&project(dir)).unwrap();
+    let model = models.iter().find(|model| model.title() == "d1.lib");
+    store(dir).dir_of(model.unwrap()).join("d1.lib")
+}
+
+#[test]
+fn test_hash() {
+    let dir = TempDir::new();
+    let files = [
+        dir.write("a.lib", AMP),
+        dir.write("b.zip", &zip(&[("sub/b.lib", AUX)])),
+    ];
+    let hashed = |toml| {
+        let mut out = Vec::new();
+        hash(&files, toml, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let (amp, aux) = (sha256_hex(AMP), sha256_hex(AUX));
+    assert_eq!(
+        hashed(false),
+        format!("\"a.lib\" => \"{amp}\",\n\"sub/b.lib\" => \"{aux}\",\n")
+    );
+    assert_eq!(
+        hashed(true),
+        format!("\"a.lib\" = \"{amp}\"\n\"sub/b.lib\" = \"{aux}\"\n")
+    );
+}
+
+#[test]
+fn test_args() {
+    let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
+    let action = |text: &str| parse(text).unwrap().action;
+    assert_eq!(action("cuprite models"), Action::Models);
+    assert_eq!(action("models"), Action::Models);
+    assert_eq!(action(""), Action::Help);
+    assert_eq!(action("cuprite fetch --help"), Action::Help);
+    assert_eq!(action("-V"), Action::Version);
+    let fetch = parse("cuprite fetch --yes a --manifest-path=b/Cargo.toml").unwrap();
+    assert_eq!(fetch.manifest, Some("b/Cargo.toml".into()));
+    assert_eq!(
+        fetch.action,
+        Action::Fetch {
+            names: vec!["a".into()],
+            yes: true
+        }
+    );
+    assert_eq!(action("add -- -a.zip"), Action::Add(vec!["-a.zip".into()]));
+    for (text, expected) in [
+        ("cuprite get", "unknown command get"),
+        ("cuprite add", "add needs a file"),
+        ("cuprite models --yes", "--yes is for fetch"),
+        ("cuprite fetch --toml", "--toml is for hash"),
+        ("cuprite models a", "models takes no names"),
+        ("cuprite fetch --all", "unknown option --all"),
+        ("cuprite fetch --manifest-path", "--manifest-path needs"),
+    ] {
+        let message = parse(text).unwrap_err();
+        assert!(message.starts_with(expected), "{message}");
+    }
+}

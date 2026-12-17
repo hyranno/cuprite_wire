@@ -151,4 +151,5 @@ The keys, the place of the files and `CUPRITE_WIRE_REQUIRE_MODELS` are those of 
   written, with the variables, and its `declaration()`.
 
 Without a macro, `spice::ibis::read_library` reads such a file, given by a path with variables or an
-`ExternalLibrary`.
+`ExternalLibrary`. `cargo cuprite fetch` downloads declared IBIS files too
+([`spice_part_macro.md`](spice_part_macro.md#75-getting-the-models) section 7.5).

@@ -15,9 +15,7 @@ proc-macro = true
 doctest = false
 
 [dependencies]
-cuprite_wire_kicad_lib.workspace = true
+cuprite_wire_kicad_lib = { workspace = true, features = ["manifest"] }
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 syn = { version = "3.0.10", features = ["full"] }
-# The models declared in Cargo.toml (src/external.rs).
-toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }

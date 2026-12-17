@@ -1,0 +1,22 @@
+[package]
+name = "cargo-cuprite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["kicad", "spice", "circuit-design", "cargo-subcommand"]
+categories = ["development-tools::cargo-plugins", "simulation", "science"]
+description = "Cargo subcommand for cuprite_wire: gets the vendor models the parts of a project declare"
+
+[dependencies]
+cuprite_wire_kicad_lib = { workspace = true, features = ["manifest"] }
+# The lines of the declarations, for messages.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs"] }
+serde_json = "1.0.157"
+syn = { version = "3.0.10", default-features = false, features = ["parsing"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
+# The certificates are those of the system, so that a company's proxy works.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
