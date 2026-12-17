@@ -40,6 +40,27 @@ const fn device(
     }
 }
 
+/// The devices that can be given for a `.model`, as KiCad's `Sim.Device`.
+pub const DEVICE_NAMES: &[&str] = &["D", "NPN", "PNP", "NMOS", "PMOS", "NJFET", "PJFET"];
+
+/// The device named `sim_device` (one of [`DEVICE_NAMES`]) whose terminals are mapped to `ports`. A
+/// MOSFET has a bulk terminal only if it is mapped: that of a `VDMOS` has none.
+pub(crate) fn given_device<'a>(
+    sim_device: &str,
+    ports: impl IntoIterator<Item = &'a str>,
+) -> ModelDevice {
+    let (_, mut device) = *MODEL_DEVICES
+        .iter()
+        .find(|(_, device)| device.sim_device == sim_device)
+        .expect("one of DEVICE_NAMES");
+    if device.letter == 'M'
+        && !(ports.into_iter()).any(|port| port.eq_ignore_ascii_case("B") || port == "4")
+    {
+        device.terminals = THREE_TERMINAL_FET;
+    }
+    device
+}
+
 /// The device of a `.model` of `model_type` (lowercase) defined by `text` (the `.model`
 /// statement, which tells the channel of a VDMOS).
 pub fn model_device(model_type: &str, text: &str) -> Option<ModelDevice> {
@@ -64,6 +85,16 @@ fn has_pchan(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_given_devices() {
+        for name in DEVICE_NAMES {
+            assert_eq!(given_device(name, []).sim_device, *name);
+        }
+        assert_eq!(given_device("PMOS", ["D", "G", "S"]).terminals.len(), 3);
+        assert_eq!(given_device("NMOS", ["d", "g", "s", "b"]).terminals, MOSFET);
+        assert_eq!(given_device("NJFET", ["B"]).terminals, THREE_TERMINAL_FET);
+    }
 
     #[test]
     fn test_model_devices() {

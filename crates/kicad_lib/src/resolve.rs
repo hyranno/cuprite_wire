@@ -60,6 +60,11 @@ impl Resolver {
         }
     }
 
+    /// Whether the environment variable `name` is set, and not to `0`.
+    pub(crate) fn flag(&mut self, name: &str) -> bool {
+        self.var(name).is_some_and(|value| value != "0")
+    }
+
     fn var(&mut self, name: &str) -> Option<String> {
         if !self.env_vars.iter().any(|v| v == name) {
             self.env_vars.push(name.to_string());
@@ -157,8 +162,7 @@ impl Resolver {
 
     /// Resolves a `Sim.Library` value: expands `${VAR}` and makes relative paths absolute.
     /// `${KIPRJMOD}`, the project directory for KiCad, is the directory relative paths are
-    /// resolved against (`sim_library_dir`, or the manifest directory). Without one, as at run
-    /// time, relative paths stay relative, and `${KIPRJMOD}` is an environment variable.
+    /// resolved against (`sim_library_dir`, or the manifest directory).
     ///
     /// # Errors
     ///
@@ -168,10 +172,28 @@ impl Resolver {
             Some(dir) => self.manifest_dir.join(dir),
             None => self.manifest_dir.clone(),
         };
+        self.library_path(value, Some(&base))
+    }
+
+    /// Resolves the path of a library that is read when the program runs, as it is then: what the
+    /// options of a macro give does not count, so relative paths stay relative, and `${KIPRJMOD}`
+    /// is an environment variable.
+    ///
+    /// # Errors
+    ///
+    /// If a variable in the value is not set.
+    pub fn deferred_library_path(&mut self, value: &str) -> Result<PathBuf, Error> {
+        self.library_path(value, None)
+    }
+
+    /// `value` with its variables expanded, relative to `base`.
+    fn library_path(&mut self, value: &str, base: Option<&Path>) -> Result<PathBuf, Error> {
         let expanded = text_var::expand(value, |name| {
             if is_symbol_dir_var(name) {
-                Ok(Some(self.symbol_dir().to_string_lossy().into_owned()))
-            } else if name == "KIPRJMOD" && !base.as_os_str().is_empty() {
+                let overridden = self.symbol_dir.clone().filter(|_| base.is_some());
+                let dir = self.dir(overridden, &SYMBOL_DIR_ENVS, DEFAULT_SYMBOL_DIR);
+                Ok(Some(dir.to_string_lossy().into_owned()))
+            } else if let Some(base) = base.filter(|_| name == "KIPRJMOD") {
                 Ok(Some(base.to_string_lossy().into_owned()))
             } else {
                 self.var(name).map(Some).ok_or_else(|| {
@@ -181,12 +203,8 @@ impl Resolver {
                 })
             }
         })?;
-        let path = PathBuf::from(expanded);
-        Ok(if path.is_absolute() {
-            path
-        } else {
-            base.join(path)
-        })
+        // An absolute path replaces the base.
+        Ok(base.unwrap_or(Path::new("")).join(expanded))
     }
 
     /// Reads and parses the file (`what`, for the error if it does not exist), and tracks it.
@@ -301,15 +319,28 @@ mod tests {
             PathBuf::from("/crate/spice/d.lib")
         );
         assert!(resolver.sim_library_path("${NONE}/d.lib").is_err());
-        // Without a directory, it is not the root.
-        assert!(
-            Resolver::new("", |_| None)
-                .sim_library_path("${KIPRJMOD}/d.lib")
-                .is_err()
+        // At run time there is no project directory, and no option of a macro.
+        assert!(resolver.deferred_library_path("${KIPRJMOD}/d.lib").is_err());
+        assert_eq!(
+            resolver.deferred_library_path("d.lib").unwrap(),
+            PathBuf::from("d.lib")
+        );
+        resolver.symbol_dir = Some("sym".into());
+        assert_eq!(
+            resolver
+                .deferred_library_path("${KICAD9_SYMBOL_DIR}/d.lib")
+                .unwrap(),
+            PathBuf::from("/usr/share/kicad/symbols/d.lib")
         );
         assert_eq!(
             resolver.env_vars,
-            ["KICAD10_SYMBOL_DIR", "KICAD9_SYMBOL_DIR", "MODELS", "NONE"]
+            [
+                "KICAD10_SYMBOL_DIR",
+                "KICAD9_SYMBOL_DIR",
+                "MODELS",
+                "NONE",
+                "KIPRJMOD"
+            ]
         );
     }
 

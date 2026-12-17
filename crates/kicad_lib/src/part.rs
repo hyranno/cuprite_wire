@@ -1,11 +1,11 @@
 //! Turning a symbol (and a footprint), or a SPICE model, into the description of a part, as the
 //! macros generate it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Error,
-    binding::{self, BindOptions, BindingField, ModelBinding, PartPins},
+    binding::{self, BindOptions, BindingField, ModelBinding, PartPin, PartPins},
     naming::LibId,
     resolve::Resolver,
     sim::{
@@ -89,6 +89,9 @@ pub struct PartOptions {
 pub struct SpicePartOptions {
     pub common: CommonOptions,
     pub model: ModelBinding,
+    /// The ports of the model, which are the pins in this order; `None` to take them from the
+    /// library, or from the device of a deferred one.
+    pub ports: Option<Vec<String>>,
 }
 
 /// The option an error is about, so that the macro can point at it.
@@ -99,6 +102,8 @@ pub enum OptionKey {
     Value,
     RefPrefix,
     Pins,
+    /// `ports` of `spice_part!`.
+    Ports,
     InternalConnections,
     ExtraPads,
     UnitPins,
@@ -333,6 +338,7 @@ impl SymbolPart<'_> {
             (SpiceOption::None, true) => SpiceDef::Unsupported,
             (SpiceOption::Excluded, true) => SpiceDef::Excluded,
             (SpiceOption::Auto, false) => {
+                check_deferred(&options.sim, &options.common)?;
                 let elements = sim_block(
                     &options.sim,
                     options.common.sim_model,
@@ -613,20 +619,45 @@ pub fn load_spice_part(
     resolver: &mut Resolver,
 ) -> Result<PartDef, PartError> {
     let common = &options.common;
+    check_deferred(std::slice::from_ref(&options.model), common)?;
+    let given = given_ports(options, resolver)?;
+    let given_pins: Option<Vec<PartPin>> = given.as_ref().map(|ports| {
+        ports
+            .iter()
+            .map(|port| PartPin {
+                id: port.clone(),
+                name: None,
+            })
+            .collect()
+    });
     let bind_options = BindOptions {
-        pins: PartPins::Ports,
+        pins: given_pins
+            .as_deref()
+            .map_or(PartPins::Ports, PartPins::Given),
         strict: true,
         internal_connections: &[],
         mode: common.sim_model,
     };
     let model = ModelBinding {
-        pins: Vec::new(),
+        // Each pin is the port of its name.
+        pins: given
+            .iter()
+            .flatten()
+            .map(|port| (port.clone(), port.clone()))
+            .collect(),
         unused: Vec::new(),
         suffix: String::new(),
         ..options.model.clone()
     };
     let Elements { mut elements, .. } =
-        binding::bind(&[model], &bind_options, resolver).map_err(model_error)?;
+        binding::bind(&[model], &bind_options, resolver).map_err(|e| match e.field {
+            BindingField::Pins => PartError {
+                key: OptionKey::Ports,
+                entry: e.entry,
+                error: e.error,
+            },
+            _ => model_error(e),
+        })?;
     let info = match elements.as_slice() {
         [
             ElementDef {
@@ -635,8 +666,9 @@ pub fn load_spice_part(
         ] => info.clone(),
         _ => unreachable!("`bind` makes one element per binding, with the info of its model"),
     };
-    let mut pins: Vec<PinDef> = info
-        .ports
+    let mut pins: Vec<PinDef> = given
+        .as_ref()
+        .unwrap_or(&info.ports)
         .iter()
         .map(|port| PinDef {
             id: port.clone(),
@@ -651,7 +683,13 @@ pub fn load_spice_part(
         &common.pins,
         PinKeys::PortNames { model: &info.name },
     )?;
-    elements[0].nodes = pins.iter().map(|pin| pin.id.clone()).collect();
+    let ids: BTreeMap<&str, &str> = pins
+        .iter()
+        .map(|pin| (pin.pad.as_str(), pin.id.as_str()))
+        .collect();
+    for node in &mut elements[0].nodes {
+        *node = ids[node.as_str()].to_string();
+    }
     let internal_connections = check_internal_connections(&common.internal_connections, &pins)?;
     let ref_prefix = match (&common.ref_prefix, elements[0].device) {
         (Some(ref_prefix), _) => ref_prefix.clone(),
@@ -676,6 +714,83 @@ pub fn load_spice_part(
         pin_constants,
         units: Vec::new(),
     })
+}
+
+/// The ports of the model given in the macro: by `ports`, or the terminals of the device of a deferred
+/// `.model`.
+fn given_ports(
+    options: &SpicePartOptions,
+    resolver: &mut Resolver,
+) -> Result<Option<Vec<String>>, PartError> {
+    if let Some(ports) = &options.ports {
+        let mut seen = BTreeSet::new();
+        for (entry, port) in ports.iter().enumerate() {
+            if port.is_empty() {
+                return err_at(OptionKey::Ports, entry, "empty port name");
+            }
+            if !seen.insert(port.to_ascii_lowercase()) {
+                return err_at(
+                    OptionKey::Ports,
+                    entry,
+                    format!("port {port:?} is given twice"),
+                );
+            }
+        }
+        if ports.is_empty() {
+            return err(OptionKey::Ports, "the model has no ports");
+        }
+        return Ok(Some(ports.clone()));
+    }
+    if !options.model.deferred {
+        return Ok(None);
+    }
+    let library = OptionKey::Model {
+        element: 0,
+        field: BindingField::Library,
+    };
+    match options.model.device {
+        Some("NMOS" | "PMOS") => err(
+            library,
+            "a deferred MOSFET needs its terminals, as not every type has a bulk terminal: add \
+             `ports: [\"D\", \"G\", \"S\"]` for a VDMOS, or `ports: [\"D\", \"G\", \"S\", \"B\"]`",
+        ),
+        Some(device) => {
+            let device = binding::given_device(device, []);
+            Ok(Some(
+                device.terminals.iter().map(|t| t.to_string()).collect(),
+            ))
+        }
+        None => {
+            // To copy, if the library is there.
+            let info = binding::deferred_model(&options.model, resolver).map_err(model_error)?;
+            let add = match info {
+                Some(info) if info.model_type.is_some() => format!("`device: {}`", info.sim_device),
+                Some(info) => format!("`ports: {:?}`", info.ports),
+                None => "`ports: [\"IN\", \"OUT\", ...]`, the ports of the .subckt, or the `device` of a \
+                         .model"
+                    .to_string(),
+            };
+            err(
+                library,
+                format!("the pins of the part must not depend on a deferred library: add {add}"),
+            )
+        }
+    }
+}
+
+/// An error if a deferred library would have to be copied into the code.
+fn check_deferred(models: &[ModelBinding], common: &CommonOptions) -> Result<(), PartError> {
+    match models.iter().position(|model| model.deferred) {
+        Some(element) if common.sim_model == ModelMode::Inline => err(
+            OptionKey::Model {
+                element,
+                field: BindingField::Library,
+            },
+            "`sim_model: inline` copies the model into the code, but a deferred library is read only when \
+             the SPICE netlist is made; leave out `sim_model`",
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// A reference prefix starts with a letter, has only letters, digits and `_`, and does not end
@@ -1250,6 +1365,7 @@ mod tests {
                 params: vec![("VTH".into(), "0.6".into())],
                 ..Default::default()
             },
+            ports: None,
         };
         let part = load_spice_part(&opts, &mut resolver()).unwrap();
         assert!(part.kicad.is_none());
@@ -1279,5 +1395,217 @@ mod tests {
         opts.model.params.clear();
         let part = load_spice_part(&opts, &mut resolver()).unwrap();
         assert_eq!((part.ref_prefix.as_str(), part.pins.len()), ("D", 2));
+    }
+
+    /// `${MODELS}` is the directory of the models (`present`), or not set.
+    fn env_resolver(present: bool, require: &'static str) -> Resolver {
+        let fixtures = resolver().manifest_dir;
+        let models = fixtures.join("models").to_string_lossy().into_owned();
+        let mut resolver = Resolver::new(fixtures, move |name| match name {
+            "MODELS" if present => Some(models.clone()),
+            binding::REQUIRE_MODELS_ENV => Some(require.to_string()),
+            _ => None,
+        });
+        resolver.symbol_dir = Some("symbols".into());
+        resolver.footprint_dir = Some("footprints".into());
+        resolver
+    }
+
+    fn deferred_vsup() -> PartOptions {
+        let mut opts = options("test:VSUP", "test:SOT-23-6");
+        opts.common.pins = vec![("6".into(), "reset_n".into())];
+        let mut model = vsup_binding();
+        // Neither in the order nor the case of the library.
+        model.pins.reverse();
+        model.pins[0].1 = "reset_b".into();
+        model.name = "vsup01".into();
+        model.library = "${MODELS}/vsup01.lib".into();
+        model.deferred = true;
+        opts.sim = vec![model];
+        opts
+    }
+
+    /// What is generated does not depend on whether a deferred library is there.
+    #[test]
+    fn test_deferred_sim_block() {
+        let opts = deferred_vsup();
+        let part = load_part(&opts, &mut env_resolver(false, "")).unwrap();
+        let mut present = env_resolver(true, "");
+        assert_eq!(load_part(&opts, &mut present).unwrap(), part);
+        // Its changes are tracked.
+        assert!(
+            present
+                .files
+                .iter()
+                .any(|file| file.ends_with("vsup01.lib"))
+        );
+        assert!(present.env_vars.contains(&"MODELS".to_string()));
+
+        let SpiceDef::Elements(Elements { elements, .. }) = &part.spice else {
+            panic!()
+        };
+        assert_eq!(
+            elements[0].nodes,
+            strings(&["reset_n", "5", "4", "3", "2", "1"])
+        );
+        let fields = part.kicad.unwrap().fields;
+        let field = |name: &str| {
+            let field = fields.iter().find(|(key, _)| key == name);
+            field.unwrap().1.clone()
+        };
+        assert_eq!(field("Sim.Device"), "SUBCKT");
+        assert_eq!(field("Sim.Library"), "${MODELS}/vsup01.lib");
+        assert_eq!(field("Sim.Name"), "vsup01");
+        assert_eq!(
+            field("Sim.Pins"),
+            "6=reset_b 5=SENSE 4=VDD 3=GND 2=CTS 1=CTR"
+        );
+    }
+
+    #[test]
+    fn test_deferred_errors() {
+        let error = |opts: &PartOptions, present, require| {
+            let e = load_part(opts, &mut env_resolver(present, require)).unwrap_err();
+            let OptionKey::Model { field, .. } = e.key else {
+                panic!("{e:?}");
+            };
+            (field, e.error.message)
+        };
+        let opts = deferred_vsup();
+        // A missing library is an error only if it is asked for.
+        let (field, message) = error(&opts, false, "1");
+        assert_eq!(field, BindingField::Library);
+        assert!(
+            message.ends_with("environment variable MODELS in \"${MODELS}/vsup01.lib\" is not set"),
+            "{message}"
+        );
+        assert!(load_part(&opts, &mut env_resolver(false, "0")).is_ok());
+        assert!(load_part(&opts, &mut env_resolver(true, "1")).is_ok());
+
+        let with = |change: &dyn Fn(&mut ModelBinding)| {
+            let mut opts = deferred_vsup();
+            change(&mut opts.sim[0]);
+            opts
+        };
+        // What is known without the library is checked without it.
+        let without = |change: &dyn Fn(&mut ModelBinding)| error(&with(change), false, "");
+        let (field, message) = without(&|m| m.library = "models/vsup01.lib".into());
+        assert_eq!(field, BindingField::Library);
+        assert!(message.contains("is relative"), "{message}");
+        let (field, _) = without(&|m| m.library = "${MODELS/vsup01.lib".into());
+        assert_eq!(field, BindingField::Library);
+        let (field, _) = without(&|m| m.name = "VSUP01 VTH=1".into());
+        assert_eq!(field, BindingField::Name);
+        let (_, message) = without(&|m| m.pins[0].1 = "ctr".into());
+        assert!(message.contains("is mapped twice"), "{message}");
+        let (_, message) = without(&|m| {
+            m.pins.pop();
+        });
+        assert!(message.starts_with("pins not mapped to the model: 1"));
+        let (field, _) = without(&|m| m.params = vec![("VTH".into(), "0 1".into())]);
+        assert_eq!(field, BindingField::Params);
+        let mut inline = deferred_vsup();
+        inline.common.sim_model = ModelMode::Inline;
+        let (field, message) = error(&inline, true, "");
+        assert_eq!(field, BindingField::Library);
+        assert!(message.starts_with("`sim_model: inline`"), "{message}");
+
+        // The rest is checked when the library is there.
+        let present = |change: &dyn Fn(&mut ModelBinding)| {
+            let opts = with(change);
+            assert!(load_part(&opts, &mut env_resolver(false, "")).is_ok());
+            error(&opts, true, "")
+        };
+        let (_, message) = present(&|m| m.pins[0].1 = "RESET".into());
+        assert!(message.contains("has no port \"RESET\""), "{message}");
+        let (field, _) = present(&|m| m.name = "VSUP1".into());
+        assert_eq!(field, BindingField::Name);
+        let (field, _) = present(&|m| m.params = vec![("TD".into(), "1m".into())]);
+        assert_eq!(field, BindingField::Params);
+        let (field, message) = present(&|m| {
+            m.dialect = crate::binding::DialectOption::Given(Dialect::Ngspice);
+        });
+        assert_eq!(field, BindingField::Dialect);
+        assert!(message.contains("`dialect: pspice`"), "{message}");
+    }
+
+    #[test]
+    fn test_deferred_spice_part() {
+        let load = |opts: &SpicePartOptions, present| {
+            load_spice_part(opts, &mut env_resolver(present, ""))
+        };
+        let mut opts = SpicePartOptions {
+            common: CommonOptions {
+                pins: vec![("reset_b".into(), "reset_n".into())],
+                ..Default::default()
+            },
+            model: ModelBinding {
+                library: "${MODELS}/vsup01.lib".into(),
+                deferred: true,
+                name: "VSUP01".into(),
+                ..Default::default()
+            },
+            ports: None,
+        };
+        // The ports are needed, and shown if the library is there.
+        let message = |opts: &SpicePartOptions, present| {
+            let e = load(opts, present).unwrap_err();
+            (e.key, e.error.message)
+        };
+        assert!(message(&opts, false).1.contains("add `ports: [\"IN\""));
+        let ports = "add `ports: [\"CTR\", \"CTS\", \"GND\", \"RESET_B\", \"SENSE\", \"VDD\"]`";
+        assert!(message(&opts, true).1.ends_with(ports));
+
+        // They are the pins, in the order given.
+        opts.ports = Some(strings(&["VDD", "GND", "SENSE", "RESET_B", "CTR", "CTS"]));
+        let part = load(&opts, false).unwrap();
+        assert_eq!(load(&opts, true).unwrap(), part);
+        let ids: Vec<_> = part.pins.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["VDD", "GND", "SENSE", "reset_n", "CTR", "CTS"]);
+        // Also for a library that is read, whose nodes are in its order.
+        opts.model.deferred = false;
+        let read = load(&opts, true).unwrap();
+        assert_eq!(read.pins, part.pins);
+        let SpiceDef::Elements(Elements { elements, .. }) = &read.spice else {
+            panic!()
+        };
+        assert_eq!(
+            elements[0].nodes,
+            strings(&["CTR", "CTS", "GND", "reset_n", "SENSE", "VDD"])
+        );
+        opts.model.deferred = true;
+
+        opts.ports = Some(strings(&["VDD", "GND", "SENSE", "RESET_B", "CTR"]));
+        let (key, text) = message(&opts, true);
+        assert_eq!(key, OptionKey::Ports);
+        assert!(text.contains("ports CTS of subcircuit VSUP01"), "{text}");
+        opts.ports = Some(strings(&["VDD", "vdd"]));
+        assert!(message(&opts, false).1.contains("given twice"));
+
+        // A `.model` needs its device, which has the ports.
+        opts.common.pins.clear();
+        opts.model.library = "${MODELS}/clamp.lib".into();
+        opts.model.name = "clamp".into();
+        opts.ports = None;
+        assert!(message(&opts, true).1.ends_with("add `device: D`"));
+        opts.ports = Some(strings(&["A", "K"]));
+        assert!(message(&opts, true).1.ends_with("add `device: D`"));
+        opts.ports = None;
+        opts.model.device = Some("D");
+        let part = load(&opts, false).unwrap();
+        assert_eq!(load(&opts, true).unwrap(), part);
+        assert_eq!((part.ref_prefix.as_str(), part.pins.len()), ("D", 2));
+        opts.model.device = Some("NPN");
+        let (key, text) = message(&opts, true);
+        assert_eq!(
+            key,
+            OptionKey::Model {
+                element: 0,
+                field: BindingField::Device
+            }
+        );
+        assert!(text.ends_with("use `device: D`, not NPN"), "{text}");
+        opts.model.device = Some("NMOS");
+        assert!(message(&opts, false).1.contains("bulk terminal"));
     }
 }

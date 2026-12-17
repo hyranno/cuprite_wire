@@ -74,6 +74,8 @@ fn spice(&self) -> Option<SpicePartInfo> {
 - `SpiceElement::from_library(library, args, pins)` is an element of a model library that is **read
   when the SPICE netlist is made**. Use it where the file may be missing, such as a vendor's model
   that may not be redistributed: ERC, the KiCad netlist, the BOM and the schematic work without it.
+  The macros generate it for `library: deferred("...")`
+  ([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) section 7.3).
 
   ```rust
   fn spice(&self) -> Option<SpicePartInfo> {

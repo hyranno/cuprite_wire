@@ -106,7 +106,7 @@ fn test_device_of_model() {
     has_line(&bench(part(diode().with_device('D'))), "DX1 /IN 0 DX");
     let errors = errors_of(part(diode()));
     assert!(
-        matches!(errors.as_slice(), [e] if e.ends_with("(give it with `SpiceElement::with_device('D')`)")),
+        matches!(errors.as_slice(), [e] if e.ends_with("(give it with `device: D`, or `SpiceElement::with_device('D')`)")),
         "{errors:?}"
     );
     let errors = errors_of(part(divider(path.as_str()).with_device('D')));
@@ -234,13 +234,13 @@ fn test_dialects() {
     assert_eq!(bench(part(divider(path.as_str()))).ngbehavior(), Some("ps"));
     let given = ModelLibrary::new(path.as_str()).ngspice();
     let message = error(divider(given));
-    // The options of the API, not of the macros.
-    assert!(message.contains("use `ModelLibrary::pspice`"), "{message}");
-    assert!(!message.contains("dialect:"), "{message}");
+    // The options of the API and of the macros.
+    let pspice = "use `dialect: pspice` (`ModelLibrary::pspice` for a `SpiceElement`)";
+    assert!(message.contains(pspice), "{message}");
 
     let (_dir, path) = library(".LIB \"parts/inner.lib\"\n.subckt DIVIDER TOP COM\n.ends\n");
     let message = error(divider(ModelLibrary::new(path).ngspice()));
-    assert!(message.ends_with("use `ModelLibrary::pspice`"), "{message}");
+    assert!(message.ends_with(pspice), "{message}");
 
     let model = ".subckt DIVIDER TOP COM\nA1 %v[TOP] %v[COM] src\n\
         .model src filesource(file=\"data.txt\")\n.ends\n";

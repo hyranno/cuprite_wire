@@ -165,7 +165,7 @@ fn resolve_element(
     };
     let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
     let path = resolver
-        .sim_library_path(&library.path)
+        .deferred_library_path(&library.path)
         .map_err(|e| missing(e.message))?;
     if !path.is_absolute() {
         return Err(invalid(format!(
@@ -179,6 +179,7 @@ fn resolve_element(
     }
     let binding = ModelBinding {
         library: library.path.clone(),
+        deferred: true,
         name: name.to_string(),
         pins: element
             .nodes
@@ -211,13 +212,15 @@ fn resolve_element(
     if device != element.device {
         return Err(invalid(match device {
             'X' => format!(
-                "it is a subcircuit, which is an X element and not {} (see `SpiceElement::with_device`)",
+                "it is a subcircuit, which is an X element and not {} (leave out `device`, or \
+                 `SpiceElement::with_device`)",
                 element.device
             ),
             _ => format!(
-                "it is a .model, which is a {device} element and not {} (give it with \
+                "it is a .model, which is a {device} element and not {} (give it with `device: {}`, or \
                  `SpiceElement::with_device({device:?})`)",
-                element.device
+                element.device,
+                info.as_ref().map_or("...", |info| info.sim_device),
             ),
         }));
     }

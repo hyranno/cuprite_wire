@@ -16,7 +16,8 @@ mod devices;
 mod diagnostics;
 mod library;
 
-pub use devices::{ModelDevice, model_device};
+pub(crate) use devices::given_device;
+pub use devices::{DEVICE_NAMES, ModelDevice, model_device};
 pub(crate) use diagnostics::similar_names;
 use diagnostics::{describe_pin, not_found, pin_table, suggestions};
 use library::{LibFile, dependencies, read_library};
@@ -46,6 +47,10 @@ pub enum DialectOption {
 pub struct ModelBinding {
     /// `${VAR}/...` or a path relative to the base of model libraries.
     pub library: String,
+    /// The library is read when the deck is made, and may be missing until then: the element is made
+    /// from the binding alone ([`ModelMode::Deferred`]), so that it does not depend on whether the
+    /// file is there. The path must not be relative.
+    pub deferred: bool,
     /// The name of the `.subckt` or `.model`.
     pub name: String,
     /// Pin of the part (a pin number for KiCad parts) => port of the `.subckt`, or terminal of the
@@ -56,6 +61,9 @@ pub struct ModelBinding {
     /// Parameters of the `.subckt`.
     pub params: Vec<(String, String)>,
     pub dialect: DialectOption,
+    /// KiCad's `Sim.Device` of a `.model` (one of [`DEVICE_NAMES`]), which must be that of the model.
+    /// `None` for a `.subckt`, or if it is not given for a library that is read.
+    pub device: Option<&'static str>,
     /// Appended to the element name when a part has several elements (`XU1A`).
     pub suffix: String,
 }
@@ -69,6 +77,7 @@ pub enum BindingField {
     Unused,
     Params,
     Dialect,
+    Device,
     Suffix,
 }
 
@@ -105,15 +114,16 @@ pub struct BindOptions<'a> {
     pub strict: bool,
     /// Groups of pins connected inside the part.
     pub internal_connections: &'a [Vec<String>],
+    /// For the bindings that are not deferred.
     pub mode: ModelMode,
 }
 
 /// What a part's documentation shows about its model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
-    /// The library file, absolute.
+    /// The library file, absolute (as given if it is deferred).
     pub path: PathBuf,
-    /// The name as defined in the library.
+    /// The name as defined in the library (as given if it is deferred).
     pub name: String,
     /// The type of a `.model` (lowercase); `None` for a `.subckt`.
     pub model_type: Option<String>,
@@ -121,7 +131,7 @@ pub struct ModelInfo {
     pub sim_device: &'static str,
     /// The ports in node order.
     pub ports: Vec<String>,
-    /// The parameters of the `.subckt` with their defaults.
+    /// The parameters of the `.subckt` with their defaults (none if the library is deferred).
     pub params: Vec<(String, String)>,
     /// The parameters an instance of the `.subckt` can set ([`Definition::instance_params`]):
     /// those of `params` and those defined in its body.
@@ -230,9 +240,9 @@ pub fn bind(
     })
 }
 
-/// Binds `binding` to its library model, read when the deck is made ([`ModelMode::Deferred`]): the
-/// element with the pins in the order of the ports. The model must be one `.include` can give. That
-/// every pin of `pins` is used is not checked.
+/// Binds `binding`, which is deferred, to its library model when the deck is made: the element with
+/// the pins in the order of the ports. The model must be one `.include` can give. That every pin of
+/// `pins` is used is not checked.
 ///
 /// # Errors
 ///
@@ -248,7 +258,7 @@ pub fn bind_deferred(
         internal_connections: &[],
         mode: ModelMode::Deferred,
     };
-    match bind_one(binding, &options, resolver) {
+    match bind_read(binding, &options, resolver) {
         Ok((element, _)) => Ok(element),
         Err(e) => Err(e.error),
     }
@@ -259,7 +269,11 @@ impl ModelMode {
     fn dialect_option(self, dialect: Dialect) -> String {
         match self {
             ModelMode::Include | ModelMode::Inline => format!("`dialect: {}`", dialect.as_str()),
-            ModelMode::Deferred => format!("`ModelLibrary::{}`", dialect.as_str()),
+            // The error may be of a part of a macro or of a hand-written one.
+            ModelMode::Deferred => format!(
+                "`dialect: {0}` (`ModelLibrary::{0}` for a `SpiceElement`)",
+                dialect.as_str()
+            ),
         }
     }
 }
@@ -295,18 +309,229 @@ fn fail_at(field: BindingField, entry: usize, message: String) -> FieldError {
     }
 }
 
+/// The element of `binding`, and the pins that are neither mapped nor unused.
+///
+/// A deferred library is read only to check the binding, if it is there.
 fn bind_one(
     binding: &ModelBinding,
     options: &BindOptions,
     resolver: &mut Resolver,
 ) -> Result<(ElementDef, Vec<String>), FieldError> {
+    if !binding.deferred {
+        return bind_read(binding, options, resolver);
+    }
+    if deferred_library_exists(&binding.library, resolver)? {
+        let (element, _) = bind_read(binding, options, resolver)?;
+        let info = element
+            .info
+            .expect("a model of a library has its information");
+        if binding.device.is_none() && info.model_type.is_some() {
+            return Err(fail(
+                BindingField::Name,
+                format!(
+                    "{} is a .model; a deferred one needs its device: add `device: {}`",
+                    info.name, info.sim_device
+                ),
+            ));
+        }
+    }
+    bind_unread(binding, options)
+}
+
+/// The environment variable that makes a missing deferred library an error of the macros.
+pub const REQUIRE_MODELS_ENV: &str = "CUPRITE_WIRE_REQUIRE_MODELS";
+
+/// Whether the deferred library is there now, for the macros to check the model. An error if it can
+/// never be, or if [`REQUIRE_MODELS_ENV`] is set and it is not.
+fn deferred_library_exists(library: &str, resolver: &mut Resolver) -> Result<bool, FieldError> {
+    let fail = |message| Err(fail(BindingField::Library, message));
+    if let Err(e) = crate::text_var::expand(library, |_| Ok(None)) {
+        return fail(e.message);
+    }
+    if !library.starts_with("${") && Path::new(library).is_relative() {
+        return fail(format!(
+            "the path {library:?} of a deferred library is relative, but the library is looked up when \
+             the program runs, in another directory; start it with an environment variable \
+             (`deferred(\"${{VENDOR_MODELS}}/...\")`)"
+        ));
+    }
+    let missing = match resolver.deferred_library_path(library) {
+        Ok(path) if path.is_relative() => format!("the path {} is not absolute", path.display()),
+        Ok(path) if path.is_file() => return Ok(true),
+        Ok(path) => format!("there is no file {}", path.display()),
+        Err(e) => e.message,
+    };
+    if resolver.flag(REQUIRE_MODELS_ENV) {
+        return fail(format!(
+            "the deferred library {library:?} is missing, and {REQUIRE_MODELS_ENV} is set: {missing}"
+        ));
+    }
+    Ok(false)
+}
+
+/// Binds `binding` without its library: to the ports it names, or to the terminals of its device.
+/// The result does not depend on whether the library is there.
+fn bind_unread(
+    binding: &ModelBinding,
+    options: &BindOptions,
+) -> Result<(ElementDef, Vec<String>), FieldError> {
+    let name = &binding.name;
+    if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return Err(fail(
+            BindingField::Name,
+            format!("{name:?} is not the name of a model"),
+        ));
+    }
+    let PartPins::Given(part_pins) = options.pins else {
+        unreachable!("the pins of a part with a deferred library are given");
+    };
+    let mapped = || binding.pins.iter().map(|(_, port)| port.as_str());
+    let model = match binding.device {
+        Some(device) => {
+            let device = given_device(device, mapped());
+            Model {
+                what: format!("model {name}"),
+                device: device.letter,
+                ports: device.terminals.iter().map(|t| t.to_string()).collect(),
+                model_type: None,
+                sim_device: device.sim_device,
+                defaults: None,
+            }
+        }
+        None => {
+            let mut ports: Vec<String> = Vec::new();
+            for port in mapped() {
+                if !ports.iter().any(|p| p.eq_ignore_ascii_case(port)) {
+                    ports.push(port.to_string());
+                }
+            }
+            if ports.is_empty() {
+                return Err(fail(
+                    BindingField::Pins,
+                    format!("no pin is mapped to a port of {name}; map them in `pins`"),
+                ));
+            }
+            Model {
+                what: format!("subcircuit {name}"),
+                device: 'X',
+                ports,
+                model_type: None,
+                sim_device: "SUBCKT",
+                defaults: None,
+            }
+        }
+    };
+    let (nodes, unmapped_pins) = map_ports(
+        part_pins,
+        &binding.pins,
+        &binding.unused,
+        &model.ports,
+        options.strict,
+        &model.what,
+    )?;
+    let args = instance_args(name, &model, &binding.params, &[])?;
+    let (dialect, dialect_reason) = match binding.dialect {
+        DialectOption::Auto => (
+            Dialect::default(),
+            "detected when the SPICE netlist is made",
+        ),
+        DialectOption::Given(dialect) => (dialect, "given"),
+    };
+    let element = ElementDef {
+        device: model.device,
+        suffix: binding.suffix.clone(),
+        nodes,
+        args: Args::Fixed(args),
+        models: vec![ModelDef::Deferred {
+            library: binding.library.clone(),
+            dialect: binding.dialect,
+        }],
+        dialect,
+        info: Some(ModelInfo {
+            path: PathBuf::from(&binding.library),
+            name: name.clone(),
+            model_type: None,
+            sim_device: model.sim_device,
+            ports: model.ports,
+            params: Vec::new(),
+            instance_params: None,
+            dialect,
+            dialect_reason: dialect_reason.to_string(),
+        }),
+    };
+    Ok((element, unmapped_pins))
+}
+
+/// The model of `binding`, which is deferred, if its library is there.
+pub(crate) fn deferred_model(
+    binding: &ModelBinding,
+    resolver: &mut Resolver,
+) -> Result<Option<ModelInfo>, BindingError> {
+    let options = BindOptions {
+        pins: PartPins::Ports,
+        strict: true,
+        internal_connections: &[],
+        mode: ModelMode::Deferred,
+    };
+    let model = match deferred_library_exists(&binding.library, resolver) {
+        Ok(false) => return Ok(None),
+        Ok(true) => bind_read(binding, &options, resolver),
+        Err(e) => Err(e),
+    };
+    match model {
+        Ok((element, _)) => Ok(element.info),
+        Err(e) => Err(BindingError {
+            element: 0,
+            field: e.field,
+            entry: e.entry,
+            error: e.error,
+        }),
+    }
+}
+
+/// How to write a library that may be missing, for the errors of one that is.
+const DEFERRED_HINT: &str = "if it may be missing, as a model that may not be redistributed, use \
+    `library: deferred(\"${VAR}/...\")`, which is read when the SPICE netlist is made";
+
+/// The path of the library of `binding`. The macros suggest a deferred library where it is missing.
+fn library_path(
+    binding: &ModelBinding,
+    options: &BindOptions,
+    resolver: &mut Resolver,
+) -> Result<PathBuf, Error> {
+    if binding.deferred {
+        return resolver.deferred_library_path(&binding.library);
+    }
+    let path = resolver.sim_library_path(&binding.library);
+    let missing = match &path {
+        Ok(path) if path.is_file() => return Ok(path.clone()),
+        Ok(path) => Error::new(format!("SPICE library not found ({})", path.display())),
+        Err(e) => e.clone(),
+    };
+    // The `Sim.*` fields of a symbol cannot be deferred.
+    if options.strict {
+        return Err(Error::new(format!("{missing}; {DEFERRED_HINT}")));
+    }
+    path
+}
+
+/// Binds `binding` to the model in its library, which is read.
+fn bind_read(
+    binding: &ModelBinding,
+    options: &BindOptions,
+    resolver: &mut Resolver,
+) -> Result<(ElementDef, Vec<String>), FieldError> {
     use BindingField::Library;
-    let path = resolver
-        .sim_library_path(&binding.library)
-        .map_err(|e| (Library, e))?;
+    let mode = if binding.deferred {
+        ModelMode::Deferred
+    } else {
+        options.mode
+    };
+    let path = library_path(binding, options, resolver).map_err(|e| (Library, e))?;
     let libs = read_library(&path, resolver).map_err(|e| (Library, e))?;
     let (found, file) = find_definition(&binding.name, &path, &libs)?;
     let model = model_of(&found)?;
+    check_device(binding.device, &model)?;
     let dependencies = dependencies(&found, &file, &libs);
     check_encrypted(&found, &dependencies)?;
     let files = model_files(&found, &dependencies, resolver)?;
@@ -337,13 +562,18 @@ fn bind_one(
         options.strict,
         &model.what,
     )?;
-    let args = instance_args(&found.name, &model, &binding.params)?;
-    let (dialect, dialect_reason) =
-        choose_dialect(binding.dialect, options.mode, &libs, &dependencies)?;
-    let models = match options.mode {
+    let instance_params = found.instance_params();
+    // Without the library, `to_spice` checks the parameters: it accepts those of the body too.
+    let more_params = match mode {
+        ModelMode::Deferred => instance_params.as_deref().unwrap_or_default(),
+        ModelMode::Include | ModelMode::Inline => &[],
+    };
+    let args = instance_args(&found.name, &model, &binding.params, more_params)?;
+    let (dialect, dialect_reason) = choose_dialect(binding.dialect, mode, &libs, &dependencies)?;
+    let models = match mode {
         ModelMode::Include | ModelMode::Deferred => {
-            check_includes(&libs, dialect, options.mode)?;
-            check_relative_files(&found, &files, options.mode)?;
+            check_includes(&libs, dialect, mode)?;
+            check_relative_files(&found, &files, mode)?;
             vec![ModelDef::Include(path.clone())]
         }
         ModelMode::Inline => {
@@ -378,8 +608,8 @@ fn bind_one(
             model_type: model.model_type,
             sim_device: model.sim_device,
             ports: model.ports,
-            params: model.defaults,
-            instance_params: found.instance_params(),
+            params: model.defaults.unwrap_or_default(),
+            instance_params,
             dialect,
             dialect_reason,
         }),
@@ -517,8 +747,25 @@ struct Model {
     ports: Vec<String>,
     model_type: Option<String>,
     sim_device: &'static str,
-    /// The parameters of the `.subckt` with their defaults.
-    defaults: Vec<(String, String)>,
+    /// The parameters of the `.subckt` with their defaults; `None` if the library was not read.
+    defaults: Option<Vec<(String, String)>>,
+}
+
+/// An error if the device given for the model (`Sim.Device`) is not its device.
+fn check_device(given: Option<&str>, model: &Model) -> Result<(), FieldError> {
+    let (what, sim_device) = (&model.what, model.sim_device);
+    match given {
+        Some(given) if given != sim_device => Err(fail(
+            BindingField::Device,
+            match &model.model_type {
+                Some(model_type) => format!(
+                    "{what} has the type {model_type:?}; use `device: {sim_device}`, not {given}"
+                ),
+                None => format!("{what} is not a .model; leave out `device`"),
+            },
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn model_of(found: &Definition) -> Result<Model, FieldError> {
@@ -548,7 +795,7 @@ fn model_of(found: &Definition) -> Result<Model, FieldError> {
                 ports: ports.clone(),
                 model_type: None,
                 sim_device: "SUBCKT",
-                defaults: params.clone(),
+                defaults: Some(params.clone()),
             })
         }
         DefinitionKind::Model { model_type } => {
@@ -567,7 +814,7 @@ fn model_of(found: &Definition) -> Result<Model, FieldError> {
                 ports: device.terminals.iter().map(|t| t.to_string()).collect(),
                 model_type: Some(model_type.clone()),
                 sim_device: device.sim_device,
-                defaults: Vec::new(),
+                defaults: None,
             })
         }
         _ => unreachable!("find_in returns subcircuits and models"),
@@ -719,15 +966,17 @@ pub(crate) fn map_ports(
     Ok((nodes, unmapped_pins))
 }
 
-/// The arguments of the element: the name of the model and the parameters of the `.subckt`.
+/// The arguments of the element: the name of the model and the parameters of the `.subckt`, which
+/// are those of its line, in `more` (or `m`, if there are any), or any if it was not read.
 fn instance_args(
     name: &str,
     model: &Model,
     params: &[(String, String)],
+    more: &[String],
 ) -> Result<String, FieldError> {
     let what = &model.what;
     let fail = |message| fail(BindingField::Params, message);
-    if model.model_type.is_some() && !params.is_empty() {
+    if model.device != 'X' && !params.is_empty() {
         return Err(fail(format!(
             "{what} is a .model; parameters are for subcircuits"
         )));
@@ -736,8 +985,10 @@ fn instance_args(
     let mut seen = BTreeSet::new();
     for (entry, (name, value)) in params.iter().enumerate() {
         let fail = |message| fail_at(BindingField::Params, entry, message);
-        let defaults = &model.defaults;
-        if !defaults.iter().any(|(p, _)| p.eq_ignore_ascii_case(name)) {
+        if let Some(defaults) = &model.defaults
+            && !defaults.iter().any(|(p, _)| p.eq_ignore_ascii_case(name))
+            && !more.iter().any(|p| p.eq_ignore_ascii_case(name))
+        {
             let known: Vec<String> = defaults.iter().map(|(p, v)| format!("{p}={v}")).collect();
             return Err(fail(if known.is_empty() {
                 format!("{what} has no parameters")

@@ -1,7 +1,7 @@
 //! Parsing the input of `kicad_part!` and `spice_part!`.
 
 use cuprite_wire_kicad_lib::{
-    binding::{BindingField, DialectOption, ModelBinding},
+    binding::{BindingField, DEVICE_NAMES, DialectOption, ModelBinding},
     part::{CommonOptions, FootprintOption, OptionKey, PartOptions, SpiceOption, SpicePartOptions},
     sim::{
         ModelMode, Value,
@@ -11,7 +11,7 @@ use cuprite_wire_kicad_lib::{
 };
 use proc_macro2::{Ident as Ident2, Span, TokenStream, TokenTree};
 use syn::{
-    Attribute, Ident, LitStr, Token, Visibility, braced, bracketed,
+    Attribute, Ident, LitStr, Token, Visibility, braced, bracketed, parenthesized,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -213,6 +213,7 @@ enum KicadPartKey {
 enum SpicePartKey {
     Common(CommonKey),
     Model(BindingField),
+    Ports,
     Ratings,
 }
 
@@ -247,6 +248,8 @@ const SPICE_KEYS: &[(&str, SpicePartKey)] = &[
     ("name", SpicePartKey::Model(BindingField::Name)),
     ("value", SpicePartKey::Common(CommonKey::Value)),
     ("ref_prefix", SpicePartKey::Common(CommonKey::RefPrefix)),
+    ("device", SpicePartKey::Model(BindingField::Device)),
+    ("ports", SpicePartKey::Ports),
     ("pins", SpicePartKey::Common(CommonKey::Pins)),
     (
         "internal_connections",
@@ -260,6 +263,7 @@ const SPICE_KEYS: &[(&str, SpicePartKey)] = &[
 const SIM_KEYS: &[(&str, BindingField)] = &[
     ("library", BindingField::Library),
     ("name", BindingField::Name),
+    ("device", BindingField::Device),
     ("pins", BindingField::Pins),
     ("unused", BindingField::Unused),
     ("params", BindingField::Params),
@@ -395,6 +399,11 @@ impl Parse for SpicePartInput {
             |key, content, span| {
                 let recorded = match key {
                     SpicePartKey::Common(key) => common_key(key, content, &mut options.common)?,
+                    SpicePartKey::Ports => {
+                        let (ports, entries) = string_list(content)?;
+                        options.ports = Some(ports);
+                        Some((OptionKey::Ports, entries))
+                    }
                     SpicePartKey::Ratings => {
                         ratings = Some(ratings_block(content, span)?);
                         None
@@ -624,7 +633,7 @@ fn model_key(
 ) -> syn::Result<Vec<Place>> {
     let mut entries = Vec::new();
     match field {
-        BindingField::Library => binding.library = content.parse::<LitStr>()?.value(),
+        BindingField::Library => (binding.library, binding.deferred) = library(content)?,
         BindingField::Name => binding.name = content.parse::<LitStr>()?.value(),
         BindingField::Pins => (binding.pins, entries) = string_map(content)?,
         BindingField::Unused => (binding.unused, entries) = string_list(content)?,
@@ -638,16 +647,44 @@ fn model_key(
                     _ => DialectOption::Auto,
                 }
         }
+        BindingField::Device => {
+            let device = keyword(content, DEVICE_NAMES)?;
+            binding.device = DEVICE_NAMES.iter().copied().find(|name| *name == device);
+        }
         BindingField::Suffix => binding.suffix = content.parse::<LitStr>()?.value(),
     }
     Ok(entries)
 }
 
+/// `"path"`, or `deferred("path")`: the path of a library, and whether it is deferred.
+fn library(input: ParseStream) -> syn::Result<(String, bool)> {
+    if input.peek(LitStr) {
+        return Ok((input.parse::<LitStr>()?.value(), false));
+    }
+    let expected = "expected the path of a library (`\"...\"`), or `deferred(\"${VAR}/...\")` for one \
+                    that may be missing";
+    let keyword: Ident = input
+        .parse()
+        .map_err(|e| syn::Error::new(e.span(), expected))?;
+    if keyword != "deferred" || !input.peek(syn::token::Paren) {
+        return Err(syn::Error::new(keyword.span(), expected));
+    }
+    let content;
+    parenthesized!(content in input);
+    let path = content.parse::<LitStr>()?.value();
+    end_of(&content, "unexpected tokens after the path")?;
+    Ok((path, true))
+}
+
 pub(crate) fn end(input: ParseStream) -> syn::Result<()> {
+    end_of(input, "unexpected tokens after the part definition")
+}
+
+fn end_of(input: ParseStream, message: &str) -> syn::Result<()> {
     if input.is_empty() {
         Ok(())
     } else {
-        Err(input.error("unexpected tokens after the part definition"))
+        Err(input.error(message))
     }
 }
 
