@@ -59,11 +59,12 @@ use cuprite_wire_ibis::{
     Corner, DiffPin, IbisFile, LookupError, Model, ModelType, Polarity,
     spice::{Drive, Edges, Parasitics, SubcircuitError, series_subcircuit, subcircuit},
 };
+use cuprite_wire_kicad_lib::deferred::Unavailable;
 
 use crate::{
     parts::Part,
     spice::{
-        ModelSource, SpiceElement, SpicePartInfo, Waveform,
+        ModelLibrary, ModelSource, SpiceElement, SpicePartInfo, Waveform,
         digital::{DigitalSequence, InputCharacteristics, Level},
         subcircuit::{SUBCIRCUIT_REFERENCE, hashed_definition, hashed_subcircuit, subcircuit_part},
     },
@@ -80,6 +81,13 @@ pub enum IbisBufferError {
         /// Why it cannot be read.
         message: String,
     },
+    /// The file of a library that may be missing is not there ([`read_library`]).
+    Missing {
+        /// The library as given, with its variables.
+        library: String,
+        /// Where it was looked for and how to get it, or the variable that is not set.
+        reason: String,
+    },
     /// The file has no such component, pin, model or pair.
     Lookup(LookupError),
     /// The model cannot be simulated.
@@ -92,6 +100,9 @@ impl fmt::Display for IbisBufferError {
             IbisBufferError::Read { path, message } => {
                 write!(f, "cannot read {}: {message}", path.display())
             }
+            IbisBufferError::Missing { library, reason } => {
+                write!(f, "the IBIS file {library:?} is missing: {reason}")
+            }
             IbisBufferError::Lookup(error) => error.fmt(f),
             IbisBufferError::Subcircuit(error) => error.fmt(f),
         }
@@ -101,7 +112,7 @@ impl fmt::Display for IbisBufferError {
 impl std::error::Error for IbisBufferError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            IbisBufferError::Read { .. } => None,
+            IbisBufferError::Read { .. } | IbisBufferError::Missing { .. } => None,
             IbisBufferError::Lookup(error) => Some(error),
             IbisBufferError::Subcircuit(error) => Some(error),
         }
@@ -133,6 +144,29 @@ pub fn read_file(path: impl AsRef<Path>) -> Result<IbisFile, IbisBufferError> {
     };
     let bytes = std::fs::read(path).map_err(|e| error(e.to_string()))?;
     cuprite_wire_ibis::parse_bytes(&bytes).map_err(|e| error(e.to_string()))
+}
+
+/// Reads and parses an IBIS file that may be missing: given by a path with environment variables, or
+/// declared with where to get it ([`ExternalLibrary`](crate::spice::ExternalLibrary)). It is looked up
+/// as the SPICE library of [`SpiceElement::from_library`] (see [`ModelLibrary`]), whose dialect does
+/// not matter here.
+///
+/// # Errors
+/// [`IbisBufferError::Missing`] if the file is not there, and [`IbisBufferError::Read`] if it is not
+/// the one declared, or cannot be read or parsed.
+pub fn read_library(library: impl Into<ModelLibrary>) -> Result<IbisFile, IbisBufferError> {
+    let library = library.into();
+    let path = library.locate().map_err(|e| match e {
+        Unavailable::Missing(reason) => IbisBufferError::Missing {
+            library: library.path(),
+            reason,
+        },
+        Unavailable::Invalid(message) => IbisBufferError::Read {
+            path: library.path().into(),
+            message,
+        },
+    })?;
+    read_file(path)
 }
 
 /// An IBIS `[Model]` with the package parasitics of a pin, at a corner, ready to simulate.
@@ -327,22 +361,15 @@ impl IbisBuffer {
         ModelSource::inline(self.name.clone(), self.text.clone())
     }
 
-    /// Panics unless the buffer drives and can drive the levels.
-    #[track_caller]
-    fn assert_drives(&self, levels: impl IntoIterator<Item = Level>) {
-        assert!(
-            self.is_driver(),
-            "the IBIS model `{}` ({}) does not drive",
-            self.model_name,
-            self.model_type
-        );
-        for level in levels {
-            assert!(
-                self.can_drive(level),
-                "the IBIS model `{}` ({}) cannot drive {level:?}",
-                self.model_name,
-                self.model_type
-            );
+    /// An error unless the buffer drives and can drive the levels.
+    fn check_drives(&self, levels: impl IntoIterator<Item = Level>) -> Result<(), String> {
+        let model = format!("the IBIS model `{}` ({})", self.model_name, self.model_type);
+        if !self.is_driver() {
+            return Err(format!("{model} does not drive"));
+        }
+        match levels.into_iter().find(|level| !self.can_drive(*level)) {
+            Some(level) => Err(format!("{model} cannot drive {level:?}")),
+            None => Ok(()),
         }
     }
 
@@ -748,8 +775,13 @@ impl IbisDriver {
     /// cannot drive ([`IbisBuffer::can_drive`]).
     #[track_caller]
     pub fn new(buffer: IbisBuffer, sequence: DigitalSequence) -> Self {
-        buffer.assert_drives(sequence.levels());
-        IbisDriver { buffer, sequence }
+        Self::checked(buffer, sequence).unwrap_or_else(|reason| panic!("{reason}"))
+    }
+
+    /// [`IbisDriver::new`] with an error instead of a panic.
+    fn checked(buffer: IbisBuffer, sequence: DigitalSequence) -> Result<Self, String> {
+        buffer.check_drives(sequence.levels())?;
+        Ok(IbisDriver { buffer, sequence })
     }
 
     /// The buffer.
@@ -871,10 +903,15 @@ impl IbisDiffDriver {
     /// ([`IbisBuffer::can_drive`]).
     #[track_caller]
     pub fn new(buffer: IbisDiffBuffer, sequence: DigitalSequence) -> Self {
+        Self::checked(buffer, sequence).unwrap_or_else(|reason| panic!("{reason}"))
+    }
+
+    /// [`IbisDiffDriver::new`] with an error instead of a panic.
+    fn checked(buffer: IbisDiffBuffer, sequence: DigitalSequence) -> Result<Self, String> {
         for (b, invert) in [(&buffer.p, false), (&buffer.n, true)] {
-            b.assert_drives(sequence.levels().map(|l| pad_level(b, l, invert)));
+            b.check_drives(sequence.levels().map(|l| pad_level(b, l, invert)))?;
         }
-        IbisDiffDriver { buffer, sequence }
+        Ok(IbisDiffDriver { buffer, sequence })
     }
 
     /// The buffers.
@@ -981,13 +1018,98 @@ impl Part for IbisDiffReceiver {
     }
 }
 
-/// Used by the parts `kicad_part!` generates from `Sim.Device IBIS`.
+/// Used by the code of `ibis_part!`, and of `kicad_part!` for `Sim.Device IBIS`.
 #[doc(hidden)]
 pub mod __kicad {
+    use std::sync::OnceLock;
+
+    use cuprite_wire_ibis::IbisFile;
+    use cuprite_wire_kicad_lib::deferred::Unavailable;
+
+    use super::{
+        IbisBuffer, IbisBufferError, IbisDiffBuffer, IbisDiffDriver, IbisDiffReceiver, IbisDriver,
+        IbisReceiver, read_library,
+    };
     use crate::{
         parts::Part,
-        spice::{SpicePartInfo, digital::DigitalSequence, digital::Level},
+        spice::{
+            ModelLibrary, SpiceElement, SpicePartInfo, digital::DigitalSequence, digital::Level,
+            library::LibraryModel,
+        },
     };
+
+    /// The file of `library`, kept in `file` once it has been read: a missing one is looked for
+    /// again at the next call.
+    pub fn deferred_file(
+        file: &'static OnceLock<IbisFile>,
+        library: ModelLibrary,
+    ) -> Result<&'static IbisFile, IbisBufferError> {
+        match file.get() {
+            Some(file) => Ok(file),
+            None => {
+                let read = read_library(library)?;
+                Ok(file.get_or_init(|| read))
+            }
+        }
+    }
+
+    /// The part simulating a model whose file may be missing, or why there is none.
+    pub type Inner<T> = Result<T, Unavailable>;
+
+    fn unavailable(error: IbisBufferError) -> Unavailable {
+        match error {
+            IbisBufferError::Missing { reason, .. } => Unavailable::Missing(reason),
+            IbisBufferError::Read { message, .. } => Unavailable::Invalid(message),
+            error => Unavailable::Invalid(error.to_string()),
+        }
+    }
+
+    pub fn driver(
+        buffer: Result<IbisBuffer, IbisBufferError>,
+        sequence: &DigitalSequence,
+    ) -> Inner<IbisDriver> {
+        let buffer = buffer.map_err(unavailable)?;
+        IbisDriver::checked(buffer, sequence.clone()).map_err(Unavailable::Invalid)
+    }
+
+    pub fn diff_driver(
+        buffer: Result<IbisDiffBuffer, IbisBufferError>,
+        sequence: &DigitalSequence,
+    ) -> Inner<IbisDiffDriver> {
+        let buffer = buffer.map_err(unavailable)?;
+        IbisDiffDriver::checked(buffer, sequence.clone()).map_err(Unavailable::Invalid)
+    }
+
+    pub fn receiver(buffer: Result<IbisBuffer, IbisBufferError>) -> Inner<IbisReceiver> {
+        buffer.map(IbisReceiver::new).map_err(unavailable)
+    }
+
+    pub fn diff_receiver(
+        buffer: Result<IbisDiffBuffer, IbisBufferError>,
+    ) -> Inner<IbisDiffReceiver> {
+        buffer.map(IbisDiffReceiver::new).map_err(unavailable)
+    }
+
+    /// [`renamed_spice`] of `inner`. If there is none, an element on the same pins that is an error
+    /// about `model` of `library` when the SPICE netlist is made, and only then.
+    pub fn deferred_spice<T: Part>(
+        inner: Inner<T>,
+        library: ModelLibrary,
+        model: &str,
+        pins: &[(&str, &str)],
+    ) -> Option<SpicePartInfo> {
+        let error = match inner {
+            Ok(inner) => return renamed_spice(&inner, pins),
+            Err(error) => error,
+        };
+        let (ports, nodes): (Vec<String>, Vec<String>) = pins
+            .iter()
+            .map(|(port, node)| (port.to_string(), node.to_string()))
+            .unzip();
+        let mut element = SpiceElement::new('X', nodes, "ibis");
+        element.library = Some(LibraryModel::new(library, ports).failed(model.to_string(), error));
+        Some(SpicePartInfo::element(element))
+    }
 
     /// The SPICE information of `inner` with its pins renamed by `pins` (from, to).
     pub fn renamed_spice(inner: &dyn Part, pins: &[(&str, &str)]) -> Option<SpicePartInfo> {

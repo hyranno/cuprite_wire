@@ -88,6 +88,16 @@ compared with KiCad's in the tests.
   model, the `.ibs` file is not copied into the program, and neither is the generated subcircuit: the
   part reads the file again at run time. The macro still generates the subcircuit at all three
   corners, so that a model that cannot be simulated is a compile error.
+- **A file that may be missing** (`deferred`, `external`) is handled as a SPICE library that may be
+  (`design.md` chapter 1), but by the part and not by `to_spice`, which knows nothing of IBIS:
+  - `new` of a part of `kicad_part!` keeps the corner and the sequence instead of the buffer. If it read the
+    file, no circuit with the part could be made without it, and ERC would need it.
+  - `spice()` reads the file. If it cannot, it returns an element on the same pins with the reason
+    (`LibraryModel::failed`), which `to_spice` reports. A panic or `None` would hide what is missing.
+  - A level the model cannot drive is reported the same way, as `new` cannot panic for it.
+  - A file that was read is kept, but not a failure: the file may have been put there since.
+  - The signals and models are left out of the generated documentation, which would otherwise differ
+    between machines.
 - **The ports `ku` and `kd`.** Unlike KIBIS, the weights of the pullup and pulldown are ports of the
   subcircuit, driven from outside (`IbisDriver` puts the PWL sources in its own subcircuit). One
   model serves any sequence and is not regenerated for each.

@@ -348,7 +348,7 @@ fn bind_one(
     let Some(library) = binding.library.deferred() else {
         return bind_read(binding, options, resolver);
     };
-    if deferred_library_exists(library, resolver)? {
+    if deferred_library_exists(library, resolver).map_err(|e| (BindingField::Library, e))? {
         let (element, _) = bind_read(binding, options, resolver)?;
         let info = element
             .info
@@ -371,11 +371,11 @@ pub const REQUIRE_MODELS_ENV: &str = "CUPRITE_WIRE_REQUIRE_MODELS";
 
 /// Whether the deferred library is there now, for the macros to check the model. An error if it can
 /// never be, or if [`REQUIRE_MODELS_ENV`] is set and it is not.
-fn deferred_library_exists(
+pub(crate) fn deferred_library_exists(
     library: &DeferredLibrary,
     resolver: &mut Resolver,
-) -> Result<bool, FieldError> {
-    let fail = |message| Err(fail(BindingField::Library, message));
+) -> Result<bool, Error> {
+    let fail = |message| Err(Error::new(message));
     let path = library.path();
     let checked = match library {
         DeferredLibrary::Path(path) => crate::text_var::expand(path, |_| Ok(None)).map(|_| ()),
@@ -513,7 +513,7 @@ pub(crate) fn deferred_model(
     let model = match deferred_library_exists(library, resolver) {
         Ok(false) => return Ok(None),
         Ok(true) => bind_read(binding, &options, resolver),
-        Err(e) => Err(e),
+        Err(e) => Err((BindingField::Library, e).into()),
     };
     match model {
         Ok((element, _)) => Ok(element.info),
@@ -528,33 +528,40 @@ pub(crate) fn deferred_model(
 
 /// How to write a library that may be missing, for the errors of one that is.
 const DEFERRED_HINT: &str = "if it may be missing, as a model that may not be redistributed, use \
-    `library: deferred(\"${VAR}/...\")` or `library: external { ... }`, which is read when the SPICE \
-    netlist is made";
+    `library: deferred(\"${VAR}/...\")` or `library: external { ... }`, which is read when the program \
+    runs";
 
-/// The path of the library of `binding`. The macros suggest a deferred library where it is missing.
+/// The path of the library `path` (`what`, for the error), which is not deferred. The error of a
+/// missing one suggests to defer it.
+pub(crate) fn existing_library(
+    path: &str,
+    what: &str,
+    resolver: &mut Resolver,
+) -> Result<PathBuf, Error> {
+    let missing = match resolver.sim_library_path(path) {
+        Ok(path) if path.is_file() => return Ok(path),
+        Ok(path) => Error::new(format!("{what} not found ({})", path.display())),
+        Err(e) => e,
+    };
+    Err(Error::new(format!("{missing}; {DEFERRED_HINT}")))
+}
+
+/// The path of the library of `binding`.
 fn library_path(
     binding: &ModelBinding,
     options: &BindOptions,
     resolver: &mut Resolver,
 ) -> Result<PathBuf, Error> {
-    let path = match &binding.library {
-        LibraryRef::Path(path) => resolver.sim_library_path(path),
-        LibraryRef::Deferred(library) => {
-            return resolver
-                .deferred_library(library)
-                .map_err(|e| Error::new(e.into_message()));
+    match &binding.library {
+        LibraryRef::Path(path) if options.strict => {
+            existing_library(path, "SPICE library", resolver)
         }
-    };
-    let missing = match &path {
-        Ok(path) if path.is_file() => return Ok(path.clone()),
-        Ok(path) => Error::new(format!("SPICE library not found ({})", path.display())),
-        Err(e) => e.clone(),
-    };
-    // The `Sim.*` fields of a symbol cannot be deferred.
-    if options.strict {
-        return Err(Error::new(format!("{missing}; {DEFERRED_HINT}")));
+        // The `Sim.*` fields of a symbol cannot be deferred.
+        LibraryRef::Path(path) => resolver.sim_library_path(path),
+        LibraryRef::Deferred(library) => resolver
+            .deferred_library(library)
+            .map_err(|e| Error::new(e.into_message())),
     }
-    path
 }
 
 /// Binds `binding` to the model in its library, which is read.

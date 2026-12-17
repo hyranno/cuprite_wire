@@ -125,5 +125,74 @@ fn test_external_models() {
         changed[0].contains("cannot be used: the files in") && changed[0].contains(CLAMP),
         "{changed:?}"
     );
+    #[cfg(feature = "ibis")]
+    ibis_files(&dir);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The same for IBIS files, with the directory of models `dir`.
+#[cfg(feature = "ibis")]
+fn ibis_files(dir: &std::path::Path) {
+    use cuprite_wire::{
+        ibis::Corner,
+        spice::{
+            digital::{DigitalSequence, Level},
+            ibis::IbisBufferError,
+        },
+    };
+    use external_parts::{Board, Chip, Driver};
+
+    let mut circuit = CircuitBuilder::new();
+    let driver = Driver::new(Corner::Typ, DigitalSequence::new(Level::Low));
+    let driver = circuit.instantiate_part(driver);
+    circuit.label(driver["1"], NetLabel::global("GND"));
+    circuit.label(driver["2"], NetLabel::local("OUT"));
+    let source = circuit.instantiate_part(IndependentSource::voltage(3.3));
+    circuit.label(source[IndependentSource::P], NetLabel::local("VDD"));
+    circuit.label(source[IndependentSource::N], NetLabel::global("GND"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let board = Driver::library().declaration().unwrap().clone();
+    assert_eq!(Board::library().declaration(), Some(&board));
+    let fields = Driver::new(Corner::Typ, DigitalSequence::new(Level::Low))
+        .kicad()
+        .unwrap()
+        .fields;
+    assert!(fields.contains(&("Sim.Library".to_string(), board.path())));
+    let place = dir.join(board.key());
+    let missing = errors(&netlist);
+    assert_eq!(
+        missing,
+        [format!(
+            "U1: the library {:?} of the SPICE model Board pin 1 is missing: there is no \
+             kicad_ibis.ibs in {}; get it from the page https://example.com/board, and put it there",
+            board.path(),
+            place.display()
+        )]
+    );
+    let Err(IbisBufferError::Missing { reason, .. }) = Chip::tx(Corner::Typ) else {
+        panic!();
+    };
+    assert!(
+        reason.contains("get it from https://example.com/ibis_part.ibs"),
+        "{reason}"
+    );
+
+    // Another file than the one declared is never used, and the right one is found once it is there.
+    fs::create_dir_all(&place).unwrap();
+    let file = place.join("kicad_ibis.ibs");
+    fs::write(&file, "[IBIS Ver] 5.0\n").unwrap();
+    let changed = errors(&netlist);
+    assert!(
+        changed[0].contains("cannot be used: the files in"),
+        "{changed:?}"
+    );
+    assert!(matches!(
+        Board::tx(Corner::Typ),
+        Err(IbisBufferError::Read { .. })
+    ));
+    let models = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/kicad_lib/tests/fixtures/models");
+    fs::copy(models.join("kicad_ibis.ibs"), &file).unwrap();
+    netlist.to_spice().unwrap();
+    assert!(Board::tx(Corner::Typ).is_ok());
 }

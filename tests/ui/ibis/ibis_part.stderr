@@ -54,7 +54,7 @@ error: first defined here
 64 |         pins: { tx => "3" },
    |                 ^^
 
-error: IBIS file not found ($DIR/crates/kicad_lib/tests/fixtures/models/none.ibs)
+error: IBIS file not found ($DIR/crates/kicad_lib/tests/fixtures/models/none.ibs); if it may be missing, as a model that may not be redistributed, use `library: deferred("${VAR}/...")` or `library: external { ... }`, which is read when the program runs
   --> tests/ui/ibis/ibis_part.rs:71:18
    |
 71 |         library: "${TEST_MODELS}/none.ibs",

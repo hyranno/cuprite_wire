@@ -62,3 +62,15 @@ error: pin ID "library" would make the constant LIBRARY, which the part already 
    |
 87 |         pins: { "2" => "library" },
    |                 ^^^^^^^^^^^^^^^^
+
+error: the part must not depend on a deferred library: add `component: "Board"`
+  --> tests/ui/ibis_sim.rs:97:15
+   |
+97 |         ibis: { library: deferred("${TEST_MODELS}/kicad_ibis.ibs"), pin: "1" },
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: pin `2` has the model `in_cmos` (Input), which does not drive; receive it instead
+   --> tests/ui/ibis_sim.rs:110:21
+    |
+110 |             driver: true,
+    |                     ^^^^

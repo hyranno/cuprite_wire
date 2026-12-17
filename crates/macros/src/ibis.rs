@@ -2,8 +2,8 @@
 
 use cuprite_wire_kicad_lib::{
     ibis_part::{
-        IbisPartDef, IbisPartKey, IbisPartOptions, IbisPinDef, IbisPinField, IbisPinKind,
-        IbisPinOption, load_ibis_part,
+        IbisLibrary, IbisPartDef, IbisPartKey, IbisPartOptions, IbisPinDef, IbisPinField,
+        IbisPinKind, IbisPinOption, load_ibis_part,
     },
     resolve::Resolver,
 };
@@ -16,13 +16,16 @@ use syn::{
 };
 
 use crate::{
-    escape,
-    input::{Header, Spans, comma_separated, end, parse_keys},
+    escape, external,
+    input::{Header, Library, Spans, comma_separated, end, library, parse_keys},
+    library_tokens, where_to_get,
 };
 
 pub struct IbisPartInput {
     pub header: Header,
     pub options: IbisPartOptions,
+    /// The library if it is declared in `Cargo.toml`.
+    named: Option<LitStr>,
     spans: IbisSpans,
     /// The function names, in the order of `options.pins`.
     names: Vec<Ident>,
@@ -50,7 +53,7 @@ impl IbisSpans {
             IbisPartKey::Library => self.library,
             IbisPartKey::Component => self.component,
             IbisPartKey::Pin { index, field } => self.pins.get(index).map(|p| match field {
-                IbisPinField::Pin => p.pin,
+                IbisPinField::Pin | IbisPinField::Driver => p.pin,
                 IbisPinField::Pin2 => p.pin2.unwrap_or(p.pin),
                 IbisPinField::Model => p.model.unwrap_or(p.name),
             }),
@@ -76,8 +79,10 @@ const KEYS: &[(&str, Key)] = &[
     ("series", Key::Series),
 ];
 
-/// The names the generated type uses for itself.
-const RESERVED: &[&str] = &["file"];
+/// The function of the generated type returning the file.
+const FILE: &str = "file";
+/// The one returning where it is, if it may be missing.
+const LIBRARY: &str = "library";
 
 impl Parse for IbisPartInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -85,6 +90,7 @@ impl Parse for IbisPartInput {
         let mut options = IbisPartOptions::default();
         let mut spans = IbisSpans::default();
         let mut names: Vec<Ident> = Vec::new();
+        let mut named = None;
         let content;
         braced!(content in input);
         parse_keys(
@@ -95,7 +101,10 @@ impl Parse for IbisPartInput {
             |key, content, span| {
                 match key {
                     Key::Library => {
-                        options.library = content.parse::<LitStr>()?.value();
+                        match library(content)? {
+                            Library::Given(library) => options.library = library,
+                            Library::Named(name) => named = Some(name),
+                        }
                         spans.library = Some(span);
                     }
                     Key::Component => {
@@ -115,14 +124,6 @@ impl Parse for IbisPartInput {
                                 error.combine(syn::Error::new(first.span(), "first defined here"));
                                 return Err(error);
                             }
-                            if RESERVED.contains(&name.to_string().as_str()) {
-                                return Err(syn::Error::new(
-                                    name.span(),
-                                    format!(
-                                        "`{name}` is the name of the function returning the file"
-                                    ),
-                                ));
-                            }
                             names.push(name);
                             options.pins.push(option);
                             spans.pins.push(pin_spans);
@@ -135,9 +136,20 @@ impl Parse for IbisPartInput {
             &mut Spans::default(),
         )?;
         end(input)?;
+        // `library` is taken only if it is generated.
+        let deferred = named.is_some() || options.library.deferred().is_some();
+        if let Some(name) =
+            (names.iter()).find(|name| *name == FILE || (deferred && *name == LIBRARY))
+        {
+            return Err(syn::Error::new(
+                name.span(),
+                format!("`{name}` is the name of the function returning the {name}"),
+            ));
+        }
         Ok(IbisPartInput {
             header,
             options,
+            named,
             spans,
             names,
         })
@@ -197,6 +209,7 @@ fn entry(input: ParseStream, key: Key) -> syn::Result<(IbisPinOption, PinSpans, 
         kind: kind_of(pin2.as_ref()),
         pin: pin.value(),
         model: model.as_ref().map(LitStr::value),
+        driver: false,
     };
     let spans = PinSpans {
         name: name.span(),
@@ -207,7 +220,13 @@ fn entry(input: ParseStream, key: Key) -> syn::Result<(IbisPinOption, PinSpans, 
     Ok((option, spans, name))
 }
 
-pub fn expand(input: &IbisPartInput, resolver: &mut Resolver) -> TokenStream {
+pub fn expand(input: &mut IbisPartInput, resolver: &mut Resolver) -> TokenStream {
+    if let Some(name) = &input.named {
+        match external::declared(name, resolver) {
+            Ok(library) => input.options.library = library,
+            Err(error) => return crate::output(&input.header, Err(error), resolver),
+        }
+    }
     let result = load_ibis_part(&input.options, resolver)
         .map(|part| generate(&input.header, &input.names, &part))
         .map_err(|error| {
@@ -250,10 +269,39 @@ fn generate(header: &Header, names: &[Ident], part: &IbisPartDef) -> TokenStream
     }
 }
 
-/// The constants `LIBRARY` and `COMPONENT`, and the function `file` reading the file once.
+/// The constants `LIBRARY` and `COMPONENT`, and the function `file` reading the file once. If it may
+/// be missing, the function `library` instead of `LIBRARY`.
 pub(crate) fn file_items(part: &IbisPartDef, krate: &TokenStream) -> TokenStream {
-    let path = part.path.to_string_lossy();
     let component = &part.component;
+    let path = match &part.library {
+        IbisLibrary::File { path, .. } => path.to_string_lossy(),
+        IbisLibrary::Deferred(library) => {
+            let library = library_tokens(library, krate);
+            return quote! {
+                /// The `[Component]` of the file.
+                pub const COMPONENT: &'static str = #component;
+
+                /// Where the IBIS file is looked up (its `path()` has the variables as written),
+                /// and where to get it if that is declared.
+                pub fn library() -> #krate::spice::ModelLibrary {
+                    #library
+                }
+
+                /// The IBIS file, read and parsed at the first call that finds it.
+                ///
+                /// # Errors
+                /// If the file is missing, is not the one declared, or cannot be read or parsed.
+                pub fn file() -> ::core::result::Result<
+                    &'static #krate::ibis::IbisFile,
+                    #krate::spice::ibis::IbisBufferError,
+                > {
+                    static FILE: ::std::sync::OnceLock<#krate::ibis::IbisFile> =
+                        ::std::sync::OnceLock::new();
+                    #krate::spice::ibis::__kicad::deferred_file(&FILE, Self::library())
+                }
+            };
+        }
+    };
     quote! {
             /// The IBIS file (absolute), read at run time.
             pub const LIBRARY: &'static str = #path;
@@ -287,38 +335,28 @@ fn function(pin: &IbisPinDef, name: &Ident, krate: &TokenStream) -> TokenStream 
     let p = &option.pin;
     let (ty, call, doc) = match &option.kind {
         IbisPinKind::Single => {
-            let buffer = &pin.buffers[0];
             let call = buffer_call(quote!(#p), option.model.as_ref());
-            let doc = format!(
-                "The buffer of the pin `{p}` ({}), at `corner`.",
-                describe(buffer)
-            );
+            let doc = format!("The buffer of {}, at `corner`.", pins_doc(pin));
             (quote!(IbisBuffer), call, doc)
         }
         IbisPinKind::Diff => {
             let call = buffer_call(quote!(#p), option.model.as_ref());
-            let pins: Vec<String> = pin
-                .buffers
-                .iter()
-                .map(|b| format!("`{}` ({})", b.pin, describe(b)))
-                .collect();
             let termination = pin
                 .series
                 .as_ref()
                 .map(|s| format!(", terminated by the series model `{s}`"))
                 .unwrap_or_default();
             let doc = format!(
-                "The differential pair of the pins {}{termination}, at `corner`.",
-                pins.join(" and ")
+                "The differential pair of {}{termination}, at `corner`.",
+                pins_doc(pin)
             );
             (quote!(IbisDiffBuffer), call, doc)
         }
         IbisPinKind::Series(p2) => {
             let call = quote!(of_pins(Self::file()?, Self::COMPONENT, #p, #p2, corner));
-            let doc = format!(
-                "The series model `{}` between the pins `{p}` and `{p2}`, at `corner`.",
-                pin.series.as_deref().unwrap_or_default()
-            );
+            let series = (pin.series.as_ref()).map_or(String::new(), |s| format!(" `{s}`"));
+            let doc =
+                format!("The series model{series} between the pins `{p}` and `{p2}`, at `corner`.");
             (quote!(IbisSeries), call, doc)
         }
     };
@@ -339,8 +377,8 @@ fn function(pin: &IbisPinDef, name: &Ident, krate: &TokenStream) -> TokenStream 
 
 /// The `# Errors` section of the functions generated for the IBIS buffers.
 pub(crate) const ERRORS_DOC: &str = "# Errors\n\
-    If the file cannot be read at run time, or no longer has the pins and models that were \
-    checked when compiling.";
+    If the file cannot be read at run time, or does not have the pins and models, which are \
+    checked when compiling if the file is there then.";
 
 /// The call of `IbisBuffer` or `IbisDiffBuffer` making the buffer of `pin`, with the model chosen
 /// if any.
@@ -351,8 +389,25 @@ pub(crate) fn buffer_call(pin: TokenStream, model: Option<&String>) -> TokenStre
     }
 }
 
+/// The pins of a buffer or of a pair with their models, as far as they are known.
+pub(crate) fn pins_doc(pin: &IbisPinDef) -> String {
+    let option = &pin.option;
+    let buffers: Vec<String> = (pin.buffers.iter())
+        .map(|b| format!("`{}` ({})", b.pin, describe(b)))
+        .collect();
+    match buffers.as_slice() {
+        [] => {
+            let model =
+                (option.model.as_ref()).map_or(String::new(), |m| format!(" (model `{m}`)"));
+            format!("the pin `{}`{model}", option.pin)
+        }
+        [one] => format!("the pin {one}"),
+        pair => format!("the pins {}", pair.join(" and ")),
+    }
+}
+
 /// `signal TX, model out_3s (3-state)`, with the selector if any.
-pub(crate) fn describe(buffer: &cuprite_wire_kicad_lib::ibis_part::BufferDef) -> String {
+fn describe(buffer: &cuprite_wire_kicad_lib::ibis_part::BufferDef) -> String {
     let selector = buffer
         .selector
         .as_ref()
@@ -367,22 +422,28 @@ pub(crate) fn describe(buffer: &cuprite_wire_kicad_lib::ibis_part::BufferDef) ->
 /// Documentation appended to the user's: the file and the functions.
 fn doc_lines(part: &IbisPartDef) -> Vec<String> {
     let mut lines = vec![String::new()];
-    let rev = part
-        .file_rev
+    let IbisLibrary::File {
+        path,
+        manufacturer,
+        ibis_ver,
+        file_rev,
+    } = &part.library
+    else {
+        return deferred_doc_lines(part);
+    };
+    let rev = file_rev
         .as_ref()
         .map(|r| format!(", revision {r}"))
         .unwrap_or_default();
-    let manufacturer = part
-        .manufacturer
+    let manufacturer = manufacturer
         .as_ref()
         .map(|m| format!(" by {m}"))
         .unwrap_or_default();
     lines.push(format!(
-        "Generated from the component `{}`{manufacturer} of the IBIS file `{}` (IBIS {}{rev}), \
+        "Generated from the component `{}`{manufacturer} of the IBIS file `{}` (IBIS {ibis_ver}{rev}), \
          for simulation. The file is read when a function is first called.",
         part.component,
-        part.path.display(),
-        part.ibis_ver
+        path.display(),
     ));
     lines.push(String::new());
     lines.push("| Function | Pins | Signals | Models |".into());
@@ -415,6 +476,44 @@ fn doc_lines(part: &IbisPartDef) -> Vec<String> {
             pins = escape(&pins),
             signals = escape(&signals),
             models = escape(&models),
+        ));
+    }
+    lines.into_iter().map(|line| format!(" {line}")).collect()
+}
+
+/// The documentation of a part whose file may be missing, which does not depend on whether it is.
+fn deferred_doc_lines(part: &IbisPartDef) -> Vec<String> {
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "Generated for the component `{}` of the IBIS file `{}`, for simulation. The file is \
+             read when a function is called and may be missing until then.",
+            part.component,
+            part.library.path(),
+        ),
+        String::new(),
+    ];
+    if let Some(sources) = part.library.deferred().and_then(where_to_get) {
+        lines.extend([sources, String::new()]);
+    }
+    lines.push("| Function | Returns |".into());
+    lines.push("|---|---|".into());
+    for pin in &part.pins {
+        let option = &pin.option;
+        let what = match &option.kind {
+            IbisPinKind::Single => format!("the buffer of {}", pins_doc(pin)),
+            IbisPinKind::Diff => format!("the differential pair of {}", pins_doc(pin)),
+            IbisPinKind::Series(p2) => {
+                format!(
+                    "the series model between the pins `{}` and `{p2}`",
+                    option.pin
+                )
+            }
+        };
+        lines.push(format!(
+            "| [`{name}`](Self::{name}) | {} |",
+            escape(&what),
+            name = option.name
         ));
     }
     lines.into_iter().map(|line| format!(" {line}")).collect()

@@ -89,4 +89,27 @@ cuprite_wire::kicad_part! {
     }
 }
 
+// The fields of the part have the component, so it cannot be left out; the only one of the file.
+cuprite_wire::kicad_part! {
+    struct DeferredWithoutComponent {
+        symbol: "test:IBIS_LEGACY",
+        footprint: none,
+        ibis: { library: deferred("${TEST_MODELS}/kicad_ibis.ibs"), pin: "1" },
+    }
+}
+
+// A deferred file that is there is checked.
+cuprite_wire::kicad_part! {
+    struct DeferredInputDriver {
+        symbol: "test:IBIS_LEGACY",
+        footprint: none,
+        ibis: {
+            library: deferred("${TEST_MODELS}/kicad_ibis.ibs"),
+            component: "Board",
+            pin: "2",
+            driver: true,
+        },
+    }
+}
+
 fn main() {}

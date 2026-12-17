@@ -9,7 +9,7 @@ use cuprite_wire_kicad_lib::sim::{
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::ibis::{ERRORS_DOC, buffer_call, describe, file_items};
+use crate::ibis::{ERRORS_DOC, buffer_call, file_items, pins_doc};
 
 /// What the generated type has in place of an ordinary part's.
 pub struct IbisItems {
@@ -26,6 +26,7 @@ pub fn items(def: &IbisDef, name: &Ident, krate: &TokenStream) -> IbisItems {
     let IbisInner {
         name: inner,
         buffer,
+        deferred,
         pins: inner_pins,
         ..
     } = source.inner();
@@ -34,6 +35,7 @@ pub fn items(def: &IbisDef, name: &Ident, krate: &TokenStream) -> IbisItems {
     let inner = format_ident!("{inner}");
     let buffer = format_ident!("{buffer}");
     let inner_pins = inner_pins.iter().map(|pin| format_ident!("{pin}"));
+    let inner_pins: Vec<TokenStream> = inner_pins.map(|pin| quote!(#ibis::#inner::#pin)).collect();
     let nodes = &def.nodes;
     let unused = &def.unused_pins;
     let unused =
@@ -41,6 +43,10 @@ pub fn items(def: &IbisDef, name: &Ident, krate: &TokenStream) -> IbisItems {
 
     let pin = &source.pin;
     let call = buffer_call(quote!(Self::IBIS_PIN), source.model.as_ref());
+    let file_items = file_items(&def.part, krate);
+    if def.part.library.deferred().is_some() {
+        return deferred_items(def, &call, &format_ident!("{deferred}"), &inner_pins, krate);
+    }
     let warn = (!def.corner_params.is_empty()).then(|| {
         let params = assignments(def.corner_params.iter().map(|(k, v)| (k, v)));
         let type_name = name.to_string();
@@ -56,7 +62,6 @@ pub fn items(def: &IbisDef, name: &Ident, krate: &TokenStream) -> IbisItems {
         sequence_fn,
     } = Driver::items(source.driver, &inner, krate);
     let kicad_sequence = def.stimulus.map(|stimulus| kicad_sequence(stimulus, krate));
-    let file_items = file_items(&def.part, krate);
 
     IbisItems {
         fields: quote!({ inner: #ibis::#inner }),
@@ -91,7 +96,83 @@ pub fn items(def: &IbisDef, name: &Ident, krate: &TokenStream) -> IbisItems {
             fn spice(&self) -> ::core::option::Option<#krate::spice::SpicePartInfo> {
                 #ibis::__kicad::renamed_spice(
                     &self.inner,
-                    &[#((#ibis::#inner::#inner_pins, #nodes)),*],
+                    &[#((#inner_pins, #nodes)),*],
+                ) #unused
+            }
+        },
+    }
+}
+
+/// The items of a part whose file may be missing: `new` does not read it, so that only the SPICE
+/// netlist needs it. `call` makes the buffer, and `inner` of `__kicad` the part simulating it.
+/// (The `ibis` block has neither a stimulus nor corners per parameter.)
+fn deferred_items(
+    def: &IbisDef,
+    call: &TokenStream,
+    inner: &Ident,
+    inner_pins: &[TokenStream],
+    krate: &TokenStream,
+) -> IbisItems {
+    let source = &def.source;
+    let ibis = quote!(#krate::spice::ibis);
+    let buffer = format_ident!("{}", source.inner().buffer);
+    let file_items = file_items(&def.part, krate);
+    let nodes = &def.nodes;
+    let unused = &def.unused_pins;
+    let unused =
+        (!unused.is_empty()).then(|| quote!(.map(|info| info.with_unused_pins([#(#unused),*]))));
+    let pin = &source.pin;
+    let model = format!("{} pin {pin}", def.part.component);
+    let sequence_type = quote!(#krate::spice::digital::DigitalSequence);
+    let driver = |tokens: TokenStream| source.driver.then_some(tokens);
+    let sequence_field = driver(quote!(sequence: #sequence_type));
+    let sequence = driver(quote!(sequence));
+    let sequence_arg = driver(quote!(, &self.sequence));
+    let sequence_fn = driver(quote! {
+        /// The levels the part plays.
+        pub fn sequence(&self) -> &#sequence_type {
+            &self.sequence
+        }
+    });
+    let new_doc = format!(
+        "{} The IBIS file is not read: a missing one, or a pin or model that cannot be used{}, is an \
+         error when the SPICE netlist is made.",
+        new_doc(def),
+        if source.driver {
+            " (also for a level of the sequence)"
+        } else {
+            ""
+        }
+    );
+    IbisItems {
+        fields: quote!({ corner: #krate::ibis::Corner, #sequence_field }),
+        items: quote! {
+            #file_items
+            /// The pin of the component in the IBIS file.
+            pub const IBIS_PIN: &'static str = #pin;
+
+            #[doc = #new_doc]
+            pub fn new(corner: #krate::ibis::Corner, #sequence_field) -> Self {
+                Self { corner, #sequence }
+            }
+
+            /// The buffer (or buffers of the pair) of the model, which needs the file.
+            #[doc = ""]
+            #[doc = #ERRORS_DOC]
+            pub fn buffer(&self) -> ::core::result::Result<#ibis::#buffer, #ibis::IbisBufferError> {
+                let corner = self.corner;
+                #ibis::#buffer::#call
+            }
+
+            #sequence_fn
+        },
+        spice_fn: quote! {
+            fn spice(&self) -> ::core::option::Option<#krate::spice::SpicePartInfo> {
+                #ibis::__kicad::deferred_spice(
+                    #ibis::__kicad::#inner(self.buffer() #sequence_arg),
+                    Self::library(),
+                    #model,
+                    &[#((#inner_pins, #nodes)),*],
                 ) #unused
             }
         },
@@ -113,18 +194,11 @@ fn new_doc(def: &IbisDef) -> String {
             params.join(", ")
         )
     });
-    let buffers: Vec<String> = def.part.pins[0]
-        .buffers
-        .iter()
-        .map(|b| format!("`{}` ({})", b.pin, describe(b)))
-        .collect();
+    let pins = pins_doc(&def.part.pins[0]);
     let what = if source.diff {
-        format!(
-            "the differential pair of the pins {}",
-            buffers.join(" and ")
-        )
+        format!("the differential pair of {pins}")
     } else {
-        format!("the pin {}", buffers[0])
+        pins
     };
     format!(
         "{} {what} at `corner`.{}",

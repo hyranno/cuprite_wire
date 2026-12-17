@@ -104,15 +104,20 @@ pub fn resolve_named(
     resolver: &mut Resolver,
 ) -> syn::Result<()> {
     for Named { element, name } in named {
-        let path = resolver.manifest_dir.join("Cargo.toml");
-        let library = resolver
-            .text_file(&path, "the manifest of the crate")
-            .map_err(|e| e.message)
-            .and_then(|manifest| find(&manifest, &name.value()))
-            .map_err(|message| syn::Error::new(name.span(), message))?;
-        models[*element].library = LibraryRef::Deferred(DeferredLibrary::External(library));
+        models[*element].library = declared(name, resolver)?;
     }
     Ok(())
+}
+
+/// The library declared as `name` in `Cargo.toml`.
+pub fn declared(name: &LitStr, resolver: &mut Resolver) -> syn::Result<LibraryRef> {
+    let path = resolver.manifest_dir.join("Cargo.toml");
+    resolver
+        .text_file(&path, "the manifest of the crate")
+        .map_err(|e| e.message)
+        .and_then(|manifest| find(&manifest, &name.value()))
+        .map(|library| LibraryRef::Deferred(DeferredLibrary::External(library)))
+        .map_err(|message| syn::Error::new(name.span(), message))
 }
 
 /// The declaration `name`, or `name/file` for another file with the model, in the text of a

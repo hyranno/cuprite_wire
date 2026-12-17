@@ -47,8 +47,8 @@ section 4, "IBIS models"); it shares the checks of `ibis_part!`.
 
 | Key | Value | Default |
 |---|---|---|
-| `library` | the IBIS file: relative to the crate, absolute, or with `${VAR}` (environment variables) | required |
-| `component` | the `[Component]` | the only one of the file |
+| `library` | the IBIS file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")`, `external { ... }` or `external("name")` if it may be missing (section 5) | required |
+| `component` | the `[Component]` | the only one of the file; required if the file may be missing |
 | `pins` | `{ name => "pin", name => { pin: "pin", model: "model" } }`: buffers of single pins | none |
 | `diff_pins` | the same, for differential pairs (`pin` is either pin of a `[Diff Pin]` row) | none |
 | `series` | `{ name => ["pin1", "pin2"] }`: the `Series` model between two pins | none |
@@ -58,7 +58,7 @@ section 4, "IBIS models"); it shares the checks of `ibis_part!`.
 - `model` chooses a model of the `[Model Selector]` the pin names (of both pins of a pair).
   Without it, the default (first) model is used, as `of_pin` does.
 - Each `name` becomes a function, so names are unique across `pins`, `diff_pins` and `series`;
-  `file` is taken.
+  `file` is taken, and `library` too if the file may be missing.
 
 ## 2. The generated type
 
@@ -66,7 +66,7 @@ A unit struct (`Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Default`) with:
 
 | Item | |
 |---|---|
-| `LIBRARY: &str` | the absolute path of the file |
+| `LIBRARY: &str` | the absolute path of the file (not if it may be missing: section 5) |
 | `COMPONENT: &str` | the `[Component]` |
 | `file() -> Result<&'static IbisFile, IbisBufferError>` | the file, read and parsed at the first call (`spice::ibis::read_file`) |
 | `name(corner) -> Result<IbisBuffer, IbisBufferError>` | for each entry of `pins` (`IbisBuffer::of_pin` or `of_pin_model`) |
@@ -114,3 +114,41 @@ writes only the path into the code, and nothing of the file is copied: give it w
 variable (`library: "${VENDOR_MODELS}/mcu.ibs"`) to keep vendor files out of the repository.
 Sharing such parts between projects, and what to check before publishing a crate, are the same as
 for SPICE models (sections 7.1 and 7.2 there).
+
+## 5. Files that may be missing
+
+The `library` of `ibis_part!`, and of the `ibis` block of `kicad_part!`
+([`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice) section 4), can be a file that is not
+needed to compile, so that a crate with the part can be published:
+
+```rust
+ibis_part! {
+    pub struct Mcu {
+        library: external {
+            page: "https://example.com/mcu",
+            files: { "mcu.ibs" => "af0c4ab82536d94509c39904c72f1a9717bce8df0769b0d3d6d450c7fc7a44c6" },
+        },
+        // library: deferred("${VENDOR_MODELS}/mcu.ibs"),
+        // library: external("mcu"),      // declared in Cargo.toml
+        component: "MCU",
+        pins: { tx => "12" },
+    }
+}
+```
+
+The keys, the place of the files and `CUPRITE_WIRE_REQUIRE_MODELS` are those of SPICE libraries
+([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) sections 7.3 and
+7.4). For IBIS files:
+
+- The checks of section 3 are made when the part is compiled if the file is there, and else by the
+  functions when they are called.
+- What is generated does not depend on whether the file is there, so `component` is required, and the
+  documentation of the type does not list the signals and models.
+- The functions return `IbisBufferError::Missing` if the file is not there, with where to get it if it is
+  declared, and `IbisBufferError::Read` if it is not the one declared. A missing file is looked for again
+  at the next call.
+- Instead of the constant `LIBRARY`, the function `library()` returns the `ModelLibrary`: its `path()` as
+  written, with the variables, and its `declaration()`.
+
+Without a macro, `spice::ibis::read_library` reads such a file, given by a path with variables or an
+`ExternalLibrary`.

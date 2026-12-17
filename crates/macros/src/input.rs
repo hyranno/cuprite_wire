@@ -122,6 +122,8 @@ pub struct PartInput {
     pub sim_library_dir: Option<LitStr>,
     /// The libraries of `options.sim` declared in `Cargo.toml`.
     pub named: Vec<Named>,
+    /// The library of `options.ibis` if it is declared in `Cargo.toml`.
+    pub named_ibis: Option<LitStr>,
     pub ratings: Option<RatingsInput>,
     pub spans: Spans,
 }
@@ -291,6 +293,7 @@ impl Parse for PartInput {
         let (mut symbol_dir, mut footprint_dir, mut sim_library_dir) = (None, None, None);
         let mut ratings = None;
         let mut named = Vec::new();
+        let mut named_ibis = None;
         let mut spans = Spans::default();
         let mut sim_spans = Spans::default();
         let content;
@@ -347,7 +350,8 @@ impl Parse for PartInput {
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::Ibis) => {
-                        options.ibis = Some(ibis_block(content, span, &mut sim_spans)?);
+                        options.ibis =
+                            Some(ibis_block(content, span, &mut named_ibis, &mut sim_spans)?);
                         Some((OptionKey::IbisBlock, Vec::new()))
                     }
                     KicadPartKey::Kicad(KicadKey::SymbolDir) => {
@@ -377,6 +381,7 @@ impl Parse for PartInput {
             footprint_dir,
             sim_library_dir,
             named,
+            named_ibis,
             ratings,
             spans,
         })
@@ -480,7 +485,12 @@ fn sim_block(
 }
 
 /// `ibis: { library: "...", pin: "...", ... }`.
-fn ibis_block(input: ParseStream, block: Span, spans: &mut Spans) -> syn::Result<IbisSource> {
+fn ibis_block(
+    input: ParseStream,
+    block: Span,
+    named: &mut Option<LitStr>,
+    spans: &mut Spans,
+) -> syn::Result<IbisSource> {
     let mut source = IbisSource::default();
     let content;
     braced!(content in input);
@@ -494,7 +504,10 @@ fn ibis_block(input: ParseStream, block: Span, spans: &mut Spans) -> syn::Result
         block,
         |field, content, _| {
             match field {
-                IbisField::Library => source.library = content.parse::<LitStr>()?.value(),
+                IbisField::Library => match library(content)? {
+                    Library::Given(library) => source.library = library,
+                    Library::Named(name) => *named = Some(name),
+                },
                 IbisField::Component => source.component = Some(content.parse::<LitStr>()?.value()),
                 IbisField::Pin => source.pin = content.parse::<LitStr>()?.value(),
                 IbisField::Model => source.model = Some(content.parse::<LitStr>()?.value()),
@@ -677,14 +690,14 @@ fn model_key(
 }
 
 /// The library of a model.
-enum Library {
+pub(crate) enum Library {
     Given(LibraryRef),
     /// The name of a declaration in `Cargo.toml`.
     Named(LitStr),
 }
 
 /// `"path"`, `deferred("path")`, `external { ... }` or `external("name")`.
-fn library(input: ParseStream) -> syn::Result<Library> {
+pub(crate) fn library(input: ParseStream) -> syn::Result<Library> {
     if input.peek(LitStr) {
         let path = input.parse::<LitStr>()?.value();
         return Ok(Library::Given(LibraryRef::Path(path)));
