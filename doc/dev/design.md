@@ -593,7 +593,11 @@ the text of a `Value` field.
   and both at the lower end leave V as it is. Every combination of the ends of such values is taken;
   the value is nominal in the opposite corner, the best of the three points known. Values below
   1/1000 of the largest span, or a millionth of the nominal metric, are not combined, because
-  numerical errors alone make them look like this, and each would double the samples. More than
+  numerical errors alone make them look like this, and each would double the samples.
+  `Sensitivity` keeps this decision (`is_negligible`), so that its `Display` does not call a value
+  `(not monotonic)` that the corners treat as without effect. `reltol` is no threshold for this: it
+  is the tolerance of the iterations, not the error of a measured value, and its default of 1e-3
+  would drop small effects that are real. More than
   `MAX_CORNERS` corners in one direction panic, as in `Samples::corners`: leaving some
   out would pass a circuit that fails.
 - **The other values are taken at both ends with the combined ones**, all of them together. Their

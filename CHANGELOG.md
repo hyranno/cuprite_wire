@@ -44,9 +44,13 @@ break the API).
 - `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
   projects, and how to check that no model gets into a published crate. Section 7.6: the steps of
   publishing a crate of such parts and of using one.
+- `Sensitivity::is_negligible`: whether a value has hardly any effect on the metric, as
+  `SampleResults::worst_corners` decides it.
 
 ### Changed
 
+- The `Display` of a `Sensitivity` says `(negligible)` instead of `(not monotonic)` for a value whose
+  effect is too small to be combined in the worst corners, where numerical errors alone look like this.
 - The compile error of a SPICE library or an IBIS file that is missing suggests `deferred` and `external`.
 
 ### Fixed

@@ -25,7 +25,7 @@ const NEGLIGIBLE_CHANGE: f64 = 1e-6;
 ///
 /// Its [`Display`](fmt::Display) is e.g.
 /// `/r1 value ×0.99 / ×1.01 at 85 °C: 10.9 / 11.1, nominal 11`, followed by `(not monotonic)` if
-/// so.
+/// so, or by `(negligible)` if it only looks so ([`Sensitivity::is_negligible`]).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Sensitivity {
@@ -45,6 +45,8 @@ pub struct Sensitivity {
     pub at_low: f64,
     /// The metric with the value at the high end of its tolerance.
     pub at_high: f64,
+    /// [`Sensitivity::is_negligible`], which depends on the other values.
+    negligible: bool,
 }
 
 impl Sensitivity {
@@ -68,10 +70,18 @@ impl Sensitivity {
     /// Add Monte Carlo samples for it.
     ///
     /// A value with hardly any effect may look like this from the numerical errors of the simulation
-    /// alone; compare its [`span`](Sensitivity::span) with that of the others.
+    /// alone: see [`is_negligible`](Sensitivity::is_negligible).
     pub fn is_monotonic(&self) -> bool {
         !(self.at_low < self.nominal && self.at_high < self.nominal
             || self.at_low > self.nominal && self.at_high > self.nominal)
+    }
+
+    /// Whether the value has hardly any effect on the metric: its [`span`](Sensitivity::span) is 0,
+    /// less than 1/1000 of the largest finite one at the same temperature, or less than a millionth
+    /// of the nominal metric. [`SampleResults::worst_corners`] does not combine such a value with
+    /// the others if it is not monotonic.
+    pub fn is_negligible(&self) -> bool {
+        self.negligible
     }
 
     /// The adjustment that moves the metric the furthest towards `end`, `None` if neither end of
@@ -127,7 +137,12 @@ impl fmt::Display for Sensitivity {
             number(self.nominal)
         )?;
         if !self.is_monotonic() {
-            write!(f, " (not monotonic)")?;
+            let note = if self.negligible {
+                "negligible"
+            } else {
+                "not monotonic"
+            };
+            write!(f, " ({note})")?;
         }
         Ok(())
     }
@@ -191,8 +206,7 @@ impl<T> SampleResults<T> {
     /// of them at the opposite ends. This is how the distance from a target behaves: take the value
     /// itself as the metric (`|r| r.gain`, not `|r| (r.gain - 11.0).abs()`) and check the lowest and
     /// the highest.
-    /// Such a value is not combined if its [`span`](Sensitivity::span) is less than 1/1000 of the
-    /// largest one or a millionth of the nominal metric.
+    /// Such a value is not combined if it has hardly any effect ([`Sensitivity::is_negligible`]).
     ///
     /// The results must have the nominal sample and the ones of [`Samples::one_at_a_time`] at each
     /// temperature; other samples are ignored.
@@ -227,15 +241,9 @@ impl<T> SampleResults<T> {
         let mut samples = Vec::new();
         // Loops rather than closures, so that the panic is at the caller.
         for (temperature, sensitivities) in self.sensitivities_by_temperature(&metric) {
-            // An infinite span is never negligible, and does not make the others so.
-            let spans = sensitivities.iter().map(Sensitivity::span);
-            let negligible = spans.filter(|s| s.is_finite()).fold(0.0, f64::max) * NEGLIGIBLE_SPAN;
             for end in [End::Low, End::High] {
-                let is_negligible = |s: &Sensitivity| {
-                    s.span() < negligible || s.span() < s.nominal.abs() * NEGLIGIBLE_CHANGE
-                };
                 let is_combined = |s: &Sensitivity| {
-                    !s.is_monotonic() && s.towards(end).is_some() && !is_negligible(s)
+                    !s.is_monotonic() && s.towards(end).is_some() && !s.negligible
                 };
                 let combined = sensitivities.iter().filter(|s| is_combined(s)).count();
                 // The combined values may move the metric past its extreme, where the others have
@@ -243,7 +251,7 @@ impl<T> SampleResults<T> {
                 // has all of them at the opposite ends already.
                 let is_reversed = combined > 0
                     && (sensitivities.iter())
-                        .any(|s| !is_combined(s) && !is_negligible(s) && s.reversed(end).is_some());
+                        .any(|s| !is_combined(s) && !s.negligible && s.reversed(end).is_some());
                 let doublings = combined + usize::from(is_reversed);
                 assert!(
                     doublings <= MAX_CORNERS.ilog2() as usize,
@@ -338,8 +346,10 @@ impl<T> SampleResults<T> {
                     nominal,
                     at_low: checked(metric(low_value), low_sample, caller),
                     at_high: checked(metric(high_value), high_sample, caller),
+                    negligible: false,
                 });
             }
+            mark_negligible(&mut sensitivities);
             by_temperature.push((group.temperature, sensitivities));
         }
         by_temperature
@@ -374,6 +384,17 @@ impl<T> SampleResults<T> {
             }
         }
         groups
+    }
+}
+
+/// Sets [`Sensitivity::is_negligible`] of the values at one temperature.
+fn mark_negligible(sensitivities: &mut [Sensitivity]) {
+    // An infinite span is never negligible, and does not make the others so.
+    let spans = sensitivities.iter().map(Sensitivity::span);
+    let least = spans.filter(|s| s.is_finite()).fold(0.0, f64::max) * NEGLIGIBLE_SPAN;
+    for s in sensitivities {
+        let span = s.span();
+        s.negligible = span == 0.0 || span < least || span < s.nominal.abs() * NEGLIGIBLE_CHANGE;
     }
 }
 
@@ -569,6 +590,52 @@ mod tests {
         assert_eq!(one.worst_corners(|r| r.0[0] + 1e-5 * noise(r)).len(), 2);
         // Also if no value has an effect.
         assert_eq!(one.worst_corners(|r| 1.0 + 1e-6 * noise(r)).len(), 2);
+    }
+
+    /// The list of sensitivities says the same as the worst corners do.
+    #[test]
+    fn test_negligible_values_are_displayed_so() {
+        let netlist = resistors(&[Tolerance::percent(1.0); 2]);
+        let one = one_at_a_time(&netlist).run(&netlist, read).unwrap();
+        // `ends` for r1 at the ends of its tolerance, and `effect` of r0 in proportion.
+        let of_r1 = |nominal: f64, ends: [f64; 2], effect: f64| {
+            let metric = |(r, _): &Read| {
+                let value = match r[1] {
+                    r if r < 0.995 => ends[0],
+                    r if r > 1.005 => ends[1],
+                    _ => nominal,
+                };
+                value + effect * (r[0] - 1.0)
+            };
+            let sensitivities = one.sensitivities(metric);
+            let r1 = sensitivities.into_iter().find(|s| s.instance == "/r1");
+            (r1.unwrap(), one.worst_corners(metric).len())
+        };
+        // A real simulation: 7e-8 of the nominal metric.
+        let (s, corners) = of_r1(0.6572035587, [0.6572036038, 0.6572035942], 0.0);
+        assert!(s.is_negligible() && !s.is_monotonic());
+        assert!(s.to_string().ends_with(" (negligible)"), "{s}");
+        assert_eq!(corners, 2);
+        // Small next to r0, which moves the metric by 0.02.
+        let (s, corners) = of_r1(1.0, [1.00001, 1.00001], 1.0);
+        assert!(s.to_string().ends_with(" (negligible)"), "{s}");
+        assert_eq!(corners, 2);
+        let (s, corners) = of_r1(1.0, [1.001, 1.001], 1.0);
+        assert!(!s.is_negligible());
+        assert!(s.to_string().ends_with(" (not monotonic)"), "{s}");
+        assert!(corners > 2);
+        // One way: nothing is said.
+        let (s, _) = of_r1(1.0, [0.999995, 1.000005], 1.0);
+        assert!(s.is_negligible() && s.is_monotonic());
+        assert!(s.to_string().ends_with("nominal 1"), "{s}");
+        // No effect at all, also of a metric of 0.
+        assert!(of_r1(0.0, [0.0, 0.0], 0.0).0.is_negligible());
+        // An infinite effect is not negligible, nor makes the others so.
+        let (s, _) = of_r1(1.0, [f64::INFINITY, f64::INFINITY], 1.0);
+        assert!(!s.is_negligible());
+        assert!(s.to_string().ends_with(" (not monotonic)"), "{s}");
+        let metric = |(r, _): &Read| if r[1] == 1.0 { r[0] } else { f64::INFINITY };
+        assert!(one.sensitivities(metric).iter().all(|s| !s.is_negligible()));
     }
 
     #[test]
