@@ -251,17 +251,6 @@ impl SpiceElement {
         }
     }
 
-    /// Sets the device letter (see [`SpiceElement::device`]). For an element of a `.model` of a
-    /// library, [`SpiceElement::with_model_device`] gives the polarity too: with the letter alone, a
-    /// `PNP` model is taken where an `NPN` one is meant.
-    pub fn with_device(mut self, device: char) -> Self {
-        self.device = device;
-        if let Some(library) = &mut self.library {
-            library.device = None;
-        }
-        self
-    }
-
     /// Sets the device of the `.model` of a library ([`SpiceElement::from_library`]), and the letter
     /// of the element with it. A model of another device, such as a `PNP` one for
     /// [`ModelDevice::Npn`], is an error when the SPICE netlist is made. An element without such a

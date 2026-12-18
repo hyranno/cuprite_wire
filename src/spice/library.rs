@@ -208,8 +208,8 @@ pub struct LibraryModel {
     pub library: ModelLibrary,
     /// The port of the model for each of [`SpiceElement::nodes`].
     pub ports: Vec<String>,
-    /// The device a `.model` must be ([`SpiceElement::with_model_device`]); `None` if only the letter
-    /// of the element is checked.
+    /// The device a `.model` must be ([`SpiceElement::with_model_device`]); `None` for a
+    /// `.subckt`.
     pub device: Option<ModelDevice>,
     /// Set if the part reads the library itself, as those of IBIS files do, and could not.
     failure: Option<Failure>,
@@ -351,20 +351,20 @@ fn resolve_element(
         ..
     } = binding::bind_deferred(&binding, &part_pins, &mut resolver)
         .map_err(|e| invalid(e.message))?;
-    if device != element.device {
+    // The letter alone does not tell the polarity.
+    if device != element.device || (device != 'X' && model_device.is_none()) {
         return Err(invalid(match device {
             'X' => format!(
                 "it is a subcircuit, which is an X element and not {} (leave out `device`, or \
-                 `SpiceElement::with_device`)",
+                 `SpiceElement::with_model_device`)",
                 element.device
             ),
             _ => {
                 let sim_device = info.as_ref().map_or("...", |info| info.sim_device);
                 let given = (ModelDevice::ALL.iter()).find(|given| given.name() == sim_device);
                 format!(
-                    "it is a .model, which is a {device} element and not {} (give it with \
+                    "it is a .model, whose device must be given (give it with \
                      `device: {sim_device}`, or `SpiceElement::with_model_device(ModelDevice::{})`)",
-                    element.device,
                     given.map_or("...".to_string(), |given| format!("{given:?}")),
                 )
             }

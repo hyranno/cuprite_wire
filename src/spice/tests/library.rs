@@ -103,13 +103,22 @@ fn test_device_of_model() {
     let (_dir, path) = library(DIVIDER);
     // The cathode first.
     let diode = || SpiceElement::from_library(path.as_str(), "dx", [("2", "K"), ("1", "A")]);
-    has_line(&bench(part(diode().with_device('D'))), "DX1 /IN 0 DX");
+    has_line(
+        &bench(part(diode().with_model_device(ModelDevice::Diode))),
+        "DX1 /IN 0 DX",
+    );
     let errors = errors_of(part(diode()));
     assert!(
         matches!(errors.as_slice(), [e] if e.ends_with("(give it with `device: D`, or `SpiceElement::with_model_device(ModelDevice::Diode)`)")),
         "{errors:?}"
     );
-    let errors = errors_of(part(divider(path.as_str()).with_device('D')));
+    // The letter alone does not tell the device.
+    let with_letter = |mut element: SpiceElement| {
+        element.device = 'D';
+        element
+    };
+    assert_eq!(errors_of(part(with_letter(diode()))), errors);
+    let errors = errors_of(part(with_letter(divider(path.as_str()))));
     assert!(
         matches!(errors.as_slice(), [e] if e.contains("it is a subcircuit")),
         "{errors:?}"
@@ -123,7 +132,7 @@ fn test_device_of_model() {
     };
     let missing = SpiceElement::from_library(MISSING, "dx", [("2", "K"), ("1", "A")]);
     assert_eq!(
-        schematic(missing.with_device('D')),
+        schematic(missing.with_model_device(ModelDevice::Diode)),
         schematic(SpiceElement::new('D', ["1", "2"], "DX"))
     );
 }
@@ -174,8 +183,6 @@ fn test_polarity_of_model() {
             matches!(errors.as_slice(), [e] if e.ends_with(&expected)),
             "{expected:?} in {errors:?}"
         );
-        // The letter alone is either, also if it replaces a device.
-        bench(part(element(name, other).with_device(device.letter())));
     }
 
     let (_dir, path) = library(DIVIDER);
