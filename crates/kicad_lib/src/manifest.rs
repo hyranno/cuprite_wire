@@ -5,7 +5,7 @@ use toml::{
     de::{DeTable, DeValue},
 };
 
-use crate::deferred::{Declaration, EXTERNAL_KEYS, ExternalField, ExternalLibrary};
+use crate::deferred::{Declaration, EXTERNAL_KEYS, ExternalLibrary};
 
 /// The table of `Cargo.toml` with the declarations.
 const TABLE: &str = "package.metadata.cuprite_wire.models";
@@ -105,24 +105,21 @@ fn read(declared: &DeValue) -> Result<Declaration, String> {
                 names.join(", ")
             ));
         };
-        match field {
-            ExternalField::Url => declaration.url = Some(text(key, value)?),
-            ExternalField::Page => declaration.page = Some(text(key, value)?),
-            ExternalField::Entry => declaration.entry = Some(text(key, value)?),
-            ExternalField::Files => {
-                let files = value
-                    .as_table()
-                    .ok_or("`files` is not a table (`{ \"name\" = \"SHA-256\" }`)")?;
-                declaration.files = files
-                    .iter()
-                    .map(|(name, hash)| {
-                        let name = name.get_ref();
-                        let hash = text(&format!("files.{name}"), hash.get_ref())?;
-                        Ok((name.to_string(), hash))
-                    })
-                    .collect::<Result<_, String>>()?;
-            }
+        if let Some(slot) = declaration.text_mut(*field) {
+            *slot = Some(text(key, value)?);
+            continue;
         }
+        let files = value
+            .as_table()
+            .ok_or("`files` is not a table (`{ \"name\" = \"SHA-256\" }`)")?;
+        declaration.files = files
+            .iter()
+            .map(|(name, hash)| {
+                let name = name.get_ref();
+                let hash = text(&format!("files.{name}"), hash.get_ref())?;
+                Ok((name.to_string(), hash))
+            })
+            .collect::<Result<_, String>>()?;
     }
     Ok(declaration)
 }

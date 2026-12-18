@@ -35,15 +35,10 @@ pub fn block(input: ParseStream, keyword: Span) -> syn::Result<ExternalLibrary> 
         keyword,
         |field, content, span| {
             let mut entries = Vec::new();
-            if let ExternalField::Files = field {
-                (declaration.files, entries) = string_map(content)?;
+            if let Some(text) = declaration.text_mut(field) {
+                *text = Some(content.parse::<LitStr>()?.value());
             } else {
-                let text = Some(content.parse::<LitStr>()?.value());
-                match field {
-                    ExternalField::Url => declaration.url = text,
-                    ExternalField::Page => declaration.page = text,
-                    ExternalField::Entry | ExternalField::Files => declaration.entry = text,
-                }
+                (declaration.files, entries) = string_map(content)?;
             }
             places.push((field, span.into(), entries));
             Ok(None)

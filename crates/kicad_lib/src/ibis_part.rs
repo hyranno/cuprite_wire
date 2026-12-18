@@ -11,7 +11,7 @@ use cuprite_wire_ibis::{
 
 use crate::{
     Error,
-    binding::{LibraryRef, deferred_library_exists, existing_library, similar_names},
+    binding::{LibraryRef, existing_deferred_library, existing_library, similar_names},
     deferred::DeferredLibrary,
     resolve::Resolver,
     spice_lib::spice_path,
@@ -174,14 +174,10 @@ pub fn load_ibis_part(
         }
         LibraryRef::Deferred(library) => library,
     };
-    let checked = if deferred_library_exists(library, resolver).map_err(at(IbisPartKey::Library))? {
-        let path = resolver
-            .deferred_library(library)
-            .map_err(|e| at(IbisPartKey::Library)(Error::new(e.into_message())))?;
-        Some(check_file(options, path, resolver)?)
-    } else {
-        None
-    };
+    let checked = existing_deferred_library(library, resolver)
+        .map_err(at(IbisPartKey::Library))?
+        .map(|path| check_file(options, path, resolver))
+        .transpose()?;
     let Some(component) = &options.component else {
         let name = checked.map_or("...".to_string(), |part| part.component);
         return Err(at(IbisPartKey::Component)(Error::new(format!(

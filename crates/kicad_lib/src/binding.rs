@@ -348,7 +348,9 @@ fn bind_one(
     let Some(library) = binding.library.deferred() else {
         return bind_read(binding, options, resolver);
     };
-    if deferred_library_exists(library, resolver).map_err(|e| (BindingField::Library, e))? {
+    let path =
+        existing_deferred_library(library, resolver).map_err(|e| (BindingField::Library, e))?;
+    if path.is_some() {
         let (element, _) = bind_read(binding, options, resolver)?;
         let info = element
             .info
@@ -369,12 +371,12 @@ fn bind_one(
 /// The environment variable that makes a missing deferred library an error of the macros.
 pub const REQUIRE_MODELS_ENV: &str = "CUPRITE_WIRE_REQUIRE_MODELS";
 
-/// Whether the deferred library is there now, for the macros to check the model. An error if it can
-/// never be, or if [`REQUIRE_MODELS_ENV`] is set and it is not.
-pub(crate) fn deferred_library_exists(
+/// The path of the deferred library if it is there now, for the macros to check the model. An error if
+/// it can never be, or if [`REQUIRE_MODELS_ENV`] is set and it is not.
+pub(crate) fn existing_deferred_library(
     library: &DeferredLibrary,
     resolver: &mut Resolver,
-) -> Result<bool, Error> {
+) -> Result<Option<PathBuf>, Error> {
     let fail = |message| Err(Error::new(message));
     let path = library.path();
     let checked = match library {
@@ -393,7 +395,7 @@ pub(crate) fn deferred_library_exists(
     }
     // Files that are not those declared do not tell whether the part is right.
     let missing = match resolver.deferred_library(library) {
-        Ok(_) => return Ok(true),
+        Ok(path) => return Ok(Some(path)),
         Err(e) => e.into_message(),
     };
     if resolver.flag(REQUIRE_MODELS_ENV) {
@@ -401,7 +403,7 @@ pub(crate) fn deferred_library_exists(
             "the deferred library {path:?} is missing, and {REQUIRE_MODELS_ENV} is set: {missing}"
         ));
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Binds `binding` without its library: to the ports it names, or to the terminals of its device.
@@ -510,9 +512,9 @@ pub(crate) fn deferred_model(
         internal_connections: &[],
         mode: ModelMode::Deferred,
     };
-    let model = match deferred_library_exists(library, resolver) {
-        Ok(false) => return Ok(None),
-        Ok(true) => bind_read(binding, &options, resolver),
+    let model = match existing_deferred_library(library, resolver) {
+        Ok(None) => return Ok(None),
+        Ok(Some(_)) => bind_read(binding, &options, resolver),
         Err(e) => Err((BindingField::Library, e).into()),
     };
     match model {

@@ -135,12 +135,8 @@ impl Reader {
             self.unknown.push(field);
             self.unread(&format!("`{}`", key(field)));
         }
-        match field {
-            ExternalField::Url => self.declaration.url = text,
-            ExternalField::Page => self.declaration.page = text,
-            ExternalField::Entry => self.declaration.entry = text,
-            ExternalField::Files => unreachable!("not a text"),
-        }
+        let slot = self.declaration.text_mut(field);
+        *slot.expect("the files are given to `set_files`") = text;
     }
 
     /// Takes the files read, `None` if not all their names can be.
