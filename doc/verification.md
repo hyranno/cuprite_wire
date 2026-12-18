@@ -667,7 +667,8 @@ assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
   tolerances and one metric.
 - `sensitivities(metric)` lists the effect of each value (`Sensitivity`: `nominal`, `at_low`,
   `at_high`, `span()`), the largest first at each temperature: which parts are worth a tighter
-  tolerance.
+  tolerance. `is_negligible()` is true for a value with hardly any effect: a span of 0, less than
+  1/1000 of the largest one at the temperature, or less than a millionth of the nominal metric.
 - Both need the nominal sample and those of `one_at_a_time` at the same temperatures, and panic
   without them. `nominal()` is chained before `with_temperatures`.
 
@@ -681,7 +682,8 @@ the others are. Two cases are different:
   of the others (the sum of two resistors passes the target, and a third one at its low end is no
   longer the worst), so each combination is made with the others at their bad ends and with all of
   them at the opposite ones. It panics if there would be more than `MAX_CORNERS` in one direction at
-  a temperature.
+  a temperature. A negligible value may look like this from numerical errors alone: it is not
+  combined, and the `Display` says `(negligible)` instead of `(not monotonic)`.
 - The direction of a value depends on another one. This cannot be seen from one value at a time.
 
 Take the value itself as the metric, not its distance from a target: `|r| r.gain` with a check of
