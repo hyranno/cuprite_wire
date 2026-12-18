@@ -11,7 +11,9 @@ use cuprite_wire::{
     naming::NetLabel,
     netlist::Netlist,
     parts::{Part, PartExt},
-    spice::{IndependentSource, ModelLibrary, SpiceElement, SpicePartInfo, analysis::Op},
+    spice::{
+        IndependentSource, ModelDevice, ModelLibrary, SpiceElement, SpicePartInfo, analysis::Op,
+    },
     spice_part,
 };
 
@@ -130,13 +132,50 @@ fn test_generated_elements() {
                 "clamp",
                 [("A", "A"), ("K", "K")]
             )
-            .with_device('D')
+            .with_model_device(ModelDevice::Diode)
         ))
     );
     assert_eq!(
         missing::Supervisor::new().pin_ids(),
         strings(&["VDD", "GND", "SENSE", "reset_n", "CTR", "CTS"])
     );
+}
+
+/// The element has the device given, and not only its letter, for `to_spice` to check.
+#[test]
+fn test_generated_devices() {
+    macro_rules! check {
+        ($($device:ident => $expected:ident [$($terminal:literal),*],)*) => {$({
+            spice_part! {
+                struct Device {
+                    library: deferred("${CUPRITE_WIRE_TEST_UNSET}/device.lib"),
+                    name: "model",
+                    device: $device,
+                    ports: [$($terminal),*],
+                }
+            }
+            let element = SpiceElement::from_library(
+                "${CUPRITE_WIRE_TEST_UNSET}/device.lib",
+                "model",
+                [$(($terminal, $terminal)),*],
+            );
+            let device = ModelDevice::$expected;
+            assert_eq!(device.name(), stringify!($device));
+            assert_eq!(
+                Device::new().spice(),
+                Some(SpicePartInfo::element(element.with_model_device(device)))
+            );
+        })*};
+    }
+    check! {
+        D => Diode ["A", "K"],
+        NPN => Npn ["C", "B", "E"],
+        PNP => Pnp ["C", "B", "E"],
+        NMOS => Nmos ["D", "G", "S"],
+        PMOS => Pmos ["D", "G", "S"],
+        NJFET => Njfet ["D", "G", "S"],
+        PJFET => Pjfet ["D", "G", "S"],
+    }
 }
 
 /// Only the SPICE netlist needs the library.

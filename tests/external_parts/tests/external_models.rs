@@ -8,7 +8,9 @@ use cuprite_wire::{
     naming::NetLabel,
     netlist::Netlist,
     parts::Part,
-    spice::{ExternalLibrary, IndependentSource, ModelLibrary, SpiceElement, SpicePartInfo},
+    spice::{
+        ExternalLibrary, IndependentSource, ModelDevice, ModelLibrary, SpiceElement, SpicePartInfo,
+    },
 };
 use external_parts::{Clamp, Supervisor, Vsup};
 
@@ -50,7 +52,9 @@ fn test_external_models() {
     let expected = SpiceElement::from_library(clamp.clone(), "clamp", [("A", "A"), ("K", "K")]);
     assert_eq!(
         Clamp::new().spice(),
-        Some(SpicePartInfo::element(expected.with_device('D')))
+        Some(SpicePartInfo::element(
+            expected.with_model_device(ModelDevice::Diode)
+        ))
     );
     let library = |part: &dyn Part| -> ModelLibrary {
         let Some(SpicePartInfo::Elements { elements, .. }) = part.spice() else {
