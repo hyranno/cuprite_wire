@@ -222,6 +222,33 @@ fn test_add() {
     assert!(result.unwrap_err().starts_with("no file is one"));
 }
 
+/// An archive that unpacks to too much does not keep the others from being read.
+#[test]
+fn test_huge_archive() {
+    let dir = TempDir::new();
+    let zeros = vec![0; archive::MAX_UNPACKED as usize + 1];
+    let huge = zip(&[("zeros.bin", &zeros), ("d1.lib", DIODE)]);
+    let limit = "unpacks to more than 1 MiB";
+
+    let path = dir.write("downloads/a.zip", &huge);
+    let (result, _) = with_app(&dir, |app| app.add(std::slice::from_ref(&path)));
+    assert!(result.unwrap_err().starts_with("no file is one"));
+    // It is read before the other one.
+    let other = dir.write("downloads/b.zip", &archive());
+    let (result, out) = with_app(&dir, |app| app.add(&[path.clone(), other]));
+    result.unwrap();
+    assert!(out.contains("d1.lib"), "{out}");
+
+    let message = hash(&[path], false, &mut Vec::new()).unwrap_err();
+    assert!(message.contains(limit), "{message}");
+
+    // All the models that fail are reported, with the reason.
+    let dir = TempDir::new();
+    let message = fetch(&dir, &["parts"], &Ok(huge)).0.unwrap_err();
+    assert!(message.starts_with("3 models still missing"), "{message}");
+    assert!(message.contains(limit), "{message}");
+}
+
 #[test]
 fn test_changed_file() {
     let dir = TempDir::new();

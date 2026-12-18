@@ -4,8 +4,9 @@ use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
 
-/// Most that is unpacked from one archive, with the archives in it: more is taken for an attack.
-const MAX_UNPACKED: u64 = 1 << 30;
+/// Most that is unpacked from one archive, with the archives in it: more is taken for an attack, and the
+/// rest is not read.
+pub const MAX_UNPACKED: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
 /// The archives in archives that are read.
 const MAX_DEPTH: usize = 3;
 
@@ -19,9 +20,16 @@ pub fn contents(
     let mut reader = Contents {
         file,
         left: MAX_UNPACKED,
+        full: false,
         unreadable: Vec::new(),
     };
     reader.read(name, bytes, 0)?;
+    if reader.full {
+        reader.unreadable.push(format!(
+            "{name} unpacks to more than {} MiB; the rest of it was not read",
+            MAX_UNPACKED >> 20
+        ));
+    }
     Ok(reader.unreadable)
 }
 
@@ -33,6 +41,8 @@ pub fn is_zip(bytes: &[u8]) -> bool {
 struct Contents<'a, F> {
     file: &'a mut F,
     left: u64,
+    /// Whether there was more than `left`: nothing else is unpacked.
+    full: bool,
     unreadable: Vec<String>,
 }
 
@@ -68,15 +78,16 @@ impl<F: FnMut(&str, &[u8]) -> Result<(), String>> Contents<'_, F> {
             let read = entry.by_ref().take(self.left + 1).read_to_end(&mut bytes);
             let size = bytes.len() as u64;
             if size > self.left {
-                return Err(format!(
-                    "{name} unpacks to more than {} MiB",
-                    MAX_UNPACKED >> 20
-                ));
+                self.full = true;
+                return Ok(());
             }
             self.left -= size;
             match read {
                 Ok(_) => self.read(&inner, &bytes, depth + 1)?,
                 Err(e) => self.unreadable.push(format!("{inner} in {name}: {e}")),
+            }
+            if self.full {
+                return Ok(());
             }
         }
         Ok(())
@@ -131,13 +142,27 @@ mod tests {
 
     #[test]
     fn test_limit() {
-        let archive = zip(&[("a.lib", &[0; 100])]);
-        let mut reader = Contents {
-            file: &mut |_: &str, _: &[u8]| Ok(()),
-            left: 99,
-            unreadable: Vec::new(),
-        };
-        let message = reader.read("a.zip", &archive, 0).unwrap_err();
-        assert!(message.contains("unpacks to more"), "{message}");
+        let most = vec![0; MAX_UNPACKED as usize];
+        let (files, unreadable) = listed("a.zip", &zip(&[("a.lib", &most)]));
+        assert_eq!((files.len(), unreadable.len()), (2, 0));
+
+        // Nothing is read after the limit, which is one for all the archives in the archive.
+        let expected = ["a.zip unpacks to more than 1 MiB; the rest of it was not read"];
+        let more = zip(&[("a.lib", b"1"), ("b.lib", &most), ("c.lib", b"1")]);
+        let (files, unreadable) = listed("a.zip", &more);
+        let names = |files: Vec<(String, usize)>| files.into_iter().map(|(n, _)| n);
+        assert!(names(files).eq(["a.zip", "a.lib"]));
+        assert_eq!(unreadable, expected);
+
+        let half = zip(&[("half.lib", &most[..most.len() / 2])]);
+        let nested = zip(&[
+            ("1.zip", &half),
+            ("2.zip", &half),
+            ("3.zip", &half),
+            ("c.lib", b"1"),
+        ]);
+        let (files, unreadable) = listed("a.zip", &nested);
+        assert!(names(files).eq(["a.zip", "1.zip", "half.lib", "2.zip"]));
+        assert_eq!(unreadable, expected);
     }
 }
