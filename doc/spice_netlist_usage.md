@@ -558,7 +558,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
 | `SpiceElementCollision` | two element names differ only in case, or are equal as the names of two [boards](boards.md#1-boards) differ only in characters written as `_` |
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
-| `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element |
+| `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element. Not checked while a part has an error that leaves its elements out, as it may be the one on the ground |
 
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,

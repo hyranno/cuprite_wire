@@ -238,10 +238,7 @@ fn test_unknown_instance_params() {
         circuit.label(nodes["3"], NetLabel::global("GND"));
         match circuit.build(&()).to_netlist().unwrap().to_spice() {
             Ok(_) => vec![],
-            // Without the part in error, nothing is on the ground.
-            Err(errors) => (errors.errors.into_iter().map(|e| e.kind))
-                .filter(|kind| *kind != CircuitErrorKind::GroundMissing)
-                .collect(),
+            Err(errors) => errors.errors.into_iter().map(|e| e.kind).collect(),
         }
     };
     let parts: [fn() -> Box<dyn Part>; 2] =
