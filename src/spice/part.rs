@@ -13,7 +13,7 @@ use cuprite_wire_kicad_lib::spice_lib::{SpiceLib, instance_args};
 use crate::{
     parts::PartPins,
     spice::{
-        library::{LibraryModel, ModelLibrary},
+        library::{LibraryModel, ModelDevice, ModelLibrary},
         stress::Ratings,
         variation::{Parameter, Tolerance, set_tolerance},
     },
@@ -227,7 +227,8 @@ impl SpiceElement {
     /// ```
     ///
     /// The element is an `X` element; for a `.model`, whose ports are the terminals of the device
-    /// (`A K`, `C B E`, `D G S [B]`, `D G S`), give the device with [`SpiceElement::with_device`].
+    /// (`A K`, `C B E`, `D G S [B]`, `D G S`), give the device with
+    /// [`SpiceElement::with_model_device`].
     ///
     /// [`Netlist::to_spice`](crate::netlist::Netlist::to_spice) reads the library with the files it
     /// includes, and makes the same checks as the part macros: a port without a pin, an unknown
@@ -250,11 +251,27 @@ impl SpiceElement {
         }
     }
 
-    /// Sets the device letter (see [`SpiceElement::device`]): `D`, `Q`, `M` or `J` for an element of
-    /// a `.model` of a library ([`SpiceElement::from_library`]). Another device than that of the
-    /// model is an error when the SPICE netlist is made.
-    pub fn with_device(mut self, device: char) -> Self {
-        self.device = device;
+    /// Sets the device of the `.model` of a library ([`SpiceElement::from_library`]), and the letter
+    /// of the element with it. A model of another device, such as a `PNP` one for
+    /// [`ModelDevice::Npn`], is an error when the SPICE netlist is made. An element without such a
+    /// library only gets the letter.
+    ///
+    /// ```
+    /// use cuprite_wire::spice::{ModelDevice, SpiceElement};
+    ///
+    /// let element = SpiceElement::from_library(
+    ///     "${VENDOR_MODELS}/bjt.lib",
+    ///     "BC847B",
+    ///     [("1", "B"), ("2", "E"), ("3", "C")],
+    /// )
+    /// .with_model_device(ModelDevice::Npn);
+    /// assert_eq!(element.device, 'Q');
+    /// ```
+    pub fn with_model_device(mut self, device: ModelDevice) -> Self {
+        self.device = device.letter();
+        if let Some(library) = &mut self.library {
+            library.device = Some(device);
+        }
         self
     }
 

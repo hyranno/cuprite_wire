@@ -145,6 +145,60 @@ impl From<String> for ModelLibrary {
     }
 }
 
+/// The device of a `.model` ([`SpiceElement::with_model_device`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModelDevice {
+    /// `D`
+    Diode,
+    /// `NPN`
+    Npn,
+    /// `PNP`
+    Pnp,
+    /// `NMOS`, or an N-channel `VDMOS`
+    Nmos,
+    /// `PMOS`, or a P-channel `VDMOS` (`pchan`)
+    Pmos,
+    /// `NJF`
+    Njfet,
+    /// `PJF`
+    Pjfet,
+}
+
+impl ModelDevice {
+    const ALL: [ModelDevice; 7] = [
+        ModelDevice::Diode,
+        ModelDevice::Npn,
+        ModelDevice::Pnp,
+        ModelDevice::Nmos,
+        ModelDevice::Pmos,
+        ModelDevice::Njfet,
+        ModelDevice::Pjfet,
+    ];
+
+    /// The name in the `device` option of the part macros, which is KiCad's `Sim.Device`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ModelDevice::Diode => "D",
+            ModelDevice::Npn => "NPN",
+            ModelDevice::Pnp => "PNP",
+            ModelDevice::Nmos => "NMOS",
+            ModelDevice::Pmos => "PMOS",
+            ModelDevice::Njfet => "NJFET",
+            ModelDevice::Pjfet => "PJFET",
+        }
+    }
+
+    /// The letter of the element ([`SpiceElement::device`]).
+    pub fn letter(self) -> char {
+        match self {
+            ModelDevice::Diode => 'D',
+            ModelDevice::Npn | ModelDevice::Pnp => 'Q',
+            ModelDevice::Nmos | ModelDevice::Pmos => 'M',
+            ModelDevice::Njfet | ModelDevice::Pjfet => 'J',
+        }
+    }
+}
+
 /// A model of a library that has not been read: the library, and the ports the nodes of the element
 /// are connected to. The name of the model is the first word of [`SpiceElement::args`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +208,9 @@ pub struct LibraryModel {
     pub library: ModelLibrary,
     /// The port of the model for each of [`SpiceElement::nodes`].
     pub ports: Vec<String>,
+    /// The device a `.model` must be ([`SpiceElement::with_model_device`]); `None` for a
+    /// `.subckt`.
+    pub device: Option<ModelDevice>,
     /// Set if the part reads the library itself, as those of IBIS files do, and could not.
     failure: Option<Failure>,
 }
@@ -171,6 +228,7 @@ impl LibraryModel {
         LibraryModel {
             library,
             ports,
+            device: None,
             failure: None,
         }
     }
@@ -228,6 +286,7 @@ fn resolve_element(
     let Some(LibraryModel {
         library,
         ports,
+        device: model_device,
         failure,
     }) = &element.library
     else {
@@ -272,6 +331,7 @@ fn resolve_element(
         dialect: library
             .dialect
             .map_or(DialectOption::Auto, DialectOption::Given),
+        device: model_device.map(ModelDevice::name),
         ..ModelBinding::default()
     };
     // The pin IDs of hand-written parts are often the names of the pins.
@@ -291,19 +351,23 @@ fn resolve_element(
         ..
     } = binding::bind_deferred(&binding, &part_pins, &mut resolver)
         .map_err(|e| invalid(e.message))?;
-    if device != element.device {
+    // The letter alone does not tell the polarity.
+    if device != element.device || (device != 'X' && model_device.is_none()) {
         return Err(invalid(match device {
             'X' => format!(
                 "it is a subcircuit, which is an X element and not {} (leave out `device`, or \
-                 `SpiceElement::with_device`)",
+                 `SpiceElement::with_model_device`)",
                 element.device
             ),
-            _ => format!(
-                "it is a .model, which is a {device} element and not {} (give it with `device: {}`, or \
-                 `SpiceElement::with_device({device:?})`)",
-                element.device,
-                info.as_ref().map_or("...", |info| info.sim_device),
-            ),
+            _ => {
+                let sim_device = info.as_ref().map_or("...", |info| info.sim_device);
+                let given = (ModelDevice::ALL.iter()).find(|given| given.name() == sim_device);
+                format!(
+                    "it is a .model, whose device must be given (give it with \
+                     `device: {sim_device}`, or `SpiceElement::with_model_device(ModelDevice::{})`)",
+                    given.map_or("...".to_string(), |given| format!("{given:?}")),
+                )
+            }
         }));
     }
     let info = info.expect("a model of a library has its information");

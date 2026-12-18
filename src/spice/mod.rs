@@ -31,7 +31,7 @@ pub mod xspice;
 
 pub use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
 pub use deck::SpiceDeck;
-pub use library::{LibraryModel, ModelLibrary};
+pub use library::{LibraryModel, ModelDevice, ModelLibrary};
 pub use netlist::{GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
 pub use options::SimOptions;
 pub use part::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem};

@@ -644,8 +644,18 @@ fn deferred_tokens(
     };
     let nodes = &element.nodes;
     let ports = &element.info.as_ref()?.ports;
-    let device = element.device;
-    let device = (device != 'X').then(|| quote!(.with_device(#device)));
+    let device = match element.info.as_ref()?.sim_device {
+        "D" => Some(quote!(Diode)),
+        "NPN" => Some(quote!(Npn)),
+        "PNP" => Some(quote!(Pnp)),
+        "NMOS" => Some(quote!(Nmos)),
+        "PMOS" => Some(quote!(Pmos)),
+        "NJFET" => Some(quote!(Njfet)),
+        "PJFET" => Some(quote!(Pjfet)),
+        // A `.subckt`.
+        _ => None,
+    }
+    .map(|device| quote!(.with_model_device(#krate::spice::ModelDevice::#device)));
     Some(quote! {
         #krate::spice::SpiceElement::from_library(
             #library #dialect,

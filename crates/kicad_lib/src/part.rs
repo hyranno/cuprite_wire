@@ -1704,7 +1704,7 @@ mod tests {
                 field: BindingField::Device
             }
         );
-        assert!(text.ends_with("use `device: D`, not NPN"), "{text}");
+        assert!(text.ends_with("use `device: D`, not NPN (`SpiceElement::with_model_device` in a hand-written part)"), "{text}");
         opts.model.device = Some("NMOS");
         assert!(message(&opts, false).1.contains("bulk terminal"));
     }

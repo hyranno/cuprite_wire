@@ -578,7 +578,7 @@ fn bind_read(
     let libs = read_library(&path, external, resolver).map_err(|e| (Library, e))?;
     let (found, file) = find_definition(&binding.name, &path, &libs)?;
     let model = model_of(&found)?;
-    check_device(binding.device, &model)?;
+    check_device(binding.device, &model, mode)?;
     let dependencies = dependencies(&found, &file, &libs);
     check_encrypted(&found, &dependencies)?;
     let files = model_files(&found, &dependencies, resolver)?;
@@ -799,16 +799,21 @@ struct Model {
 }
 
 /// An error if the device given for the model (`Sim.Device`) is not its device.
-fn check_device(given: Option<&str>, model: &Model) -> Result<(), FieldError> {
+fn check_device(given: Option<&str>, model: &Model, mode: ModelMode) -> Result<(), FieldError> {
     let (what, sim_device) = (&model.what, model.sim_device);
+    // The error may be of a part of a macro or of a hand-written one.
+    let by_hand = match mode {
+        ModelMode::Deferred => " (`SpiceElement::with_model_device` in a hand-written part)",
+        ModelMode::Include | ModelMode::Inline => "",
+    };
     match given {
         Some(given) if given != sim_device => Err(fail(
             BindingField::Device,
             match &model.model_type {
                 Some(model_type) => format!(
-                    "{what} has the type {model_type:?}; use `device: {sim_device}`, not {given}"
+                    "{what} has the type {model_type:?}; use `device: {sim_device}`, not {given}{by_hand}"
                 ),
-                None => format!("{what} is not a .model; leave out `device`"),
+                None => format!("{what} is not a .model; leave out `device`{by_hand}"),
             },
         )),
         _ => Ok(()),

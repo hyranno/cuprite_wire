@@ -61,8 +61,9 @@ there is one place to look for them.
   - A relative path is refused rather than resolved against the crate, which would put an absolute
     path of the machine into the netlist.
   - Whether the checks were made is not visible in the result, hence `CUPRITE_WIRE_REQUIRE_MODELS`.
-  - NPN and PNP, or the channels of a FET, are told apart only when a macro reads the library: the
-    element has the letter (`Q`), and the simulation uses the model as it is.
+  - The element has the device (`ModelDevice`) and not only its letter (`Q`), which NPN and PNP, or the
+    channels of a FET, share: ngspice would use a model of the other polarity as it is. `to_spice`
+    thus finds one that was not there when the part was compiled.
 - **An external library is a deferred one that is declared** (`external { ... }`, `ExternalLibrary`,
   `crates/kicad_lib/src/deferred.rs`): where to get it and the hashes of its files, instead of a path.
   - The hashes are those of the files and not of the archive they come in: vendors pack the same file

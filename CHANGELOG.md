@@ -18,7 +18,8 @@ break the API).
   shared. The path may have environment variables, and `to_spice` makes the checks the macros
   make. A missing library is the error `SpiceLibraryMissing` (those of all the parts are reported
   at once, and once for a part with several elements of the same model), and a model that does not fit `InvalidSpiceModel`. `ModelLibrary` gives the dialect
-  where it is not to be detected, and `SpiceElement::with_device` the device of a `.model`.
+  where it is not to be detected, and `SpiceElement::with_model_device` the device of a
+  `.model` (`ModelDevice`): one of the other polarity (`PNP` for `NPN`) is an error too.
 - `library: deferred("${VAR}/...")` in `spice_part!` and in the `sim` block of `kicad_part!` is a
   library that may be missing when the part is compiled: the macro generates the same part either
   way, with `SpiceElement::from_library`, and checks the model if it is there. With the environment
@@ -32,7 +33,8 @@ break the API).
 - The new crate `cargo-cuprite` is a cargo subcommand that gets these libraries.
   `cargo cuprite models` lists those the project and its dependencies declare, `fetch` downloads the
   missing ones after asking, `add` takes them from files and archives downloaded by hand, and `hash`
-  prints the hashes for a declaration. Declarations in the `Cargo.toml` of a crate that does not
+  prints the hashes for a declaration. An archive that unpacks to more than 1 GiB is read up to there,
+  with a warning. Declarations in the `Cargo.toml` of a crate that does not
   depend on `cuprite_wire` are skipped with a warning. `doc/spice_part_macro.md` section 7.5.
 - `deferred` and `external` for the IBIS file of `ibis_part!` and of the `ibis` block of `kicad_part!`.
   Without the file, the part of `kicad_part!` still works for everything but the SPICE netlist: its

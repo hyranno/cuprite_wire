@@ -8,8 +8,8 @@ use crate::{
     naming::NetLabel,
     parts::PartExt,
     spice::{
-        IndependentSource, ModelLibrary, SpiceElement, SpiceNetlist, SpicePartInfo, analysis::Op,
-        temp_dir::TempDir,
+        IndependentSource, ModelDevice, ModelLibrary, SpiceElement, SpiceNetlist, SpicePartInfo,
+        analysis::Op, temp_dir::TempDir,
     },
     test_parts::CustomPart,
 };
@@ -103,13 +103,22 @@ fn test_device_of_model() {
     let (_dir, path) = library(DIVIDER);
     // The cathode first.
     let diode = || SpiceElement::from_library(path.as_str(), "dx", [("2", "K"), ("1", "A")]);
-    has_line(&bench(part(diode().with_device('D'))), "DX1 /IN 0 DX");
+    has_line(
+        &bench(part(diode().with_model_device(ModelDevice::Diode))),
+        "DX1 /IN 0 DX",
+    );
     let errors = errors_of(part(diode()));
     assert!(
-        matches!(errors.as_slice(), [e] if e.ends_with("(give it with `device: D`, or `SpiceElement::with_device('D')`)")),
+        matches!(errors.as_slice(), [e] if e.ends_with("(give it with `device: D`, or `SpiceElement::with_model_device(ModelDevice::Diode)`)")),
         "{errors:?}"
     );
-    let errors = errors_of(part(divider(path.as_str()).with_device('D')));
+    // The letter alone does not tell the device.
+    let with_letter = |mut element: SpiceElement| {
+        element.device = 'D';
+        element
+    };
+    assert_eq!(errors_of(part(with_letter(diode()))), errors);
+    let errors = errors_of(part(with_letter(divider(path.as_str()))));
     assert!(
         matches!(errors.as_slice(), [e] if e.contains("it is a subcircuit")),
         "{errors:?}"
@@ -123,8 +132,64 @@ fn test_device_of_model() {
     };
     let missing = SpiceElement::from_library(MISSING, "dx", [("2", "K"), ("1", "A")]);
     assert_eq!(
-        schematic(missing.with_device('D')),
+        schematic(missing.with_model_device(ModelDevice::Diode)),
         schematic(SpiceElement::new('D', ["1", "2"], "DX"))
+    );
+}
+
+/// The letter of the element is the same for both polarities, so only the device tells them apart.
+#[test]
+fn test_polarity_of_model() {
+    use ModelDevice::{Diode, Njfet, Nmos, Npn, Pjfet, Pmos, Pnp};
+    let (_dir, path) = library(
+        ".model d D\n.model npn NPN\n.model pnp PNP\n.model nmos NMOS\n.model pmos PMOS\n\
+         .model vdn VDMOS(Kp=1)\n.model vdp VDMOS(Kp=1 pchan)\n.model njf NJF\n.model pjf PJF\n",
+    );
+    let element = |name: &str, device: ModelDevice| {
+        let terminals: &[&str] = match name {
+            "d" => &["A", "K"],
+            "npn" | "pnp" => &["C", "B", "E"],
+            "nmos" | "pmos" => &["D", "G", "S", "B"],
+            _ => &["D", "G", "S"],
+        };
+        let pins = ["1", "2", "3", "4"]
+            .into_iter()
+            .zip(terminals.iter().copied());
+        SpiceElement::from_library(path.as_str(), name, pins).with_model_device(device)
+    };
+    let part = |element: SpiceElement| CustomPart {
+        pin_ids: ["1", "2", "3", "4"][..element.nodes.len()].to_vec(),
+        ..part(element)
+    };
+    for (name, device, other) in [
+        ("npn", Npn, Pnp),
+        ("pnp", Pnp, Npn),
+        ("nmos", Nmos, Pmos),
+        ("pmos", Pmos, Nmos),
+        ("vdn", Nmos, Pmos),
+        ("vdp", Pmos, Nmos),
+        ("njf", Njfet, Pjfet),
+        ("pjf", Pjfet, Njfet),
+        ("d", Diode, Npn),
+    ] {
+        bench(part(element(name, device)));
+        let errors = errors_of(part(element(name, other)));
+        let expected = format!(
+            "use `device: {}`, not {} (`SpiceElement::with_model_device` in a hand-written part)",
+            device.name(),
+            other.name()
+        );
+        assert!(
+            matches!(errors.as_slice(), [e] if e.ends_with(&expected)),
+            "{expected:?} in {errors:?}"
+        );
+    }
+
+    let (_dir, path) = library(DIVIDER);
+    let errors = errors_of(part(divider(path.as_str()).with_model_device(Npn)));
+    assert!(
+        matches!(errors.as_slice(), [e] if e.contains("is not a .model; leave out `device`")),
+        "{errors:?}"
     );
 }
 

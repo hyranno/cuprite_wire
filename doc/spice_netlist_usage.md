@@ -103,8 +103,9 @@ fn spice(&self) -> Option<SpicePartInfo> {
     ```
   - The dialect is detected ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
     section 4), or given: `ModelLibrary::new(path).pspice()`.
-  - For a `.model`, give the device (`.with_device('Q')`); the ports are its terminals (`A K`,
-    `C B E`, `D G S [B]`, `D G S`).
+  - For a `.model`, give the device (`.with_model_device(ModelDevice::Npn)`); the ports are its
+    terminals (`A K`, `C B E`, `D G S [B]`, `D G S`). A model of another device or polarity is an
+    error of `to_spice`.
   - `to_spice` makes the checks of the macros
     ([`spice_part_macro.md`](spice_part_macro.md#3-checks-and-errors) section 3). A file that code
     models read must be named by an absolute path in the library.
