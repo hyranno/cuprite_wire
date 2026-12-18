@@ -143,7 +143,7 @@ fn test_missing_library() {
     let errors = netlist.to_spice().unwrap_err().errors;
     let errors: Vec<String> = errors.iter().map(|e| e.kind.to_string()).collect();
     assert_eq!(
-        errors[..2],
+        errors,
         [
             format!(
                 "X1: the library {MISSING:?} of the SPICE model DIVIDER is missing: there is no file \
@@ -154,6 +154,42 @@ fn test_missing_library() {
              \"${CUPRITE_WIRE_TEST_UNSET}/amp.lib\" is not set"
                 .to_string(),
         ]
+    );
+}
+
+/// The units of a part with the same problem report it once; other parts and models are other problems.
+#[test]
+fn test_problem_of_several_elements() {
+    let (_dir, path) = library(DIVIDER);
+    let two = |library: &str, names: [&str; 2]| {
+        let element = |name, suffix| {
+            SpiceElement::from_library(library, name, [("1", "TOP"), ("2", "COM")])
+                .with_suffix(suffix)
+        };
+        CustomPart {
+            spice: Some(SpicePartInfo::elements([
+                element(names[0], "A"),
+                element(names[1], "B"),
+            ])),
+            ..CustomPart::valid()
+        }
+    };
+    assert_eq!(errors_of(two(MISSING, ["AMP", "AMP"])).len(), 1);
+    assert_eq!(errors_of(two(&path, ["AMP", "AMP"])).len(), 1);
+    assert_eq!(errors_of(two(MISSING, ["AMP", "BUFFER"])).len(), 2);
+
+    let mut circuit = CircuitBuilder::new();
+    for _ in 0..2 {
+        let nodes = circuit.instantiate_part(two(MISSING, ["AMP", "AMP"]));
+        circuit.label(nodes["1"], NetLabel::local("IN"));
+        circuit.label(nodes["2"], NetLabel::global("GND"));
+    }
+    let errors = circuit.build(&()).to_netlist().unwrap().to_spice();
+    let errors = errors.unwrap_err().errors;
+    let errors: Vec<String> = errors.iter().map(|e| e.kind.to_string()).collect();
+    assert!(
+        matches!(errors.as_slice(), [a, b] if a.starts_with("X1: ") && b.starts_with("X2: ")),
+        "{errors:?}"
     );
 }
 

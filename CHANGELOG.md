@@ -17,7 +17,7 @@ break the API).
   the schematic need no file, so a part with a vendor's model that may not be redistributed can be
   shared. The path may have environment variables, and `to_spice` makes the checks the macros
   make. A missing library is the error `SpiceLibraryMissing` (those of all the parts are reported
-  at once), and a model that does not fit `InvalidSpiceModel`. `ModelLibrary` gives the dialect
+  at once, and once for a part with several elements of the same model), and a model that does not fit `InvalidSpiceModel`. `ModelLibrary` gives the dialect
   where it is not to be detected, and `SpiceElement::with_device` the device of a `.model`.
 - `library: deferred("${VAR}/...")` in `spice_part!` and in the `sim` block of `kicad_part!` is a
   library that may be missing when the part is compiled: the macro generates the same part either
@@ -48,6 +48,11 @@ break the API).
 ### Changed
 
 - The compile error of a SPICE library or an IBIS file that is missing suggests `deferred` and `external`.
+
+### Fixed
+
+- `to_spice` does not report `GroundMissing` for a circuit with a ground when the elements of a part
+  are left out because of another error.
 
 ## [0.7.0] - 2026-12-16
 

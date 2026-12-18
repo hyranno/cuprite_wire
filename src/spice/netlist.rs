@@ -707,6 +707,8 @@ struct Conversion<'a> {
     tolerances: Vec<TolerancedValue>,
     parts: Vec<SimulatedPart>,
     models: Models<'a>,
+    /// Whether the elements of a component are missing because of an error.
+    incomplete: bool,
     errors: Vec<CircuitError>,
     warnings: Vec<CircuitWarning>,
 }
@@ -720,12 +722,16 @@ impl<'a> Conversion<'a> {
         net: impl Fn(&str) -> usize,
         alone: impl Fn(&str) -> bool,
     ) {
-        let Some(SpicePartInfo::Elements {
+        let Some(info) = check_component(component, &mut self.errors) else {
+            self.incomplete = true;
+            return;
+        };
+        let SpicePartInfo::Elements {
             elements,
             tolerances,
             ratings,
             ..
-        }) = check_component(component, &mut self.errors)
+        } = info
         else {
             return;
         };
@@ -893,6 +899,7 @@ impl Netlist {
             mut tolerances,
             mut parts,
             models,
+            incomplete,
             mut errors,
             mut warnings,
         } = self.convert_components(options);
@@ -904,6 +911,13 @@ impl Netlist {
             options,
             &mut errors,
         );
+        // A component left out because of its error may be the one on the ground.
+        if !incomplete && !nodes.values().any(|node| node == GROUND) {
+            errors.push(CircuitError::new(
+                CircuitErrorKind::GroundMissing,
+                Trace::default(),
+            ));
+        }
         check_element_names(
             lines.iter().map(|line| (line.name.as_str(), line.trace)),
             &mut errors,
@@ -1029,12 +1043,6 @@ impl Netlist {
                     .with_note("the other net is named here", other.trace.clone()),
                 );
             }
-        }
-        if !nodes.values().any(|node| node == GROUND) {
-            errors.push(CircuitError::new(
-                CircuitErrorKind::GroundMissing,
-                Trace::default(),
-            ));
         }
         nodes
     }

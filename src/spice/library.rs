@@ -201,7 +201,7 @@ impl SpiceElement {
 
 /// `info` of the part `ref_name` with the models of its libraries read: the nodes in the order of the
 /// ports, and the library as a [`ModelSource::Include`]. The problems of all the elements, which
-/// are left as they are.
+/// are left as they are; one that several elements have (the units of an op-amp) is given once.
 pub(crate) fn resolve(
     mut info: SpicePartInfo,
     ref_name: &str,
@@ -210,7 +210,9 @@ pub(crate) fn resolve(
     let mut problems = Vec::new();
     if let SpicePartInfo::Elements { elements, .. } = &mut info {
         for element in elements {
-            if let Err(problem) = resolve_element(element, ref_name, pins) {
+            if let Err(problem) = resolve_element(element, ref_name, pins)
+                && !problems.contains(&problem)
+            {
                 problems.push(problem);
             }
         }

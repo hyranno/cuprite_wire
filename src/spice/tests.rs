@@ -4,7 +4,6 @@
 
 use crate::{
     circuit::{CircuitBuilder, Named},
-    error::CircuitErrorKind,
     naming::NetLabel,
     spice::{IndependentSource, SpiceElement, SpicePartInfo},
     test_parts::{self, Capacitor, CustomPart, Resistor, rc_filter},
@@ -65,11 +64,7 @@ fn errors_of(part: impl crate::circuit::IntoPart) -> Vec<String> {
     circuit.label(nodes["2"], NetLabel::global("GND"));
     match circuit.build(&()).to_netlist().unwrap().to_spice() {
         Ok(_) => Vec::new(),
-        // Without the part in error, nothing is on the ground.
-        Err(errors) => (errors.errors.iter().map(|e| &e.kind))
-            .filter(|kind| **kind != CircuitErrorKind::GroundMissing)
-            .map(|kind| kind.to_string())
-            .collect(),
+        Err(errors) => (errors.errors.iter()).map(|e| e.kind.to_string()).collect(),
     }
 }
 
