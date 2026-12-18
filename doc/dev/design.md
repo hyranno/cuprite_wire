@@ -85,9 +85,14 @@ there is one place to look for them.
 - **`cargo-cuprite` gets the external libraries** (`crates/cargo_cuprite`), in a crate of its own so
   that its HTTP, TLS and zip dependencies are not those of every project.
   - It finds the declarations without a build: those in `Cargo.toml` with the reader of the macros
-    (`cuprite_wire_kicad_lib::manifest`), and those in macros in the tokens of the sources. Asking the
-    compiled program would need each crate to register its parts, and a program that builds. What the
-    tokens do not tell is a warning.
+    (`cuprite_wire_kicad_lib::manifest`), and those in macros and `ExternalLibrary::new(...)` in the
+    tokens of the sources. Asking the compiled program would need each crate to register its parts, and
+    a program that builds.
+  - What the tokens do not tell is a warning, unless the `Cargo.toml` of the crate declares the same
+    files: a warning that stays after doing what it says would be ignored. The files alone are compared,
+    as they alone make the directory (`ExternalLibrary::key`). Where a hash is not a literal the names
+    have to do; a hash that differs is missed here, but is the error `SpiceLibraryMissing` of `to_spice`.
+    What can be read and is wrong (an unknown key, a bad hash) is always a warning.
   - It looks at all the crates that depend on `cuprite_wire`, also through another crate, with all
     features; for a dependency, only at its library.
   - Cargo does not set `[env]` of `.cargo/config.toml` for its subcommands (checked with cargo 1.100),

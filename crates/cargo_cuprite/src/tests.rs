@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 
+use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
+
 use super::*;
 use crate::{
     project::Package,
@@ -42,7 +44,7 @@ spice_part! { struct Diode { library: external {
     url: "https://example.com/get/models.zip?v=1",
     files: { "d1.lib" => "DIODE" },
 } } }
-spice_part! { struct Bad { library: external { url: URL } } }
+spice_part! { struct Bad { library: external { url: URL, files: { "bad.lib" => "AUX" } } } }
 "#,
     );
     vec![Package {
@@ -266,6 +268,143 @@ fn with_path(dir: &TempDir) -> PathBuf {
     let (models, _) = models::collect(&project(dir)).unwrap();
     let model = models.iter().find(|model| model.title() == "d1.lib");
     store(dir).dir_of(model.unwrap()).join("d1.lib")
+}
+
+/// The models and the warnings of a crate with `source`, whose `Cargo.toml` declares `amp` (two files),
+/// and which is after a crate that declares `other.lib`.
+fn collected(source: &str) -> (Vec<Model>, Vec<String>) {
+    let dir = TempDir::new();
+    let hashes = |text: &str| {
+        text.replace("AMP", &sha256_hex(AMP))
+            .replace("AUX", &sha256_hex(AUX))
+    };
+    let package = |name: &str, manifest: &str, source: &str| {
+        let source = dir.write(&format!("{name}/src/lib.rs"), hashes(source).as_bytes());
+        Package {
+            name: name.into(),
+            version: "1.0.0".into(),
+            manifest: dir.write(&format!("{name}/Cargo.toml"), hashes(manifest).as_bytes()),
+            sources: [source.parent().unwrap().to_path_buf()].into(),
+        }
+    };
+    let other = r#"
+[package.metadata.cuprite_wire.models.other]
+page = "https://example.com/other"
+files = { "other.lib" = "AMP" }
+"#;
+    let amp = r#"
+[package.metadata.cuprite_wire.models.amp]
+page = "https://example.com/amp"
+files = { "amp.lib" = "AMP", "aux.lib" = "AUX" }
+"#;
+    models::collect(&[package("other", other, ""), package("parts", amp, source)]).unwrap()
+}
+
+/// What can be read of a declaration in a source is a declaration, as one in a macro.
+#[test]
+fn test_read_from_code() {
+    let (models, warnings) = collected(
+        r#"
+fn a() -> ExternalLibrary {
+    spice::ExternalLibrary::new([("a.lib", "AMP"), ("b.lib", "AUX"),])
+        .with_url("https://example.com/a.zip")
+        .with_page("https://example.com/a")
+        .with_entry("b.lib")
+        .clone()
+}
+"#,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let model = models.iter().find(|model| model.title() == "a.lib, b.lib");
+    let expected = ExternalLibrary::new([("a.lib", sha256_hex(AMP)), ("b.lib", sha256_hex(AUX))])
+        .with_url("https://example.com/a.zip")
+        .with_page("https://example.com/a")
+        .with_entry("b.lib");
+    assert_eq!(model.unwrap().library(), &expected);
+}
+
+/// A declaration that cannot be read is no warning if the `Cargo.toml` of the crate has it.
+#[test]
+fn test_declared_as_well() {
+    for source in [
+        // The files can be read.
+        r#"ExternalLibrary::new([("aux.lib", "AUX"), ("amp.lib", "AMP")]).with_url(URL)"#,
+        r#"let a = ExternalLibrary::new([("amp.lib", "AMP"), ("aux.lib", "AUX")]); a.with_url("https://a.b")"#,
+        r#"m! { library: external { url: $url, entry: "amp.lib", files: { "amp.lib" => "AMP", "aux.lib" => "AUX" } } }"#,
+        r#"m! { library: external { files: { "amp.lib" => "AMP", "aux.lib" => "AUX" }, $($rest)* } }"#,
+        // Only their names, or some of the hashes.
+        r#"ExternalLibrary::new([("amp.lib", HASH), ("aux.lib", hashes::OTHER)]).with_page("https://a.b")"#,
+        r#"ExternalLibrary::new([("amp.lib", "AMP"), ("aux.lib", HASH)])"#,
+        r#"m! { library: external { url: $url, entry: $entry, files: { "amp.lib" => $a, "aux.lib" => $b } } }"#,
+    ] {
+        let (models, warnings) = collected(source);
+        assert!(warnings.is_empty(), "{source}: {warnings:?}");
+        assert_eq!(models.len(), 2, "{source}");
+    }
+}
+
+#[test]
+fn test_not_declared_as_well() {
+    let unread = "cannot be read without compiling the crate";
+    for (source, expected) in [
+        // Another hash than that in Cargo.toml, other files, or those of another crate.
+        (
+            r#"ExternalLibrary::new([("amp.lib", "AUX"), ("aux.lib", "AUX")]).with_url(URL)"#,
+            unread,
+        ),
+        (
+            r#"ExternalLibrary::new([("amp.lib", "AUX"), ("aux.lib", HASH)]).with_url(URL)"#,
+            unread,
+        ),
+        (
+            r#"m! { library: external { url: $url, entry: "amp.lib", files: { "amp.lib" => "AUX", "aux.lib" => $b } } }"#,
+            unread,
+        ),
+        (
+            r#"ExternalLibrary::new([("amp.lib", HASH)]).with_page("https://a.b")"#,
+            unread,
+        ),
+        (
+            r#"ExternalLibrary::new([("other.lib", "AMP")]).with_url(URL)"#,
+            unread,
+        ),
+        (
+            r#"m! { library: external { url: $url, files: { "other.lib" => "AMP" } } }"#,
+            unread,
+        ),
+        // The names of the files cannot be read.
+        ("ExternalLibrary::new(files)", unread),
+        ("files.map(ExternalLibrary::new)", unread),
+        (
+            r#"ExternalLibrary::new([("amp.lib", "AMP"), (AUX_LIB, "AUX")])"#,
+            unread,
+        ),
+        (
+            r#"m! { library: external { url: $url, files: { "amp.lib" => $a, "aux.lib" => $b $(, $n => $h)* } } }"#,
+            unread,
+        ),
+        // What can be read is wrong.
+        (
+            r#"ExternalLibrary::new([("amp.lib", HASH), ("aux.lib", "12")])"#,
+            "is not a SHA-256",
+        ),
+        (
+            r#"ExternalLibrary::new([("amp.lib", "AMP"), ("aux.lib", "AUX")]).with_url("ftp://a.b")"#,
+            "is not an https:// URL",
+        ),
+        (
+            r#"m! { library: external { url: $url, entry: "amp.lib", files: { "amp.lib" => "AMP", "aux.lib" => "AUX" }, uri: "" } }"#,
+            "unknown key `uri`",
+        ),
+        (
+            r#"m! { library: external { url: $url, files: { "amp.lib" => "AMP", "aux.lib" => "AUX" } } }"#,
+            "the library has several files",
+        ),
+    ] {
+        let (_, warnings) = collected(source);
+        assert_eq!(warnings.len(), 1, "{source}");
+        assert!(warnings[0].contains(expected), "{source}: {warnings:?}");
+    }
 }
 
 #[test]
