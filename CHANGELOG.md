@@ -34,7 +34,9 @@ break the API).
   `cargo cuprite models` lists those the project and its dependencies declare, `fetch` downloads the
   missing ones after asking, `add` takes them from files and archives downloaded by hand, and `hash`
   prints the hashes for a declaration. An archive that unpacks to more than 1 GiB is read up to there,
-  with a warning. Declarations in the `Cargo.toml` of a crate that does not
+  with a warning. Declarations in macros and `ExternalLibrary::new(...)` are read from the sources; one
+  with values that are not string literals is a warning, unless the `Cargo.toml` of its crate declares
+  the same files. Declarations in the `Cargo.toml` of a crate that does not
   depend on `cuprite_wire` are skipped with a warning. `doc/spice_part_macro.md` section 7.5.
 - `deferred` and `external` for the IBIS file of `ibis_part!` and of the `ibis` block of `kicad_part!`.
   Without the file, the part of `kicad_part!` still works for everything but the SPICE netlist: its

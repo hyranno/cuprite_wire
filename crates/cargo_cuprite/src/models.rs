@@ -61,30 +61,42 @@ fn base(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The models `packages` declare, and why some declarations cannot be read.
+/// The models `packages` declare, and why some declarations cannot be read. One in a source that
+/// cannot be read is left out if the `Cargo.toml` of its crate declares the same files.
 pub fn collect(packages: &[Package]) -> Result<(Vec<Model>, Vec<String>), String> {
     let (mut models, mut unreadable) = (Models::default(), Vec::new());
     for package in packages {
         let shown = format!("{} {}", package.name, package.version);
-        let mut add = |name: Option<&str>, place: String, library| match library {
-            Ok(library) => models.add(library, name, &shown, place),
-            Err(message) => unreadable.push(format!("{shown}, {place}: {message}")),
-        };
-        let declared = read(&package.manifest)?;
-        for (name, library) in manifest::all(&declared)
+        let warning = |place: &str, message: &str| format!("{shown}, {place}: {message}");
+        let mut declared = Vec::new();
+        for (name, library) in manifest::all(&read(&package.manifest)?)
             .map_err(|message| format!("{}: {message}", package.manifest.display()))?
         {
-            add(Some(&name), format!("{name} in Cargo.toml"), library);
+            let place = format!("{name} in Cargo.toml");
+            match library {
+                Ok(library) => {
+                    declared.push(library.clone());
+                    models.add(library, Some(&name), &shown, place);
+                }
+                Err(message) => unreadable.push(warning(&place, &message)),
+            }
         }
         for file in package.files()? {
             let place = package.relative(&file);
-            match scan::scan(&read(&file)?) {
-                Ok(found) => {
-                    for found in found {
-                        add(None, format!("{place}:{}", found.line), found.library);
-                    }
+            let found = match scan::scan(&read(&file)?) {
+                Ok(found) => found,
+                Err(message) => {
+                    unreadable.push(warning(&place, &message));
+                    continue;
                 }
-                Err(message) => add(None, place, Err(message)),
+            };
+            for found in found {
+                let place = format!("{place}:{}", found.line);
+                match found.library {
+                    Ok(library) => models.add(library, None, &shown, place),
+                    Err(unread) if unread.is_one_of(&declared) => {}
+                    Err(unread) => unreadable.push(warning(&place, &unread.message)),
+                }
             }
         }
     }
