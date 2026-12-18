@@ -468,6 +468,8 @@ they are looked up. Install it with `cargo install cargo-cuprite`, and run it in
   macro, and an `ExternalLibrary` made in Rust code cannot be read this way, and are reported as a
   warning. Declare the library in `Cargo.toml` as well, with the same `files`. Declarations in code a
   build script generates are not found.
+- Only crates that depend on `cuprite_wire`, directly or not, are looked at. Declarations in the
+  `Cargo.toml` of another crate are skipped with a warning: add the dependency.
 
 ### 7.6 Publishing and using a crate of parts
 

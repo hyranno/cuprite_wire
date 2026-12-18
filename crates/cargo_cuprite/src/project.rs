@@ -67,9 +67,17 @@ pub fn walk(dir: &Path, sources: bool, file: &mut impl FnMut(PathBuf)) -> Result
     Ok(())
 }
 
-/// The packages of the project in the current directory, or of that with the `Cargo.toml` given, which
-/// depend on `cuprite_wire`, directly or not, with all their features.
-pub fn packages(manifest: Option<&Path>) -> Result<Vec<Package>, String> {
+/// The packages of a project.
+#[derive(Debug, Default, PartialEq)]
+pub struct Project {
+    /// Those which depend on `cuprite_wire`, directly or not, with all their features.
+    pub packages: Vec<Package>,
+    /// Why the declarations in the `Cargo.toml` of other packages are not used.
+    pub skipped: Vec<String>,
+}
+
+/// The project in the current directory, or that with the `Cargo.toml` given.
+pub fn project(manifest: Option<&Path>) -> Result<Project, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
     command.args(["metadata", "--format-version", "1", "--all-features"]);
@@ -86,7 +94,7 @@ pub fn packages(manifest: Option<&Path>) -> Result<Vec<Package>, String> {
     select(&metadata).ok_or_else(|| "the output of cargo metadata is not as expected".into())
 }
 
-fn select(metadata: &Value) -> Option<Vec<Package>> {
+fn select(metadata: &Value) -> Option<Project> {
     let packages = metadata["packages"].as_array()?;
     let members: HashSet<&str> = strings(&metadata["workspace_members"])?.collect();
     let wires: HashSet<&str> = (packages.iter())
@@ -113,12 +121,24 @@ fn select(metadata: &Value) -> Option<Vec<Package>> {
             break;
         }
     }
-    let mut selected = Vec::new();
+    let mut project = Project::default();
     for package in packages {
         let id = package["id"].as_str()?;
+        let name = package["name"].as_str()?;
+        let version = package["version"].as_str()?;
         let member = members.contains(id);
+        if !dependents.contains(id) {
+            let models = package["metadata"][CUPRITE_WIRE]["models"].as_object();
+            if models.is_some_and(|models| !models.is_empty()) {
+                project.skipped.push(format!(
+                    "{name} {version}, Cargo.toml: the models in [package.metadata.cuprite_wire.models] \
+                     are skipped, as the crate does not depend on cuprite_wire"
+                ));
+            }
+            continue;
+        }
         // cuprite_wire declares none itself; its tests do, where it is developed.
-        if !dependents.contains(id) || (wires.contains(id) && !member) {
+        if wires.contains(id) && !member {
             continue;
         }
         let mut sources = BTreeSet::new();
@@ -136,14 +156,14 @@ fn select(metadata: &Value) -> Option<Vec<Package>> {
                 sources.insert(dir.to_path_buf());
             }
         }
-        selected.push(Package {
-            name: package["name"].as_str()?.to_string(),
-            version: package["version"].as_str()?.to_string(),
+        project.packages.push(Package {
+            name: name.to_string(),
+            version: version.to_string(),
             manifest: package["manifest_path"].as_str()?.into(),
             sources,
         });
     }
-    Some(selected)
+    Some(project)
 }
 
 fn strings(value: &Value) -> Option<impl Iterator<Item = &str>> {
@@ -188,7 +208,7 @@ mod tests {
             ] },
         });
         let selected = select(&metadata).unwrap();
-        let found: Vec<(&str, Vec<&str>)> = (selected.iter())
+        let found: Vec<(&str, Vec<&str>)> = (selected.packages.iter())
             .map(|package| {
                 let sources = package.sources.iter().map(|dir| dir.to_str().unwrap());
                 (package.name.as_str(), sources.collect())
@@ -201,7 +221,44 @@ mod tests {
                 ("board", vec!["/board/src", "/board/tests"])
             ]
         );
+        assert!(selected.skipped.is_empty());
         assert_eq!(select(&json!({})), None);
+    }
+
+    /// Declarations in a crate that does not depend on `cuprite_wire` are not skipped silently.
+    #[test]
+    fn test_skipped_declarations() {
+        let with = |name: &str, metadata: Value| {
+            let mut package = package(name, &[("lib", "src/lib.rs")]);
+            package["metadata"] = metadata;
+            package
+        };
+        let models = json!({ "cuprite_wire": { "models": { "amp": { "files": {} } } } });
+        let metadata = json!({
+            "packages": [
+                package("cuprite_wire", &[]),
+                with("parts", models.clone()),
+                with("forgotten", models),
+                with("empty", json!({ "cuprite_wire": { "models": {} } })),
+                with("other", json!({ "docs": { "rs": {} } })),
+                with("none", Value::Null),
+            ],
+            "workspace_members": ["parts", "forgotten", "empty", "other", "none"],
+            "resolve": { "nodes": [
+                { "id": "parts", "dependencies": ["cuprite_wire"] },
+                { "id": "forgotten", "dependencies": [] },
+            ] },
+        });
+        let project = select(&metadata).unwrap();
+        let names: Vec<&str> = project.packages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["parts"]);
+        assert_eq!(
+            project.skipped,
+            [
+                "forgotten 1.0.0, Cargo.toml: the models in [package.metadata.cuprite_wire.models] are \
+                 skipped, as the crate does not depend on cuprite_wire"
+            ]
+        );
     }
 
     #[test]

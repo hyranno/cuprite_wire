@@ -32,7 +32,8 @@ break the API).
 - The new crate `cargo-cuprite` is a cargo subcommand that gets these libraries.
   `cargo cuprite models` lists those the project and its dependencies declare, `fetch` downloads the
   missing ones after asking, `add` takes them from files and archives downloaded by hand, and `hash`
-  prints the hashes for a declaration. `doc/spice_part_macro.md` section 7.5.
+  prints the hashes for a declaration. Declarations in the `Cargo.toml` of a crate that does not
+  depend on `cuprite_wire` are skipped with a warning. `doc/spice_part_macro.md` section 7.5.
 - `deferred` and `external` for the IBIS file of `ibis_part!` and of the `ibis` block of `kicad_part!`.
   Without the file, the part of `kicad_part!` still works for everything but the SPICE netlist: its
   `new` does not read the file and returns the part, not a `Result`. The buffers of `ibis_part!`

@@ -155,8 +155,9 @@ fn run() -> Result<(), String> {
         Action::Hash { files, toml } => return hash(files, *toml, &mut out),
         _ => {}
     }
-    let (models, unreadable) = models::collect(&project::packages(args.manifest.as_deref())?)?;
-    for message in unreadable {
+    let project = project::project(args.manifest.as_deref())?;
+    let (models, unreadable) = models::collect(&project.packages)?;
+    for message in project.skipped.iter().chain(&unreadable) {
         eprintln!("warning: {message}");
     }
     let dir = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
@@ -233,6 +234,10 @@ fn file_name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// Only the crates depending on `cuprite_wire` are looked at.
+const NO_MODELS: &str =
+    "no crate of the project or its dependencies that depends on cuprite_wire declares models";
+
 type Download<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
 struct App<'a> {
@@ -248,7 +253,7 @@ impl App<'_> {
 
     fn list(&mut self) -> Result<(), String> {
         if self.models.is_empty() {
-            return self.print("the project and its dependencies declare no models");
+            return self.print(NO_MODELS);
         }
         let mut text = format!("directory of models: {}", self.store.dir().display());
         for model in &self.models {
@@ -284,7 +289,7 @@ impl App<'_> {
             .collect();
         if missing.is_empty() {
             let text = if selected.is_empty() {
-                "the project and its dependencies declare no models"
+                NO_MODELS
             } else {
                 "all the models are there"
             };
