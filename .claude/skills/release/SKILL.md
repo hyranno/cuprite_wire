@@ -22,7 +22,8 @@ the PR; the user merges it and pushes the tag.
    `workspace.dependencies` entries (`cuprite_wire`, `cuprite_wire_ibis`,
    `cuprite_wire_kicad_lib`, `cuprite_wire_macros`, `cuprite_wire_web`). Then `cargo update --workspace` to update `Cargo.lock`.
    Also `VERSION` in `crates/web/js/layout.js` (the module checks the JavaScript against it;
-   `crates/web/tests/js_version.rs` fails until it matches).
+   `crates/web/tests/js_version.rs` fails until it matches), and the version of `cuprite_wire`
+   in the text of `doc/vendor_models.md` section 2 (nothing checks it).
 3. **Regenerate the goldens**, which contain `(tool "cuprite_wire X.Y.Z")`:
    ```bash
    UPDATE_GOLDEN=1 cargo test --workspace
@@ -88,15 +89,14 @@ version" means a minor bump.
   `external_parts` (`tests/external_parts`, not published) reads fixtures outside its package.
 - **Tag push**: a tag ruleset restricts tag creation, and the required status checks rejected
   the first push. The user pushes the tag.
-- **`cargo-cuprite` is new after 0.7.0**: its first publish is by hand (next item). It needs
-  `cuprite_wire_kicad_lib` of the same version, so push the tag first.
 - **A crate never published before**: crates.io trusted publishing cannot do the first publish
   (403), and the user can publish only that crate by hand: the other crates accept only trusted
   publishing (403 "New versions of this crate can only be published using Trusted Publishing").
   If the new crate depends on no workspace crate whose new version is not on crates.io yet,
   have the user publish it by hand from the release commit (`cargo publish -p <crate>` with
   their API token, scope `publish-new`) before pushing the tag. Otherwise (as
-  `cuprite_wire_web` in 0.5.0, which needs `cuprite_wire` of the same version; `cargo publish`
+  `cuprite_wire_web` in 0.5.0, which needs `cuprite_wire` of the same version, and
+  `cargo-cuprite` in 0.8.0, which needs `cuprite_wire_kicad_lib`; `cargo publish`
   fails with "failed to select a version for the requirement"), push the tag first: the
   workflow publishes in dependency order and fails at the new crate, possibly before some
   others, and creates no GitHub release. Then the user publishes the new crate by hand and
