@@ -57,7 +57,7 @@ run by `cargo test`, and the scripts in `tools/` that drive KiCad. CI runs the c
 - **Vendor models** (opt-in, not run by CI):
   `CUPRITE_VENDOR_MODELS_DIR=... cargo test --features vendor-models --test vendor_models`
   reads real models from the directory. Do not commit them: their licenses restrict redistribution
-  ([`doc/spice_part_macro.md`](../spice_part_macro.md#7-licenses-of-vendor-models) section 7; TI's
+  ([`doc/vendor_models.md`](../vendor_models.md#1-licenses-of-vendor-models) section 1; TI's
   TPS3899 model is marked "All rights reserved"). `tests/vendor_models.rs` lists the files it
   expects, TI's TPS3899DL transient model and LMx58/LM2904 model, checked with ngspice 44.2. CI does
   not even compile `tests/vendor_models.rs` and `tests/vendor_ibis.rs` (their macros read the

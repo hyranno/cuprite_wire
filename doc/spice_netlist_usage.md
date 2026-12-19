@@ -75,7 +75,7 @@ fn spice(&self) -> Option<SpicePartInfo> {
   when the SPICE netlist is made**. Use it where the file may be missing, such as a vendor's model
   that may not be redistributed: ERC, the KiCad netlist, the BOM and the schematic work without it.
   The macros generate it for `library: deferred("...")`
-  ([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) section 7.3).
+  ([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) section 4).
 
   ```rust
   fn spice(&self) -> Option<SpicePartInfo> {
@@ -94,7 +94,7 @@ fn spice(&self) -> Option<SpicePartInfo> {
     not for a program started without it.
   - Instead of a path, an `ExternalLibrary` declares where to get the library and the SHA-256 of its
     files, which are looked up in the directory of models
-    ([`spice_part_macro.md`](spice_part_macro.md#74-declaring-where-to-get-the-model) section 7.4):
+    ([`vendor_models.md`](vendor_models.md#5-declaring-where-to-get-the-model) section 5):
 
     ```rust
     ExternalLibrary::new([("OPAx189.LIB", "e7ca1f9b...")])   // the whole hash

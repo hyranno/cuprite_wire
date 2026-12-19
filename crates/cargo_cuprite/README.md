@@ -19,8 +19,8 @@ Only files with the declared SHA-256 are used, and only `https://` URLs. The mod
 `$CUPRITE_WIRE_MODELS_DIR`, or in the cache directory of the user. Builds and simulations download
 nothing themselves.
 
-See [`doc/spice_part_macro.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md#75-getting-the-models)
-section 7.5.
+See [`doc/vendor_models.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/vendor_models.md#6-getting-the-models)
+section 6.
 
 ## License
 

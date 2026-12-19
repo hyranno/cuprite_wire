@@ -288,9 +288,8 @@ Unlike `Sim.Pins`, every pin must be mapped, listed in `unused`, or connected in
 mapped pin. A list of models with suffixes (`sim: [{ ..., suffix: "A" }, ...]`) uses a
 single-amplifier model for each unit. `library: deferred("${VAR}/...")` and
 `library: external { ... }` are libraries that may be missing until the SPICE netlist is made
-([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) sections 7.3 and
-7.4). See [`spice_part_macro.md`](spice_part_macro.md) for the keys,
-the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
+([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and
+5). See [`spice_part_macro.md`](spice_part_macro.md) for the keys, the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
 
 **IBIS models** (feature `ibis`). A symbol with `Sim.Device IBIS` is a pin (or a differential
 pair) of an IBIS file, as KiCad 10 simulates it, and the generated type holds the part of

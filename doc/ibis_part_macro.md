@@ -109,11 +109,11 @@ error: pin `14` has no model: `IO_4MA` is not a model of `io_sel`; the models of
 ## 4. Licenses of vendor models
 
 IBIS files of vendors usually restrict redistribution like their SPICE models
-([`spice_part_macro.md`](spice_part_macro.md#7-licenses-of-vendor-models) section 7). `ibis_part!`
+([`vendor_models.md`](vendor_models.md#1-licenses-of-vendor-models) section 1). `ibis_part!`
 writes only the path into the code, and nothing of the file is copied: give it with an environment
 variable (`library: "${VENDOR_MODELS}/mcu.ibs"`) to keep vendor files out of the repository.
 Sharing such parts between projects, and what to check before publishing a crate, are the same as
-for SPICE models (sections 7.1 and 7.2 there).
+for SPICE models (sections 2 and 3 there).
 
 ## 5. Files that may be missing
 
@@ -137,8 +137,8 @@ ibis_part! {
 ```
 
 The keys, the place of the files and `CUPRITE_WIRE_REQUIRE_MODELS` are those of SPICE libraries
-([`spice_part_macro.md`](spice_part_macro.md#73-parts-that-work-without-the-model) sections 7.3 and
-7.4). For IBIS files:
+([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and
+5). For IBIS files:
 
 - The checks of section 3 are made when the part is compiled if the file is there, and else by the
   functions when they are called.
@@ -152,4 +152,4 @@ The keys, the place of the files and `CUPRITE_WIRE_REQUIRE_MODELS` are those of 
 
 Without a macro, `spice::ibis::read_library` reads such a file, given by a path with variables or an
 `ExternalLibrary`. `cargo cuprite fetch` downloads declared IBIS files too
-([`spice_part_macro.md`](spice_part_macro.md#75-getting-the-models) section 7.5).
+([`vendor_models.md`](vendor_models.md#6-getting-the-models) section 6).

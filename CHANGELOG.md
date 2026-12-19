@@ -37,7 +37,7 @@ break the API).
   with a warning. Declarations in macros and `ExternalLibrary::new(...)` are read from the sources; one
   with values that are not string literals is a warning, unless the `Cargo.toml` of its crate declares
   the same files. Declarations in the `Cargo.toml` of a crate that does not
-  depend on `cuprite_wire` are skipped with a warning. `doc/spice_part_macro.md` section 7.5.
+  depend on `cuprite_wire` are skipped with a warning. `doc/vendor_models.md` section 6.
 - `deferred` and `external` for the IBIS file of `ibis_part!` and of the `ibis` block of `kicad_part!`.
   Without the file, the part of `kicad_part!` still works for everything but the SPICE netlist: its
   `new` does not read the file and returns the part, not a `Result`. The buffers of `ibis_part!`
@@ -46,8 +46,8 @@ break the API).
   without a macro.
 - `device` in `spice_part!` and in the `sim` block, the device a `.model` must be, and `ports` in
   `spice_part!`, the ports as the pins in the order given. A deferred or external library needs them.
-- `doc/spice_part_macro.md` sections 7.1 and 7.2: how to share parts with vendor models between
-  projects, and how to check that no model gets into a published crate. Section 7.6: the steps of
+- The guide `doc/vendor_models.md`. Sections 2 and 3: how to share parts with vendor models between
+  projects, and how to check that no model gets into a published crate. Section 7: the steps of
   publishing a crate of such parts and of using one.
 - `Sensitivity::is_negligible`: whether a value has hardly any effect on the metric, as
   `SampleResults::worst_corners` decides it.

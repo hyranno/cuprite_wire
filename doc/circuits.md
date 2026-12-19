@@ -148,8 +148,8 @@ for (signal, pin) in PIN_ASSIGNMENT {
 ```
 
 A generator can also be generic over a part, so that the circuit around it chooses the part or its SPICE
-model ([`spice_part_macro.md`](spice_part_macro.md#76-publishing-and-using-a-crate-of-parts)
-section 7.6).
+model ([`vendor_models.md`](vendor_models.md#7-publishing-and-using-a-crate-of-parts)
+section 7).
 
 `from_fn` builds the struct from a function of the index, which with `names()` gives a value per
 name ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
