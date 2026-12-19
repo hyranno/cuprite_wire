@@ -19,6 +19,10 @@ pub struct CloseValueOptions {
     /// The labels of columns that may differ between parts of the same kind, as those that follow
     /// the value: a part number (`MPN`), a description. None by default.
     pub ignored_columns: Vec<String>,
+    /// The values that stay whatever is close to them, as `3.9n` where a suggestion was turned down.
+    /// Compared as numbers (`4k7` is `4.7k`), for resistors, capacitors and inductors alike. Those
+    /// the BOM does not have are ignored, so that boards can share the options. None by default.
+    pub kept_values: Vec<String>,
     /// How many [`CloseValue::combinations`] to list at most for a value. 3 by default.
     pub max_combinations: usize,
 }
@@ -28,6 +32,7 @@ impl Default for CloseValueOptions {
         CloseValueOptions {
             max_ratio: 1.25,
             ignored_columns: Vec::new(),
+            kept_values: Vec::new(),
             max_combinations: 3,
         }
     }
@@ -38,6 +43,14 @@ impl CloseValueOptions {
     /// ([`CloseValueOptions::ignored_columns`]).
     pub fn ignoring(mut self, label: impl Into<String>) -> Self {
         self.ignored_columns.push(label.into());
+        self
+    }
+
+    /// Never suggests to replace `value` ([`CloseValueOptions::kept_values`]). Others may still be
+    /// replaced by it, also one used more often: to turn down a suggestion for good, keep both of
+    /// its values.
+    pub fn keeping(mut self, value: impl Into<String>) -> Self {
+        self.kept_values.push(value.into());
         self
     }
 }
@@ -85,12 +98,14 @@ pub struct Combination {
 pub struct CloseValue {
     /// The value to replace.
     pub from: ValueUse,
-    /// The close value, used at least as often.
+    /// The close value: one used at least as often, or one to keep
+    /// ([`CloseValueOptions::keeping`]).
     pub to: ValueUse,
     /// The relative error of `to` to `from` (-0.1 for 10 % low).
     pub error: f64,
-    /// Two parts of the values that stay instead of each part of `from`, with a smaller error than
-    /// `to`, the smallest first.
+    /// Two parts of the values that stay instead of each part of `from`, with at most half the error
+    /// of `to`, the smallest first. To list fewer, remove some before the suggestion is printed:
+    /// `close.combinations.retain(|c| c.error.abs() < 0.05)`.
     pub combinations: Vec<Combination>,
 }
 
@@ -159,7 +174,8 @@ impl KicadBom {
     /// more exactly. Each suggestion followed saves one kind of part; a value is only replaced by
     /// values that no suggestion replaces, so all of them can be followed.
     ///
-    /// The value used less becomes the one used more. Parts are of the same kind if all the cells
+    /// The value used less becomes the one used more, unless it is one to keep
+    /// ([`CloseValueOptions::keeping`]). Parts are of the same kind if all the cells
     /// but the value, the references and the quantity are equal, so what must not be mixed up (a
     /// rating, a tolerance) has to be a column ([`BomOptions::with_field`]), and a column that
     /// follows the value (a part number) has to be ignored ([`CloseValueOptions::ignoring`]), or
@@ -189,7 +205,8 @@ impl KicadBom {
     /// # Panics
     ///
     /// If the BOM has no column with the value ([`BomField::Value`]) or none with the label of an
-    /// ignored one, or if the `max_ratio` is below 1 or not finite.
+    /// ignored one, if a value to keep is not a positive number, or if the `max_ratio` is below 1 or
+    /// not finite.
     #[track_caller]
     pub fn close_values(&self, options: &CloseValueOptions) -> Vec<CloseValue> {
         let max_ratio = options.max_ratio;
@@ -208,13 +225,26 @@ impl KicadBom {
             );
         }
 
+        let mut kept_numbers = Vec::new();
+        for value in &options.kept_values {
+            let number = parse_value(value).filter(|number| *number > 0.0);
+            assert!(
+                number.is_some(),
+                "the value to keep must be a positive number: {value:?}"
+            );
+            kept_numbers.extend(number);
+        }
+        let keeps = |used: &ValueUse| kept_numbers.iter().any(|n| same(*n, used.number));
+
         let mut uses = self.value_uses(value_column, &options.ignored_columns);
-        // The most used values first (in the order of the BOM if equal), so that a value is only
-        // replaced by one that stays.
-        uses.sort_by_key(|(_, used)| Reverse(used.references.len()));
+        // The values to keep first, then the most used (in the order of the BOM if equal), so that a
+        // value is only replaced by one that stays.
+        uses.sort_by_key(|(_, used)| (!keeps(used), Reverse(used.references.len())));
         let mut kept: Vec<(Kind, ValueUse)> = Vec::new();
         let mut replaced: Vec<(Kind, ValueUse, ValueUse)> = Vec::new();
         for (kind, from) in uses {
+            // A value to keep only becomes the same value written in another way.
+            let max_ratio = if keeps(&from) { 1.0 } else { max_ratio };
             let ratio = |to: &ValueUse| (from.number / to.number).max(to.number / from.number);
             let closest = kept
                 .iter()
@@ -292,9 +322,15 @@ impl KicadBom {
     }
 }
 
-/// The pairs of `values` that make `target` in series or in parallel with an error below `below`,
-/// sorted by the error, for parts with the references `letter`.
-fn combinations(letter: &str, values: &[&ValueUse], target: f64, below: f64) -> Vec<Combination> {
+/// The pairs of `values` that make `target` in series or in parallel with at most half the error of
+/// the close value, `single`, sorted by the error, for parts with the references `letter`. None if
+/// the close value has no error.
+fn combinations(letter: &str, values: &[&ValueUse], target: f64, single: f64) -> Vec<Combination> {
+    // For the rounding error.
+    const MARGIN: f64 = 1e-9;
+    if single < MARGIN {
+        return Vec::new();
+    }
     // Resistances and inductances add up in series, capacitances in parallel.
     let (sum, reciprocal_sum) = if letter == "C" {
         (Connection::Parallel, Connection::Series)
@@ -309,8 +345,8 @@ fn combinations(letter: &str, values: &[&ValueUse], target: f64, below: f64) -> 
     let make = |connection, function: fn(f64, f64) -> f64| {
         pairs(&numbers, target, function)
             .into_iter()
-            // Each pair comes in both orders. The margin is for the rounding error.
-            .filter(|pair| pair.top >= pair.bottom && pair.error.abs() + 1e-9 < below)
+            // Each pair comes in both orders.
+            .filter(|pair| pair.top >= pair.bottom && pair.error.abs() <= single / 2.0 + MARGIN)
             .map(move |pair| Combination {
                 values: [text(pair.top), text(pair.bottom)],
                 connection,
@@ -487,8 +523,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let default = CloseValueOptions::default;
-        // 100 + 10, 68 + 47 and 100 + 1.
-        assert_eq!(count(default()), [3]);
+        // 100 + 10, and 68 + 47 with half the error of 100. 100 + 1 is hardly better than 100.
+        assert_eq!(count(default()), [2]);
         assert_eq!(
             count(CloseValueOptions {
                 max_combinations: 1,
@@ -502,6 +538,68 @@ mod tests {
                 ..default()
             })
             .is_empty()
+        );
+    }
+
+    /// The suggestions for a board of resistors with `keep` as the values to keep.
+    fn keeping(values: &[&str], keep: &[&str]) -> Vec<String> {
+        let options = keep
+            .iter()
+            .fold(CloseValueOptions::default(), |o, v| o.keeping(*v));
+        let close = bom(resistors(values), &BomOptions::default()).close_values(&options);
+        close.iter().map(ToString::to_string).collect()
+    }
+
+    /// A value to keep is not replaced, but replaces others, also those used more often. With both
+    /// values of a suggestion kept, it does not come back the other way round.
+    #[test]
+    fn test_kept_values() {
+        let values = ["12k", "10k", "10k"];
+        assert_eq!(
+            keeping(&values, &["12k"]),
+            ["10k (x2: R2,R3) -> 12k (x1: R1), +20.0 %"]
+        );
+        assert!(keeping(&values, &["12k", "10k"]).is_empty());
+        assert!(keeping(&["12k", "12k", "10k"], &["12k", "10k"]).is_empty());
+        // Other values are still compared.
+        assert_eq!(
+            keeping(&["12k", "10k", "10k", "1k", "1k", "1.1k"], &["12k", "10k"]),
+            ["1.1k (x1: R6) -> 1k (x2: R4,R5), -9.1 %"]
+        );
+    }
+
+    /// 1.1k stays only because it is kept, and makes 11.1k with 10k.
+    #[test]
+    fn test_kept_value_in_a_combination() {
+        let values = ["10k", "10k", "11.1k", "1k", "1k", "1.1k"];
+        assert_eq!(
+            keeping(&values, &["1k", "1.1k"]),
+            ["11.1k (x1: R3) -> 10k (x2: R1,R2), -9.9 %\n  \
+                or 10k + 1.1k in series, 0 %, 1 more part\n  \
+                or 10k + 1k in series, -0.9 %, 1 more part"]
+        );
+    }
+
+    /// Values to keep are numbers, not texts: however they are written, and whether the board has
+    /// them or not. The same value written in two ways is still one to write in one way.
+    #[test]
+    fn test_kept_values_are_numbers() {
+        assert!(keeping(&["4k7", "5.1k", "5.1k"], &["4.7k", "5100"]).is_empty());
+        assert_eq!(keeping(&["12k", "10k", "10k"], &["4.7k"]).len(), 1);
+        assert_eq!(
+            keeping(&["4.7k", "4.7k", "4k7"], &["4.7k"]),
+            ["4k7 (x1: R3) -> 4.7k (x2: R1,R2), 0 %"]
+        );
+    }
+
+    /// 4.7n in series with 220n is 4.6n: hardly closer to 3.9n than 4.7n alone, for one more part.
+    #[test]
+    fn test_no_combination_hardly_better() {
+        let values = ["4.7n", "4.7n", "220n", "3.9n"];
+        let parts = values.map(|v| Box::new(Capacitor0603::new(v)) as Box<dyn Part>);
+        assert_eq!(
+            suggestions(parts),
+            ["3.9n (x1: C4) -> 4.7n (x2: C1,C2), +20.5 %"]
         );
     }
 
@@ -549,6 +647,12 @@ mod tests {
     fn test_unknown_ignored_column() {
         bom([], &BomOptions::default().with_field("MPN"))
             .close_values(&CloseValueOptions::default().ignoring("MNP"));
+    }
+
+    #[test]
+    #[should_panic(expected = "the value to keep must be a positive number: \"3,9n\"")]
+    fn test_unreadable_kept_value() {
+        bom([], &BomOptions::default()).close_values(&CloseValueOptions::default().keeping("3,9n"));
     }
 
     #[test]

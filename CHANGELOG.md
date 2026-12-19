@@ -16,8 +16,9 @@ break the API).
   already on the board), as `ESeries::pairs` and `ESeries::divider` do from a series.
 - `KicadBom::close_values` suggests how to stock fewer kinds of parts: the values of resistors,
   capacitors and inductors that a value used more often is close to, and the pairs of other values that
-  make them more exactly in series or in parallel. `CloseValueOptions` sets how close, and the columns
-  that do not tell parts apart (`ignoring("MPN")`). It was a part of the example `sensor_frontend`.
+  make them with at most half the error in series or in parallel. `CloseValueOptions` sets how close,
+  the columns that do not tell parts apart (`ignoring("MPN")`), and the values that are not to be
+  replaced (`keeping("3.9n")`). It was a part of the example `sensor_frontend`.
 - `NetlistDiff::renumbered` gives the components whose reference changed, with the old and the new one.
 
 ### Changed
