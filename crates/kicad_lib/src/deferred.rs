@@ -117,6 +117,16 @@ pub struct Declaration {
 }
 
 impl Declaration {
+    /// The value of `field`, or `None` for the files, which are not a text.
+    pub fn text_mut(&mut self, field: ExternalField) -> Option<&mut Option<String>> {
+        match field {
+            ExternalField::Url => Some(&mut self.url),
+            ExternalField::Page => Some(&mut self.page),
+            ExternalField::Entry => Some(&mut self.entry),
+            ExternalField::Files => None,
+        }
+    }
+
     /// # Errors
     ///
     /// Those of [`ExternalLibrary::check`].
