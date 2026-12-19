@@ -52,7 +52,7 @@ VENDOR_MODELS = { value = "hardware/vendor", relative = true }   # relative to t
 - Every build of the project needs the model, also when only the netlist or ERC is used, unless the
   library is deferred (sections 4 and 5).
 
-Give the version of `cuprite_wire` in the crate of the parts (`cuprite_wire = "0.7.0"`), not `git`
+Give the version of `cuprite_wire` in the crate of the parts (`cuprite_wire = "0.8.0"`), not `git`
 and `rev`. To use an unreleased commit, replace it in the project, for all its dependencies at once:
 
 ```toml
