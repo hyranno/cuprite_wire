@@ -59,7 +59,6 @@ the nets of its interface are flags named after the fields of the interface (`in
 | `preamp.rs` | `Preamp`: AC-coupled non-inverting amplifier biased at VREF |
 | `filter.rs` | `LowPass`: unity-gain Sallen-Key low-pass filter around VREF |
 | `stage.rs` | `StagePorts`: the interface shared by the preamp and the filter |
-| `close_values.rs` | `close_values`: suggestions to stock fewer kinds of parts, from the bill of materials |
 | `board.snapshot` | the netlist snapshot of the board, which the test `board_snapshot` compares with (`doc/verification.md` section 8) |
 | `bench.rs` | the test bench shared by the tests (supply, sources, ngspice) |
 | `libs/symbols/sensor_frontend.kicad_sym` | symbols `OPAMP_RRIO` and `CONN_01x04` |
@@ -101,13 +100,10 @@ nets inside a subcircuit are prefixed with its instance name (`/preamp/...`).
 
 ## Fewer kinds of parts
 
-`--close-values` lists the values of the bill of materials that are close to another value of the same
-kind of part, each with its references, as `12k (x1: R8) -> 10k (x3: R5,R6,R7)`: the value used less
-becomes the one used more. Close means a ratio of at most 1.25, which neighbors in E12 have. It
+`--close-values` lists the values of the bill of materials that another value of the same kind of part
+might replace, with `KicadBom::close_values`
+([`doc/kicad_netlist_usage.md`](../../doc/kicad_netlist_usage.md#6-bill-of-materials) section 6). It
 prints none for this board.
-
-These are suggestions, not mistakes: the value may matter. Change it and run the tests (ERC and
-SPICE), which tell whether the circuit still works, as far as they cover what the value sets.
 
 Parts are compared only if the other columns of the bill of materials are equal. It does not show
 everything: the 1 % of the gain resistors here is a tolerance for the simulation (`with_tolerance`),

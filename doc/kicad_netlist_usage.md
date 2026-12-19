@@ -219,3 +219,40 @@ assert!(row.dnp);
 assert_eq!(bom.cell(row, "Value"), Some("0"));
 assert!(bom.row("TP1").is_none()); // excluded from the BOM
 ```
+
+**Fewer kinds of parts.** `bom.close_values(&options)` lists the values that another value of the same
+kind of part is close to (a ratio of at most `max_ratio`, 1.25 by default, which neighbors in E12
+have): the value used less becomes the one used more. Where two parts of the values that stay make
+the value more exactly, in series or in parallel, they are listed too (`combinations`, at most
+`max_combinations`, 3 by default), with the number of parts they add.
+
+```rust
+use cuprite_wire::kicad::{BomOptions, CloseValueOptions};
+
+let bom = netlist.to_kicad()?.bom(&BomOptions::default().with_field("Tolerance").with_field("MPN"));
+for suggestion in bom.close_values(&CloseValueOptions::default().ignoring("MPN")) {
+    println!("{suggestion}");
+}
+```
+
+```text
+6.2k (x1: R4) -> 5.1k (x2: R1,R2), -17.7 %
+  or 5.1k + 1k in series, -1.6 %, 1 more part
+```
+
+- Only resistors, capacitors and inductors (references `R`, `C` and `L`) that are populated and whose
+  value is a number are compared. All the suggestions can be followed together: none uses a value
+  that another one replaces.
+- Parts are of the same kind if all the other columns are equal. What must not be mixed up, as a
+  tolerance or a voltage rating, has to be a column (`with_field`). A column that follows the value,
+  as a part number or a description, makes every value a kind of its own, and nothing is found: name
+  it with `ignoring`.
+- These are suggestions, not mistakes. Change the value and run the tests of the circuit (ERC and
+  SPICE), which tell whether it still works, as far as they cover what the value sets. For a divider,
+  which depends on the ratio, choose both values with `values::divider`
+  ([`verification.md`](verification.md#4-standard-values) section 4).
+- Two parts are not the same as one of their value. Each has its own ratings: the voltage divides
+  between two in series and the current between two in parallel, by their values, and so does the
+  power of resistors. The tolerance of the larger share counts most. The inductances add up only if the
+  magnetic fields of the parts do not couple. Give the parts their tolerances and ratings and check them
+  in a test, too.

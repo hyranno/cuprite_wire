@@ -461,6 +461,14 @@ the text of a `Value` field.
   call them with the values of the series. The list may come from a stock, a kit or a BOM, which the
   module does not know of. They only rank the pairs: whether a circuit still works with one is for
   its tests to tell.
+- **Suggestions for the values of a board are a method of the BOM** (`KicadBom::close_values`), not of
+  this module, as the rows tell which parts are of the same kind. It names candidates and their errors
+  and does not judge them: what a value sets is known only to the tests of the circuit. A value is
+  replaced only by values that stay, also in the combinations of two, so that following one suggestion
+  never undoes another. Combinations are listed only for a value with a close one: without this limit
+  nearly every board would have rows like 20k = 10k + 10k, which save nothing worth the parts.
+  Finding the dividers of a circuit is left out, as the netlist does not tell them from other pairs of
+  resistors; `divider` takes the values and the ratio instead.
 - **The series is not the tolerance of a part.** `ESeries::tolerance` is the usual pairing only;
   the tolerance of a part (for corners and Monte Carlo) is given on the part, as parts of E24
   values are also made in 1 %.

@@ -346,7 +346,7 @@ fn component_cell(c: &KicadComponent, field: &BomField) -> Option<String> {
 /// Joins references sorted in natural order with the `ref_delimiter` of `options`, writing runs of
 /// three or more consecutive numbers with the same prefix as `first-last` with its
 /// `ref_range_delimiter` unless that is empty (as KiCad does: `R1,R2,R4-R6`).
-fn shorthand(references: &[String], options: &BomOptions) -> String {
+pub(super) fn shorthand(references: &[String], options: &BomOptions) -> String {
     let ranges = !options.ref_range_delimiter.is_empty();
     let split = |reference: &str| {
         let prefix = reference.trim_end_matches(|c: char| c.is_ascii_digit());
