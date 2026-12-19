@@ -71,11 +71,16 @@ impl Sample {
         }
     }
 
+    pub(super) fn renumber(&mut self, index: usize) {
+        self.index = index;
+    }
+
     pub(super) fn origin(&self) -> Origin {
         self.origin
     }
 
-    /// The position of the sample in its [`Samples`], from 0.
+    /// The position of the sample in its [`Samples`], or in the
+    /// [`SampleResults`](crate::spice::variation::SampleResults) of several runs, from 0.
     pub fn index(&self) -> usize {
         self.index
     }
@@ -186,8 +191,13 @@ impl Samples {
     }
 
     fn renumber(&mut self) {
-        for (index, sample) in self.samples.iter_mut().enumerate() {
-            sample.index = index;
+        self.renumber_from(0);
+    }
+
+    /// Numbers the samples from `first`, for those that continue the ones of another run.
+    pub(super) fn renumber_from(&mut self, first: usize) {
+        for (i, sample) in self.samples.iter_mut().enumerate() {
+            sample.renumber(first + i);
         }
     }
 

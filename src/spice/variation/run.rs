@@ -160,6 +160,23 @@ impl<T> SampleResults<T> {
         self.results.is_empty()
     }
 
+    /// The results of `self` followed by those of `other`, with the samples numbered again, as
+    /// [`Samples::chain`] does before a run: for samples that are chosen from the results of others,
+    /// such as [`SampleResults::worst_corners`]
+    /// ([`Samples::run_with_worst_corners`] does it for these).
+    ///
+    /// Both must come from the same netlist and the same closure, or the numbers do not compare.
+    /// [`SampleResults::stats`] counts every sample: take the mean or a quantile from Monte Carlo
+    /// samples alone, before chaining others.
+    #[must_use]
+    pub fn chain(mut self, other: SampleResults<T>) -> Self {
+        self.results.extend(other.results);
+        for (index, (sample, _)) in self.results.iter_mut().enumerate() {
+            sample.renumber(index);
+        }
+        self
+    }
+
     /// The results with their samples, in order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Sample, &T)> {
         self.results.iter().map(|(sample, value)| (sample, value))
@@ -206,7 +223,8 @@ impl<T> SampleResults<T> {
         (sample, value)
     }
 
-    /// The statistics of `metric` over the results.
+    /// The statistics of `metric` over the results, all of them: with corners among the samples, the
+    /// mean, the standard deviation and the quantiles are not those of the circuits made.
     ///
     /// # Panics
     /// If `metric` is NaN for a result, naming its sample.
