@@ -9,12 +9,14 @@
 //!
 //! Run `cargo run --example sensor_frontend > sensor_frontend.net` to check the board with ERC
 //! and write its KiCad netlist, `cargo run --example sensor_frontend -- --bom > bom.csv` to write
-//! its bill of materials instead, `cargo run --example sensor_frontend -- --schematic > board.json`
-//! to write a drawing of the board for netlist2svg (`--schematic /preamp/` for a subcircuit
-//! alone), and `cargo test --example sensor_frontend` to test the subcircuits. See
+//! its bill of materials instead (`-- --close-values` to list values that might be merged),
+//! `cargo run --example sensor_frontend -- --schematic > board.json` to write a drawing of the
+//! board for netlist2svg (`--schematic /preamp/` for a subcircuit alone), and
+//! `cargo test --example sensor_frontend` to test the subcircuits. See
 //! `examples/sensor_frontend/README.md`.
 
 mod bias;
+mod close_values;
 mod filter;
 mod parts;
 mod preamp;
@@ -33,7 +35,13 @@ use cuprite_wire::{
     schematic::SchematicOptions,
 };
 
-use crate::{bias::MidSupply, filter::LowPass, parts::Header1x04, preamp::Preamp};
+use crate::{
+    bias::MidSupply,
+    close_values::{E12_NEIGHBORS, close_values},
+    filter::LowPass,
+    parts::Header1x04,
+    preamp::Preamp,
+};
 
 /// The whole board.
 fn board() -> CircuitBuilder {
@@ -103,6 +111,13 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         kicad
             .bom(&BomOptions::default())
             .write(&mut io::stdout().lock())?;
+    } else if args.iter().any(|arg| arg == "--close-values") {
+        // Suggestions, not errors: the tests tell whether the circuit works with another value.
+        let suggestions = close_values(&kicad.bom(&BomOptions::default()), E12_NEIGHBORS);
+        for suggestion in &suggestions {
+            println!("{suggestion}");
+        }
+        println!("{} kinds of parts could be saved", suggestions.len());
     } else {
         kicad.write(&mut io::stdout().lock())?;
     }

@@ -162,6 +162,23 @@ options the circuit is built with (its `Options` must be the same type, e.g. `()
 let amp = circuit.instantiate_subcircuit(Amplifier.with_options(|board: &BoardOptions| board.amp.clone()));
 ```
 
+**Finding repeated circuits.** Functions that build the same circuit with other values are
+candidates for one subcircuit with the values as fields of its generator.
+[similarity-rs](https://crates.io/crates/similarity-rs), a tool that compares the functions of Rust
+sources, finds them:
+
+```sh
+cargo install similarity-rs
+similarity-rs --skip-test -m 5 -t 0.8 src   # functions of 5 lines or more, 80 % similar
+```
+
+Two functions with the same RC filter that differ in the values and the instance names are reported
+as 94 % similar (version 0.5.0). Review the hits by hand: it compares the code, not the circuit, so it
+also lists functions that are no circuits. It does not report a circuit copied within one function,
+not with `--experimental-overlap` either, nor similar `kicad_part!` declarations
+([`kicad_part_macro.md`](kicad_part_macro.md#21-variants-of-a-part) section 2.1). Moving parts into a
+subcircuit changes their paths, and with them the names of their nets and their UUIDs.
+
 ### 3.2 Parts with several units
 
 For a part with units (`Part::unit_pins`), `unit(n)` gives the nodes of unit `n` (from 1) as a
