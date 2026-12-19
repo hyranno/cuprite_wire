@@ -261,10 +261,11 @@ fn run() -> Result<(), String> {
         for message in &project.skipped_footprints {
             eprintln!("warning: {message}");
         }
-        for message in copy_footprints(&project.footprints, to, *check, &mut out)? {
+        let (warnings, result) = copy_footprints(&project.footprints, to, *check, &mut out);
+        for message in warnings {
             eprintln!("warning: {message}");
         }
-        return Ok(());
+        return result;
     }
     let (models, unreadable) = models::collect(&project.packages)?;
     for message in project.skipped.iter().chain(&unreadable) {
@@ -345,16 +346,29 @@ fn hash(files: &[PathBuf], toml: bool, out: &mut dyn Write) -> Result<(), String
 }
 
 /// Copies the footprint libraries of the `declarations` into the directory `to`, or only compares them;
-/// returns the warnings.
+/// returns the warnings, also if it fails.
 fn copy_footprints(
     declarations: &[footprints::Declaration],
     to: &Path,
     check: bool,
     out: &mut dyn Write,
-) -> Result<Vec<String>, String> {
+) -> (Vec<String>, Result<(), String>) {
+    let mut warnings = Vec::new();
+    let result = try_copy_footprints(declarations, to, check, out, &mut warnings);
+    (warnings, result)
+}
+
+/// [`copy_footprints`], adding the warnings to `warnings`.
+fn try_copy_footprints(
+    declarations: &[footprints::Declaration],
+    to: &Path,
+    check: bool,
+    out: &mut dyn Write,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let libraries = footprints::collect(declarations)?;
     // An older version has the footprints, but does not say so.
-    let mut warnings: Vec<String> = (declarations.iter())
+    let undeclared = (declarations.iter())
         .filter(|d| d.package.starts_with("cuprite_wire ") && d.footprints.is_null())
         .map(|d| {
             format!(
@@ -362,11 +376,10 @@ fn copy_footprints(
                  declared from the version after 0.8.0 on",
                 d.package
             )
-        })
-        .collect();
+        });
+    warnings.extend(undeclared);
     if libraries.is_empty() {
-        warnings.push("no crate from outside the project declares footprint libraries".into());
-        return Err(warnings.join("\n"));
+        return Err("no crate from outside the project declares footprint libraries".into());
     }
     let mut different = Vec::new();
     for library in &libraries {
@@ -427,7 +440,7 @@ fn copy_footprints(
             ),
         )?;
     }
-    Ok(warnings)
+    Ok(())
 }
 
 /// Checks the footprints of all the netlists at `paths`; returns the warnings, and all the errors.
