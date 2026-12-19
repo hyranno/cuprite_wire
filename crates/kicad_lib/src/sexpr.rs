@@ -140,7 +140,22 @@ impl Sexpr {
 ///
 /// A [`ParseError`] at the position of the first syntax error.
 pub fn parse(text: &str) -> Result<Sexpr, ParseError> {
+    parse_file(text, None)
+}
+
+/// As [`parse`], but leaves out the lists directly in the top-level expression whose head is not one
+/// of `heads`. A board may have 100 MB of tracks and fills, whose tree would take more than 1 GB.
+///
+/// # Errors
+///
+/// As [`parse`], but of the lists left out only the parentheses and quotes are checked.
+pub fn parse_only(text: &str, heads: &[&str]) -> Result<Sexpr, ParseError> {
+    parse_file(text, Some(heads))
+}
+
+fn parse_file(text: &str, heads: Option<&[&str]>) -> Result<Sexpr, ParseError> {
     let mut parser = Parser {
+        heads,
         chars: text.chars().peekable(),
         pos: Pos { line: 1, column: 1 },
         depth: 0,
@@ -159,6 +174,8 @@ pub fn parse(text: &str) -> Result<Sexpr, ParseError> {
 const MAX_DEPTH: usize = 512;
 
 struct Parser<'a> {
+    /// The heads of the lists in the top-level expression that are read, if not all.
+    heads: Option<&'a [&'a str]>,
     chars: std::iter::Peekable<std::str::Chars<'a>>,
     pos: Pos,
     /// The lists open.
@@ -251,6 +268,48 @@ impl Parser<'_> {
         }
     }
 
+    /// Whether the list that starts here is one to leave out.
+    fn is_left_out(&self) -> bool {
+        let Some(heads) = self.heads.filter(|_| self.depth == 1) else {
+            return false;
+        };
+        let mut chars = self.chars.clone();
+        if chars.next() != Some('(') {
+            return false;
+        }
+        let head: String = chars
+            .skip_while(|c| c.is_whitespace())
+            .take_while(|c| !c.is_whitespace() && !['(', ')', '"'].contains(c))
+            .collect();
+        !heads.contains(&head.as_str())
+    }
+
+    /// Goes to the end of the list that starts here.
+    fn skip_list(&mut self) -> Result<(), ParseError> {
+        let start = self.pos;
+        let error = |message: &str| ParseError {
+            pos: start,
+            message: message.into(),
+        };
+        let (mut depth, mut quoted) = (0, false);
+        loop {
+            match self.bump().ok_or_else(|| error("unclosed list"))? {
+                '\\' if quoted => {
+                    self.bump();
+                }
+                '"' => quoted = !quoted,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn expr(&mut self) -> Result<Sexpr, ParseError> {
         let start = self.pos;
         match self.chars.peek() {
@@ -264,7 +323,7 @@ impl Parser<'_> {
                 let mut items = Vec::new();
                 loop {
                     self.skip_whitespace();
-                    match self.chars.peek() {
+                    match self.chars.peek().copied() {
                         None => {
                             return Err(ParseError {
                                 pos: start,
@@ -276,6 +335,7 @@ impl Parser<'_> {
                             self.depth -= 1;
                             return Ok(Sexpr::List(items, start));
                         }
+                        Some(_) if self.is_left_out() => self.skip_list()?,
                         Some(_) => items.push(self.expr()?),
                     }
                 }
@@ -336,6 +396,29 @@ mod tests {
         assert!(expr.has_atom("hide"));
         assert_eq!(expr.flag("hide"), Some(true));
         assert_eq!(expr.flag("missing"), None);
+    }
+
+    #[test]
+    fn test_parse_only() {
+        let text = r#"(pcb "b" (general (x)) (footprint "R(" (net "a") (pad))
+            (zone (name "\\") (pts "\")" ")")) (  footprint "C") (footprints) last)"#;
+        let all = parse(text).unwrap();
+        let only = parse_only(text, &["footprint"]).unwrap();
+        // The same, with the positions.
+        let expected: Vec<&Sexpr> = (all.items().iter())
+            .filter(|item| !matches!(item.head(), Some("general" | "zone" | "footprints")))
+            .collect();
+        assert_eq!(only.items().iter().collect::<Vec<_>>(), expected);
+        assert_eq!(expected.len(), 5);
+
+        let error = |text| parse_only(text, &["a"]).unwrap_err().to_string();
+        assert_eq!(error("(x\n (b (a))"), "1:1: unclosed list");
+        assert_eq!(error("(x\n (b (a)"), "2:2: unclosed list");
+        assert_eq!(error("(x (b \")))"), "1:4: unclosed list");
+        assert_eq!(
+            error("(x (b)))"),
+            "1:8: unexpected text after the top-level expression"
+        );
     }
 
     #[test]

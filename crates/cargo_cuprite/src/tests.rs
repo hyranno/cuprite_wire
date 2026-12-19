@@ -639,3 +639,17 @@ fn test_check_footprints_of_kicad() {
         "{error}"
     );
 }
+
+#[test]
+fn test_check_board_args() {
+    let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
+    assert_eq!(
+        parse("check-board a.net b.kicad_pcb").unwrap().action,
+        Action::CheckBoard {
+            netlist: "a.net".into(),
+            board: "b.kicad_pcb".into(),
+        }
+    );
+    let error = parse("check-board a.net").unwrap_err();
+    assert_eq!(error, "check-board needs a netlist and a board");
+}
