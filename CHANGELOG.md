@@ -34,6 +34,9 @@ break the API).
   and have the pads the netlists use, which nothing did for hand-written parts and `with_footprint`
   before the import into pcbnew. It warns of pads that no pin is on, such as a forgotten exposed pad.
   `--footprints <directory>` adds the libraries of the project.
+- `cargo cuprite check-board <netlist> <board>` checks that a board (`.kicad_pcb`) is as after an import
+  of the netlist: the components, their references, values, fields and footprints, and the nets of the
+  pads. In CI it finds a circuit that was changed without importing the netlist again.
 
 ### Changed
 

@@ -85,6 +85,11 @@ every `pin` is a pad of it. `--footprints DIR` adds libraries as in section 3.
 `cargo cuprite check-footprints` makes the same checks without KiCad, for users. After changing it,
 compare the two on the goldens (`tests/golden/*.net`): the same components must have errors.
 
+After changing `cargo cuprite check-board`, run it on boards made by pcbnew: those `--keep` of section 3
+leaves (`imported.kicad_pcb`) must not differ from their netlist, and with `--relink` the board of the
+first import must differ from the second netlist. For false reports, compare the boards of KiCad's demos
+with the netlists of `kicad-cli sch export netlist`, and look at each difference.
+
 ## 3. Import into pcbnew
 
 `python3 tools/check_netlist_import.py [--keep DIR] NETLIST...` imports each netlist with the real

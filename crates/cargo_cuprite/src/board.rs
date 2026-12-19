@@ -16,6 +16,9 @@ use crate::{
 /// The format of KiCad 8, the first with the reference and the value as properties.
 const OLDEST_VERSION: u32 = 20_240_108;
 
+/// The fields pcbnew does not take from the `fields` of a component. Eeschema writes the last.
+const NOT_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
+
 #[derive(Debug, PartialEq)]
 pub struct Board {
     footprints: Vec<Footprint>,
@@ -150,12 +153,14 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
     let mut gone: Vec<&Footprint> = (board.footprints.iter())
         .filter(|f| !f.path.is_empty() && !linked.contains(f.path.as_str()))
         .collect();
+    let mut relinked = false;
     for component in missing {
         let (reference, value) = (&component.reference, &component.value);
         let same = |f: &&Footprint| f.reference() == reference && f.field("Value") == value;
         problems.errors.push(match gone.iter().position(same) {
             Some(index) => {
                 gone.remove(index);
+                relinked = true;
                 format!(
                     "{reference} ({value}) is linked to another component: the instance name of the part \
                      or of a subcircuit it is in has changed"
@@ -168,7 +173,33 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
         let (reference, value) = (footprint.reference(), footprint.field("Value"));
         format!("{reference} ({value}) is on the board, but not in the netlist")
     }));
+    if relinked {
+        // Linked by the unique ids, new footprints would be added, to be placed again.
+        problems.errors.push(
+            "to keep the places of those linked to another component, import with \"Link footprints using \
+             symbol references\"; check first that no reference has changed"
+                .into(),
+        );
+    }
     problems
+}
+
+/// The text of a field without what KiCad may write differently: `~` is an empty one.
+fn field_text(text: &str) -> &str {
+    match text.trim() {
+        "~" => "",
+        text => text,
+    }
+}
+
+/// Whether `net` is the `expected` one of an unconnected pin. If several pads have its number, pcbnew
+/// gives each a net of its own, with `_1`, `_2`, ... at the end of the name.
+fn is_unconnected(net: &str, expected: &str) -> bool {
+    let number = net
+        .strip_prefix(expected)
+        .and_then(|rest| rest.strip_prefix('_'));
+    expected.starts_with("unconnected-")
+        && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What is different in the `footprint` of `component`, whose pads are on `nets`.
@@ -187,8 +218,12 @@ fn differences(
     compare("the reference", footprint.reference(), &component.reference);
     compare("the footprint", &footprint.id, &component.footprint);
     compare("the value", footprint.field("Value"), &component.value);
-    for (name, text) in &component.fields {
-        compare(&format!("the field {name}"), footprint.field(name), text);
+    let fields = (component.fields.iter()).filter(|(name, _)| !NOT_FIELDS.contains(&name.as_str()));
+    for (name, text) in fields {
+        let actual = footprint.field(name);
+        if field_text(actual) != field_text(text) {
+            compare(&format!("the field {name}"), actual, text);
+        }
     }
     for (what, actual, expected) in [
         ("DNP", footprint.dnp, component.dnp),
@@ -205,6 +240,7 @@ fn differences(
     let pads: BTreeSet<&(String, String)> = footprint.pads.iter().collect();
     for (pad, net) in pads {
         match nets.get(pad.as_str()) {
+            Some(expected) if is_unconnected(net, expected) => {}
             Some(expected) => compare(&format!("the net of pad {pad}"), net, expected),
             None if net.starts_with("unconnected-") => {}
             None => compare(&format!("the net of pad {pad}"), net, ""),
@@ -241,7 +277,10 @@ mod tests {
                     value: "1k".into(),
                     footprint: "lib:R".into(),
                     paths: vec!["/a".into(), "/b".into()],
-                    fields: vec![("MPN".into(), "x".into())],
+                    fields: vec![
+                        ("MPN".into(), "x".into()),
+                        ("Footprint".into(), "lib:R".into()),
+                    ],
                     ..Component::default()
                 },
                 Component {
@@ -331,12 +370,32 @@ mod tests {
     }
 
     #[test]
+    fn test_written_differently() {
+        assert!(is_unconnected(
+            "unconnected-(J1-PadMP)_12",
+            "unconnected-(J1-PadMP)"
+        ));
+        assert!(!is_unconnected(
+            "unconnected-(J1-PadMP)_",
+            "unconnected-(J1-PadMP)"
+        ));
+        assert!(!is_unconnected(
+            "unconnected-(J2-PadMP)_1",
+            "unconnected-(J1-PadMP)"
+        ));
+        assert!(!is_unconnected("/A_1", "/A"));
+        assert_eq!(field_text("~"), field_text(" "));
+        assert_eq!(field_text("x\n"), "x");
+    }
+
+    #[test]
     fn test_links() {
         assert_eq!(check_board("").errors, ["R1 (1k) is not on the board"]);
         // After a change of the instance name.
         let errors = check_board(&R1.replace("\"/a\"", "\"/z\"")).errors;
-        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
         assert!(errors[0].starts_with("R1 (1k) is linked to another component"));
+        assert!(errors[1].contains("\"Link footprints using symbol references\""));
         let other = R1.replace("\"/a\"", "\"/z\"").replace("\"R1\"", "\"R9\"");
         let expected = ["R9 (1k) is on the board, but not in the netlist"];
         assert_eq!(check_board(&format!("{R1}{other}")).errors, expected);
