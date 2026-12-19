@@ -449,6 +449,7 @@ for component in &netlist.components {
 | `values_in(range)` | the values within a range, e.g. `1e3..=100e3` |
 | `pairs(range, target, function)` | the pairs of values within a range sorted by how near `function` of them comes to `target` (`Pair` with `top`, `bottom`, `value` and the relative `error`) |
 | `divider(range, ratio)` | `pairs` for a divider, `bottom / (top + bottom)` |
+| `values::pairs(&values, target, function)`, `values::divider(&values, ratio)` | the same pairs, of a list of values instead of a series |
 | `tolerance()` | the tolerance in percent the series is made for (5 for E24), `None` for E3 |
 | `parse_value(text)` | the number of a value in KiCad's notation (`4k7`, `100nF`, `1M` for mega), `None` for anything else |
 | `format_value(v, Style::Si)`, `Style::Rkm` | the value written as `4.7k` or as `4k7`, which KiCad and `parse_value` read |
@@ -457,6 +458,20 @@ for component in &netlist.components {
 them by another condition, as the current through a divider:
 `divider(..).into_iter().find(|p| 12.0 / (p.top + p.bottom) <= 100e-6)`. The gain of a
 non-inverting amplifier is `pairs(1e3..=100e3, gain, |rf, rg| 1.0 + rf / rg)`.
+
+The functions `pairs` and `divider` of the module choose from a list of values: those in stock, of
+a kit, or already on the board, to do without a part of another value. The order of the list does not
+matter, and equal values count once.
+
+```rust
+use cuprite_wire::values::{divider, pairs};
+
+let stock = [1e3, 5.1e3, 10e3, 15e3, 20e3, 33e3];
+// A divider with the ratio of 22k and 10k, without 22k: 33k and 15k.
+let best = &divider(&stock, 10.0 / 32.0)[0];
+// 6.2k of two resistors in series: 1k + 5.1k, 1.6 % low.
+let best = &pairs(&stock, 6.2e3, |a, b| a + b)[0];
+```
 
 Values within a relative 1e-9 count as equal, so a computed value that is a value of the series
 but for its rounding error (`1.0 / (1.0 / 4.7e3)`) is one. The series of a value and the
