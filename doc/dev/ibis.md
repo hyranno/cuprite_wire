@@ -108,9 +108,10 @@ compared with KiCad's in the tests.
   KIBIS's `GND` is the global ground too, which is harmless there because the instance connects it
   to the ground anyway.
 - **The weights reproduce the rounding of `pwl`.** `edges::from_waveforms` (`solve`) solves the
-  weights from the `[Rising Waveform]` / `[Falling Waveform]` with the I-V tables as `pwl` evaluates them, quadratic
-  within `input_domain` (`PWL_DOMAIN`, 0.05 of the shorter adjacent segment) around each row. With
-  the plain linear interpolation, the simulated edge missed a hand-made waveform by about 2.5 %.
+  weights from the `[Rising Waveform]` / `[Falling Waveform]` with the I-V tables as `pwl` evaluates
+  them, quadratic within `input_domain` (`PWL_DOMAIN`, 0.05 of the shorter adjacent segment) around
+  each row. With the plain linear interpolation, the simulated edge missed a hand-made waveform by
+  about 2.5 %.
 - **Beyond a table, its end segments go on.** `pwl` extrapolates them, as in KIBIS. A `[GND Clamp]` table
   that ends at 0 V with a slope therefore conducts at positive voltages too. In an IBIS file
   written by hand, continue the tables over the voltages to simulate (those of the example's

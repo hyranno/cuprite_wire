@@ -5,7 +5,8 @@ subcircuits, and how errors are reported. The same circuit is exported to KiCad
 ([`kicad_netlist_usage.md`](kicad_netlist_usage.md)), simulated
 ([`spice_netlist_usage.md`](spice_netlist_usage.md)), checked ([`erc.md`](erc.md)) and drawn
 ([`schematic.md`](schematic.md)). The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) shows a whole board with subcircuits, parts from its own libraries, and tests.
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend)
+shows a whole board with subcircuits, parts from its own libraries, and tests.
 
 ## 1. Pipeline
 
@@ -70,8 +71,9 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
   (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then
   indexed by unit and role (section 3). The pins in no unit are common to every unit. A pin is in
-  one unit only and has one role, and `UnitPins::new` panics if a role is given twice; with KiCad information, the units of `unit_pins()` must be those
-  of the pins' `KicadPinInfo::unit` (0 for a common pin).
+  one unit only and has one role, and `UnitPins::new` panics if a role is given twice; with KiCad
+  information, the units of `unit_pins()` must be those of the pins' `KicadPinInfo::unit` (0 for a
+  common pin).
 - An instance can override the value, footprint, fields, flags (DNP, ...), SPICE description and more
   of its part, e.g. `Resistor0603::new("10k").dnp()` (section 2.1).
 
@@ -306,7 +308,8 @@ for unit in 1..=4 {
   ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5) by giving it a `SharedPart` of its own,
   made by another builder: `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
 
-[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs) places the four comparators of an LM339 in four channels.
+[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs)
+places the four comparators of an LM339 in four channels.
 
 ### 3.3 Boards
 
@@ -352,14 +355,13 @@ or on each [board](boards.md#1-boards) (`supply/R1`).
 - Sheet paths are made from the instance names of the subcircuits (`/amp_left/stage#1/`).
   `/` in names is written as `{slash}`, so `{` is not allowed in explicit names and labels.
 - A net with several names is not an error (as in KiCad). The name is chosen by:
-  global over local (those outside the boards first), then the label in the shallower subcircuit instance, then the smallest name.
-  A `MultipleNetNames` warning is reported, and the other names still connect nets
-  (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`). Each board has its
-  own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one named
-  `load:GND` and `load:PGND` does.
-  `netlist::Net::labels` keeps every label of the net with the path of the instance it is in,
-  and `Net::label_names()` lists the names. ERC compares the names that different boards give a net
-  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
+  global over local (those outside the boards first), then the label in the shallower subcircuit
+  instance, then the smallest name. A `MultipleNetNames` warning is reported, and the other names
+  still connect nets (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`). Each
+  board has its own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one
+  named `load:GND` and `load:PGND` does. `netlist::Net::labels` keeps every label of the net with the
+  path of the instance it is in, and `Net::label_names()` lists the names. ERC compares the names that
+  different boards give a net ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
 - An unnamed net is named after one of its pins, as Eeschema does: `Net-(<ref>-<pin name>)`, or
   `Net-(<ref>-Pad<number>)` for a pin without a name or named as its pad number. A pin name shared
   by several pins of the part is followed by the pad (`Net-(U1-GND-Pad5)`); duplicate pins (on the

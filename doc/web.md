@@ -6,8 +6,10 @@ a speed relative to real time while the page changes values of the circuit and s
 of its nodes. It is meant for a circuit whose design is done: develop and test it on the desktop
 as usual, then put it on a web page (e.g. on GitHub Pages) for others to try.
 
-The example [`examples/web_backup_supply/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/web_backup_supply) in the repository is a complete page: a supply backed
-up by a battery, where the page sets the supply, the battery, the load and a compensation jumper.
+The example
+[`examples/web_backup_supply/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/web_backup_supply)
+in the repository is a complete page: a supply backed up by a battery, where the page sets the supply,
+the battery, the load and a compensation jumper.
 
 ## 1. The program
 
@@ -166,9 +168,9 @@ cargo metadata --format-version 1 | node -e 'console.log(JSON.parse(require("fs"
 
 The JavaScript must be of the same version as the crate the module is built with: copy it each
 time the page is built rather than once. The module checks it: with JavaScript of another
-version, the run ends as it starts, with status 101 and the versions in the `stderr` of `onEnd`. The other files of `js/` are not for the page:
-`library.js` is linked into the module (it is among the link arguments of section 2) and
-`package.json` marks the files as modules for Node.
+version, the run ends as it starts, with status 101 and the versions in the `stderr` of `onEnd`. The
+other files of `js/` are not for the page: `library.js` is linked into the module (it is among the
+link arguments of section 2) and `package.json` marks the files as modules for Node.
 
 ### 3.2 Cross-origin isolation
 

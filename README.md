@@ -59,10 +59,10 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
 - **Schematic drawings.** The circuit, or one subcircuit, is written as a netlist that
   netlist2svg lays out and draws as an SVG, to look at what the code describes.
 
-[`examples/sensor_frontend/`](examples/sensor_frontend/) shows this on a small board: an analog front end made of
-subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances and limits, stress),
-checked as a whole, drawn, and exported to pcbnew. IBIS models and co-simulation have examples of
-their own ([Documentation](#documentation)).
+[`examples/sensor_frontend/`](examples/sensor_frontend/) shows this on a small board: an analog front
+end made of subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances and
+limits, stress), checked as a whole, drawn, and exported to pcbnew. IBIS models and co-simulation have
+examples of their own ([Documentation](#documentation)).
 
 ```sh
 cargo run --example sensor_frontend > sensor_frontend.net   # ERC, then the netlist

@@ -21,8 +21,8 @@ Options of the macros are only for these.
 What is *added to or replaced in* the information of a part without changing the circuit
 belongs to `PartExt` (`src/parts/overrides.rs`), for every kind of part (hand-written, `kicad_part!`,
 `spice_part!`): the value, the footprint, fields, the DNP / BOM / board flags, the SPICE
-description (`with_spice`) and the tolerances (`with_tolerance`, section 6). New overrides of this kind go there, not into macro options, so that
-there is one place to look for them.
+description (`with_spice`) and the tolerances (`with_tolerance`, section 6). New overrides of this
+kind go there, not into macro options, so that there is one place to look for them.
 
 - The pins are not overridable: a different pin set is a different part, and the pin ID
   constants and the checks against the symbol and footprint would no longer hold.
@@ -70,10 +70,11 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - `SpiceDeck::analysis(&a)` appends the analysis command and a `wrdata analysis<n>.txt <probes>`
   right after it (`wrdata` writes the current plot). The deck records the analysis by an identity
   (`id`) with its file, and `Simulation` copies the record, so `sim.result(&a)` finds the file. The
-  identity is a process-wide counter renewed by every builder method (`probe`, `probes`, the options of `Tran`), so an
-  analysis that the deck did not run, including one of another deck or one changed after it was
-  added, is an error (`SimulationError::Analysis`), not the result of another analysis. The file
-  names count per deck, so the deck text is deterministic. Adding the same analysis twice panics.
+  identity is a process-wide counter renewed by every builder method (`probe`, `probes`, the options
+  of `Tran`), so an analysis that the deck did not run, including one of another deck or one changed
+  after it was added, is an error (`SimulationError::Analysis`), not the result of another analysis.
+  The file names count per deck, so the deck text is deterministic. Adding the same analysis twice
+  panics.
 - Results are read by position, not by the column names: the generator knows the columns (the
   scale, then each probe, two columns for complex values), and the names ngspice writes are not
   stable (`v("/OUT")` becomes `v(/OUT)`, the scale of `op` is a node of the plot; see
@@ -102,14 +103,14 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - The margins take the smallest over all crossings, so a conditionally stable loop reports its worst
   crossing.
 - The phase margin follows the Nyquist criterion: a turn of the phase through ±180° counts
-  if the gain is above 0 dB there, and not below. `180° + phase` was used before, with the phase as `continuous_phase` gives it,
-  and is wrong by 360° for a loop coupled by capacitors (it starts at +90° for each) or one that starts
-  near ±180°. Folding the phase at each crossover into ±180° instead would pass an unstable loop at
-  -200° with a margin of 20°. The turn at the lowest frequency comes from the slope of the gain there
-  (90° for 20 dB per decade), or is 0 if the gain is below 0 dB. The phase at the highest gain was
-  considered for it, but a loop may have its highest gain at a resonance, where the phase is in the
-  middle of a turn. If the slope does not decide (the sign of `T` is wrong), the smaller margin
-  of the two turns is taken, so that the mistake does not pass.
+  if the gain is above 0 dB there, and not below. `180° + phase` was used before, with the phase as
+  `continuous_phase` gives it, and is wrong by 360° for a loop coupled by capacitors (it starts at
+  +90° for each) or one that starts near ±180°. Folding the phase at each crossover into ±180° instead
+  would pass an unstable loop at -200° with a margin of 20°. The turn at the lowest frequency comes
+  from the slope of the gain there (90° for 20 dB per decade), or is 0 if the gain is below 0 dB. The
+  phase at the highest gain was considered for it, but a loop may have its highest gain at a
+  resonance, where the phase is in the middle of a turn. If the slope does not decide (the sign of `T`
+  is wrong), the smaller margin of the two turns is taken, so that the mistake does not pass.
 - `modulus_margin` looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at
   the points. It is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
@@ -242,9 +243,10 @@ requires it, so a user cannot miss it, as one could with a note in the documenta
 optional `with_init`. An async fn does not run until its first poll anyway, so "everything touching
 the hardware runs from time 0" holds for both runners. A pin set before the first run is therefore
 a panic at power-on, which starts the outputs over (`Board::power_on`). Between runs it is not: the
-destructor of a firmware may set a pin to a safe level, and the next power-on undoes it. The pins are created before the run and
-moved into the closure, because the inputs and PWM channels are processed at time 0 before the
-task exists; creating a pin, an SPI device or an I2C bus once the firmware runs panics.
+destructor of a firmware may set a pin to a safe level, and the next power-on undoes it. The pins are
+created before the run and moved into the closure, because the inputs and PWM channels are processed
+at time 0 before the task exists; creating a pin, an SPI device or an I2C bus once the firmware runs
+panics.
 
 ### 3.4 Buses as transactions
 
@@ -741,9 +743,9 @@ the text of a `Value` field.
 The results of the verification modules are read through public fields, and those that may gain
 a field are `#[non_exhaustive]` (`Band`, `PhaseMargin`, `GainMargin`, `ModulusMargin`, `Pair`,
 `StressItem`, `LimitItem`, `NetlistDiff` and its items, ...): a new measurement detail is then not a
-breaking change. The variant `SimulationError::Ngspice` is `#[non_exhaustive]` too, as only the library makes one. The
-value pairs that are complete by definition stay exhaustive, so that they can be destructured
-and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }`,
+breaking change. The variant `SimulationError::Ngspice` is `#[non_exhaustive]` too, as only the
+library makes one. The value pairs that are complete by definition stay exhaustive, so that they can
+be destructured and compared with a literal: `Extremum { at, value }`, `Gain { db, phase }`,
 `Threshold { level, edge }` and `Draws { passed, total }`. Users do not construct results; inputs are
 made by constructors and builders (`Ratings::new()`, `Tolerance::percent`, `PartOverrides::new()`).
 
@@ -813,10 +815,10 @@ component, one reference, one model. The units are a view of its pins, not parts
   them, since the model has every pin, and `to_spice` warns when one is alone on its net
   (`UnplacedUnitPinsFloating`): floating inputs make ngspice fail ("singular matrix"), and a
   SPICE test bench is often not checked by ERC. The check is connectivity, not pin types: a part
-  from `spice_part!` has no types, and a floating input of any type stops ngspice. These violations are per part, so `erc_allow` (per net)
-  does not apply; `ErcSettings` sets their severity. KiCad's rules about units of one symbol
-  that differ (`different_unit_net`, `different_unit_footprint`, ...) cannot occur with one part
-  and are not implemented.
+  from `spice_part!` has no types, and a floating input of any type stops ngspice. These violations
+  are per part, so `erc_allow` (per net) does not apply; `ErcSettings` sets their severity. KiCad's
+  rules about units of one symbol that differ (`different_unit_net`, `different_unit_footprint`, ...)
+  cannot occur with one part and are not implemented.
 - **Units and SPICE models are independent**: a part simulated with one model per unit uses
   `sim: [...]` with suffixes as before; the units do not choose the model.
 

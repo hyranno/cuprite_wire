@@ -5,7 +5,8 @@ low-pass filter. It describes the filter as a subcircuit, tests it with ERC and 
 simulation, checks the whole board, and imports it into pcbnew. Each step links to the document
 that covers its topic in full.
 
-The complete code is in [`examples/getting_started/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/getting_started):
+The complete code is in
+[`examples/getting_started/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/getting_started):
 
 ```sh
 cargo run --example getting_started --features kicad-libraries > getting_started.net
@@ -278,8 +279,9 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
 ```
 
 `to_netlist()` and `to_kicad()` report every error they find at once (a duplicate instance name,
-a part without a footprint, ...), each with the line of the source that caused it ([`circuits.md`](circuits.md#6-errors-and-warnings)). The output is deterministic: the
-same circuit always gives the same bytes.
+a part without a footprint, ...), each with the line of the source that caused it
+([`circuits.md`](circuits.md#6-errors-and-warnings)). The output is deterministic: the same circuit
+always gives the same bytes.
 
 ## 7. Tests of the board
 
@@ -373,11 +375,11 @@ cargo cuprite check-board my_board.net my_board.kicad_pcb
 ```
 
 `check-board` fails if a component is missing on the board, or is not in the netlist any more or excluded
-from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
-net name that changed counts too: the import updates it. A footprint linked to no component is a warning;
-for one you added by hand, such as a mounting hole, set "Not in schematic" in its properties. The
-placement and the tracks are not checked; `kicad-cli pcb drc` does that. The board must be saved by KiCad
-8 or newer.
+from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the
+net of a pad differs. An automatic net name that changed counts too: the import updates it. A
+footprint linked to no component is a warning; for one you added by hand, such as a mounting hole, set
+"Not in schematic" in its properties. The placement and the tracks are not checked;
+`kicad-cli pcb drc` does that. The board must be saved by KiCad 8 or newer.
 
 If an instance name changed, or that of a subcircuit, the footprints of the parts in it are no longer
 found by their UUIDs, and an import would add new ones to be placed again. `check-board` says which those
@@ -386,11 +388,10 @@ with the same reference keep their places and get the new UUIDs. Make no other c
 the parts before it.
 
 The footprint of a part removed from the circuit, or excluded from the board, stays there unless that
-option is on, but it is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
-footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit
-and mark it with `.dnp()`
-([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1): its footprint
-stays linked.
+option is on, but it is no longer linked to a component. If the part comes back in a later netlist,
+pcbnew adds a new footprint beside the old one, to be placed again. To leave a part unpopulated, keep
+it in the circuit and mark it with `.dnp()` ([`circuits.md`](circuits.md#21-overriding-an-instance)
+section 2.1): its footprint stays linked.
 
 The netlist can also be written as a bill of materials in the
 format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)).

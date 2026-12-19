@@ -37,9 +37,9 @@ unpacks) and builds it with `emconfigure` / `emmake` in about 80 seconds. The li
   `CKTminBreak` of each other as one. With XSPICE that is `1e-10` of the largest time step; without it,
   `5e-5`: 0.5 ns for `tran 10u`, 50 ns for `tran 1m`, longer than the edges of a co-simulated output,
   which were then cut off or late. `.options minbreak` does not change it for the `tran` command
-  ([`spice_netlist_format.md`](spice_netlist_format.md#63-callbacks-for-co-simulation) section 6.3), so the script writes the value of
-  the XSPICE build into `dctran.c`, and fails if the lines are not there (another version of ngspice).
-  Checked by the mode `close` of `panel_check`.
+  ([`spice_netlist_format.md`](spice_netlist_format.md#63-callbacks-for-co-simulation) section 6.3),
+  so the script writes the value of the XSPICE build into `dctran.c`, and fails if the lines are not
+  there (another version of ngspice). Checked by the mode `close` of `panel_check`.
 - **A writable Emscripten cache.** `emcc` writes to its cache when it links (generated JavaScript
   and symbol lists), even when the system libraries are already there. In the devcontainer the
   cache is in `/opt/emsdk` and writable by root; where it is not (a sandbox), copy it and set
@@ -88,21 +88,21 @@ making a module for its worker (`-sMODULARIZE=1 -sEXPORT_ES6=1 -sEXIT_RUNTIME=1`
 cargo xtask wasm
 ```
 
-builds `libngspice.a` if `target/ngspice-wasm` has none newer than the script (or uses `CUPRITE_NGSPICE_WASM_DIR`),
-builds the example `panel_check` of `crates/web` and the program of `examples/web_backup_supply`
-for `wasm32-unknown-emscripten`, puts that example's page together in
+builds `libngspice.a` if `target/ngspice-wasm` has none newer than the script (or uses
+`CUPRITE_NGSPICE_WASM_DIR`), builds the example `panel_check` of `crates/web` and the program of
+`examples/web_backup_supply` for `wasm32-unknown-emscripten`, puts that example's page together in
 `target/web/web_backup_supply/`, and runs `crates/web/tests/node/client.test.mjs`,
 `crates/web/tests/node/panel.test.mjs` and `examples/web_backup_supply/tests/site.test.mjs` with
-`node --test`. The first needs no module (`node --test crates/web/tests/node/client.test.mjs`
-runs it alone): it gives `CosimClient` a fake worker and writes the readings into the shared
-memory itself, checking that a reading the worker is writing over is dropped, that the readings
-lost are counted, and what `start` and `stop` in its callbacks do. The second runs `panel_check` in a worker thread with `CosimClient`, checking the
-readings, the pace at real time, a value changed and a pause during the run, the end after a panic
-(waiting with `Atomics.wait`) and after an error of ngspice, and a new run after `stop`. The third
-checks that the files the page's scripts import are in the page, and runs the example's circuit.
-Node reads a `.js` file as CommonJS outside a package of ES modules:
-`crates/web/js/package.json` declares one for the crate's scripts, and the test copies the
-module built by Emscripten as `.mjs`.
+`node --test`. The first needs no module (`node --test crates/web/tests/node/client.test.mjs` runs it
+alone): it gives `CosimClient` a fake worker and writes the readings into the shared memory itself,
+checking that a reading the worker is writing over is dropped, that the readings lost are counted, and
+what `start` and `stop` in its callbacks do. The second runs `panel_check` in a worker thread with
+`CosimClient`, checking the readings, the pace at real time, a value changed and a pause during the
+run, the end after a panic (waiting with `Atomics.wait`) and after an error of ngspice, and a new run
+after `stop`. The third checks that the files the page's scripts import are in the page, and runs the
+example's circuit. Node reads a `.js` file as CommonJS outside a package of ES modules:
+`crates/web/js/package.json` declares one for the crate's scripts, and the test copies the module
+built by Emscripten as `.mjs`.
 
 ### 2.2 CI and GitHub Pages
 

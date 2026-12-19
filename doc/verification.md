@@ -17,7 +17,8 @@ ngspice goes on after a warning, with results that may look plausible but be wro
 no warnings unless the test installs a logger, so assert that there are none
 ([section 1.5](#15-warnings-of-a-run)).
 
-[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) uses each section (`cargo test --example sensor_frontend`):
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend)
+uses each section (`cargo test --example sensor_frontend`):
 
 | Section | Test |
 |---|---|
@@ -114,8 +115,9 @@ an error (`SimulationError::Analysis`).
   the average and the straight line between the values at their ends (a slow drift). The
   signal must have at least one period, or it is an error. Other frequencies cancel out if the
   periods measured are also whole periods of theirs: choose `f` so that a switching frequency is a
-  multiple of it, and end the signal between two edges of a switching waveform. Take 50 points per period or more (`Tran::with_max_step`): the
-  lines between 10 points per period cut the amplitude by 3 %, between 50 by 0.1 %.
+  multiple of it, and end the signal between two edges of a switching waveform. Take 50 points per
+  period or more (`Tran::with_max_step`): the lines between 10 points per period cut the amplitude by
+  3 %, between 50 by 0.1 %.
 - **Harmonics**: `phasor` at a multiple of a frequency gives a harmonic only if the signal is
   whole periods of the *fundamental* (cut it with `window`). Whole periods of the harmonic alone are
   not: the 2nd to the 10th harmonic of an undistorted sine then add up to 1 % of it in a signal of
@@ -1079,5 +1081,6 @@ snapshot:
 The token of a pull request from a fork is read-only whatever `permissions` says, so the comment
 fails there; the check itself still works, and the message is in its log.
 
-The example `sensor_frontend` commits its snapshot as [`examples/sensor_frontend/board.snapshot`](https://github.com/hyranno/cuprite_wire/blob/main/examples/sensor_frontend/board.snapshot)
+The example `sensor_frontend` commits its snapshot as
+[`examples/sensor_frontend/board.snapshot`](https://github.com/hyranno/cuprite_wire/blob/main/examples/sensor_frontend/board.snapshot)
 (the test `board_snapshot`).

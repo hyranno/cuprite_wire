@@ -3,7 +3,8 @@
 This document explains how to export a circuit described with cuprite_wire
 ([`circuits.md`](circuits.md)) as a KiCad 9 netlist (`.net`) for pcbnew, and its bill of materials
 (section 6). See [`doc/dev/kicad_netlist_format.md`](dev/kicad_netlist_format.md) for the file
-format itself. A complete example is in [`examples/kicad_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/kicad_rc_filter.rs)
+format itself. A complete example is in
+[`examples/kicad_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/kicad_rc_filter.rs)
 (`cargo run --example kicad_rc_filter > rc_filter.net`).
 
 ## 1. Pipeline
@@ -80,10 +81,11 @@ note in [`circuits.md`](circuits.md#4-instance-names) section 4.
 ## 4. Output
 
 - `components`: `ref`, `value` (`~` if empty), `footprint`, `datasheet` and `description` (if set
-  and not `~` or empty, as Eeschema omits them), `fields` (if any), `libsource` (if set), value-less `property` flags (`exclude_from_board`, `exclude_from_bom`, `dnp`), `sheetpath`
-  and `tstamps`. Components are written subcircuit instance by subcircuit instance, as Eeschema writes them
-  sheet by sheet in page order: the root first, then each instance followed by the ones inside it,
-  in instantiation order. In each, they are sorted by reference in natural order (`R2` before `R10`).
+  and not `~` or empty, as Eeschema omits them), `fields` (if any), `libsource` (if set), value-less
+  `property` flags (`exclude_from_board`, `exclude_from_bom`, `dnp`), `sheetpath` and `tstamps`.
+  Components are written subcircuit instance by subcircuit instance, as Eeschema writes them sheet by
+  sheet in page order: the root first, then each instance followed by the ones inside it, in
+  instantiation order. In each, they are sorted by reference in natural order (`R2` before `R10`).
 - `nets`: `code` (from 1), `name`, `class` (`"Default"`), and `node`s with `ref`, `pin` (the
   footprint pad number), `pinfunction` (if the pin has a name) and `pintype` (with the suffix
   `+no_connect` for the only pin of a net marked with `circuit.no_connect`, as KiCad writes a pin
@@ -93,8 +95,8 @@ note in [`circuits.md`](circuits.md#4-instance-names) section 4.
 - `design` has only `source` (if set with `with_source`) and `tool`. No date is written, so the
   output does not change between exports.
 - Not written: `libparts`, `libraries`, the `Footprint` / `Datasheet` / `Description` fields, the
-  `description` of `libsource`, and the `Sheetname` / `Sheetfile` properties. Custom fields are written in `fields` only, not repeated as `property`
-  (pcbnew reads `fields`).
+  `description` of `libsource`, and the `Sheetname` / `Sheetfile` properties. Custom fields are
+  written in `fields` only, not repeated as `property` (pcbnew reads `fields`).
 - Multi-unit parts are one component with all the pins of the symbol, and `tstamps` has a UUID
   for each unit, as Eeschema writes it. The first is the component's UUID (the same as for a
   single unit), which pcbnew takes as the footprint's path; the others are derived from it.
