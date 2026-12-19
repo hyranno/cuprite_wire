@@ -8,8 +8,8 @@ use std::{
 use cuprite_wire_kicad_lib::sexpr::{self, Sexpr};
 
 use crate::{
-    check_footprints::Problems,
     netlist::{Component, Netlist},
+    problems::Problems,
     read,
 };
 

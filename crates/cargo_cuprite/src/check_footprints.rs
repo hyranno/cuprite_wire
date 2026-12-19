@@ -7,7 +7,7 @@ use std::{
 
 use cuprite_wire_kicad_lib::{footprint::Footprint, resolve::Resolver};
 
-use crate::{file_name, netlist::Netlist, read};
+use crate::{file_name, netlist::Netlist, problems::Problems, read};
 
 /// Where footprint libraries are looked up.
 pub struct Libraries {
@@ -16,13 +16,6 @@ pub struct Libraries {
     given: BTreeMap<String, PathBuf>,
     /// The directory of the libraries of KiCad.
     kicad: PathBuf,
-}
-
-/// What is wrong with a netlist.
-#[derive(Debug, Default, PartialEq)]
-pub struct Problems {
-    pub errors: Vec<String>,
-    pub warnings: Vec<String>,
 }
 
 /// A message about several components, with their references.

@@ -12,6 +12,7 @@ mod download;
 mod footprints;
 mod models;
 mod netlist;
+mod problems;
 mod project;
 mod scan;
 #[cfg(test)]
