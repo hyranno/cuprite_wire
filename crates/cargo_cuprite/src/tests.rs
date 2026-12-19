@@ -529,7 +529,8 @@ fn test_footprints() {
 
     // A new version of the crate, without one of the footprints.
     std::fs::write(&file, b"(footprint \"R\" new)\n").unwrap();
-    let extra = dir.write("board/libs/parts.pretty/old.kicad_mod", b"");
+    let extra = copy.with_file_name("old.kicad_mod");
+    std::fs::write(&extra, b"").unwrap();
     let (result, _) = run(&parts, true);
     let different = format!("\n  different: {}", copy.display());
     assert!(result.unwrap_err().ends_with(&different));
