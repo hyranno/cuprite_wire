@@ -77,13 +77,15 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - Results are read by position, not by the column names: the generator knows the columns (the
   scale, then each probe, two columns for complex values), and the names ngspice writes are not
   stable (`v("/OUT")` becomes `v(/OUT)`, the scale of `op` is a node of the plot; see
-  [SPICE netlist format](spice_netlist_format.md) 6.4). The count of columns is checked.
+  [`spice_netlist_format.md`](spice_netlist_format.md#64-vectors-wrdata-and-meas) section 6.4).
+  The count of columns is checked.
 - AC values are written as `real(<probe>) imag(<probe>)` and returned as a small `Complex` with
   `norm`, `db`, `phase` (radians, as `vp()`) and `phase_degrees`, without a dependency on a complex
   number crate. `AcResult` computes `continuous_phase` (`cph()`) and `group_delay` from the values
   instead of recording `cph()` and `group_delay()` of ngspice: the probes stay the vectors, any
   probe (including a voltage between nodes) gets them, and the ends of the scale use a plain
-  one-sided difference (see [SPICE netlist format](spice_netlist_format.md) 6.4).
+  one-sided difference (see
+  [`spice_netlist_format.md`](spice_netlist_format.md#64-vectors-wrdata-and-meas) section 6.4).
 - `AcResult` has no `interpolate` of the complex values: linear interpolation of the real and
   imaginary parts on a linear frequency is not what a Bode plot shows. `FrequencyResponse`
   (`spice::measure`, from `AcResult::response`, `transfer` and `loop_gain`) interpolates the gain
@@ -171,7 +173,8 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 ## 3. Firmware co-simulation
 
 How `spice::cosim` and `cuprite_wire_embedded_hal` run a firmware and the chips it talks to over
-a bus ([Co-simulation](../cosimulation.md) 2.1 and 4).
+a bus ([`doc/cosimulation.md`](../cosimulation.md#21-one-model-for-several-devices-peers) section 2.1 and
+[section 4](../cosimulation.md#4-firmware-written-with-embedded-hal)).
 
 ### 3.1 Devices that talk without the circuit: peers
 
@@ -284,8 +287,9 @@ no models of particular chips, as it has none of particular microcontrollers.
 
 ### 3.5 The start of an analysis with `uic`
 
-ngspice gives no point at time 0 with `uic` ([SPICE netlist format](spice_netlist_format.md) 6.4), so the models start
-at the first point it gives. Calling them at a made-up point at time 0 before it was rejected: the
+ngspice gives no point at time 0 with `uic`
+([`spice_netlist_format.md`](spice_netlist_format.md#64-vectors-wrdata-and-meas) section 6.4), so the
+models start at the first point it gives. Calling them at a made-up point at time 0 before it was rejected: the
 voltages there are not known to the library, and a model would read 0 V, or the initial conditions
 of some of the nodes, as if it were the circuit.
 
@@ -598,10 +602,10 @@ the text of a `Value` field.
   path without its first `/`, which would match nothing.
 - **Statistics are small and plain**: min, max, mean, the standard deviation with n - 1 and
   quantiles linear between the sorted values. Histograms are left to the test.
-- **The limits of several metrics are checked together** (`SampleResults::limits`). Yield used to be
-  left to the test as well, but a test of several metrics then was a row of `assert!`, which hides
+- **The limits of several metrics are checked together** (`SampleResults::limits`). If yield
+  were left to the test as well, a test of several metrics would be a row of `assert!`, which hides
   the metrics after the first failure, and the margins when it passes: a circuit whose random
-  samples are often close to a limit looked like any other. The report has the form of
+  samples are often close to a limit would look like any other. The report has the form of
   `StressReport`, but lists every metric, as its purpose is to see the margins.
 - **The number of draws within the limits does not decide whether the check passes.** A limit is
   for every sample; accepting a part of them would need the number of draws to support it, and
@@ -818,7 +822,7 @@ component, one reference, one model. The units are a view of its pins, not parts
 ## 12. Errors, warnings and what is not checked
 
 The policy is in `CONTRIBUTING.md` ("Report mistakes, do not just document them"). This section
-records how it was applied where a mistake used to change the result without a message, and which
+records how it was applied where a mistake would otherwise change the result without a message, and which
 checks were considered and left out.
 
 - **An error only for what never has the intended effect**: an unknown subcircuit parameter
@@ -897,9 +901,9 @@ Not checked:
   simulation and probe APIs of a circuit a second time.
 - **`circuit::Board` has the name of `cuprite_wire_embedded_hal::Board`.** Both are what their users call
   a board, and the type names are seldom written together.
-- **Global labels stop at the board.** They used to connect across the whole circuit, so two boards
-  with a `GND` label each stayed connected without a ground wire: ERC did not report the missing
-  wire, and a resistor for the wire was shorted. `NodeLabel::board` records the board, and
+- **Global labels stop at the board.** If they connected across the whole circuit, two boards
+  with a `GND` label each would stay connected without a ground wire: ERC would not report the
+  missing wire, and a resistor for the wire would be shorted. `NodeLabel::board` records the board, and
   `BuiltCircuit::connected_nodes` joins global labels of the same board only.
 - **The name is `supply:GND`**, not `/supply/GND`, which is the name of a local label `GND` at the
   top of the board. ngspice 44.2 reads `:` in node names like a letter, unquoted (element lines, B

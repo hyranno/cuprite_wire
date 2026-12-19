@@ -74,8 +74,9 @@ the package, so the advisories of the parsers do not apply to untrusted input.
 ## 3. The shape of the output
 
 The rules the drawing follows (which symbol a part gets, how a box names its pins, which nets are
-supplies, how the flags of a subcircuit are named) are in [`doc/schematic.md`](../schematic.md)
-sections 3 to 5. This section has how they are written as cells, and the reasons.
+supplies, how the flags of a subcircuit are named) are in
+[`doc/schematic.md`](../schematic.md#3-symbols) sections 3 to 5. This section has how they are
+written as cells, and the reasons.
 
 - **Cells.** A component is one cell for each symbol, and a box for the pins on none of them, named
   by the reference, with a letter if there are several.
