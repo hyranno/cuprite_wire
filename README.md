@@ -93,7 +93,9 @@ fits your project and your team.
 
 - Rust 1.89 or later
 - KiCad 9 or 10: pcbnew to import the netlist, and its libraries if parts are generated from them
-  (the netlist is written in KiCad 9's format, which KiCad 10 reads)
+  (the netlist is written in KiCad 9's format, which KiCad 10 reads).
+  The latest stable major version of KiCad and the one before it are supported; the older one is dropped
+  by the release of cuprite_wire that adds support for a new one
 - ngspice (44 or later) for the simulations
 
 The devcontainer in `.devcontainer/` has all of them.
