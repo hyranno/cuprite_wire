@@ -84,12 +84,46 @@ pub trait SpiChip {
 ///
 /// `fill` is the byte sent where embedded-hal leaves it to the implementation of the bus: during a
 /// `Read`, and after the end of a write buffer shorter than the read buffer of its `Transfer`. A
-/// driver that works with 0x00 and with 0xFF does not depend on it. The bytes answered during a
-/// `Write`, or after the end of a read buffer shorter than the write buffer, are lost, as on the
-/// bus.
+/// driver that works with 0x00 and with 0xFF does not depend on it ([below](#another-fill)). The
+/// bytes answered during a `Write`, or after the end of a read buffer shorter than the write
+/// buffer, are lost, as on the bus.
 ///
 /// `DelayNs` operations have no bytes and are skipped: a chip that checks the time within a
 /// transaction looks at `operations` itself.
+///
+/// # Another `fill`
+///
+/// To test a driver with another `fill` without a change of the chip's model, wrap the model:
+///
+/// ```
+/// use cuprite_wire::spice::cosim::DeviceIo;
+/// use cuprite_wire_embedded_hal::{SpiChip, full_duplex};
+/// use embedded_hal::spi::Operation;
+///
+/// /// `chip`, with `fill` sent where embedded-hal does not define the byte.
+/// struct Filled<C> {
+///     chip: C,
+///     fill: u8,
+/// }
+///
+/// impl<C: SpiChip> SpiChip for Filled<C> {
+///     fn step(&mut self, io: &mut DeviceIo<'_>) {
+///         self.chip.step(io);
+///     }
+///
+///     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
+///         full_duplex(operations, self.fill, |mosi, miso| {
+///             miso.copy_from_slice(mosi);
+///             self.chip.transaction(io, &mut [Operation::TransferInPlace(miso)]);
+///         });
+///     }
+/// }
+/// ```
+///
+/// The chip sees every transaction as one `TransferInPlace`, without the `DelayNs` operations, so
+/// this is not for a model that looks at them. `fill` is sent only in a `Read` or a `Transfer` with
+/// a shorter write buffer: for a driver that uses only `Write` and `TransferInPlace`, a test with
+/// both values shows nothing.
 pub fn full_duplex<R>(
     operations: &mut [Operation<'_, u8>],
     fill: u8,

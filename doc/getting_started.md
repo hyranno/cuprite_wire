@@ -350,7 +350,15 @@ After a change of the circuit, export the netlist again and import it into the s
 links each footprint to its component by UUID, so the footprints already placed keep their places,
 new ones are added and the nets are updated (removing footprints is an option of the import
 dialog). The UUIDs come from the instance names (section 4), not from the reference designators,
-which may be numbered differently after parts are added. The netlist can also be written as a bill of materials in the
+which may be numbered differently after parts are added.
+
+The footprint of a part removed from the circuit stays on the board unless that option is on, but it
+is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
+footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit
+and mark it with `.dnp()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md), section 2): its
+footprint stays linked.
+
+The netlist can also be written as a bill of materials in the
 format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)).
 
 ## 9. Where to go next
