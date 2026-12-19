@@ -2,8 +2,8 @@
 
 A cargo subcommand for projects made with [cuprite_wire](https://crates.io/crates/cuprite_wire). It
 gets the SPICE and IBIS models of vendors which parts declare (`library: external { ... }`), but which
-may not be distributed with them, and copies the footprint libraries of cuprite_wire and of crates of
-parts into the project.
+may not be distributed with them, copies the footprint libraries of cuprite_wire and of crates of
+parts into the project, and checks the footprints of the netlists for KiCad.
 
 ```sh
 cargo install cargo-cuprite
@@ -16,6 +16,7 @@ cargo install cargo-cuprite
 | `cargo cuprite add <path>...` | takes the declared files from files, directories and zip archives you downloaded |
 | `cargo cuprite hash <file>...` | prints the lines for `files` of a declaration |
 | `cargo cuprite footprints <directory>` | copies the footprint libraries of the crates the project uses into a directory of it, and prints the lines for `fp-lib-table` (`--check` only compares the copies) |
+| `cargo cuprite check-footprints <netlist>...` | checks that the footprints in netlists for KiCad exist and have the pads the netlists use (`--footprints <directory>` adds the libraries of the project) |
 
 Only files with the declared SHA-256 are used, and only `https://` URLs. The models are kept in
 `$CUPRITE_WIRE_MODELS_DIR`, or in the cache directory of the user. Builds and simulations download

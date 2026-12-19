@@ -82,6 +82,9 @@ and the library directories from `$KICAD10_SYMBOL_DIR` / `$KICAD9_SYMBOL_DIR` (a
 that every footprint exists in the installed libraries (or in `libs/` and `examples/*/libs/`) and
 every `pin` is a pad of it. `--footprints DIR` adds libraries as in section 3.
 
+`cargo cuprite check-footprints` makes the same checks without KiCad, for users. After changing it,
+compare the two on the goldens (`tests/golden/*.net`): the same components must have errors.
+
 ## 3. Import into pcbnew
 
 `python3 tools/check_netlist_import.py [--keep DIR] NETLIST...` imports each netlist with the real

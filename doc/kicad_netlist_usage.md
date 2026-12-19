@@ -98,8 +98,9 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
   against the symbol and footprint), and a different pin set is a different part.
 - For hand-written parts, whether a pad number exists in the footprint is not checked (it would
-  require reading the footprint libraries; `kicad_part!` does it). Use
-  `tools/check_netlist_footprints.py` ([`doc/dev/verifying.md`](dev/verifying.md)).
+  require reading the footprint libraries; `kicad_part!` does it). Run
+  `cargo cuprite check-footprints` on the netlist
+  ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8).
 
 ## 3. UUIDs
 

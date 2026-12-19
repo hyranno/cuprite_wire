@@ -30,6 +30,10 @@ break the API).
   the KiCad project opens on every machine. With `--check` it fails if the copies differ. A crate
   declares its libraries with `footprints = ["libs/my_parts.pretty"]` in
   `[package.metadata.cuprite_wire]` of its `Cargo.toml`.
+- `cargo cuprite check-footprints <netlist>...` checks that the footprints in netlists for KiCad exist
+  and have the pads the netlists use, which nothing did for hand-written parts and `with_footprint`
+  before the import into pcbnew. It warns of pads that no pin is on, such as a forgotten exposed pad.
+  `--footprints <directory>` adds the libraries of the project.
 
 ### Changed
 

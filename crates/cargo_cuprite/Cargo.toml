@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 keywords = ["kicad", "spice", "circuit-design", "cargo-subcommand"]
 categories = ["development-tools::cargo-plugins", "simulation", "science"]
-description = "Cargo subcommand for cuprite_wire: gets the vendor models the parts of a project declare, and copies footprint libraries into it"
+description = "Cargo subcommand for cuprite_wire: gets the vendor models the parts of a project declare, copies footprint libraries into it, and checks the footprints of its netlists"
 
 [dependencies]
 cuprite_wire_kicad_lib = { workspace = true, features = ["manifest"] }

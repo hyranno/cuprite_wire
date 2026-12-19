@@ -1,14 +1,16 @@
 //! `cargo cuprite`: gets the SPICE and IBIS models the parts of a project declare with `external`, which
-//! may not be distributed with them, and copies the footprint libraries of its crates into it. See
-//! `doc/vendor_models.md` of `cuprite_wire`.
+//! may not be distributed with them, copies the footprint libraries of its crates into it, and checks
+//! its netlists. See `doc/vendor_models.md` and `doc/getting_started.md` of `cuprite_wire`.
 
 #![warn(clippy::format_push_string)]
 
 mod archive;
+mod check_footprints;
 mod config;
 mod download;
 mod footprints;
 mod models;
+mod netlist;
 mod project;
 mod scan;
 #[cfg(test)]
@@ -21,14 +23,16 @@ use std::{
     process::ExitCode,
 };
 
+use check_footprints::Libraries;
 use config::CargoEnv;
 use cuprite_wire_kicad_lib::deferred::{Unavailable, sha256_hex};
 use models::{Model, Store};
+use netlist::Netlist;
 
 const USAGE: &str = "\
 Gets the SPICE and IBIS models that the parts of a project made with cuprite_wire declare
-(`library: external { ... }`) but do not include, and copies the footprint libraries of the crates
-into the project.
+(`library: external { ... }`) but do not include, copies the footprint libraries of the crates into
+the project, and checks the netlists for KiCad.
 
 Usage: cargo cuprite <command> [options]
 
@@ -43,27 +47,46 @@ Commands:
                          the files in it
   footprints <directory> Copy the footprint libraries of cuprite_wire and of the other crates the
                          project uses into a directory of it, and print the lines for fp-lib-table
+  check-footprints <netlist>...
+                         Check that the footprints in the netlists for KiCad (.net) exist and have
+                         the pads the netlists use
 
 Options:
   --manifest-path <path> The Cargo.toml of the project, if it is not in the current directory
   -y, --yes              fetch: do not ask
   --check                footprints: copy nothing, and fail if the copies differ
+  --footprints <dir>     check-footprints: also use the libraries <dir>/*.pretty, before those of
+                         KiCad (can be given several times)
   --toml                 hash: print the lines for Cargo.toml, not those for a macro
   -h, --help             Print this help
   -V, --version          Print the version
 
 The models are kept in $CUPRITE_WIRE_MODELS_DIR, which can be set in [env] of .cargo/config.toml, or
-in the cache directory of the user.";
+in the cache directory of the user. The footprint libraries of KiCad are looked up in
+$KICAD10_FOOTPRINT_DIR, $KICAD9_FOOTPRINT_DIR, or /usr/share/kicad/footprints.";
 
 #[derive(Debug, PartialEq)]
 enum Action {
     Help,
     Version,
     Models,
-    Fetch { names: Vec<String>, yes: bool },
+    Fetch {
+        names: Vec<String>,
+        yes: bool,
+    },
     Add(Vec<PathBuf>),
-    Hash { files: Vec<PathBuf>, toml: bool },
-    Footprints { to: PathBuf, check: bool },
+    Hash {
+        files: Vec<PathBuf>,
+        toml: bool,
+    },
+    Footprints {
+        to: PathBuf,
+        check: bool,
+    },
+    CheckFootprints {
+        netlists: Vec<PathBuf>,
+        libraries: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,6 +102,7 @@ impl Args {
         // Cargo gives the name of the subcommand first.
         args.next_if(|arg| arg == "cuprite");
         let (mut manifest, mut yes, mut toml, mut check) = (None, false, false, false);
+        let mut libraries = Vec::<PathBuf>::new();
         let mut words = Vec::new();
         let mut only_words = false;
         while let Some(arg) = args.next() {
@@ -94,10 +118,18 @@ impl Args {
                     let path = args.next().ok_or("--manifest-path needs a path")?;
                     manifest = Some(path.into());
                 }
-                _ => match arg.strip_prefix("--manifest-path=") {
-                    Some(path) => manifest = Some(path.into()),
-                    None => return Err(format!("unknown option {arg}")),
-                },
+                "--footprints" => {
+                    libraries.push(args.next().ok_or("--footprints needs a directory")?.into());
+                }
+                _ => {
+                    if let Some(path) = arg.strip_prefix("--manifest-path=") {
+                        manifest = Some(path.into());
+                    } else if let Some(path) = arg.strip_prefix("--footprints=") {
+                        libraries.push(path.into());
+                    } else {
+                        return Err(format!("unknown option {arg}"));
+                    }
+                }
             }
         }
         let mut words = words.into_iter();
@@ -118,6 +150,9 @@ impl Args {
         if check && command != "footprints" {
             return Err("--check is for footprints".into());
         }
+        if !libraries.is_empty() && command != "check-footprints" {
+            return Err("--footprints is for check-footprints".into());
+        }
         let action = match command.as_str() {
             "help" => Action::Help,
             "version" => Action::Version,
@@ -135,6 +170,10 @@ impl Args {
                     check,
                 },
                 _ => return Err("footprints needs one directory to copy them into".into()),
+            },
+            "check-footprints" => Action::CheckFootprints {
+                netlists: paths()?,
+                libraries,
             },
             _ => {
                 return Err(format!(
@@ -171,6 +210,17 @@ fn run() -> Result<(), String> {
             );
         }
         Action::Hash { files, toml } => return hash(files, *toml, &mut out),
+        Action::CheckFootprints {
+            netlists,
+            libraries,
+        } => {
+            let libraries = Libraries::new(libraries, |name| std::env::var(name).ok())?;
+            let (warnings, result) = check_footprints(netlists, &libraries, &mut out);
+            for message in warnings {
+                eprintln!("warning: {message}");
+            }
+            return result;
+        }
         _ => {}
     }
     let project = project::project(args.manifest.as_deref())?;
@@ -200,7 +250,11 @@ fn run() -> Result<(), String> {
             yes_or_ask(yes, question)
         }),
         Action::Add(paths) => app.add(&paths),
-        Action::Help | Action::Version | Action::Hash { .. } | Action::Footprints { .. } => Ok(()),
+        Action::Help
+        | Action::Version
+        | Action::Hash { .. }
+        | Action::Footprints { .. }
+        | Action::CheckFootprints { .. } => Ok(()),
     }
 }
 
@@ -336,6 +390,41 @@ fn copy_footprints(
         )?;
     }
     Ok(warnings)
+}
+
+/// Checks the footprints of all the netlists at `paths`; returns the warnings, and all the errors.
+fn check_footprints(
+    paths: &[PathBuf],
+    libraries: &Libraries,
+    out: &mut dyn Write,
+) -> (Vec<String>, Result<(), String>) {
+    let (mut warnings, mut errors) = (Vec::new(), Vec::new());
+    for path in paths {
+        let netlist = match Netlist::read(path) {
+            Ok(netlist) => netlist,
+            Err(message) => {
+                errors.push(message);
+                continue;
+            }
+        };
+        let name = path.display();
+        let problems = libraries.check(&netlist);
+        warnings.extend((problems.warnings.iter()).map(|message| format!("{name}: {message}")));
+        if problems.errors.is_empty() {
+            let checked = netlist.components.len();
+            let text = format!("{name}: the footprints of the components are there ({checked})");
+            if let Err(message) = print(out, &text) {
+                return (warnings, Err(message));
+            }
+        }
+        errors.extend((problems.errors.iter()).map(|message| format!("{name}: {message}")));
+    }
+    let result = if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\nerror: "))
+    };
+    (warnings, result)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

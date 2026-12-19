@@ -105,12 +105,13 @@ fn r_10k() -> impl Part {
 }
 ```
 
-**`with_footprint` is not checked against the footprint.** The macro reads the footprint given in the
+**`with_footprint` is not checked against the footprint when compiling.** The macro reads the footprint given in the
 declaration, and a pin without a pad, or a pad without a pin, is a compile error (section 3). A
 footprint given with `with_footprint` is never read, neither when compiling nor by `to_kicad`: a
-name that does not exist, or a pad that is missing, only shows when pcbnew imports the netlist, and
-an exposed pad that the part does not have is left unconnected. So use it only between footprints
-with the same pads (0603 and 0805 of a resistor), and declare another part for a package with other
+name that does not exist, or a pad that is missing, is not an error there, and an exposed pad that the
+part does not have is left unconnected. `cargo cuprite check-footprints` finds all three in the
+netlist ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8): run it in CI. Use
+`with_footprint` only between footprints with the same pads (0603 and 0805 of a resistor), and declare another part for a package with other
 pads. The ratings (`ratings`) stay those of the declaration too; change them with `with_ratings`.
 
 ## 3. Pins and pads
