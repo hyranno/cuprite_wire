@@ -703,6 +703,11 @@ the text of a `Value` field.
   is a rename whatever caused it. A net whose pins changed keeps its match by name, and the
   mutual best overlap of the rest catches an unnamed net that gained a pin and so changed its
   name. The moved pins are computed against the matches, so a rename does not list its pins.
+- **Changes of references alone are listed last** (`Display` of `NetlistDiff`): one added part
+  shifts the references of all those after it, and these lines hid the changed values. The fields of
+  `NetlistDiff` still have them among the others, and `renumbered` picks them. A net goes with
+  them if both its names are automatic: such a name is made from the pins of the net, and a
+  change of the pins is listed as such.
 - **Only what the KiCad netlist describes**: the snapshot is for reviewing the board. The `Sim.*`
   fields are left out because `kicad_part!` writes an absolute `Sim.Library` path, which would
   differ on every machine; simulation models, tolerances and ratings are checked by the

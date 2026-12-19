@@ -557,7 +557,8 @@ fn tokenize(line: &str) -> Result<Vec<String>, String> {
 }
 
 /// The changes between two [`NetlistSnapshot`]s, made by [`NetlistSnapshot::diff`]. `Display`
-/// writes a summary to read.
+/// writes a summary to read, with the components of which only the reference changed, and the nets
+/// whose automatic name did (`Net-(R1-Pad2)`), in a section of their own at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct NetlistDiff {
@@ -694,6 +695,42 @@ impl NetlistDiff {
     pub fn is_empty(&self) -> bool {
         *self == NetlistDiff::default()
     }
+
+    /// The components whose reference changed (from `old_ref` to `new_ref`), sorted by instance
+    /// path, whether or not their properties changed too. Adding a part shifts the references of
+    /// those after it, which documents may name.
+    ///
+    /// ```
+    /// # use cuprite_wire::{basic::Resistor0603, circuit::{CircuitBuilder, Named}};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut circuit = CircuitBuilder::new();
+    /// circuit.instantiate_part(Named("load", Resistor0603::new("10k")));
+    /// let old = circuit.build(&()).to_netlist()?.snapshot();
+    ///
+    /// let mut circuit = CircuitBuilder::new();
+    /// circuit.instantiate_part(Named("series", Resistor0603::new("100")));
+    /// circuit.instantiate_part(Named("load", Resistor0603::new("10k")));
+    /// let new = circuit.build(&()).to_netlist()?.snapshot();
+    ///
+    /// let diff = old.diff(&new);
+    /// let renumbered: Vec<_> = diff.renumbered().collect();
+    /// assert_eq!(renumbered.len(), 1);
+    /// assert_eq!(renumbered[0].path, "/load");
+    /// assert_eq!((&*renumbered[0].old_ref, &*renumbered[0].new_ref), ("R1", "R2"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn renumbered(&self) -> impl Iterator<Item = &ComponentChange> {
+        self.changed.iter().filter(|c| c.old_ref != c.new_ref)
+    }
+}
+
+/// Whether both names of a renamed net are automatic and of the same form, so that only the
+/// reference in them changed. Names from labels start with `/` or are those of global labels.
+fn renamed_by_reference(old: &str, new: &str) -> bool {
+    ["Net-(", "unconnected-("]
+        .iter()
+        .any(|form| old.starts_with(form) && new.starts_with(form))
 }
 
 /// The change of a component that is in both snapshots, if any.
@@ -849,7 +886,14 @@ impl fmt::Display for NetlistDiff {
                 writeln!(f, "    {pin}")?;
             }
         }
-        for change in &self.changed {
+        // The changes of references alone are many and say little: they come last.
+        let (renumbered, changed): (Vec<_>, Vec<_>) =
+            self.changed.iter().partition(|c| c.properties.is_empty());
+        let (renamed_by_reference, renamed): (Vec<_>, Vec<_>) = self
+            .renamed_nets
+            .iter()
+            .partition(|(old, new)| renamed_by_reference(old, new));
+        for change in changed {
             write!(f, "~ component {}", Token(&change.path))?;
             if change.old_ref == change.new_ref {
                 write!(f, " ({})", Token(&change.new_ref))?;
@@ -878,7 +922,7 @@ impl fmt::Display for NetlistDiff {
                 )?;
             }
         }
-        for (old, new) in &self.renamed_nets {
+        for (old, new) in renamed {
             writeln!(f, "~ net {} -> {}", Token(old), Token(new))?;
         }
         for name in &self.added_nets {
@@ -908,6 +952,21 @@ impl fmt::Display for NetlistDiff {
                 net(&change.old),
                 net(&change.new)
             )?;
+        }
+        if !renumbered.is_empty() || !renamed_by_reference.is_empty() {
+            writeln!(f, "only the reference, or an automatic net name, changed:")?;
+        }
+        for change in renumbered {
+            writeln!(
+                f,
+                "~ component {} ({} -> {})",
+                Token(&change.path),
+                Token(&change.old_ref),
+                Token(&change.new_ref)
+            )?;
+        }
+        for (old, new) in renamed_by_reference {
+            writeln!(f, "~ net {} -> {}", Token(old), Token(new))?;
         }
         Ok(())
     }
