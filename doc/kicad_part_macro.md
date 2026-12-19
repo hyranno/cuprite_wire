@@ -92,6 +92,27 @@ with the same nickname.
   those (`footprint: "NetTie:NetTie-2_SMD_Pad0.5mm"`). The symbol is `in_bom no`, so the part is
   already left out of the BOM without `exclude_from_bom()`.
 
+### 2.1 Variants of a part
+
+Parts that differ only in the footprint or in fields do not need a declaration each. Declare the part
+once, and override the rest per instance with `PartExt`
+([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2), in a function if it is used often:
+
+```rust
+/// The 10k resistor of the board, with its order number.
+fn r_10k() -> impl Part {
+    Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL")
+}
+```
+
+**`with_footprint` is not checked against the footprint.** The macro reads the footprint given in the
+declaration, and a pin without a pad, or a pad without a pin, is a compile error (section 3). A
+footprint given with `with_footprint` is never read, neither when compiling nor by `to_kicad`: a
+name that does not exist, or a pad that is missing, only shows when pcbnew imports the netlist, and
+an exposed pad that the part does not have is left unconnected. So use it only between footprints
+with the same pads (0603 and 0805 of a resistor), and declare another part for a package with other
+pads. The ratings (`ratings`) stay those of the declaration too; change them with `with_ratings`.
+
 ## 3. Pins and pads
 
 - **Pin IDs are the pin numbers** (`"1"`, `"A3"`), so one pin ID is one pad, as for hand-written

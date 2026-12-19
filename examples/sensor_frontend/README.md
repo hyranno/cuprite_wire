@@ -24,6 +24,7 @@ J1 IN ──> [preamp: AC coupling, gain 11] ──> [filter: 2nd-order low-pass
 ```sh
 cargo run --example sensor_frontend > sensor_frontend.net   # ERC, then the netlist
 cargo run --example sensor_frontend -- --bom > bom.csv      # ERC, then the bill of materials
+cargo run --example sensor_frontend -- --close-values       # values that might be merged
 cargo run --example sensor_frontend -- --schematic > board.json            # a drawing of the board
 cargo run --example sensor_frontend -- --schematic /preamp/ > preamp.json  # of one subcircuit
 cargo test --example sensor_frontend                          # the tests (needs ngspice)
@@ -58,6 +59,7 @@ the nets of its interface are flags named after the fields of the interface (`in
 | `preamp.rs` | `Preamp`: AC-coupled non-inverting amplifier biased at VREF |
 | `filter.rs` | `LowPass`: unity-gain Sallen-Key low-pass filter around VREF |
 | `stage.rs` | `StagePorts`: the interface shared by the preamp and the filter |
+| `close_values.rs` | `close_values`: suggestions to stock fewer kinds of parts, from the bill of materials |
 | `board.snapshot` | the netlist snapshot of the board, which the test `board_snapshot` compares with (`doc/verification.md` section 8) |
 | `bench.rs` | the test bench shared by the tests (supply, sources, ngspice) |
 | `libs/symbols/sensor_frontend.kicad_sym` | symbols `OPAMP_RRIO` and `CONN_01x04` |
@@ -96,6 +98,21 @@ board.connect(preamp.vref, bias.vref);
 The supply (`vcc`, `gnd`) is part of each interface, so a test can drive it and ERC can see where
 it comes from. The board names the nets (`+5V`, `GND`, `IN`, `VREF`, `AMP`, `OUT`); the names of
 nets inside a subcircuit are prefixed with its instance name (`/preamp/...`).
+
+## Fewer kinds of parts
+
+`--close-values` lists the values of the bill of materials that are close to another value of the same
+kind of part, each with its references, as `12k (x1: R8) -> 10k (x3: R5,R6,R7)`: the value used less
+becomes the one used more. Close means a ratio of at most 1.25, which neighbors in E12 have. It
+prints none for this board.
+
+These are suggestions, not mistakes: the value may matter. Change it and run the tests (ERC and
+SPICE), which tell whether the circuit still works, as far as they cover what the value sets.
+
+Parts are compared only if the other columns of the bill of materials are equal. It does not show
+everything: the 1 % of the gain resistors here is a tolerance for the simulation (`with_tolerance`),
+not a field. In a board where such parts must be told apart, give them a field
+(`with_field("Tolerance", "1%")`) and the BOM a column for it (`BomOptions::with_field`).
 
 ## Tests
 
