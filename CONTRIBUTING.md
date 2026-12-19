@@ -77,6 +77,30 @@ others get the same environment.
    compile-error messages) and review the diff. The commands, and the opt-in tests with real
    vendor SPICE models that CI does not run, are in `doc/dev/verifying.md` section 1.
 
+## Supported KiCad versions
+
+The latest stable major version of KiCad and the one before it are supported, and CI tests both. A
+new feature may need the latest one, if its documentation says so; what worked with the older one
+must keep working.
+
+When a new major version is released, support it and drop the oldest one in the same release of
+cuprite_wire, not on the day KiCad is released, so that two versions are supported at any time.
+For example, the release that adds KiCad 11 drops KiCad 9:
+
+- Add the new version to, and remove the oldest one from, the `test` job of
+  `.github/workflows/ci.yml`. The required checks of the branch protection are named after the
+  version, so the maintainer has to update them too.
+- Move the devcontainer (`.devcontainer/`) to the image of the new version.
+- Update the library directories looked up (`KICAD<n>_SYMBOL_DIR` / `KICAD<n>_FOOTPRINT_DIR`) in
+  `crates/kicad_lib/src/resolve.rs`, `tools/` and the documents describing them.
+- Run the checks against KiCad in [`doc/dev/verifying.md`](doc/dev/verifying.md) with the new
+  version, and record the differences in the documents under `doc/dev/`.
+- Update the versions in `README.md`, [`doc/getting_started.md`](doc/getting_started.md) and the
+  other documents, and note the dropped version in `CHANGELOG.md` with **Breaking:**.
+
+The format of the netlist is a separate decision: an older format stays as long as the supported
+versions read it.
+
 ## Report mistakes, do not just document them
 
 When a use of the API can go wrong, make the code report it; a caveat in the documentation is the
