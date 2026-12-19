@@ -1,6 +1,6 @@
 //! The environment variables cargo sets for the programs it builds and runs: `[env]` in
 //! `.cargo/config.toml`. Cargo does not set them for its subcommands, but the macros look up the
-//! models with them.
+//! models and the libraries of KiCad with them.
 
 use std::{
     collections::HashMap,
@@ -72,8 +72,13 @@ impl CargoEnv {
         Ok(())
     }
 
+    /// The variable `name` as the programs cargo runs from here see it.
+    pub fn var_here(&self, name: &str) -> Option<String> {
+        self.var(name, std::env::var(name).ok())
+    }
+
     /// The variable `name` as the programs cargo runs see it; `set` is its value here.
-    pub fn var(&self, name: &str, set: Option<String>) -> Option<String> {
+    fn var(&self, name: &str, set: Option<String>) -> Option<String> {
         match self.0.get(name) {
             Some(variable) if variable.force || set.is_none() => Some(variable.value.clone()),
             _ => set,

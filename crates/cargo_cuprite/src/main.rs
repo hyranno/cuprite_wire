@@ -66,9 +66,9 @@ Options:
   -h, --help             Print this help
   -V, --version          Print the version
 
-The models are kept in $CUPRITE_WIRE_MODELS_DIR, which can be set in [env] of .cargo/config.toml, or
-in the cache directory of the user. The footprint libraries of KiCad are looked up in
-$KICAD10_FOOTPRINT_DIR, $KICAD9_FOOTPRINT_DIR, or /usr/share/kicad/footprints.";
+The models are kept in $CUPRITE_WIRE_MODELS_DIR, or in the cache directory of the user. The footprint
+libraries of KiCad are looked up in $KICAD10_FOOTPRINT_DIR, $KICAD9_FOOTPRINT_DIR, or
+/usr/share/kicad/footprints. The variables can be set in [env] of .cargo/config.toml.";
 
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -230,7 +230,8 @@ fn run() -> Result<(), String> {
             netlists,
             libraries,
         } => {
-            let libraries = Libraries::new(libraries, |name| std::env::var(name).ok())?;
+            let cargo_env = cargo_env()?;
+            let libraries = Libraries::new(libraries, move |name| cargo_env.var_here(name))?;
             let (warnings, result) = check_footprints(netlists, &libraries, &mut out);
             for message in warnings {
                 eprintln!("warning: {message}");
@@ -269,11 +270,9 @@ fn run() -> Result<(), String> {
     for message in project.skipped.iter().chain(&unreadable) {
         eprintln!("warning: {message}");
     }
-    let dir = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
-    let cargo_env = CargoEnv::read(&dir, config::cargo_home().as_deref())?;
     let mut app = App {
         models,
-        store: Store::new(cargo_env)?,
+        store: Store::new(cargo_env()?)?,
         out: &mut out,
     };
     match args.action {
@@ -289,6 +288,12 @@ fn run() -> Result<(), String> {
         | Action::CheckFootprints { .. }
         | Action::CheckBoard { .. } => Ok(()),
     }
+}
+
+/// The variables cargo sets for the programs it runs in the current directory.
+fn cargo_env() -> Result<CargoEnv, String> {
+    let dir = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+    CargoEnv::read(&dir, config::cargo_home().as_deref())
 }
 
 fn print(out: &mut dyn Write, text: &str) -> Result<(), String> {
