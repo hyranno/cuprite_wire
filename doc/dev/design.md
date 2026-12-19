@@ -555,11 +555,15 @@ the text of a `Value` field.
   does not change the other draws, and no platform-dependent hash is involved.
 - **Corners are 2ⁿ, capped at 1024** (10 tolerances, a few minutes with the CLI); past that,
   the worst corners and Monte Carlo scale linearly.
-- **The worst corners are made from results** (`SampleResults::worst_corners`), not by one function
-  that runs everything: the result type stays open, one run of the samples with one value changed
-  serves every metric and the list of sensitivities, and the corners are `Samples` like the others
-  (chained, run in parallel, described in a failure). Each temperature has its own corners, as the
-  direction of a value may depend on it.
+- **The worst corners are made from results** (`SampleResults::worst_corners`): the result type stays
+  open, one run of the samples with one value changed serves every metric and the list of
+  sensitivities, and the corners are `Samples` like the others (chained, run in parallel, described in
+  a failure).
+  `Samples::run_with_worst_corners` only puts the steps together (run, the worst corners of each metric,
+  run, chain the results) and keeps these properties. It takes the metrics without names and units and
+  gives plain `SampleResults`, because `limits` has the names, the units and the table already. The
+  samples are checked before the first run, which may take minutes. Each temperature has its own
+  corners, as the direction of a value may depend on it.
 - **Values that are not monotonic are combined in the worst corners.** When both ends of a value move
   the metric the same way, which end is the worst depends on the others: with the metric
   `|V - target|` of a divider, the end of each resistor that moves the metric more is the lower one,
@@ -602,8 +606,11 @@ the text of a `Value` field.
   tolerances.
 - **The limits are methods of a builder that has the results**, not values in a list
   (`check(&[Limit::at_least(...)])`): the compiler does not infer the type of the closures in such a
-  list, so each would need its argument type written out. Results of several runs cannot be joined:
-  samples are chained before the run instead, and the closure may run several analyses.
+  list, so each would need its argument type written out. The metrics of
+  `run_with_worst_corners` can be a list, as they are all `&dyn Fn(&T) -> f64` in the signature.
+- **Results of two runs are joined with `SampleResults::chain`**, for samples that are chosen from the
+  results of others. Samples known beforehand are chained before the run instead, and the closure may run
+  several analyses.
 
 ## 8. Ratings and the stress check (`spice::stress`)
 

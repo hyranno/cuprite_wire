@@ -118,25 +118,29 @@ mod tests {
             let band = response.band(Reference::Lowest, 3.0);
             Ok(band.and_then(|band| band.high).ok_or("no -3 dB corner")?)
         };
-        let run = |samples: Samples| {
-            let results = samples.run(&netlist, cutoff);
-            results.unwrap_or_else(|error| panic!("{error}"))
-        };
-        let one = run(Samples::nominal().chain(Samples::one_at_a_time(&netlist)));
+        let results = Samples::nominal()
+            .chain(Samples::one_at_a_time(&netlist))
+            .run_with_worst_corners(&netlist, cutoff, &[&|f| *f])
+            .unwrap_or_else(|error| panic!("{error}"));
         // The capacitor to the reference matters the most: it lowers both the natural frequency
         // and the Q.
-        let sensitivities = one.sensitivities(|f| *f);
+        let sensitivities = results.sensitivities(|f| *f);
         assert_eq!(sensitivities[0].instance, "/filter/c_ground");
         assert!(sensitivities.iter().all(|s| s.is_monotonic()));
 
-        let worst = run(one.worst_corners(|f| *f));
-        let (sample, low) = worst.lowest_by(|f| *f);
-        assert!(*low > 1000.0, "{low} Hz at {sample}");
-        let (sample, high) = worst.highest_by(|f| *f);
-        assert!(*high < 1250.0, "{high} Hz at {sample}");
+        let report = (results.limits())
+            .within("cutoff", "Hz", 1000.0..=1250.0, |f| *f)
+            .report();
+        assert!(report.passed(), "{report}");
 
-        let random = run(Samples::monte_carlo(&netlist, 50, 1)).stats(|f| *f);
-        assert!(random.min() >= *low && random.max() <= *high, "{random:?}");
+        let worst = results.stats(|f| *f);
+        let random = (Samples::monte_carlo(&netlist, 50, 1).run(&netlist, cutoff))
+            .unwrap_or_else(|error| panic!("{error}"))
+            .stats(|f| *f);
+        assert!(
+            random.min() >= worst.min() && random.max() <= worst.max(),
+            "{random:?}"
+        );
     }
 
     /// A 100 mV step settles with a small overshoot (5.7 % for Q = 0.74).

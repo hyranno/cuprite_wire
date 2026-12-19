@@ -609,8 +609,9 @@ assert!(*low > 20.6, "{low} dB at {sample}");
 | `with_temperatures(list)` | every sample at each temperature (°C, `.temp`) |
 | `threads(n)` | the number of threads, `available_parallelism` by default |
 | `run(&netlist, closure)` | the closure on each `SpiceDeck`, returning `SampleResults` or the first `SampleError` |
+| `run_with_worst_corners(&netlist, closure, metrics)` | the same, then the worst corners of each metric (section 6.1) |
 | `Sample` | `index()`, `variation()`, `temperature()`, `deck(&netlist)`; its `Display` says how it was made and lists its adjustments |
-| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)`, and `sensitivities(metric)`, `worst_corners(metric)` (section 6.1), `limits()` (section 6.2) |
+| `SampleResults` | `iter()` (sample and result), `values()`, `lowest_by(metric)`, `highest_by(metric)`, `stats(metric)`, `chain(other)` (the results of two runs), and `sensitivities(metric)`, `worst_corners(metric)` (section 6.1), `limits()` (section 6.2) |
 | `Stats` | `min`, `max`, `mean`, `std_dev` (n - 1), `quantile(q)` (linear between the sorted values), `count` |
 
 The corners are the extremes when the result moves one way with each value, as it does for most
@@ -654,28 +655,31 @@ section 3.2).
 
 ### 6.1 The worst corners with many tolerances
 
-With more than 10 tolerances, `corners` would take too many samples. Change one value at a time
-first, then run only the corners where every value is at its bad end:
+With more than 10 tolerances, `corners` would take too many samples. `run_with_worst_corners` changes
+one value at a time first, then runs only the corners where every value is at its bad end for one of
+the metrics in its list:
 
 ```rust
 struct Response { gain: f64, cutoff: f64 }
 let simulate = |deck: SpiceDeck| -> Result<Response, Box<dyn std::error::Error + Send + Sync>> { ... };
 
-let one = Samples::nominal()
+let results = Samples::nominal()
     .chain(Samples::one_at_a_time(&netlist))
     .with_temperatures([-40.0, 25.0, 85.0])
-    .run(&netlist, simulate)?;
-for sensitivity in one.sensitivities(|r| r.gain) {
+    .run_with_worst_corners(&netlist, simulate, &[&|r| r.gain, &|r| r.cutoff])?;
+for sensitivity in results.sensitivities(|r| r.gain) {
     println!("{sensitivity}"); // /r1 value ×0.99 / ×1.01 at -40 °C: 10.9 / 11.1, nominal 11
 }
-let worst = one
-    .worst_corners(|r| r.gain)
-    .chain(one.worst_corners(|r| r.cutoff))
-    .run(&netlist, simulate)?;
-let (sample, lowest) = worst.lowest_by(|r| r.gain);
+let (sample, lowest) = results.lowest_by(|r| r.gain);
 assert!(lowest.gain > 10.5, "{} at {sample}", lowest.gain);
 ```
 
+The results are those of both runs, numbered through. The corners are only those of the metrics in the
+list: give every metric that is checked afterwards.
+
+- The two runs can be made apart, e.g. to look at the sensitivities before the second one, or to choose
+  other samples from them: `run` the samples, `run` the `worst_corners(metric)` of the results, and join
+  the results with `chain`.
 - `worst_corners(metric)` makes two samples for each temperature, towards the lowest and the highest
   metric (more for a metric that is not monotonic, see below), which have their temperature already.
   At each temperature this is 2n + 1 samples for n tolerances, and 2 for each metric: 63 for 30
@@ -711,6 +715,9 @@ Run Monte Carlo samples as well, and check that none is outside the worst corner
 let random = Samples::monte_carlo(&netlist, 200, 1).run(&netlist, simulate)?;
 assert!(random.stats(|r| r.gain).min() >= lowest.gain);
 ```
+
+Take the mean, the standard deviation and the quantiles of `stats` from such a run of Monte Carlo samples
+alone: with corners among the results they are not those of the circuits made.
 
 ### 6.2 Limits of several metrics
 
@@ -753,9 +760,9 @@ error: cutoff is 1262 Hz at #1 (corner) at -40 °C: /c1 value ×0.95, /r1 value 
   one circuit: it passes if it does at every temperature. The `draws()` of the report are those within
   all the limits at once, which may be fewer than for any metric alone.
 - `nominal` needs `Samples::nominal()` among the samples, and is a range over the temperatures.
-- With too many tolerances for `corners`, chain `nominal()` and the Monte Carlo samples to the
-  `worst_corners` of each metric (section 6.1), and run them together:
-  `Samples::nominal().with_temperatures(...).chain(one.worst_corners(|r| r.gain))`.
+- With too many tolerances for `corners`, take `one_at_a_time` instead and run the samples, also the
+  Monte Carlo ones, with `run_with_worst_corners` (section 6.1): the limits are then checked on the
+  results of both runs.
 - The names must differ, and a limit must be a finite number. A metric may be infinite, such as a gain
   margin without a crossing that the closure replaced with `f64::INFINITY`.
 

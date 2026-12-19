@@ -20,6 +20,8 @@ break the API).
   the columns that do not tell parts apart (`ignoring("MPN")`), and the values that are not to be
   replaced (`keeping("3.9n")`). It was a part of the example `sensor_frontend`.
 - `NetlistDiff::renumbered` gives the components whose reference changed, with the old and the new one.
+- `Samples::run_with_worst_corners` runs the samples, then the worst corners of each metric found from
+  them, and gives the results of both. `SampleResults::chain` joins the results of two runs.
 
 ### Changed
 
