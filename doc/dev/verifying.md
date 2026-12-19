@@ -128,7 +128,7 @@ CPU (`taskset -c 0`), with a longer `--timeout`.
 `--relink BEFORE AFTER` imports BEFORE, moves the footprints and imports AFTER, a revised
 circuit, checking that footprints are linked by UUID: footprints of components still in the
 netlist keep their places even if renumbered, new components are added, and the footprints of
-removed components stay on the board. The script follows the footprints by their own UUIDs, not by
+components that are removed, or excluded from the board, stay on it. The script follows the footprints by their own UUIDs, not by
 their paths, because pcbnew empties the path of a footprint whose component is gone
 ([`kicad_netlist_format.md`](kicad_netlist_format.md#32-tstamps-and-component-matching-in-pcbnew)
 section 3.2). The golden files

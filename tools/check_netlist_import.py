@@ -18,8 +18,8 @@ With `--relink`, the netlists are taken in pairs (BEFORE AFTER), and step 2
 imports AFTER, a revised circuit: every footprint whose path (sheet and symbol
 unique ids) is still in the netlist must be kept in place even if its reference
 or value changed, footprints of new components are added, and footprints of
-removed components are left as they are. What happened to each footprint is
-printed.
+components that are removed, or excluded from the board, are left as they are.
+What happened to each footprint is printed.
 
 The footprint libraries are those of KiCad, of this repository, and the
 `DIR/*.pretty` of each `--footprints DIR` (e.g. the directory written by
@@ -158,13 +158,19 @@ def read_report(result):
     return [], lines
 
 
+def placed_components(netlist):
+    """{path: component} of those pcbnew places: all but the ones excluded from the board."""
+    return {comp.path: comp for comp in netlist.components.values()
+            if "exclude_from_board" not in comp.properties}
+
+
 def board_problems(board, netlist, orphans=()):
     """Differences between an imported board and the netlist it was imported from.
 
     Footprints are matched to components by path (sheet and symbol unique ids), as pcbnew
     does. `orphans` are the unique ids of footprints that may stay on the board without a
     component. They are not looked up by path: pcbnew empties the path of a footprint whose
-    component is gone.
+    component is gone or excluded from the board.
     """
     problems = []
     footprints = {}
@@ -175,12 +181,12 @@ def board_problems(board, netlist, orphans=()):
         if other is not fp:
             problems.append(f"{fp.GetReference()}: same path as {other.GetReference()} "
                             f"({fp.GetPath().AsString()!r})")
-    components = {comp.path: comp for comp in netlist.components.values()}
+    components = placed_components(netlist)
     for path in sorted(set(components) - set(footprints)):
         problems.append(f"{components[path].ref}: missing on the board")
     for path in sorted(set(footprints) - set(components)):
         problems.append(f"{footprints[path].GetReference()}: on the board but not in the netlist")
-    for ref, comp in sorted(netlist.components.items()):
+    for ref, comp in sorted(((comp.ref, comp) for comp in components.values()), key=lambda item: item[0]):
         fp = footprints.get(comp.path)
         if fp is None:
             continue
@@ -252,7 +258,8 @@ def check(path, work, display, env, timeout, revised=None):
     if not second["ok"]:
         return problems, warnings, []
     after_board = pcbnew.LoadBoard(second["board"])
-    revised_paths = {comp.path for comp in revised_netlist.components.values()}
+    revised_paths = placed_components(revised_netlist)
+    excluded = {comp.path for comp in revised_netlist.components.values()} - set(revised_paths)
     orphans = {uuid for uuid, (_, _, fp_path, _) in before.items() if fp_path not in revised_paths}
     problems += [f"reimport: {p}" for p in board_problems(after_board, revised_netlist, orphans)]
     after = placement(after_board)
@@ -268,7 +275,8 @@ def check(path, work, display, env, timeout, revised=None):
         if old_pos != new_pos:
             problems.append(f"reimport: {old_ref}: moved from {old_pos} to {new_pos}")
         elif uuid in orphans:
-            notes.append(f"{old_ref}: no longer in the netlist, left on the board")
+            why = "excluded from the board" if old_path in excluded else "no longer in the netlist"
+            notes.append(f"{old_ref}: {why}, left on the board")
         elif old_path != new_path:
             problems.append(f"reimport: {old_ref}: path changed from {old_path!r} to {new_path!r}")
         elif (old_ref, old_value) != (new_ref, new_value):
