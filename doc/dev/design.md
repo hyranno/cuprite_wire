@@ -1104,3 +1104,18 @@ Not checked:
     that the part lacks, and nothing else tells. Pads without a number cannot be on a net and are left out.
   - If the directory of KiCad's libraries does not exist, that is one error naming the libraries needed,
     not one for each component.
+- **`cargo cuprite check-board` compares a board with the netlist**, as an import forgotten after a change
+  of the circuit shows nowhere else. `kicad-cli pcb drc --schematic-parity` compares with a KiCad
+  schematic, which there is none of.
+  - What an import would change is an error, also a reference or an automatic net name alone: the silk screen
+    and the BOM would not agree. A footprint is found by the path of any unit, as pcbnew does.
+  - A footprint without a path is only a warning. pcbnew empties the path if the component is gone, but one
+    added by hand has none either, and not all of those have `board_only` (seen in the demos of KiCad).
+  - A component with `exclude_from_board` may be missing: pcbnew does not place it (KiCad 10). The datasheet
+    and the description of a component are not compared, as the import leaves them empty.
+  - Written differently by KiCad without a difference: `~` for an empty field, and the net of an unconnected
+    pin, which gets `_1`, `_2`, ... where several pads have its number.
+  - A footprint with the reference and value of a missing component is reported as linked to another, with the
+    way to import by reference, as a normal import would lose its place.
+  - Only the footprints of a board are parsed (`sexpr::parse_only`). With KiCad 10's demo of 85 MB that takes
+    0.6 s and 1 GB of memory, instead of 1.2 GB; with the one of 70 MB, 0.4 GB instead of 0.8 GB.

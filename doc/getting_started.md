@@ -363,6 +363,27 @@ new ones are added and the nets are updated (removing footprints is an option of
 dialog). The UUIDs come from the instance names (section 4), not from the reference designators,
 which may be numbered differently after parts are added.
 
+To find a board that was not imported again, e.g. in CI, compare it with the netlist:
+
+```sh
+cargo run > my_board.net
+cargo cuprite check-footprints --footprints libs my_board.net
+cargo cuprite check-board my_board.net my_board.kicad_pcb
+```
+
+`check-board` fails if a component is missing on the board or is not in the netlist any more, or if a
+reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
+net name that changed counts too: the import updates it. A footprint linked to no component is a warning;
+for one you added by hand, such as a mounting hole, set "Not in schematic" in its properties. The
+placement and the tracks are not checked; `kicad-cli pcb drc` does that. The board must be saved by KiCad
+8 or newer.
+
+If an instance name changed, or that of a subcircuit, the footprints of the parts in it are no longer
+found by their UUIDs, and an import would add new ones to be placed again. `check-board` says which those
+are. Import once with "Link footprints using symbol references" selected in the dialog: the footprints
+with the same reference keep their places and get the new UUIDs. Make no other change that renumbers
+the parts before it.
+
 The footprint of a part removed from the circuit stays on the board unless that option is on, but it
 is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
 footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit

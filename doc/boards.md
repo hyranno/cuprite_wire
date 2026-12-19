@@ -164,4 +164,6 @@ for board in built.boards() {
   circuit, or on a board with `check_subcircuit` (section 3).
 - `to_kicad` on the whole circuit is an error (`KicadNetlistOfBoards`): a KiCad netlist is that of
   one board.
+- Check the KiCad board of each design against its own netlist, with `cargo cuprite check-board`
+  ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8).
 - Commit a snapshot per design ([`verification.md`](verification.md#8-netlist-snapshots) section 8).

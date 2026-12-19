@@ -123,6 +123,9 @@ Any other unknown element is skipped by pcbnew.
 When updating from a netlist, pcbnew matches existing footprints to netlist components by
 **the `sheetpath` `tstamps` + the `comp` `tstamps` (i.e. the symbol path)**.
 If "Link footprints using symbol references" is selected in the dialog, matching uses the reference instead.
+The footprints found so keep their places and their own UUIDs, and get the paths of the new netlist. Observed
+with KiCad 10 by importing `basic_parts.net` with all the UUIDs changed, with `LINK_BY_UUID = 1` in a copy of
+`tools/pcbnew_gui/import_netlist_plugin.py`.
 
 - Unless the **same UUID** is emitted for the same component on every export, pcbnew treats the
   footprint as a different one and it must be placed again. cuprite_wire derives them (UUID v5 with

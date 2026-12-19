@@ -5,6 +5,7 @@
 #![warn(clippy::format_push_string)]
 
 mod archive;
+mod board;
 mod check_footprints;
 mod config;
 mod download;
@@ -23,6 +24,7 @@ use std::{
     process::ExitCode,
 };
 
+use board::Board;
 use check_footprints::Libraries;
 use config::CargoEnv;
 use cuprite_wire_kicad_lib::deferred::{Unavailable, sha256_hex};
@@ -50,6 +52,9 @@ Commands:
   check-footprints <netlist>...
                          Check that the footprints in the netlists for KiCad (.net) exist and have
                          the pads the netlists use
+  check-board <netlist> <board>
+                         Check that a board (.kicad_pcb) has the footprints, values and nets of the
+                         netlist, as after its import into pcbnew
 
 Options:
   --manifest-path <path> The Cargo.toml of the project, if it is not in the current directory
@@ -86,6 +91,10 @@ enum Action {
     CheckFootprints {
         netlists: Vec<PathBuf>,
         libraries: Vec<PathBuf>,
+    },
+    CheckBoard {
+        netlist: PathBuf,
+        board: PathBuf,
     },
 }
 
@@ -175,6 +184,13 @@ impl Args {
                 netlists: paths()?,
                 libraries,
             },
+            "check-board" => match rest.as_slice() {
+                [netlist, board] => Action::CheckBoard {
+                    netlist: netlist.into(),
+                    board: board.into(),
+                },
+                _ => return Err("check-board needs a netlist and a board".into()),
+            },
             _ => {
                 return Err(format!(
                     "unknown command {command}; see cargo cuprite --help"
@@ -221,6 +237,22 @@ fn run() -> Result<(), String> {
             }
             return result;
         }
+        Action::CheckBoard { netlist, board } => {
+            let netlist = Netlist::read(netlist)?;
+            let problems = board::check(&netlist, &Board::read(board)?);
+            for message in problems.warnings {
+                eprintln!("warning: {}: {message}", board.display());
+            }
+            if problems.errors.is_empty() {
+                let text = format!("{}: the board is that of the netlist", board.display());
+                return print(&mut out, &text);
+            }
+            return Err(format!(
+                "{} is not the board of the netlist; import the netlist into it again\n  {}",
+                board.display(),
+                problems.errors.join("\n  ")
+            ));
+        }
         _ => {}
     }
     let project = project::project(args.manifest.as_deref())?;
@@ -254,7 +286,8 @@ fn run() -> Result<(), String> {
         | Action::Version
         | Action::Hash { .. }
         | Action::Footprints { .. }
-        | Action::CheckFootprints { .. } => Ok(()),
+        | Action::CheckFootprints { .. }
+        | Action::CheckBoard { .. } => Ok(()),
     }
 }
 

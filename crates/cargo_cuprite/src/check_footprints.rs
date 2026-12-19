@@ -197,6 +197,7 @@ mod tests {
                 .map(|(reference, footprint, _)| Component {
                     reference: reference.to_string(),
                     footprint: footprint.to_string(),
+                    ..Component::default()
                 })
                 .collect(),
             nodes: (components.iter())
