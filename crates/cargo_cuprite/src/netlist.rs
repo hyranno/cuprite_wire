@@ -5,7 +5,7 @@ use std::path::Path;
 
 use cuprite_wire_kicad_lib::sexpr::{self, Sexpr};
 
-use crate::read;
+use crate::read_as;
 
 /// What the checks need of a netlist.
 #[derive(Debug, PartialEq)]
@@ -41,10 +41,7 @@ pub struct Node {
 impl Netlist {
     /// Reads the file at `path`.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let bytes = read(path)?;
-        let text = String::from_utf8(bytes).map_err(|_| "the file is not UTF-8".to_string());
-        text.and_then(|text| Self::parse(&text))
-            .map_err(|message| format!("{}: {message}", path.display()))
+        read_as(path, Self::parse)
     }
 
     fn parse(text: &str) -> Result<Self, String> {

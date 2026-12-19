@@ -155,12 +155,17 @@ impl fmt::Display for CloseValue {
     }
 }
 
-/// A relative error in percent, without a sign if it is only a rounding error.
+/// A relative error in percent, without a sign if it is only a rounding error; with one decimal, or as
+/// many as a smaller one needs not to look like none.
 fn percent(error: f64) -> String {
     if same(1.0 + error, 1.0) {
         "0 %".to_string()
     } else {
-        format!("{:+.1} %", error * 100.0)
+        let shown = |decimals: usize| format!("{:+.decimals$} %", error * 100.0);
+        (1..12)
+            .map(shown)
+            .find(|text| text.contains(|c| ('1'..='9').contains(&c)))
+            .unwrap_or_else(|| shown(1))
     }
 }
 
@@ -428,6 +433,18 @@ mod tests {
             suggestions(resistors(&["4.7k", "4k7", "2.35k"])),
             ["4k7 (x1: R2) -> 4.7k (x1: R1), 0 %"]
         );
+    }
+
+    /// A tiny error is not shown as none, with the sign of one.
+    #[test]
+    fn test_tiny_error() {
+        assert_eq!(
+            suggestions(resistors(&["10k", "10k", "9.997k"])),
+            ["9.997k (x1: R3) -> 10k (x2: R1,R2), +0.03 %"]
+        );
+        assert_eq!(percent(-0.000_004), "-0.0004 %");
+        assert_eq!(percent(0.0006), "+0.1 %");
+        assert_eq!(percent(1e-15), "0 %");
     }
 
     /// Other kinds of parts, other cells, parts not populated, values that are no positive

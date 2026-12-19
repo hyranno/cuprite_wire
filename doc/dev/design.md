@@ -1111,8 +1111,9 @@ Not checked:
     and the BOM would not agree. A footprint is found by the path of any unit, as pcbnew does.
   - A footprint without a path is only a warning. pcbnew empties the path if the component is gone, but one
     added by hand has none either, and not all of those have `board_only` (seen in the demos of KiCad).
-  - A component with `exclude_from_board` may be missing: pcbnew does not place it (KiCad 10). The datasheet
-    and the description of a component are not compared, as the import leaves them empty.
+  - A component with `exclude_from_board` may be missing: pcbnew does not place it (KiCad 10). A footprint still
+    linked to one is an error, as the import would unlink it; afterwards it is one without a path.
+  - The datasheet and the description of a component are not compared, as the import leaves them empty.
   - Written differently by KiCad without a difference: `~` for an empty field, and the net of an unconnected
     pin, which gets `_1`, `_2`, ... where several pads have its number.
   - A footprint with the reference and value of a missing component is reported as linked to another, with the

@@ -351,9 +351,10 @@ cargo run > my_board.net
 
    `--footprints` names the directory of the copies; libraries in it come before those of KiCad, which are
    looked up as by `kicad_part!` (`KICAD10_FOOTPRINT_DIR`, `KICAD9_FOOTPRINT_DIR`, then
-   `/usr/share/kicad/footprints`). A footprint or a pad that is missing is an error, and the command
-   fails, for CI. A pad that no pin of the part is on, such as a forgotten exposed pad, is a warning.
-   It reads only the files, so KiCad need not be installed if all the libraries are in `libs`.
+   `/usr/share/kicad/footprints`; the variables may be in `[env]` of `.cargo/config.toml`). A footprint or
+   a pad that is missing is an error, and the command fails, for CI. A pad that no pin of the part is on,
+   such as a forgotten exposed pad, is a warning. It reads only the files, so KiCad need not be installed
+   if all the libraries are in `libs`.
 3. In pcbnew, open the board and import the netlist (File → Import → Netlist...).
 4. Place and route as usual.
 
@@ -371,8 +372,8 @@ cargo cuprite check-footprints --footprints libs my_board.net
 cargo cuprite check-board my_board.net my_board.kicad_pcb
 ```
 
-`check-board` fails if a component is missing on the board or is not in the netlist any more, or if a
-reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
+`check-board` fails if a component is missing on the board, or is not in the netlist any more or excluded
+from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
 net name that changed counts too: the import updates it. A footprint linked to no component is a warning;
 for one you added by hand, such as a mounting hole, set "Not in schematic" in its properties. The
 placement and the tracks are not checked; `kicad-cli pcb drc` does that. The board must be saved by KiCad
@@ -384,8 +385,8 @@ are. Import once with "Link footprints using symbol references" selected in the 
 with the same reference keep their places and get the new UUIDs. Make no other change that renumbers
 the parts before it.
 
-The footprint of a part removed from the circuit stays on the board unless that option is on, but it
-is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
+The footprint of a part removed from the circuit, or excluded from the board, stays there unless that
+option is on, but it is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
 footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit
 and mark it with `.dnp()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md), section 2): its
 footprint stays linked.

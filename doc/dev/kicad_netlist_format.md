@@ -111,7 +111,7 @@ Any other unknown element is skipped by pcbnew.
 
 | name | Meaning |
 |---|---|
-| `exclude_from_board` | No value: `(property (name "exclude_from_board"))`. Not placed on the board. |
+| `exclude_from_board` | No value: `(property (name "exclude_from_board"))`. Not placed on the board. If the board has its footprint already, the import leaves it there but removes its `path`, as for a component that is gone (observed with KiCad 10.0.8 using `tools/check_netlist_import.py --relink`). |
 | `exclude_from_bom` | No value. Excluded from the BOM. |
 | `dnp` | No value. Do Not Populate. |
 | `ki_fp_filters` | Footprint filters (space-separated globs). |

@@ -8,9 +8,9 @@ use std::{
 use cuprite_wire_kicad_lib::sexpr::{self, Sexpr};
 
 use crate::{
-    check_footprints::Problems,
     netlist::{Component, Netlist},
-    read,
+    problems::Problems,
+    read_as,
 };
 
 /// The format of KiCad 8, the first with the reference and the value as properties.
@@ -42,9 +42,7 @@ struct Footprint {
 impl Board {
     /// Reads the file at `path`.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let text = String::from_utf8(read(path)?).map_err(|_| "the file is not UTF-8".to_string());
-        text.and_then(|text| Self::parse(&text))
-            .map_err(|message| format!("{}: {message}", path.display()))
+        read_as(path, Self::parse)
     }
 
     fn parse(text: &str) -> Result<Self, String> {
@@ -129,7 +127,15 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
         let footprints: Vec<&Footprint> = paths.filter_map(|p| by_path.get(p).copied()).collect();
         linked.extend(footprints.iter().map(|footprint| footprint.path.as_str()));
         match footprints.as_slice() {
-            [] if component.exclude_from_board => {}
+            // An import would unlink it; what else is different does not matter then.
+            footprints if component.exclude_from_board => {
+                (problems.errors).extend(footprints.iter().map(|footprint| {
+                    let (reference, value) = (footprint.reference(), footprint.field("Value"));
+                    format!(
+                        "{reference} ({value}) is on the board, but the netlist excludes it from the board"
+                    )
+                }));
+            }
             [] => missing.push(component),
             [footprint, others @ ..] => {
                 for other in others {
@@ -415,6 +421,24 @@ mod tests {
             check_board(&format!("{R1}{board_only}")),
             Problems::default()
         );
+    }
+
+    /// pcbnew keeps the footprint of a component that is excluded later, but empties its path.
+    #[test]
+    fn test_excluded() {
+        let r2 = r#"(footprint "lib:C" (property "Reference" "R2") (property "Value" "2k") (path "/c")
+            (attr smd) (pad "1" smd rect (net "A")))"#;
+        let problems = check_board(&format!("{R1}{r2}"));
+        // Not what else is different.
+        let expected = ["R2 (2k) is on the board, but the netlist excludes it from the board"];
+        assert_eq!(problems.errors, expected);
+        assert_eq!(problems.warnings, [""; 0]);
+
+        let imported = r2.replace("(path \"/c\")", "");
+        let problems = check_board(&format!("{R1}{imported}"));
+        assert_eq!(problems.errors, [""; 0]);
+        assert_eq!(problems.warnings.len(), 1, "{problems:?}");
+        assert!(problems.warnings[0].starts_with("R2 (lib:C) is linked to no component"));
     }
 
     #[test]

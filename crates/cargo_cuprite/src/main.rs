@@ -12,6 +12,7 @@ mod download;
 mod footprints;
 mod models;
 mod netlist;
+mod problems;
 mod project;
 mod scan;
 #[cfg(test)]
@@ -66,9 +67,9 @@ Options:
   -h, --help             Print this help
   -V, --version          Print the version
 
-The models are kept in $CUPRITE_WIRE_MODELS_DIR, which can be set in [env] of .cargo/config.toml, or
-in the cache directory of the user. The footprint libraries of KiCad are looked up in
-$KICAD10_FOOTPRINT_DIR, $KICAD9_FOOTPRINT_DIR, or /usr/share/kicad/footprints.";
+The models are kept in $CUPRITE_WIRE_MODELS_DIR, or in the cache directory of the user. The footprint
+libraries of KiCad are looked up in $KICAD10_FOOTPRINT_DIR, $KICAD9_FOOTPRINT_DIR, or
+/usr/share/kicad/footprints. The variables can be set in [env] of .cargo/config.toml.";
 
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -216,79 +217,58 @@ fn run() -> Result<(), String> {
         (arg.into_string()).map_err(|arg| format!("the argument {} is not UTF-8", arg.display()))
     });
     let args = Args::parse(args.collect::<Result<Vec<_>, _>>()?)?;
+    let manifest = args.manifest.as_deref();
     let mut out = io::stdout().lock();
-    match &args.action {
-        Action::Help => return print(&mut out, USAGE),
-        Action::Version => {
-            return print(
-                &mut out,
-                concat!("cargo-cuprite ", env!("CARGO_PKG_VERSION")),
-            );
-        }
-        Action::Hash { files, toml } => return hash(files, *toml, &mut out),
+    match args.action {
+        Action::Help => print(&mut out, USAGE),
+        Action::Version => print(
+            &mut out,
+            concat!("cargo-cuprite ", env!("CARGO_PKG_VERSION")),
+        ),
+        Action::Hash { files, toml } => hash(&files, toml, &mut out),
         Action::CheckFootprints {
             netlists,
             libraries,
         } => {
-            let libraries = Libraries::new(libraries, |name| std::env::var(name).ok())?;
-            let (warnings, result) = check_footprints(netlists, &libraries, &mut out);
-            for message in warnings {
-                eprintln!("warning: {message}");
-            }
-            return result;
+            let cargo_env = cargo_env()?;
+            let libraries = Libraries::new(&libraries, move |name| cargo_env.var_here(name))?;
+            with_warnings(check_footprints(&netlists, &libraries, &mut out))
         }
         Action::CheckBoard { netlist, board } => {
-            let netlist = Netlist::read(netlist)?;
-            let problems = board::check(&netlist, &Board::read(board)?);
-            for message in problems.warnings {
-                eprintln!("warning: {}: {message}", board.display());
-            }
-            if problems.errors.is_empty() {
-                let text = format!("{}: the board is that of the netlist", board.display());
-                return print(&mut out, &text);
-            }
-            return Err(format!(
-                "{} is not the board of the netlist; import the netlist into it again\n  {}",
-                board.display(),
-                problems.errors.join("\n  ")
-            ));
+            let netlist = Netlist::read(&netlist)?;
+            with_warnings(check_board(&netlist, &board, &mut out))
         }
-        _ => {}
+        Action::Footprints { to, check } => {
+            let project = project::project(manifest)?;
+            warn(&project.skipped_footprints);
+            with_warnings(copy_footprints(&project.footprints, &to, check, &mut out))
+        }
+        Action::Models => App::new(manifest, &mut out)?.list(),
+        Action::Fetch { names, yes } => {
+            App::new(manifest, &mut out)?.fetch(&names, &download::download, &mut |question| {
+                yes_or_ask(yes, question)
+            })
+        }
+        Action::Add(paths) => App::new(manifest, &mut out)?.add(&paths),
     }
-    let project = project::project(args.manifest.as_deref())?;
-    if let Action::Footprints { to, check } = &args.action {
-        for message in &project.skipped_footprints {
-            eprintln!("warning: {message}");
-        }
-        for message in copy_footprints(&project.footprints, to, *check, &mut out)? {
-            eprintln!("warning: {message}");
-        }
-        return Ok(());
-    }
-    let (models, unreadable) = models::collect(&project.packages)?;
-    for message in project.skipped.iter().chain(&unreadable) {
+}
+
+fn warn<'a>(messages: impl IntoIterator<Item = &'a String>) {
+    for message in messages {
         eprintln!("warning: {message}");
     }
+}
+
+/// Prints the warnings of a command, also if it failed.
+fn with_warnings((warnings, result): (Vec<String>, Result<(), String>)) -> Result<(), String> {
+    warn(&warnings);
+    result
+}
+
+/// The variables cargo sets for the programs it runs in the current directory.
+fn cargo_env() -> Result<CargoEnv, String> {
     let dir = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
-    let cargo_env = CargoEnv::read(&dir, config::cargo_home().as_deref())?;
-    let mut app = App {
-        models,
-        store: Store::new(cargo_env)?,
-        out: &mut out,
-    };
-    match args.action {
-        Action::Models => app.list(),
-        Action::Fetch { names, yes } => app.fetch(&names, &download::download, &mut |question| {
-            yes_or_ask(yes, question)
-        }),
-        Action::Add(paths) => app.add(&paths),
-        Action::Help
-        | Action::Version
-        | Action::Hash { .. }
-        | Action::Footprints { .. }
-        | Action::CheckFootprints { .. }
-        | Action::CheckBoard { .. } => Ok(()),
-    }
+    CargoEnv::read(&dir, config::cargo_home().as_deref())
 }
 
 fn print(out: &mut dyn Write, text: &str) -> Result<(), String> {
@@ -340,16 +320,29 @@ fn hash(files: &[PathBuf], toml: bool, out: &mut dyn Write) -> Result<(), String
 }
 
 /// Copies the footprint libraries of the `declarations` into the directory `to`, or only compares them;
-/// returns the warnings.
+/// returns the warnings, also if it fails.
 fn copy_footprints(
     declarations: &[footprints::Declaration],
     to: &Path,
     check: bool,
     out: &mut dyn Write,
-) -> Result<Vec<String>, String> {
+) -> (Vec<String>, Result<(), String>) {
+    let mut warnings = Vec::new();
+    let result = try_copy_footprints(declarations, to, check, out, &mut warnings);
+    (warnings, result)
+}
+
+/// [`copy_footprints`], adding the warnings to `warnings`.
+fn try_copy_footprints(
+    declarations: &[footprints::Declaration],
+    to: &Path,
+    check: bool,
+    out: &mut dyn Write,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let libraries = footprints::collect(declarations)?;
     // An older version has the footprints, but does not say so.
-    let mut warnings: Vec<String> = (declarations.iter())
+    let undeclared = (declarations.iter())
         .filter(|d| d.package.starts_with("cuprite_wire ") && d.footprints.is_null())
         .map(|d| {
             format!(
@@ -357,11 +350,10 @@ fn copy_footprints(
                  declared from the version after 0.8.0 on",
                 d.package
             )
-        })
-        .collect();
+        });
+    warnings.extend(undeclared);
     if libraries.is_empty() {
-        warnings.push("no crate from outside the project declares footprint libraries".into());
-        return Err(warnings.join("\n"));
+        return Err("no crate from outside the project declares footprint libraries".into());
     }
     let mut different = Vec::new();
     for library in &libraries {
@@ -422,7 +414,7 @@ fn copy_footprints(
             ),
         )?;
     }
-    Ok(warnings)
+    Ok(())
 }
 
 /// Checks the footprints of all the netlists at `paths`; returns the warnings, and all the errors.
@@ -460,8 +452,40 @@ fn check_footprints(
     (warnings, result)
 }
 
+/// Compares the board at `path` with `netlist`; returns the warnings, and all the differences.
+fn check_board(
+    netlist: &Netlist,
+    path: &Path,
+    out: &mut dyn Write,
+) -> (Vec<String>, Result<(), String>) {
+    let name = path.display();
+    let problems = match Board::read(path) {
+        Ok(board) => board::check(netlist, &board),
+        Err(message) => return (Vec::new(), Err(message)),
+    };
+    let warnings = (problems.warnings.iter())
+        .map(|message| format!("{name}: {message}"))
+        .collect();
+    let result = if problems.errors.is_empty() {
+        print(out, &format!("{name}: the board is that of the netlist"))
+    } else {
+        Err(format!(
+            "{name} is not the board of the netlist; import the netlist into it again\n  {}",
+            problems.errors.join("\n  ")
+        ))
+    };
+    (warnings, result)
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// What `parse` makes of the text file at `path`, whose errors get the path.
+fn read_as<T>(path: &Path, parse: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    let text = String::from_utf8(read(path)?).map_err(|_| "the file is not UTF-8".to_string());
+    text.and_then(|text| parse(&text))
+        .map_err(|message| format!("{}: {message}", path.display()))
 }
 
 fn file_name(path: &Path) -> String {
@@ -481,7 +505,16 @@ struct App<'a> {
     out: &'a mut dyn Write,
 }
 
-impl App<'_> {
+impl<'a> App<'a> {
+    /// For the models of the project with the `Cargo.toml` at `manifest`.
+    fn new(manifest: Option<&Path>, out: &'a mut dyn Write) -> Result<Self, String> {
+        let project = project::project(manifest)?;
+        let (models, unreadable) = models::collect(&project.packages)?;
+        warn(project.skipped.iter().chain(&unreadable));
+        let store = Store::new(cargo_env()?)?;
+        Ok(App { models, store, out })
+    }
+
     fn print(&mut self, text: &str) -> Result<(), String> {
         print(self.out, text)
     }
@@ -628,9 +661,7 @@ impl App<'_> {
             all.seen.extend(placed.seen);
             all.unreadable.extend(placed.unreadable);
         }
-        for message in &all.unreadable {
-            eprintln!("warning: {message}");
-        }
+        warn(&all.unreadable);
         // Those of which a file was given, with the right content or only the name.
         let incomplete: Vec<String> = (models.iter())
             .filter(|model| self.store.check(model).is_err())

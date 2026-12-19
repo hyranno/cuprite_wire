@@ -506,56 +506,58 @@ fn test_footprints() {
     let copy = to.join("parts.pretty").join("R.kicad_mod");
     let run = |declarations: &[footprints::Declaration], check: bool| {
         let mut out = Vec::new();
-        let result = copy_footprints(declarations, &to, check, &mut out);
-        (result, String::from_utf8(out).unwrap())
+        let (warnings, result) = copy_footprints(declarations, &to, check, &mut out);
+        (warnings, result, String::from_utf8(out).unwrap())
     };
     let parts = [parts];
 
     // Nothing is written by a check.
-    let (result, _) = run(&parts, true);
+    let (_, result, _) = run(&parts, true);
     let missing = format!("\n  missing: {}", copy.display());
     assert!(result.unwrap_err().ends_with(&missing));
     assert!(!to.exists());
 
-    let (result, out) = run(&parts, false);
-    assert_eq!(result, Ok(vec![]));
+    let (warnings, result, out) = run(&parts, false);
+    assert_eq!((warnings, result), (vec![], Ok(())));
     assert!(
         out.starts_with(&format!("added: {}\n", copy.display())),
         "{out}"
     );
     assert!(out.contains("(lib (name \"parts\")"), "{out}");
     let up_to_date = "the copies are up to date: parts.pretty\n";
-    assert_eq!(run(&parts, true), (Ok(vec![]), up_to_date.into()));
+    assert_eq!(run(&parts, true), (vec![], Ok(()), up_to_date.into()));
 
     // A new version of the crate, without one of the footprints.
     std::fs::write(&file, b"(footprint \"R\" new)\n").unwrap();
     let extra = copy.with_file_name("old.kicad_mod");
     std::fs::write(&extra, b"").unwrap();
-    let (result, _) = run(&parts, true);
+    let has_extra = |warnings: &[String]| {
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let extra = extra.display().to_string();
+        assert!(warnings[0].starts_with(&extra), "{warnings:?}");
+    };
+    let (warnings, result, _) = run(&parts, true);
     let different = format!("\n  different: {}", copy.display());
     assert!(result.unwrap_err().ends_with(&different));
-    let (result, out) = run(&parts, false);
+    has_extra(&warnings);
+    let (warnings, result, out) = run(&parts, false);
+    assert_eq!(result, Ok(()));
+    has_extra(&warnings);
     assert!(
         out.starts_with(&format!("replaced: {}\n", copy.display())),
         "{out}"
     );
-    let warnings = result.unwrap();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].starts_with(&extra.display().to_string()),
-        "{warnings:?}"
-    );
 
     // A version of cuprite_wire that does not declare its footprints.
     let [parts] = parts;
-    let (result, _) = run(&[old.clone(), parts], true);
-    assert!(result.unwrap()[0].starts_with("cuprite_wire 0.8.0 declares no footprint"));
-    let error = run(&[old], false).0.unwrap_err();
-    assert!(
-        error.starts_with("cuprite_wire 0.8.0 declares no"),
-        "{error}"
-    );
-    assert!(error.ends_with("no crate from outside the project declares footprint libraries"));
+    let undeclared = "cuprite_wire 0.8.0 declares no footprint";
+    let (warnings, result, _) = run(&[old.clone(), parts], true);
+    assert_eq!(result, Ok(()));
+    assert!(warnings[0].starts_with(undeclared), "{warnings:?}");
+    let (warnings, result, _) = run(&[old], false);
+    let expected = "no crate from outside the project declares footprint libraries";
+    assert_eq!(result.unwrap_err(), expected);
+    assert!(warnings[0].starts_with(undeclared), "{warnings:?}");
 }
 
 #[test]

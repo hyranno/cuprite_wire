@@ -182,7 +182,7 @@ pub struct Placed {
 impl Store {
     /// The directory the macros and the programs find, with the variables cargo sets for them.
     pub fn new(cargo_env: CargoEnv) -> Result<Self, String> {
-        Self::with_env(move |name| cargo_env.var(name, std::env::var(name).ok()))
+        Self::with_env(move |name| cargo_env.var_here(name))
     }
 
     pub fn with_env(env: impl Fn(&str) -> Option<String> + 'static) -> Result<Self, String> {
