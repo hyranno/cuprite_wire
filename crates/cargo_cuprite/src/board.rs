@@ -10,7 +10,7 @@ use cuprite_wire_kicad_lib::sexpr::{self, Sexpr};
 use crate::{
     netlist::{Component, Netlist},
     problems::Problems,
-    read,
+    read_as,
 };
 
 /// The format of KiCad 8, the first with the reference and the value as properties.
@@ -42,9 +42,7 @@ struct Footprint {
 impl Board {
     /// Reads the file at `path`.
     pub fn read(path: &Path) -> Result<Self, String> {
-        let text = String::from_utf8(read(path)?).map_err(|_| "the file is not UTF-8".to_string());
-        text.and_then(|text| Self::parse(&text))
-            .map_err(|message| format!("{}: {message}", path.display()))
+        read_as(path, Self::parse)
     }
 
     fn parse(text: &str) -> Result<Self, String> {

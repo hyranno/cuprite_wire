@@ -483,6 +483,13 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+/// What `parse` makes of the text file at `path`, whose errors get the path.
+fn read_as<T>(path: &Path, parse: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    let text = String::from_utf8(read(path)?).map_err(|_| "the file is not UTF-8".to_string());
+    text.and_then(|text| parse(&text))
+        .map_err(|message| format!("{}: {message}", path.display()))
+}
+
 fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy().into_owned()
