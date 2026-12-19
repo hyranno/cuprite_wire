@@ -708,6 +708,9 @@ the text of a `Value` field.
   `NetlistDiff` still have them among the others, and `renumbered` picks them. A net goes with
   them if both its names are automatic: such a name is made from the pins of the net, and a
   change of the pins is listed as such.
+- **A report does not end with a newline, a file does**: the `Display` of what is read in a terminal or
+  in the message of a panic (`NetlistDiff`, `ErcReport`, `CloseValue`, ...) is for `println!`, that of a
+  file format (`NetlistSnapshot`, `KicadBom`, `SpiceNetlist`, ...) has the newline of its last line.
 - **Only what the KiCad netlist describes**: the snapshot is for reviewing the board. The `Sim.*`
   fields are left out because `kicad_part!` writes an absolute `Sim.Library` path, which would
   differ on every machine; simulation models, tolerances and ratings are checked by the

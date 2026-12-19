@@ -25,6 +25,8 @@ break the API).
 - The summary of a `NetlistDiff`, also in the message of `NetlistSnapshot::assert_matches`, lists the
   components of which only the reference changed, and the nets whose automatic name did, in a section at
   the end.
+- The `Display` of a `NetlistDiff` does not end with a newline any more, as that of the other reports:
+  write it with `println!`, not `print!`.
 
 ## [0.8.0] - 2026-12-19
 
