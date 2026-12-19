@@ -457,6 +457,10 @@ the text of a `Value` field.
   (a divider, a gain), and E192 over two decades is 385² pairs, quick enough for a test. All pairs
   are returned, sorted by the error, for the caller to filter by another condition (the current,
   the total) rather than an option for each condition.
+- **The functions `pairs` and `divider` take a plain list of values**, and the methods of `ESeries`
+  call them with the values of the series. The list may come from a stock, a kit or a BOM, which the
+  module does not know of. They only rank the pairs: whether a circuit still works with one is for
+  its tests to tell.
 - **The series is not the tolerance of a part.** `ESeries::tolerance` is the usual pairing only;
   the tolerance of a part (for corners and Monte Carlo) is given on the part, as parts of E24
   values are also made in 1 %.

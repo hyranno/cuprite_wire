@@ -383,33 +383,7 @@ impl ESeries {
         target: f64,
         function: impl Fn(f64, f64) -> f64,
     ) -> Vec<Pair> {
-        assert!(
-            target.is_finite() && target != 0.0,
-            "the target must be finite and not zero: {target}"
-        );
-        let values = self.values_in(range);
-        let mut pairs: Vec<Pair> = values
-            .iter()
-            .flat_map(|&top| values.iter().map(move |&bottom| (top, bottom)))
-            .map(|(top, bottom)| {
-                let value = function(top, bottom);
-                Pair {
-                    top,
-                    bottom,
-                    value,
-                    error: value / target - 1.0,
-                }
-            })
-            .filter(|pair| pair.error.is_finite())
-            .collect();
-        pairs.sort_by(|a, b| {
-            a.error
-                .abs()
-                .total_cmp(&b.error.abs())
-                .then(a.top.total_cmp(&b.top))
-                .then(a.bottom.total_cmp(&b.bottom))
-        });
-        pairs
+        pairs(&self.values_in(range), target, function)
     }
 
     /// Pairs of resistors of the series within `range` for a voltage divider of `ratio`, the
@@ -433,15 +407,98 @@ impl ESeries {
     /// If an end of `range` is not positive and finite, or `ratio` is not between 0 and 1.
     #[track_caller]
     pub fn divider(self, range: RangeInclusive<f64>, ratio: f64) -> Vec<Pair> {
-        assert!(
-            ratio > 0.0 && ratio < 1.0,
-            "the ratio of a divider must be between 0 and 1: {ratio}"
-        );
-        self.pairs(range, ratio, |top, bottom| bottom / (top + bottom))
+        divider(&self.values_in(range), ratio)
     }
 }
 
-/// A pair of values chosen by [`ESeries::pairs`] or [`ESeries::divider`].
+/// Pairs of `values` whose `function` comes nearest to `target`, sorted by the relative error (then
+/// by the values): [`ESeries::pairs`] for values that are not a whole series, as those in stock, of
+/// a kit, or already on the board. Every pair is tried, also a value with itself. The order of
+/// `values` does not matter, and values equal within a relative 1e-9 count once.
+///
+/// A resistance made of two in series, without a part of its own value:
+///
+/// ```
+/// use cuprite_wire::values::pairs;
+///
+/// let stock = [1e3, 5.1e3, 10e3, 20e3];
+/// let best = &pairs(&stock, 6.2e3, |a, b| a + b)[0];
+/// assert_eq!((best.top, best.bottom), (1e3, 5.1e3)); // 6.1k
+/// assert!((best.error + 0.016).abs() < 0.001); // 1.6 % low
+/// ```
+///
+/// A function that does not depend on the order of the two, as this one, lists each pair of
+/// different values twice. Pairs for which it is not finite are left out.
+///
+/// # Panics
+///
+/// If one of `values` is not positive and finite, or `target` is zero or not finite.
+#[track_caller]
+pub fn pairs(values: &[f64], target: f64, function: impl Fn(f64, f64) -> f64) -> Vec<Pair> {
+    assert!(
+        target.is_finite() && target != 0.0,
+        "the target must be finite and not zero: {target}"
+    );
+    for value in values {
+        assert!(
+            value.is_finite() && *value > 0.0,
+            "a value to choose from must be positive and finite: {value}"
+        );
+    }
+    let mut values = values.to_vec();
+    values.sort_by(f64::total_cmp);
+    values.dedup_by(|a, b| same(*a, *b));
+    let mut pairs: Vec<Pair> = values
+        .iter()
+        .flat_map(|&top| values.iter().map(move |&bottom| (top, bottom)))
+        .map(|(top, bottom)| {
+            let value = function(top, bottom);
+            Pair {
+                top,
+                bottom,
+                value,
+                error: value / target - 1.0,
+            }
+        })
+        .filter(|pair| pair.error.is_finite())
+        .collect();
+    pairs.sort_by(|a, b| {
+        a.error
+            .abs()
+            .total_cmp(&b.error.abs())
+            .then(a.top.total_cmp(&b.top))
+            .then(a.bottom.total_cmp(&b.bottom))
+    });
+    pairs
+}
+
+/// Pairs of `values` for a voltage divider of `ratio`, the output over the input,
+/// `bottom / (top + bottom)`: [`pairs`] of that function, and [`ESeries::divider`] for values that
+/// are not a whole series.
+///
+/// ```
+/// use cuprite_wire::values::divider;
+///
+/// // The ratio of 22k and 10k, without the 22k.
+/// let stock = [1e3, 5.1e3, 10e3, 15e3, 20e3, 33e3];
+/// let best = &divider(&stock, 10.0 / 32.0)[0];
+/// assert_eq!((best.top, best.bottom), (33e3, 15e3));
+/// assert!(best.error.abs() < 1e-12);
+/// ```
+///
+/// # Panics
+///
+/// If one of `values` is not positive and finite, or `ratio` is not between 0 and 1.
+#[track_caller]
+pub fn divider(values: &[f64], ratio: f64) -> Vec<Pair> {
+    assert!(
+        ratio > 0.0 && ratio < 1.0,
+        "the ratio of a divider must be between 0 and 1: {ratio}"
+    );
+    pairs(values, ratio, |top, bottom| bottom / (top + bottom))
+}
+
+/// A pair of values chosen by [`pairs`] or [`divider`], of a list or of an [`ESeries`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Pair {
@@ -550,6 +607,32 @@ mod tests {
                 .all(|w| w[0].error.abs() <= w[1].error.abs())
         );
         assert_eq!(pairs.len(), 13 * 13);
+    }
+
+    /// The order and the repetitions of the list do not matter, up to the rounding error.
+    #[test]
+    fn test_pairs_of_a_list() {
+        let computed = 1.0 / (1.0 / 4.7e3) * (1.0 + 1e-12);
+        let list = [10e3, 4.7e3, 1e3, computed, 10e3];
+        let found = pairs(&list, 2.0, |a, b| a / b);
+        assert_eq!(found.len(), 3 * 3);
+        assert_eq!((found[0].top, found[0].bottom), (10e3, 4.7e3));
+        assert_eq!(found, pairs(&[1e3, 4.7e3, 10e3], 2.0, |a, b| a / b));
+        assert!(pairs(&[], 2.0, |a, b| a / b).is_empty());
+        // 1 / (a - b) is infinite for equal values.
+        assert_eq!(pairs(&[1.0, 2.0], 1.0, |a, b| 1.0 / (a - b)).len(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "a value to choose from must be positive and finite: 0")]
+    fn test_pairs_of_zero() {
+        pairs(&[1e3, 0.0], 2.0, |a, b| a / b);
+    }
+
+    #[test]
+    #[should_panic(expected = "a value to choose from must be positive and finite: NaN")]
+    fn test_divider_of_nan() {
+        divider(&[1e3, f64::NAN], 0.5);
     }
 
     #[test]

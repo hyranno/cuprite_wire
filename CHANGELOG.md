@@ -10,6 +10,11 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `values::pairs` and `values::divider` choose pairs from a list of values (those in stock, of a kit, or
+  already on the board), as `ESeries::pairs` and `ESeries::divider` do from a series.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
