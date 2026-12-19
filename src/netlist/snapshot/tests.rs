@@ -149,6 +149,7 @@ fn test_diff() {
 + component /r2 (R1) value 100k, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
     1: /OUT
     2: GND
+only the reference, or an automatic net name, changed:
 ~ component /r (R1 -> R2)
 "
     );
@@ -156,6 +157,57 @@ fn test_diff() {
     assert_eq!(back.removed.len(), 1);
     assert_eq!(back.moved_pins.len(), 2);
     assert!(back.to_string().starts_with("- component /r2 (R1)"));
+}
+
+/// The changes of references alone, and of the net names made from them, come after the others. A
+/// component with another value too is among the others, and is renumbered as well.
+#[test]
+fn test_renumbered() {
+    let circuit = |parts: &[(&'static str, &'static str)], label: &'static str| {
+        let mut circuit = CircuitBuilder::new();
+        let mut last = None;
+        for (name, value) in parts {
+            let r = circuit.instantiate_part(Named(name, Resistor(value)));
+            match last {
+                Some(last) => circuit.connect(last, r["1"]),
+                None => circuit.label(r["1"], NetLabel::local(label)),
+            }
+            last = Some(r["2"]);
+        }
+        snapshot(&circuit)
+    };
+    let old = circuit(&[("a", "1k"), ("b", "2k"), ("c", "3k")], "IN");
+    let new = circuit(
+        &[("new", "1"), ("a", "1k"), ("b", "2.2k"), ("c", "3k")],
+        "IN",
+    );
+    let diff = old.diff(&new);
+    let renumbered: Vec<_> = diff
+        .renumbered()
+        .map(|c| (c.path.as_str(), c.old_ref.as_str(), c.new_ref.as_str()))
+        .collect();
+    assert_eq!(
+        renumbered,
+        [("/a", "R1", "R2"), ("/b", "R2", "R3"), ("/c", "R3", "R4")]
+    );
+    assert_eq!(
+        diff.to_string(),
+        "\
++ component /new (R1) value 1, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
+    1: /IN
+    2: Net-(R1-Pad2)
+~ component /b (R2 -> R3)
+    value: 2k -> 2.2k
++ net Net-(R1-Pad2)
+~ pin /a 1: /IN -> Net-(R1-Pad2)
+only the reference, or an automatic net name, changed:
+~ component /a (R1 -> R2)
+~ component /c (R3 -> R4)
+~ net Net-(R1-Pad2) -> Net-(R2-Pad2)
+~ net Net-(R2-Pad2) -> Net-(R3-Pad2)
+~ net unconnected-(R3-Pad2) -> unconnected-(R4-Pad2)
+"
+    );
 }
 
 #[test]

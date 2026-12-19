@@ -988,8 +988,12 @@ the netlist differs from the snapshot .../board.snapshot; run with CUPRITE_WIRE_
 + component /r2 (R1) value 100k, footprint Resistor_SMD:R_0603_1608Metric, symbol Device:R
     1: /OUT
     2: GND
+only the reference, or an automatic net name, changed:
 ~ component /r (R1 -> R2)
 ```
+
+Adding a part shifts the references of those after it, and the names of unnamed nets that are made of
+them (`Net-(R1-Pad2)`). These changes are listed last, so that they do not hide the others.
 
 | Item | Meaning |
 |---|---|
@@ -997,7 +1001,7 @@ the netlist differs from the snapshot .../board.snapshot; run with CUPRITE_WIRE_
 | `NetlistSnapshot::parse(text)` (`FromStr`) | reads the text (`SnapshotParseError` with the line); blank lines and `#` comments are ignored, `\r\n` is accepted |
 | `components`, `nets`, `component(path)`, `net(name)`, `net_of(&pin)` | the content: `SnapshotComponent { path, ref_name, properties }`, `SnapshotNet { name, pins }`, `PinRef { component, pin }` |
 | `assert_matches(path)` | panics with the difference if the file differs (compared by content, not by text: the order of the properties does not matter), is missing or cannot be read; with `CUPRITE_WIRE_UPDATE_SNAPSHOTS` set (not `0`) writes the file instead |
-| `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `moved_pins` (`PinMove` with the old and new net); `is_empty()`; `Display` writes the summary above |
+| `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `moved_pins` (`PinMove` with the old and new net); `renumbered()`, the changes with another reference; `is_empty()`; `Display` writes the summary above |
 
 Components are matched by instance path. Nets are matched first by their pins (a net with the same
 pins under another name is renamed: an unnamed net `Net-(R1-Pad2)` whose reference shifted, or a
@@ -1011,6 +1015,25 @@ of the parts with KiCad information. The `Sim.*` fields are left out, as `Sim.Li
 absolute path that differs between machines; the simulation models, tolerances and ratings are
 not in it either. The pins of a unit that is not placed
 ([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2) are on no net.
+
+Documents outside the code (layout instructions, a test plan) name parts by their references. After a
+change that shifted them, `renumbered()` gives the old and the new ones, from the snapshot of the
+revision the document was written for, as `git show v1:board.snapshot > old.snapshot` writes it:
+
+```rust
+use cuprite_wire::netlist::NetlistSnapshot;
+
+let old = NetlistSnapshot::parse(&std::fs::read_to_string("old.snapshot")?)?;
+let diff = old.diff(&board().build(&()).to_netlist()?.snapshot());
+for change in diff.renumbered() {
+    println!("{} -> {}  {}", change.old_ref, change.new_ref, change.path);
+}
+```
+
+Replace the references in one pass: after `R1 -> R2`, a second replacement `R2 -> R3` would change the
+same one again. A part without a name of its own has a path that counts (`R#1`), which shifts as the
+reference does, so parts added before it are not told from it: name the parts
+([`circuits.md`](circuits.md#4-instance-names) section 4).
 
 The test makes a pull request that changes the circuit without its snapshot fail. To show the
 difference in the pull request itself, a workflow can run the test and post the message, e.g. in

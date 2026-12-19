@@ -18,6 +18,13 @@ break the API).
   capacitors and inductors that a value used more often is close to, and the pairs of other values that
   make them more exactly in series or in parallel. `CloseValueOptions` sets how close, and the columns
   that do not tell parts apart (`ignoring("MPN")`). It was a part of the example `sensor_frontend`.
+- `NetlistDiff::renumbered` gives the components whose reference changed, with the old and the new one.
+
+### Changed
+
+- The summary of a `NetlistDiff`, also in the message of `NetlistSnapshot::assert_matches`, lists the
+  components of which only the reference changed, and the nets whose automatic name did, in a section at
+  the end.
 
 ## [0.8.0] - 2026-12-19
 
