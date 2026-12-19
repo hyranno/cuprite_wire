@@ -28,6 +28,7 @@ use embedded_hal_async::{delay::DelayNs, digital::Wait, i2c, spi};
 
 use crate::{
     Board, Handle, I2cBusHandle, InputPinHandle, OpenDrainPinHandle, SpiDeviceHandle, State,
+    spi::clocked_words,
 };
 
 /// How many times the future is polled at a time point, as long as it is woken: enough for tasks
@@ -403,11 +404,8 @@ impl SpiDeviceHandle {
         operations
             .iter()
             .map(|operation| match operation {
-                Operation::Read(words) => words.len() as f64 * word,
-                Operation::Write(words) => words.len() as f64 * word,
-                Operation::Transfer(read, write) => read.len().max(write.len()) as f64 * word,
-                Operation::TransferInPlace(words) => words.len() as f64 * word,
                 Operation::DelayNs(ns) => f64::from(*ns) * 1e-9,
+                _ => clocked_words(operation) as f64 * word,
             })
             .sum()
     }

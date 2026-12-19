@@ -263,6 +263,11 @@ no models of particular chips, as it has none of particular microcontrollers.
   firmware does not wait for the output of a DAC). `levels_settle_at` is public because the adapter
   is another crate, as `Peer` is. A blocking transaction cannot wait, so there it stays a note in the
   guide.
+- **`full_duplex` is a function for `SpiChip::transaction`**, not a trait of its own with the bytes
+  as arguments. A second trait would need `step`, the implementation for `Rc<RefCell<_>>` and a method
+  of `Board` again, and a chip could not look at the operations (a `DelayNs`) in some transactions and
+  at the bytes in others. The byte sent where embedded-hal leaves it open is an argument, so that a
+  test can run a driver with two of them.
 - **The chips step before the firmware**, at every point, so a conversion finished at a point is
   readable by the firmware at that point. The chips of both buses are kept in one `Vec`
   (`crates/embedded_hal/src/chip.rs`, `Model` per bus) and step in the order they were created:

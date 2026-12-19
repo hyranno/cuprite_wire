@@ -31,7 +31,7 @@ mod spi;
 #[cfg(feature = "async")]
 pub use asynch::{AsyncFirmware, Delay};
 pub use i2c::{I2cBusHandle, I2cChip};
-pub use spi::{SpiChip, SpiDeviceHandle};
+pub use spi::{SpiChip, SpiDeviceHandle, full_duplex};
 
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built
 /// for the target cannot depend on this crate, so it defines an equivalent trait of its own and

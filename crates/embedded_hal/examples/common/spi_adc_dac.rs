@@ -23,7 +23,7 @@ use cuprite_wire::{
         digital::{InputCharacteristics, Level, OutputCharacteristics, Pull},
     },
 };
-use cuprite_wire_embedded_hal::{Board, InputPinHandle, SpiChip, SpiDeviceHandle};
+use cuprite_wire_embedded_hal::{Board, InputPinHandle, SpiChip, SpiDeviceHandle, full_duplex};
 use embedded_hal::spi::Operation;
 
 /// The commands and the codes shared by the firmware and the chips, as in their data sheets.
@@ -91,8 +91,8 @@ impl SpiChip for DeltaSigmaAdc {
     }
 
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
-        match operations {
-            [Operation::Write([protocol::START])] => {
+        full_duplex(operations, 0x00, |mosi, miso| match *mosi {
+            [protocol::START] => {
                 let now = io.time();
                 let mut timer = Periodic::new(self.period, now + self.period);
                 // Asks for the time point of the first conversion.
@@ -101,15 +101,13 @@ impl SpiChip for DeltaSigmaAdc {
                 self.integral = 0.0;
                 self.last = (now, io.voltage("ain"));
             }
-            [
-                Operation::Write([protocol::READ_DATA]),
-                Operation::Read(data),
-            ] => {
-                data.copy_from_slice(&self.code.to_be_bytes()[1..]);
+            // The data follows the command.
+            [protocol::READ_DATA, _, _, _] => {
+                miso[1..].copy_from_slice(&self.code.to_be_bytes()[1..]);
                 io.set("drdy", Level::HiZ);
             }
-            _ => panic!("unknown ADC command: {operations:?}"),
-        }
+            _ => panic!("unknown ADC command: {mosi:02x?}"),
+        });
     }
 }
 
@@ -118,11 +116,13 @@ struct Dac;
 
 impl SpiChip for Dac {
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
-        let [Operation::Write([protocol::WRITE_UPDATE, high, low])] = operations else {
-            panic!("unknown DAC command: {operations:?}");
-        };
-        let code = u16::from_be_bytes([*high, *low]);
-        io.set_voltage("out", f64::from(code) / 65536.0 * protocol::REFERENCE);
+        full_duplex(operations, 0x00, |mosi, _| {
+            let [protocol::WRITE_UPDATE, high, low] = *mosi else {
+                panic!("unknown DAC command: {mosi:02x?}");
+            };
+            let code = u16::from_be_bytes([high, low]);
+            io.set_voltage("out", f64::from(code) / 65536.0 * protocol::REFERENCE);
+        });
     }
 }
 
