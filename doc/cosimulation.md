@@ -501,7 +501,9 @@ matches `operations` takes only one of these.
 
 - `fill` is the byte sent where embedded-hal does not define it: during a `Read`, and after the end of a
   write buffer shorter than the read buffer of its `Transfer`. Test with 0x00 and with 0xFF to see that
-  the driver does not depend on it.
+  the driver does not depend on it: the documentation of `full_duplex` has a wrapper that changes
+  `fill` without a change of the model. A driver that uses only `Write` and `TransferInPlace` never
+  sends it, and needs no such test.
 - `DelayNs` operations are skipped. A chip that checks the time within a transaction looks at
   `operations` itself.
 - Report a transaction the chip does not know, with `io.warn` or a panic: ignored, it looks like a
