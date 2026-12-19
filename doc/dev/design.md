@@ -4,7 +4,7 @@ Decisions about the API that a maintainer needs when adding to it, with their re
 
 | Topic | Sections |
 |---|---|
-| Parts | [1. Part types and instance overrides](#1-part-types-and-instance-overrides)<br>[11. Parts with several units](#11-parts-with-several-units)<br>[14. Pins and names of parts, and the macros](#14-pins-and-names-of-parts-and-the-macros)<br>[17. Model libraries that may be missing, and `cargo-cuprite`](#17-model-libraries-that-may-be-missing-and-cargo-cuprite) |
+| Parts | [1. Part types and instance overrides](#1-part-types-and-instance-overrides)<br>[11. Parts with several units](#11-parts-with-several-units)<br>[14. Pins and names of parts, and the macros](#14-pins-and-names-of-parts-and-the-macros)<br>[17. Model libraries that may be missing, and `cargo-cuprite`](#17-model-libraries-that-may-be-missing-and-cargo-cuprite)<br>[18. Footprint libraries and the checks of `cargo-cuprite`](#18-footprint-libraries-and-the-checks-of-cargo-cuprite) |
 | Circuits, netlists and ERC | [13. Circuits of several boards](#13-circuits-of-several-boards)<br>[15. ERC](#15-erc)<br>[9. Netlist snapshots (`netlist::snapshot`)](#9-netlist-snapshots-netlistsnapshot) |
 | Simulation and measurements | [2. Typed analyses and probes](#2-typed-analyses-and-probes)<br>[16. Generated subcircuits and Verilator builds](#16-generated-subcircuits-and-verilator-builds) |
 | Co-simulation | [3. Firmware co-simulation](#3-firmware-co-simulation)<br>[4. Co-simulation in WebAssembly](#4-co-simulation-in-webassembly) |
@@ -728,9 +728,6 @@ the text of a `Value` field.
   `NetlistDiff` still have them among the others, and `renumbered` picks them. A net goes with
   them if both its names are automatic: such a name is made from the pins of the net, and a
   change of the pins is listed as such.
-- **A report does not end with a newline, a file does**: the `Display` of what is read in a terminal or
-  in the message of a panic (`NetlistDiff`, `ErcReport`, `CloseValue`, ...) is for `println!`, that of a
-  file format (`NetlistSnapshot`, `KicadBom`, `SpiceNetlist`, ...) has the newline of its last line.
 - **Only what the KiCad netlist describes**: the snapshot is for reviewing the board. The `Sim.*`
   fields are left out because `kicad_part!` writes an absolute `Sim.Library` path, which would
   differ on every machine; simulation models, tolerances and ratings are checked by the
@@ -760,6 +757,10 @@ The same question for the other public types:
   `KicadPinInfo`, `Pull`), and enums that are complete (`Severity`, `Level`, `SourceKind`, `NetLabel`,
   `Adjustment`). `PinType` is KiCad's fixed set, and a `match` on it should name every type. Types with
   private fields do not need the attribute.
+
+**A report does not end with a newline, a file does**: the `Display` of what is read in a terminal or
+in the message of a panic (`NetlistDiff`, `ErcReport`, `CloseValue`, ...) is for `println!`, that of a
+file format (`NetlistSnapshot`, `KicadBom`, `SpiceNetlist`, ...) has the newline of its last line.
 
 ## 11. Parts with several units
 
@@ -881,7 +882,7 @@ Not checked:
   so a warning would always be there.
 - **The footprints of hand-written parts and of `with_footprint`**: checking them needs the footprint
   libraries, which the library does not read at run time. `cargo cuprite check-footprints` checks them
-  in the netlist (chapter 17).
+  in the netlist ([section 18](#18-footprint-libraries-and-the-checks-of-cargo-cuprite)).
 - **A missing DC path to ground**, before the simulation: the paths inside a model are not known from
   the netlist. ngspice's own warning reports it (`Simulation::warnings`).
 - **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
@@ -1083,6 +1084,9 @@ Not checked:
     nearest entry; `include` and `--config` of cargo are not supported.
   - The certificates are those of the system, for networks with a proxy that has its own. The crypto
     provider is `aws-lc-rs`, as rustls deprecates `ring`.
+
+## 18. Footprint libraries and the checks of `cargo-cuprite`
+
 - **`cargo cuprite footprints` copies the footprint libraries of the crates into the project**, as the
   place where cargo keeps a crate depends on the machine and the version and cannot be in a
   `fp-lib-table` that is committed.
