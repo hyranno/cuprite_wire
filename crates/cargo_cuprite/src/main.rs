@@ -1,5 +1,5 @@
 //! `cargo cuprite`: gets the SPICE and IBIS models the parts of a project declare with `external`, which
-//! may not be distributed with them. See `doc/spice_part_macro.md` of `cuprite_wire`.
+//! may not be distributed with them. See `doc/vendor_models.md` of `cuprite_wire`.
 
 #![warn(clippy::format_push_string)]
 

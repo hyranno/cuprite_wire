@@ -34,6 +34,7 @@
 //! | [Drawing a schematic](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md) | the circuit as an SVG drawn by netlist2svg, its symbols ([`schematic`]) |
 //! | [Generating parts from KiCad libraries](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_part_macro.md) | [`kicad_part!`] and [`basic`] |
 //! | [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) | [`spice_part!`], the `sim` block, dialects |
+//! | [Vendor models](https://github.com/hyranno/cuprite_wire/blob/main/doc/vendor_models.md) | SPICE and IBIS models that may not be redistributed: sharing and publishing parts that use them, `cargo cuprite` |
 //! | [Pins of IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis_part_macro.md) | `ibis_part!` (feature `ibis`): the pins of IBIS models, checked at compile time |
 //! | [Exporting a SPICE netlist and simulating](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_netlist_usage.md) | test benches and ngspice ([`spice`]) |
 //! | [Verifying a circuit in tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md) | measuring waveforms, frequency responses and noise ([`spice::measure`]), standard values ([`values`]), tolerances, corners and Monte Carlo, limits of several metrics ([`spice::variation`]), ratings and stress ([`spice::stress`]), netlist snapshots ([`netlist::snapshot`]) |

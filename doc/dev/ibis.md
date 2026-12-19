@@ -89,7 +89,8 @@ compared with KiCad's in the tests.
   part reads the file again at run time. The macro still generates the subcircuit at all three
   corners, so that a model that cannot be simulated is a compile error.
 - **A file that may be missing** (`deferred`, `external`) is handled as a SPICE library that may be
-  (`design.md` chapter 1), but by the part and not by `to_spice`, which knows nothing of IBIS:
+  ([`design.md`](design.md#17-model-libraries-that-may-be-missing-and-cargo-cuprite) section 17),
+  but by the part and not by `to_spice`, which knows nothing of IBIS:
   - `new` of a part of `kicad_part!` keeps the corner and the sequence instead of the buffer. If it read the
     file, no circuit with the part could be made without it, and ERC would need it.
   - `spice()` reads the file. If it cannot, it returns an element on the same pins with the reason

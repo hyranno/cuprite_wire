@@ -122,8 +122,9 @@ program or shim with this note.
 | [`doc/boards.md`](doc/boards.md) | a product of several boards: wiring, ERC and simulation of the whole, a netlist per board |
 | [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew |
 | [`doc/kicad_part_macro.md`](doc/kicad_part_macro.md) | generating parts from KiCad symbols and footprints |
-| [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects, vendor models that are not in the crate (`cargo-cuprite`) |
+| [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
+| [`doc/vendor_models.md`](doc/vendor_models.md) | SPICE and IBIS models that may not be redistributed: sharing and publishing parts that use them, getting the models (`cargo-cuprite`) |
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
 | [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
@@ -133,13 +134,24 @@ program or shim with this note.
 | [`doc/schematic.md`](doc/schematic.md) | drawing a circuit as a schematic (netlist2svg) |
 
 The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-The guide's code is [`examples/getting_started/`](examples/getting_started/). Smaller examples: [`examples/kicad_rc_filter.rs`](examples/kicad_rc_filter.rs) and [`examples/spice_rc_filter.rs`](examples/spice_rc_filter.rs);
-[`examples/comparator_bank.rs`](examples/comparator_bank.rs) (feature `kicad-libraries`) places the units of a quad comparator in
-subcircuits, [`examples/supply_and_lamps/`](examples/supply_and_lamps/) (feature `kicad-libraries`) describes a product of three
-boards, [`examples/ibis_signal_integrity/`](examples/ibis_signal_integrity/) simulates links between chips with IBIS models, and
-[`examples/pwm_dac_feedback.rs`](examples/pwm_dac_feedback.rs) (feature `shared-ngspice`) co-simulates a Rust model of a
-microcontroller regulating a PWM DAC, and [`examples/web_backup_supply/`](examples/web_backup_supply/) runs a circuit in a web
-page whose values change while it runs.
+
+Examples:
+
+- [`examples/getting_started/`](examples/getting_started/): the code of the guide
+- [`examples/kicad_rc_filter.rs`](examples/kicad_rc_filter.rs) and
+  [`examples/spice_rc_filter.rs`](examples/spice_rc_filter.rs): small ones, for KiCad and for SPICE
+- [`examples/sensor_frontend/`](examples/sensor_frontend/): the analog front end shown above
+- [`examples/comparator_bank.rs`](examples/comparator_bank.rs) (feature `kicad-libraries`): the units of a
+  quad comparator, placed in subcircuits
+- [`examples/supply_and_lamps/`](examples/supply_and_lamps/) (feature `kicad-libraries`): a product of
+  three boards
+- [`examples/ibis_signal_integrity/`](examples/ibis_signal_integrity/): links between chips, simulated
+  with IBIS models
+- [`examples/pwm_dac_feedback.rs`](examples/pwm_dac_feedback.rs) (feature `shared-ngspice`): co-simulation
+  with a Rust model of a microcontroller regulating a PWM DAC
+- [`examples/web_backup_supply/`](examples/web_backup_supply/): a circuit running in a web page, whose
+  values change while it runs
+
 The changes in each release are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Contributing

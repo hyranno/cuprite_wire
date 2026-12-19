@@ -2,6 +2,15 @@
 
 Decisions about the API that a maintainer needs when adding to it, with their reasons.
 
+| Topic | Sections |
+|---|---|
+| Parts | [1. Part types and instance overrides](#1-part-types-and-instance-overrides)<br>[11. Parts with several units](#11-parts-with-several-units)<br>[14. Pins and names of parts, and the macros](#14-pins-and-names-of-parts-and-the-macros)<br>[17. Model libraries that may be missing, and `cargo-cuprite`](#17-model-libraries-that-may-be-missing-and-cargo-cuprite) |
+| Circuits, netlists and ERC | [13. Circuits of several boards](#13-circuits-of-several-boards)<br>[15. ERC](#15-erc)<br>[9. Netlist snapshots (`netlist::snapshot`)](#9-netlist-snapshots-netlistsnapshot) |
+| Simulation and measurements | [2. Typed analyses and probes](#2-typed-analyses-and-probes)<br>[16. Generated subcircuits and Verilator builds](#16-generated-subcircuits-and-verilator-builds) |
+| Co-simulation | [3. Firmware co-simulation](#3-firmware-co-simulation)<br>[4. Co-simulation in WebAssembly](#4-co-simulation-in-webassembly) |
+| Values, tolerances and ratings | [5. Component values (`values`)](#5-component-values-values)<br>[6. Tolerances and varied netlists (`spice::variation`)](#6-tolerances-and-varied-netlists-spicevariation)<br>[7. Corners and Monte Carlo (`Samples`)](#7-corners-and-monte-carlo-samples)<br>[8. Ratings and the stress check (`spice::stress`)](#8-ratings-and-the-stress-check-spicestress) |
+| The API as a whole | [10. Result types with public fields](#10-result-types-with-public-fields)<br>[12. Errors, warnings and what is not checked](#12-errors-warnings-and-what-is-not-checked) |
+
 ## 1. Part types and instance overrides
 
 What a part *is* belongs to its type: the pins and their IDs, the internal connections, the pads
@@ -39,67 +48,7 @@ there is one place to look for them.
   definitions, but no library of `ModelSource::include`, so that it does not depend on files; the
   macros, which read the library anyway, write its parameters into the element
   (`SpiceElement::with_declared_params`). Where the parameters are not known, nothing is reported.
-- **A library that may be missing is read by `to_spice`** (`SpiceElement::from_library`,
-  `src/spice/library.rs`), as the rest of a circuit needs nothing from it.
-  - The element keeps the port of each node by name, as their order is known only from the file.
-    `to_spice` turns it into an ordinary element with a `ModelSource::Include` before everything
-    else, so that the tolerances, ratings, parameters and warnings have one kind of element.
-  - It is a field of the element and not a kind of `ModelSource`, which is what is written into
-    the deck and always has a dialect; here the dialect may be unknown until the file is read.
-  - The checks are those of the macros (`binding::bind_deferred` of `cuprite_wire_kicad_lib`), with the
-    options of the API in the messages.
-  - A missing file is an error, never a simulation with something else in its place.
-  - The device of a `.model` is given and compared, not taken from the file: what the part is must
-    not depend on whether the file is there (the symbol of a diode in a schematic).
-- **A macro generates the same with and without a deferred library** (`library: deferred("...")`,
-  `binding::bind_one`): the element is made from what the macro is given alone, and a library that is
-  there is only read to check it. Otherwise the netlists and snapshots would differ between machines,
-  and a part compiled without the library would have to be rebuilt once it is there, which cargo does
-  not do for a file that did not exist.
-  - Deferring is asked for, not what happens when a library is missing: a macro cannot give a warning on
-    stable Rust, so a misspelled path would go unnoticed until a SPICE netlist is made.
-  - A relative path is refused rather than resolved against the crate, which would put an absolute
-    path of the machine into the netlist.
-  - Whether the checks were made is not visible in the result, hence `CUPRITE_WIRE_REQUIRE_MODELS`.
-  - The element has the device (`ModelDevice`) and not only its letter (`Q`), which NPN and PNP, or the
-    channels of a FET, share: ngspice would use a model of the other polarity as it is. `to_spice`
-    thus finds one that was not there when the part was compiled.
-- **An external library is a deferred one that is declared** (`external { ... }`, `ExternalLibrary`,
-  `crates/kicad_lib/src/deferred.rs`): where to get it and the hashes of its files, instead of a path.
-  - The hashes are those of the files and not of the archive they come in: vendors pack the same file
-    anew, and a file extracted by hand is as good.
-  - The directory of the files is named after `files` alone (`ExternalLibrary::key`), so that crates
-    share them wherever they say to get them from. **Changing how the key is made loses the files
-    everyone has.**
-  - A file with another hash is never used, and an include that is not declared is an error: what
-    was checked by the author of the part then holds for everyone. In a macro, another hash is as good as
-    no file, since it says nothing about the part; `to_spice` reports it.
-  - A declaration belongs in the macro, where the rest of the part is. `Cargo.toml`
-    (`external("name")`) is for declarations several parts share. `cargo package` keeps
-    `[package.metadata]`, and the macro tracks the file, as cargo does not rebuild for this table.
-  - Nothing is downloaded by a build or a simulation: it would fail on docs.rs and offline, and give
-    nobody a chance to read the terms of the vendor.
-  - There is no way to replace the models of a whole circuit at once (an option of `to_spice`, a cargo
-    feature). `with_spice` and a subcircuit that takes the part say at the place of the part what is
-    simulated; a feature would be on for everyone as soon as one dependency asks for it.
-- **`cargo-cuprite` gets the external libraries** (`crates/cargo_cuprite`), in a crate of its own so
-  that its HTTP, TLS and zip dependencies are not those of every project.
-  - It finds the declarations without a build: those in `Cargo.toml` with the reader of the macros
-    (`cuprite_wire_kicad_lib::manifest`), and those in macros and `ExternalLibrary::new(...)` in the
-    tokens of the sources. Asking the compiled program would need each crate to register its parts, and
-    a program that builds.
-  - What the tokens do not tell is a warning, unless the `Cargo.toml` of the crate declares the same
-    files: a warning that stays after doing what it says would be ignored. The files alone are compared,
-    as they alone make the directory (`ExternalLibrary::key`). Where a hash is not a literal the names
-    have to do; a hash that differs is missed here, but is the error `SpiceLibraryMissing` of `to_spice`.
-    What can be read and is wrong (an unknown key, a bad hash) is always a warning.
-  - It looks at all the crates that depend on `cuprite_wire`, also through another crate, with all
-    features; for a dependency, only at its library.
-  - Cargo does not set `[env]` of `.cargo/config.toml` for its subcommands (checked with cargo 1.100),
-    so the command reads it: otherwise it would put the files where no build looks. It takes the
-    nearest entry; `include` and `--config` of cargo are not supported.
-  - The certificates are those of the system, for networks with a proxy that has its own. The crypto
-    provider is `aws-lc-rs`, as rustls deprecates `ring`.
+- A model library that may be missing (`deferred`, `external`) is in section 17.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
   warning (`MisreadLimitFunction`) in a hand-written model, because the function may be defined by
@@ -141,24 +90,26 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   in dB and the continuous phase each linearly over `log10` of the frequency, as a Bode plot draws
   them: it holds the two as `Signal`s over that scale, so crossings, windows and values reuse the
   waveform measurements. A frequency of 0 has no logarithm and is refused (`Ac::linear` from 0).
-  `transfer` and `loop_gain` divide in Rust rather than recording an expression `v(a)/v(b)`: the
+- `transfer` and `loop_gain` divide in Rust rather than recording an expression `v(a)/v(b)`: the
   probes stay the vectors, the same probes give several ratios, and the sign of the loop gain is
-  fixed in one place. `peak` refines the highest point with a parabola in dB over the log
+  fixed in one place.
+- `peak` refines the highest point with a parabola in dB over the log
   frequency; a parabola of `1 / |H|²` (exact at a resonance) was tried and extrapolates badly when
   the points are coarse, while the parabola in dB never overshot in the cases tried (second-order
-  low-pass and band-pass, Q 2 to 30, 10 to 100 points per decade). The margins take the smallest
-  over all crossings, so a conditionally stable loop reports its worst crossing. The phase margin
-  follows the Nyquist criterion: a turn of the phase through ±180° counts if the gain is above 0 dB
-  there, and not below. `180° + phase` was used before, with the phase as `continuous_phase` gives it,
+  low-pass and band-pass, Q 2 to 30, 10 to 100 points per decade).
+- The margins take the smallest over all crossings, so a conditionally stable loop reports its worst
+  crossing.
+- The phase margin follows the Nyquist criterion: a turn of the phase through ±180° counts
+  if the gain is above 0 dB there, and not below. `180° + phase` was used before, with the phase as `continuous_phase` gives it,
   and is wrong by 360° for a loop coupled by capacitors (it starts at +90° for each) or one that starts
   near ±180°. Folding the phase at each crossover into ±180° instead would pass an unstable loop at
   -200° with a margin of 20°. The turn at the lowest frequency comes from the slope of the gain there
   (90° for 20 dB per decade), or is 0 if the gain is below 0 dB. The phase at the highest gain was
   considered for it, but a loop may have its highest gain at a resonance, where the phase is in the
   middle of a turn. If the slope does not decide (the sign of `T` is wrong), the smaller margin
-  of the two turns is taken, so that the mistake does not pass. `modulus_margin`
-  looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at the points. It
-  is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
+  of the two turns is taken, so that the mistake does not pass.
+- `modulus_margin` looks for the minimum of `|1 + T|` on the same lines in dB and phase, not only at
+  the points. It is not an `Option`, since there always is a minimum; `at_end` tells that it may lie beyond.
 - `op` is read from `wrdata` as the other analyses, not by parsing `print` in the log.
 - Both backends read the results from the files of `wrdata` and the log. The shared library could
   give the vectors directly (`ngGet_Vec_Info`), but with a second way to make a table, the same deck
@@ -1027,3 +978,67 @@ Not checked:
   process: at a predictable place in `/tmp`, another user could put one there first. A place in `target`
   is not known at run time. The owner of the directory is compared with that of `/proc/self`, which
   needs no dependency on `libc` but works on Linux only. The directories above it are not checked.
+
+## 17. Model libraries that may be missing, and `cargo-cuprite`
+
+- **A library that may be missing is read by `to_spice`** (`SpiceElement::from_library`,
+  `src/spice/library.rs`), as the rest of a circuit needs nothing from it.
+  - The element keeps the port of each node by name, as their order is known only from the file.
+    `to_spice` turns it into an ordinary element with a `ModelSource::Include` before everything
+    else, so that the tolerances, ratings, parameters and warnings have one kind of element.
+  - It is a field of the element and not a kind of `ModelSource`, which is what is written into
+    the deck and always has a dialect; here the dialect may be unknown until the file is read.
+  - The checks are those of the macros (`binding::bind_deferred` of `cuprite_wire_kicad_lib`), with the
+    options of the API in the messages.
+  - A missing file is an error, never a simulation with something else in its place.
+  - The device of a `.model` is given and compared, not taken from the file: what the part is must
+    not depend on whether the file is there (the symbol of a diode in a schematic).
+- **A macro generates the same with and without a deferred library** (`library: deferred("...")`,
+  `binding::bind_one`): the element is made from what the macro is given alone, and a library that is
+  there is only read to check it. Otherwise the netlists and snapshots would differ between machines,
+  and a part compiled without the library would have to be rebuilt once it is there, which cargo does
+  not do for a file that did not exist.
+  - Deferring is asked for, not what happens when a library is missing: a macro cannot give a warning on
+    stable Rust, so a misspelled path would go unnoticed until a SPICE netlist is made.
+  - A relative path is refused rather than resolved against the crate, which would put an absolute
+    path of the machine into the netlist.
+  - Whether the checks were made is not visible in the result, hence `CUPRITE_WIRE_REQUIRE_MODELS`.
+  - The element has the device (`ModelDevice`) and not only its letter (`Q`), which NPN and PNP, or the
+    channels of a FET, share: ngspice would use a model of the other polarity as it is. `to_spice`
+    thus finds one that was not there when the part was compiled.
+- **An external library is a deferred one that is declared** (`external { ... }`, `ExternalLibrary`,
+  `crates/kicad_lib/src/deferred.rs`): where to get it and the hashes of its files, instead of a path.
+  - The hashes are those of the files and not of the archive they come in: vendors pack the same file
+    anew, and a file extracted by hand is as good.
+  - The directory of the files is named after `files` alone (`ExternalLibrary::key`), so that crates
+    share them wherever they say to get them from. **Changing how the key is made loses the files
+    everyone has.**
+  - A file with another hash is never used, and an include that is not declared is an error: what
+    was checked by the author of the part then holds for everyone. In a macro, another hash is as good as
+    no file, since it says nothing about the part; `to_spice` reports it.
+  - A declaration belongs in the macro, where the rest of the part is. `Cargo.toml`
+    (`external("name")`) is for declarations several parts share. `cargo package` keeps
+    `[package.metadata]`, and the macro tracks the file, as cargo does not rebuild for this table.
+  - Nothing is downloaded by a build or a simulation: it would fail on docs.rs and offline, and give
+    nobody a chance to read the terms of the vendor.
+  - There is no way to replace the models of a whole circuit at once (an option of `to_spice`, a cargo
+    feature). `with_spice` and a subcircuit that takes the part say at the place of the part what is
+    simulated; a feature would be on for everyone as soon as one dependency asks for it.
+- **`cargo-cuprite` gets the external libraries** (`crates/cargo_cuprite`), in a crate of its own so
+  that its HTTP, TLS and zip dependencies are not those of every project.
+  - It finds the declarations without a build: those in `Cargo.toml` with the reader of the macros
+    (`cuprite_wire_kicad_lib::manifest`), and those in macros and `ExternalLibrary::new(...)` in the
+    tokens of the sources. Asking the compiled program would need each crate to register its parts, and
+    a program that builds.
+  - What the tokens do not tell is a warning, unless the `Cargo.toml` of the crate declares the same
+    files: a warning that stays after doing what it says would be ignored. The files alone are compared,
+    as they alone make the directory (`ExternalLibrary::key`). Where a hash is not a literal the names
+    have to do; a hash that differs is missed here, but is the error `SpiceLibraryMissing` of `to_spice`.
+    What can be read and is wrong (an unknown key, a bad hash) is always a warning.
+  - It looks at all the crates that depend on `cuprite_wire`, also through another crate, with all
+    features; for a dependency, only at its library.
+  - Cargo does not set `[env]` of `.cargo/config.toml` for its subcommands (checked with cargo 1.100),
+    so the command reads it: otherwise it would put the files where no build looks. It takes the
+    nearest entry; `include` and `--config` of cargo are not supported.
+  - The certificates are those of the system, for networks with a proxy that has its own. The crypto
+    provider is `aws-lc-rs`, as rustls deprecates `ring`.
