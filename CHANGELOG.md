@@ -14,6 +14,10 @@ break the API).
 
 - `values::pairs` and `values::divider` choose pairs from a list of values (those in stock, of a kit, or
   already on the board), as `ESeries::pairs` and `ESeries::divider` do from a series.
+- `KicadBom::close_values` suggests how to stock fewer kinds of parts: the values of resistors,
+  capacitors and inductors that a value used more often is close to, and the pairs of other values that
+  make them more exactly in series or in parallel. `CloseValueOptions` sets how close, and the columns
+  that do not tell parts apart (`ignoring("MPN")`). It was a part of the example `sensor_frontend`.
 
 ## [0.8.0] - 2026-12-19
 

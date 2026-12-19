@@ -16,7 +16,6 @@
 //! `examples/sensor_frontend/README.md`.
 
 mod bias;
-mod close_values;
 mod filter;
 mod parts;
 mod preamp;
@@ -30,18 +29,12 @@ use std::{io, process::ExitCode};
 use cuprite_wire::{
     circuit::{CircuitBuilder, Named},
     erc::ErcSettings,
-    kicad::BomOptions,
+    kicad::{BomOptions, CloseValueOptions},
     naming::NetLabel,
     schematic::SchematicOptions,
 };
 
-use crate::{
-    bias::MidSupply,
-    close_values::{E12_NEIGHBORS, close_values},
-    filter::LowPass,
-    parts::Header1x04,
-    preamp::Preamp,
-};
+use crate::{bias::MidSupply, filter::LowPass, parts::Header1x04, preamp::Preamp};
 
 /// The whole board.
 fn board() -> CircuitBuilder {
@@ -113,7 +106,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             .write(&mut io::stdout().lock())?;
     } else if args.iter().any(|arg| arg == "--close-values") {
         // Suggestions, not errors: the tests tell whether the circuit works with another value.
-        let suggestions = close_values(&kicad.bom(&BomOptions::default()), E12_NEIGHBORS);
+        let bom = kicad.bom(&BomOptions::default());
+        let suggestions = bom.close_values(&CloseValueOptions::default());
         for suggestion in &suggestions {
             println!("{suggestion}");
         }
