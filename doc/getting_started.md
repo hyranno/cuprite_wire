@@ -371,8 +371,8 @@ cargo cuprite check-footprints --footprints libs my_board.net
 cargo cuprite check-board my_board.net my_board.kicad_pcb
 ```
 
-`check-board` fails if a component is missing on the board or is not in the netlist any more, or if a
-reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
+`check-board` fails if a component is missing on the board, or is not in the netlist any more or excluded
+from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the net of a pad differs. An automatic
 net name that changed counts too: the import updates it. A footprint linked to no component is a warning;
 for one you added by hand, such as a mounting hole, set "Not in schematic" in its properties. The
 placement and the tracks are not checked; `kicad-cli pcb drc` does that. The board must be saved by KiCad
@@ -384,8 +384,8 @@ are. Import once with "Link footprints using symbol references" selected in the 
 with the same reference keep their places and get the new UUIDs. Make no other change that renumbers
 the parts before it.
 
-The footprint of a part removed from the circuit stays on the board unless that option is on, but it
-is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
+The footprint of a part removed from the circuit, or excluded from the board, stays there unless that
+option is on, but it is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
 footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit
 and mark it with `.dnp()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md), section 2): its
 footprint stays linked.
