@@ -428,8 +428,9 @@ nominal dimensions; nothing is copied from the KiCad libraries. Regenerate it af
 `Inductor0603`, `DiodeSod123`, `Led0603`, `OpAmpSot23`, `DualOpAmpSoic8`; all take the value as a
 constructor argument, the op-amps' models are inlined). They have typical ratings for the stress
 check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress)). To import their netlists into pcbnew, add
-`libs/footprints/cuprite_basic.pretty` to the footprint library table as `cuprite_basic`
-(the check scripts in `tools/` do this themselves).
+`libs/footprints/cuprite_basic.pretty` to the footprint library table as `cuprite_basic`: `cargo cuprite footprints` copies it into the project
+([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8). The check scripts in `tools/` add it
+themselves.
 
 ## 8. Verifying
 

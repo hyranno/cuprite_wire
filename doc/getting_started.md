@@ -324,12 +324,25 @@ cargo run > my_board.net
 ```
 
 1. Make the footprint libraries the netlist names known to pcbnew. The parts of
-   `cuprite_wire::basic` use the footprint library `cuprite_basic`: add
-   `libs/footprints/cuprite_basic.pretty` to the footprint library table
-   (Preferences → Manage Footprint Libraries) with the nickname `cuprite_basic`. The directory is
-   in this repository, and in the source of the crate that Cargo downloaded
-   (`~/.cargo/registry/src/*/cuprite_wire-<version>/libs/footprints/`). Footprints of the KiCad
-   libraries need nothing more.
+   `cuprite_wire::basic` use the footprint library `cuprite_basic`, which is in the crate. Copy it
+   into the project, e.g. into `libs` beside the `.kicad_pro` file:
+
+   ```sh
+   cargo install cargo-cuprite
+   cargo cuprite footprints libs
+   ```
+
+   This takes the library from the version of `cuprite_wire` that the project uses, and those that other
+   crates of parts declare. Add the lines it prints to the `fp-lib-table` file beside the `.kicad_pro`
+   file, or the directories in Preferences → Manage Footprint Libraries (Project Specific Libraries).
+   The paths are relative to the KiCad project, so the copies and the table can be committed. Run the
+   command again after an update of the crates: it replaces what changed, also changes of your own, and
+   warns of footprints the crates do not have. `cargo cuprite footprints --check libs` fails if the
+   copies differ, for CI. Footprints of the KiCad libraries need nothing more.
+
+   Up to version 0.8.0, `cuprite_wire` does not declare its library, and the command says so: copy
+   `libs/footprints/cuprite_basic.pretty` by hand, from this repository or the source that Cargo
+   downloaded (`~/.cargo/registry/src/*/cuprite_wire-<version>/`).
 2. In pcbnew, open the board and import the netlist (File → Import → Netlist...).
 3. Place and route as usual.
 

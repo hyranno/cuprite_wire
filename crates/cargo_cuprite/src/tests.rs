@@ -462,3 +462,97 @@ fn test_args() {
         assert!(message.starts_with(expected), "{message}");
     }
 }
+
+#[test]
+fn test_footprints_args() {
+    let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
+    let action = |text: &str| parse(text).unwrap().action;
+    let to = PathBuf::from("board/libs");
+    assert_eq!(
+        action("cuprite footprints board/libs"),
+        Action::Footprints {
+            to: to.clone(),
+            check: false
+        }
+    );
+    assert_eq!(
+        action("footprints --check board/libs"),
+        Action::Footprints { to, check: true }
+    );
+    let one = "footprints needs one directory to copy them into";
+    assert_eq!(parse("footprints").unwrap_err(), one);
+    assert_eq!(parse("footprints a b").unwrap_err(), one);
+    assert_eq!(
+        parse("models --check").unwrap_err(),
+        "--check is for footprints"
+    );
+}
+
+#[test]
+fn test_footprints() {
+    let dir = TempDir::new();
+    let file = dir.write(
+        "parts/libs/parts.pretty/R.kicad_mod",
+        b"(footprint \"R\")\n",
+    );
+    let declaration = |package: &str, footprints| footprints::Declaration {
+        package: package.into(),
+        root: dir.path().join("parts"),
+        footprints,
+    };
+    let parts = declaration("parts 1.0.0", serde_json::json!(["libs/parts.pretty"]));
+    let old = declaration("cuprite_wire 0.8.0", serde_json::Value::Null);
+    let to = dir.path().join("board/libs");
+    let copy = to.join("parts.pretty").join("R.kicad_mod");
+    let run = |declarations: &[footprints::Declaration], check: bool| {
+        let mut out = Vec::new();
+        let result = copy_footprints(declarations, &to, check, &mut out);
+        (result, String::from_utf8(out).unwrap())
+    };
+    let parts = [parts];
+
+    // Nothing is written by a check.
+    let (result, _) = run(&parts, true);
+    let missing = format!("\n  missing: {}", copy.display());
+    assert!(result.unwrap_err().ends_with(&missing));
+    assert!(!to.exists());
+
+    let (result, out) = run(&parts, false);
+    assert_eq!(result, Ok(vec![]));
+    assert!(
+        out.starts_with(&format!("added: {}\n", copy.display())),
+        "{out}"
+    );
+    assert!(out.contains("(lib (name \"parts\")"), "{out}");
+    let up_to_date = "the copies are up to date: parts.pretty\n";
+    assert_eq!(run(&parts, true), (Ok(vec![]), up_to_date.into()));
+
+    // A new version of the crate, without one of the footprints.
+    std::fs::write(&file, b"(footprint \"R\" new)\n").unwrap();
+    let extra = dir.write("board/libs/parts.pretty/old.kicad_mod", b"");
+    let (result, _) = run(&parts, true);
+    let different = format!("\n  different: {}", copy.display());
+    assert!(result.unwrap_err().ends_with(&different));
+    let (result, out) = run(&parts, false);
+    assert!(
+        out.starts_with(&format!("replaced: {}\n", copy.display())),
+        "{out}"
+    );
+    let warnings = result.unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with(&extra.display().to_string()),
+        "{warnings:?}"
+    );
+
+    // A version of cuprite_wire that does not declare its footprints.
+    let [parts] = parts;
+    let (result, _) = run(&[old.clone(), parts], true);
+    assert!(result.unwrap()[0].starts_with("cuprite_wire 0.8.0 declares no footprint"));
+    let error = run(&[old], false).0.unwrap_err();
+    assert!(
+        error.starts_with("cuprite_wire 0.8.0 declares no"),
+        "{error}"
+    );
+    assert!(error.ends_with("no crate from outside the project declares footprint libraries"));
+}

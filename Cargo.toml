@@ -45,6 +45,10 @@ exclude = [
     "tools/",
 ]
 
+# The libraries `cargo cuprite footprints` copies into a project (those of `cuprite_wire::basic`).
+[package.metadata.cuprite_wire]
+footprints = ["libs/footprints/cuprite_basic.pretty"]
+
 [package.metadata.docs.rs]
 features = ["ibis", "shared-ngspice"]
 # Marks the items needing a feature in the documentation (`doc_cfg` in src/lib.rs).
