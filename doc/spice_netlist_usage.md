@@ -536,7 +536,7 @@ in the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condi
 net name. To put a simulation-only element in place of a part between such nets (a resistor for
 the input impedance of an excluded ADC), replace the part's SPICE description with
 `PartExt::with_spice`
-([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2) rather
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) rather
 than writing the element line in a directive.
 
 ### 4.2 Errors and warnings of the conversion
@@ -565,8 +565,8 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
 they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, [`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts)
-section 2), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
+`DnpSimulated`, [`circuits.md`](circuits.md#21-overriding-an-instance)
+section 2.1), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
 [`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2), about a tolerance on a source
 with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
 section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or

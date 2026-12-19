@@ -389,7 +389,7 @@ The footprint of a part removed from the circuit, or excluded from the board, st
 option is on, but it is no longer linked to a component. If the part comes back in a later netlist, pcbnew adds a new
 footprint beside the old one, to be placed again. To leave a part unpopulated, keep it in the circuit
 and mark it with `.dnp()`
-([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2): its footprint
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1): its footprint
 stays linked.
 
 The netlist can also be written as a bill of materials in the

@@ -96,7 +96,8 @@ with the same nickname.
 
 Parts that differ only in the footprint or in fields do not need a declaration each. Declare the part
 once, and override the rest per instance with `PartExt`
-([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2), in a function if it is used often:
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1), in a function if it is used
+often:
 
 ```rust
 /// The 10k resistor of the board, with its order number.
@@ -253,7 +254,7 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or
   `spice: excluded` explicitly. To simulate such a part anyway, give its SPICE description by
   hand to an instance with `PartExt::with_spice`
-  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2). A
+  ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1). A
   `.subckt` built from XSPICE code models is a `SUBCKT` like any other; files its code models read
   are handled as in [`spice_part_macro.md`](spice_part_macro.md#5-xspice-code-models) section 5.
 - Built-in models are named after the generated type and the hash of the model

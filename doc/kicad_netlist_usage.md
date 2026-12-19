@@ -58,45 +58,9 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   not placed are left out as in KiCad: their pins are on no net and name none, and their UUIDs are not in
   `tstamps` (ERC reports them, [`erc.md`](erc.md#31-units-that-are-not-placed) section 3.1).
 - `LibId` (`Library:Name`) is checked when it is parsed or created with `LibId::new`.
-- An instance can override the value, footprint, fields, flags and SPICE description of its part
-  with the methods of `PartExt` (implemented for every part and `Box<dyn Part>`), without writing
-  a new part:
-
-  ```rust
-  use cuprite_wire::parts::PartExt;
-
-  c.instantiate_part(Resistor0603::new("10k").dnp());
-  c.instantiate_part(Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL"));
-  ```
-
-  `with_value`, `with_footprint`, `with_field` (replaces a field of the part or appends one; not the
-  value or the footprint, which is the error `ReservedFieldName`),
-  `dnp`, `exclude_from_bom`, `exclude_from_board`, `with_spice` and `with_spice_params` return an `Overridden`, on
-  which they can be chained. The KiCad overrides do not change what is simulated, and `to_spice`
-  warns where that may be a mistake: about a DNP part, which is still simulated (`DnpSimulated`),
-  and about a value given by `with_value` that the `R`, `C` or `L` element of the part does not have
-  (`SimulatedValueDiffers`). Both are silent if the instance has a `with_spice`, such as
-  `.dnp().with_spice(SpicePartInfo::Excluded)` to leave the part out of the simulation too.
-  `with_spice` replaces the SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
-  [`spice_netlist_usage.md`](spice_netlist_usage.md#2-defining-parts) section 2), e.g. of a part
-  whose model `kicad_part!` cannot convert:
-
-  ```rust
-  // An ideal amplifier for the first unit of a dual op-amp without a model (`spice: none`).
-  let amp = Lm358Soic::new().with_spice(
-      SpicePartInfo::element(SpiceElement::new('E', ["1", "4", "3", "2"], "100k"))
-          .with_unused_pins(["5", "6", "7", "8"]),
-  );
-  ```
-
-  `with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
-  those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance; one the
-  subcircuit does not have is an error of `to_spice`
-  ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
-  section 3).
-
-  The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
-  against the symbol and footprint), and a different pin set is a different part.
+- An instance can override the value, footprint, fields and flags of its part with the methods of
+  `PartExt`, without writing a new part
+  ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1).
 - For hand-written parts, whether a pad number exists in the footprint is not checked (it would
   require reading the footprint libraries; `kicad_part!` does it). Run
   `cargo cuprite check-footprints` on the netlist
