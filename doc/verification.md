@@ -349,11 +349,12 @@ for f in [1e3, 2e3, 5e3, 10e3, 20e3, 50e3] {
     let deck = bench(Waveform::sin(0.0, 1e-3, f)).deck();      // the source of 2.3 with a sine
     let (out, x) = (deck.voltage("/OUT")?, deck.voltage("/X")?);
     let step = 0.01 / f;
-    let tran = Tran::new(step, START_UP + 5.0 / f)             // 5 periods after the start-up
+    let settled = START_UP + 2.0 / f;                          // 2 periods for the sine to settle
+    let tran = Tran::new(step, settled + 3.0 / f)              // 3 periods to measure
         .with_max_step(step)
         .probes([out.clone(), x.clone()]);
     let result = deck.analysis(&tran).run()?.result(&tran)?;
-    let phasor = |probe| result.signal(probe)?.window(START_UP..)?.phasor(f);
+    let phasor = |probe| result.signal(probe)?.window(settled..)?.phasor(f);
     frequencies.push(f);
     values.push(-(phasor(&out)? / phasor(&x)?));               // the loop gain
 }
@@ -363,6 +364,16 @@ let t = FrequencyResponse::new(frequencies, values)?;
 Keep the sine small enough for the circuit to stay linear, but well above the tolerances of the
 simulator (`vntol`, 1 µV). The phase is made continuous from one frequency to the next, so it must
 turn by less than 180° between them.
+
+- **Time**: wait for the start-up of the circuit, which does not depend on the frequency, then leave out
+  a few periods of the sine, and measure whole periods. At high frequencies these are short: measure
+  more of them if something slower is in the signal, such as a ripple, or the circuit takes longer to
+  settle than the periods left out. If the result changes with twice the time, it was too short.
+- **Do not skip a frequency that does not converge.** The margins are read between the points that are
+  left, and the worst one may be where a point is missing. The `?` above ends the sweep with the error;
+  try other simulator options with `run_retrying`
+  ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence) section 3.2),
+  or a frequency close to it.
 
 ## 3. Noise
 
