@@ -80,7 +80,7 @@ and the library directories from `$KICAD10_SYMBOL_DIR` / `$KICAD9_SYMBOL_DIR` (a
 
 `python3 tools/check_netlist_footprints.py NETLIST...` checks with KiCad's `pcbnew` Python module
 that every footprint exists in the installed libraries (or in `libs/` and `examples/*/libs/`) and
-every `pin` is a pad of it.
+every `pin` is a pad of it. `--footprints DIR` adds libraries as in section 3.
 
 ## 3. Import into pcbnew
 
@@ -98,24 +98,42 @@ The libraries of `libs/` and `examples/*/libs/` are added to its library tables.
 3. The footprints are moved and the same netlist is imported again: no footprint may be replaced
    or moved (UUIDs are stable).
 
+`--footprints DIR` (repeatable) adds the libraries `DIR/*.pretty`, so that the netlists of another
+project can be checked: the directory that `cargo cuprite footprints DIR` writes can be given as it
+is. They are used instead of those of the same name in this repository or in KiCad, which is printed.
+A `DIR` without libraries, and two with a library of the same name, are errors.
+
 `--keep DIR` keeps the boards, the import reports, a screenshot of the dialog (`report.png`) and
 the pcbnew logs. Xvfb listens on TCP (`127.0.0.1`), so that the check also runs where Unix
 sockets cannot be created (e.g. the Claude Code sandbox); its keymap directory `/var/lib/xkb` must
-be writable. KiCad 10 loads the libraries in the
-background (a progress bar in the status bar), so the plugin waits for it before importing;
-otherwise footprints are "not found in any libraries" on a fresh configuration.
+be writable.
+
+KiCad 10 loads the libraries in the background, and until that is done footprints are "not found in
+any libraries". The plugin waits for the progress bar in the status bar. That the bar is hidden is not
+enough: it is hidden before the loading starts too, which on a busy machine is later than the first
+look at it. Its value tells the two apart: 0 before, the end of its range after. (With KiCad 9 only a
+bar that is shown is waited for.) One run of pcbnew may take `--timeout` seconds (120 by default); the
+error then says what it was waiting for, e.g. `timed out waiting for the footprint libraries`, which is
+no problem of the netlist. To reproduce a busy machine, run the check and a few endless loops on one
+CPU (`taskset -c 0`), with a longer `--timeout`.
 
 `--relink BEFORE AFTER` imports BEFORE, moves the footprints and imports AFTER, a revised
 circuit, checking that footprints are linked by UUID: footprints of components still in the
-netlist keep their places even if renumbered, and new components are added. The golden files
+netlist keep their places even if renumbered, new components are added, and the footprints of
+removed components stay on the board. The script follows the footprints by their own UUIDs, not by
+their paths, because pcbnew empties the path of a footprint whose component is gone
+([`kicad_netlist_format.md`](kicad_netlist_format.md#32-tstamps-and-component-matching-in-pcbnew)
+section 3.2). The golden files
 `tests/golden/revision_*.net` are such revisions (a named part added before the others, and an
-automatically named part inserted before another one, which takes over its UUID):
+automatically named part inserted before another one, which takes over its UUID); the third pair
+removes a part:
 
 ```sh
 G=tests/golden
 python3 tools/check_netlist_import.py --relink \
     $G/revision_before.net $G/revision_named_added.net \
-    $G/revision_before.net $G/revision_auto_inserted.net
+    $G/revision_before.net $G/revision_auto_inserted.net \
+    $G/revision_named_added.net $G/revision_before.net
 ```
 
 The IPC API of KiCad 9 and 10 has no netlist import; the `ImportNetlist` command and the headless

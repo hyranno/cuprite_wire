@@ -5,7 +5,7 @@ throwaway KiCad configuration, so pcbnew loads it at startup. It reads a job
 description (JSON) from the file named by `NETLIST_IMPORT_JOB`:
 
     {"board": "...", "netlist": "...", "board_out": "...", "result": "...",
-     "screenshot": "..." | null}
+     "screenshot": "..." | null, "deadline": <Unix time to give up at>}
 
 and then, through the normal wx event handlers of the dialog:
 
@@ -30,7 +30,6 @@ import wx.html
 
 JOB_FILE = os.environ.get("NETLIST_IMPORT_JOB")
 POLL_MS = 200
-STEP_TIMEOUT_S = 30
 DIALOG_TITLE = "Import Netlist"
 MENU_PATH = ["File", "Import", "Netlist..."]
 LINK_BY_UUID = 0  # radio box: 0 = unique ids (tstamps), 1 = reference designators
@@ -97,14 +96,12 @@ class Driver:
         os._exit(0)
 
     def wait(self, condition, then, what):
-        deadline = time.monotonic() + STEP_TIMEOUT_S
-
         def poll():
             try:
                 value = condition()
                 if value:
                     then(value)
-                elif time.monotonic() > deadline:
+                elif time.time() > self.job["deadline"]:
                     self.finish(f"timed out waiting for {what}")
                 else:
                     self.later(poll)
@@ -121,18 +118,26 @@ class Driver:
 
     def start(self):
         # The plugin is loaded when the editor is created, before the board file is opened.
-        self.wait(self.editor_with_board, self.open_dialog, "the PCB editor to load the board")
+        self.wait(self.editor_with_board, self.wait_for_libraries,
+                  "the PCB editor to load the board")
 
     def editor_with_board(self):
         frame = top_level(lambda w: w.GetName() == "PcbFrame")
         board = pcbnew.GetBoard()
-        if not (frame and board and board.GetFileName() == self.job["board"]):
-            return None
+        return frame if frame and board and board.GetFileName() == self.job["board"] else None
+
+    def wait_for_libraries(self, frame):
+        self.wait(lambda: frame if self.libraries_loaded(frame) else None, self.open_dialog,
+                  "the footprint libraries")
+
+    def libraries_loaded(self, frame):
         # KiCad 10 loads the libraries in the background, showing a progress bar in the status
-        # bar; footprints are "not found in any libraries" until it is done.
-        status = frame.GetStatusBar()
-        loading = status and any(isinstance(w, wx.Gauge) and w.IsShown() for w in walk(status))
-        return None if loading else frame
+        # bar; footprints are "not found in any libraries" until it is done. The bar is hidden
+        # both before and after that: its value tells them apart (0, then the end of its range).
+        # KiCad 9 loads them when they are used, and a bar it never fills must not be waited for.
+        bars = [w for w in walk(frame.GetStatusBar()) if isinstance(w, wx.Gauge)]
+        fills = int(pcbnew.GetMajorMinorVersion().split(".")[0]) >= 10
+        return not any(bar.IsShown() or (fills and bar.GetValue() < bar.GetRange()) for bar in bars)
 
     def open_dialog(self, frame):
         self.frame = frame
