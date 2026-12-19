@@ -845,10 +845,20 @@ fn match_nets(old: &NetlistSnapshot, new: &NetlistSnapshot) -> Vec<Option<usize>
 }
 
 impl fmt::Display for NetlistDiff {
+    /// A summary for people to read, without a newline at the end.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_empty() {
-            return writeln!(f, "no changes");
+            return write!(f, "no changes");
         }
+        let mut lines = String::new();
+        self.write_lines(&mut lines)?;
+        f.write_str(lines.trim_end_matches('\n'))
+    }
+}
+
+impl NetlistDiff {
+    /// The lines of the summary, each with a newline.
+    fn write_lines(&self, f: &mut impl fmt::Write) -> fmt::Result {
         // The pins of added and removed components are listed with them.
         let pins_of = |path: &str, new: bool| -> Vec<String> {
             self.moved_pins

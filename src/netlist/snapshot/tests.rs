@@ -123,7 +123,7 @@ fn test_parse_errors() {
 fn test_same_circuit() {
     let diff = snapshot(&rc_filter()).diff(&snapshot(&rc_filter()));
     assert!(diff.is_empty());
-    assert_eq!(diff.to_string(), "no changes\n");
+    assert_eq!(diff.to_string(), "no changes");
 }
 
 #[test]
@@ -150,8 +150,7 @@ fn test_diff() {
     1: /OUT
     2: GND
 only the reference, or an automatic net name, changed:
-~ component /r (R1 -> R2)
-"
+~ component /r (R1 -> R2)"
     );
     let back = new.diff(&old);
     assert_eq!(back.removed.len(), 1);
@@ -205,8 +204,7 @@ only the reference, or an automatic net name, changed:
 ~ component /c (R3 -> R4)
 ~ net Net-(R1-Pad2) -> Net-(R2-Pad2)
 ~ net Net-(R2-Pad2) -> Net-(R3-Pad2)
-~ net unconnected-(R3-Pad2) -> unconnected-(R4-Pad2)
-"
+~ net unconnected-(R3-Pad2) -> unconnected-(R4-Pad2)"
     );
 }
 
@@ -252,8 +250,7 @@ fn test_property_and_pin_changes() {
     dnp: (none) -> (set)
     field:MPN: (none) -> X
 ~ net /OUT -> /FILTERED
-~ pin /c 1: /OUT -> /IN
-"
+~ pin /c 1: /OUT -> /IN"
     );
 }
 
@@ -292,8 +289,7 @@ fn test_added_and_removed_nets() {
     1: /B
     2: /E
 + net /F
-- net /E
-"
+- net /E"
     );
 }
 
@@ -345,7 +341,7 @@ fn test_assert_matches() {
     let changed = snapshot(&rc_filter_with_load());
     let text = message(&|| changed.assert_matches(&path));
     assert!(text.contains(UPDATE_ENV), "{text}");
-    assert!(text.ends_with("~ component /r (R1 -> R2)\n"), "{text}");
+    assert!(text.ends_with("~ component /r (R1 -> R2)"), "{text}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
