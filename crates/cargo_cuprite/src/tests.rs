@@ -557,3 +557,85 @@ fn test_footprints() {
     );
     assert!(error.ends_with("no crate from outside the project declares footprint libraries"));
 }
+
+#[test]
+fn test_check_footprints_args() {
+    let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
+    assert_eq!(
+        parse("cuprite check-footprints --footprints libs a.net --footprints=b/libs b.net")
+            .unwrap()
+            .action,
+        Action::CheckFootprints {
+            netlists: vec!["a.net".into(), "b.net".into()],
+            libraries: vec!["libs".into(), "b/libs".into()],
+        }
+    );
+    for (text, expected) in [
+        ("check-footprints", "check-footprints needs a file"),
+        (
+            "check-footprints a.net --footprints",
+            "--footprints needs a directory",
+        ),
+        (
+            "footprints libs --footprints libs",
+            "--footprints is for check-footprints",
+        ),
+    ] {
+        assert_eq!(parse(text).unwrap_err(), expected);
+    }
+}
+
+/// The netlists `tests/golden/<name>.net` of `cuprite_wire` and their warnings and errors, with the
+/// libraries in its `libs/footprints` and those of KiCad in `kicad`, or where they are installed.
+fn check_goldens(names: &[&str], kicad: Option<&'static str>) -> (Vec<String>, Result<(), String>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let paths: Vec<PathBuf> = (names.iter())
+        .map(|name| root.join(format!("tests/golden/{name}.net")))
+        .collect();
+    let libraries = Libraries::new(&[root.join("libs/footprints")], move |name| match kicad {
+        Some(kicad) => (name == "KICAD10_FOOTPRINT_DIR").then(|| kicad.to_string()),
+        None => std::env::var(name).ok(),
+    });
+    check_footprints(&paths, &libraries.unwrap(), &mut Vec::new())
+}
+
+#[test]
+fn test_check_footprints() {
+    let without_kicad = |names: &[&str]| check_goldens(names, Some("/nowhere"));
+    assert_eq!(without_kicad(&["basic_parts"]), (vec![], Ok(())));
+
+    // What is wrong with one file does not hide the others.
+    let (warnings, result) = without_kicad(&["nowhere", "basic_parts", "kicad_pair"]);
+    assert_eq!(warnings, [""; 0]);
+    let error = result.unwrap_err();
+    let errors: Vec<&str> = error.split("\nerror: ").collect();
+    assert_eq!(errors.len(), 2, "{error}");
+    assert!(errors[0].starts_with("cannot read "), "{error}");
+    assert!(
+        errors[1].contains("kicad_pair.net: the footprint libraries of KiCad are not in /nowhere"),
+        "{error}"
+    );
+}
+
+#[test]
+#[ignore = "needs the KiCad libraries in /usr/share/kicad"]
+fn test_check_footprints_of_kicad() {
+    let names = [
+        "hierarchy",
+        "kicad_libraries",
+        "kicad_libraries_duplicate_pins",
+        "kicad_libraries_ep",
+        "multi_pin_ic",
+        "nested_hierarchy",
+        "net_order",
+        "rc_filter",
+    ];
+    let (warnings, result) = check_goldens(&names, None);
+    assert_eq!(result, Ok(()), "{warnings:?}");
+    let (_, result) = check_goldens(&["kicad_pair"], None);
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("J1: there is no footprint library Custom in "),
+        "{error}"
+    );
+}

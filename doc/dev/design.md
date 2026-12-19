@@ -875,8 +875,9 @@ Not checked:
 - **Automatic instance names**, whose UUIDs change when the circuit is edited
   ([`doc/circuits.md`](../circuits.md#4-instance-names) section 4): nearly every circuit has them,
   so a warning would always be there.
-- **The pads of hand-written parts**: checking them needs the footprint libraries, which the
-  library does not read at run time. `tools/check_netlist_footprints.py` does it.
+- **The footprints of hand-written parts and of `with_footprint`**: checking them needs the footprint
+  libraries, which the library does not read at run time. `cargo cuprite check-footprints` checks them
+  in the netlist (chapter 17).
 - **A missing DC path to ground**, before the simulation: the paths inside a model are not known from
   the netlist. ngspice's own warning reports it (`Simulation::warnings`).
 - **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
@@ -1091,3 +1092,15 @@ Not checked:
     as the netlist does not tell which is meant. Everything is checked before anything is written.
   - A footprint only the copy has is a warning: it may be one of the user, or one the crate has removed,
     which the board may still use. Line ends are not compared, as git may change them.
+- **`cargo cuprite check-footprints` reads the netlist that was written**, not the circuit, so it needs
+  neither the project nor the crate `cuprite_wire`, and not KiCad's Python module as
+  `tools/check_netlist_footprints.py` does.
+  - It reads only netlists as `cuprite_wire` writes them. The reader is not public: it is no reader for
+    the netlists of any program.
+  - The directories with libraries are given, instead of reading `fp-lib-table`. Those come before the
+    libraries of KiCad, as the table of a project does; two given ones with the same name are an error.
+  - A pad without a node is only a warning, as a footprint may have pads that the part does not, e.g. for
+    mounting. It is reported at all because a footprint from `with_footprint` may have an exposed pad
+    that the part lacks, and nothing else tells. Pads without a number cannot be on a net and are left out.
+  - If the directory of KiCad's libraries does not exist, that is one error naming the libraries needed,
+    not one for each component.

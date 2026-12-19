@@ -169,10 +169,12 @@ fn test(kicad: KicadTests) -> Result<(), String> {
     // KiCad demos.
     match kicad {
         KicadTests::None => Ok(()),
-        KicadTests::Libraries => cargo("test -p cuprite_wire_kicad_lib -- --ignored"),
-        KicadTests::LibrariesAndDemos => {
-            cargo("test -p cuprite_wire_kicad_lib -p cuprite_wire_ibis -- --ignored")
+        KicadTests::Libraries => {
+            cargo("test -p cuprite_wire_kicad_lib -p cargo-cuprite -- --ignored")
         }
+        KicadTests::LibrariesAndDemos => cargo(
+            "test -p cuprite_wire_kicad_lib -p cargo-cuprite -p cuprite_wire_ibis -- --ignored",
+        ),
     }
 }
 

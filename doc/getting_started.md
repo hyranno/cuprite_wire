@@ -343,8 +343,19 @@ cargo run > my_board.net
    Up to version 0.8.0, `cuprite_wire` does not declare its library, and the command says so: copy
    `libs/footprints/cuprite_basic.pretty` by hand, from this repository or the source that Cargo
    downloaded (`~/.cargo/registry/src/*/cuprite_wire-<version>/`).
-2. In pcbnew, open the board and import the netlist (File → Import → Netlist...).
-3. Place and route as usual.
+2. Check that the footprints exist and have the pads the netlist uses:
+
+   ```sh
+   cargo cuprite check-footprints --footprints libs my_board.net
+   ```
+
+   `--footprints` names the directory of the copies; libraries in it come before those of KiCad, which are
+   looked up as by `kicad_part!` (`KICAD10_FOOTPRINT_DIR`, `KICAD9_FOOTPRINT_DIR`, then
+   `/usr/share/kicad/footprints`). A footprint or a pad that is missing is an error, and the command
+   fails, for CI. A pad that no pin of the part is on, such as a forgotten exposed pad, is a warning.
+   It reads only the files, so KiCad need not be installed if all the libraries are in `libs`.
+3. In pcbnew, open the board and import the netlist (File → Import → Netlist...).
+4. Place and route as usual.
 
 After a change of the circuit, export the netlist again and import it into the same board. pcbnew
 links each footprint to its component by UUID, so the footprints already placed keep their places,
