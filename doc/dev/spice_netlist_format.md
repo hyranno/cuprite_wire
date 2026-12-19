@@ -12,7 +12,8 @@ it makes sense, so that the two can be compared directly.
 > 1. Actual output of `kicad-cli sch export netlist --format spice` / `--format spicemodel` from KiCad 9.0.2,
 >    and 10.0 where the text says so
 > 2. The behavior of the KiCad source code (the Eeschema SPICE exporter), 9.0 and 10.0
-> 3. Actual runs of ngspice 44.2 on hand-written decks (the results quoted here were observed in this environment)
+> 3. Actual runs of ngspice 44.2 on hand-written decks (the results quoted here were observed in this
+>    environment)
 > 4. The ngspice manual and source code
 >
 > See "References" at the end for details.
@@ -41,7 +42,8 @@ KiCad writes the sections in this order:
 1. `.title KiCad schematic`
 2. `.include "<absolute path>"` for each model library (`Sim.Library`)
 3. `.model` lines for built-in models that need one (named `__<ref>`, e.g. `.model __D1 D`)
-4. Directives: the text items of the schematic starting with `.` (analyses, `.options`, `.control` blocks, ...), verbatim
+4. Directives: the text items of the schematic starting with `.` (analyses, `.options`, `.control`
+   blocks, ...), verbatim
 5. One element line per symbol, in schematic order (not sorted)
 6. `.end`
 
@@ -417,12 +419,13 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
   / 50` if smaller: `1e-13` s for `tran 1m 1`. `.options minbreak` changes it for a `.tran` run with
   `run` only: for a `tran` command the options are copied to a new task without it (`cktntask.c`), and
   `TRANinit` sets `delmin` whatever the options. A build without XSPICE has `5e-5 * tmax` instead
-  ([`wasm.md`](wasm.md#1-building-libngspicea)). Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within it. Seen with ngspice 44.2,
-  reproduced by `test_wake_just_before_stop` in `src/spice/cosim/tests.rs`; the table is handled in
-  `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak` (`cktclrbk.c`), `DCtran` (`dctran.c`) and `TRANinit`
-  (`traninit.c`). The co-simulation leaves out the breakpoints at, after or less than `1e-9 *
-  tstop` before the stop time, reading `tstop` from the `tran` commands of the deck (the
-  shared library gives no access to it), and `Periodic` computes its runs as `start + n * period`.
+  ([`wasm.md`](wasm.md#1-building-libngspicea)). Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within
+  it. Seen with ngspice 44.2, reproduced by `test_wake_just_before_stop` in
+  `src/spice/cosim/tests.rs`; the table is handled in `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak`
+  (`cktclrbk.c`), `DCtran` (`dctran.c`) and `TRANinit` (`traninit.c`). The co-simulation leaves out
+  the breakpoints at, after or less than `1e-9 * tstop` before the stop time, reading `tstop` from the
+  `tran` commands of the deck (the shared library gives no access to it), and `Periodic` computes its
+  runs as `start + n * period`.
 
 ### 6.4 Vectors, `wrdata` and `meas`
 
@@ -462,14 +465,15 @@ Verified with ngspice 44.2:
   seconds; it matches a second-order central difference within 1 % inside the scale (50 points
   per decade), but takes a cruder difference at the ends (it was negative at the last point of
   three RC stages).
-- `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no initial conditions, the first point of an RC low-pass driven by
-  1 V DC through 10 kΩ is 1e-4 V at the capacitor, not exactly 0.
+- `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no
+  initial conditions, the first point of an RC low-pass driven by 1 V DC through 10 kΩ is 1e-4 V at
+  the capacitor, not exactly 0.
 - The first point of a `tran` with `uic` is one small time step after time 0, for the callbacks of the
   shared library too: 1e-11 s for `tran 10n 1u uic` with an RC low-pass, 1e-10 s for
-  `tran 10n 1.1u uic` with the devices of `test_uic_starts_at_first_point`. No point at time 0 is given, unlike without `uic`. With a `tstart`, the
-  first point is at about the `tstart`, with or without `uic` (`tran 10n 1u 0.5u uic`). So the time
-  of the first point does not tell the two apart, and the co-simulation reads them from the `tran`
-  command.
+  `tran 10n 1.1u uic` with the devices of `test_uic_starts_at_first_point`. No point at time 0 is
+  given, unlike without `uic`. With a `tstart`, the first point is at about the `tstart`, with or
+  without `uic` (`tran 10n 1u 0.5u uic`). So the time of the first point does not tell the two apart,
+  and the co-simulation reads them from the `tran` command.
 
 ### 6.5 Temperature and the operating point
 

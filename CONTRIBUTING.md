@@ -21,8 +21,8 @@ test: Rust, KiCad 10 (its libraries, `kicad-cli` and pcbnew), ngspice (the CLI a
 library), gcc/g++ and Verilator for the XSPICE tests, Xvfb for the pcbnew import check
 (`doc/dev/verifying.md`), and cargo-deny for the dependency checks. It is based on the
 `kicad/kicad:10.0` image. CI runs the tests with
-KiCad 10 on the same image and with KiCad 9 on `rust:trixie` (Debian's KiCad libraries). You may use your own environment or a customized
-devcontainer instead, as long as the checks below pass.
+KiCad 10 on the same image and with KiCad 9 on `rust:trixie` (Debian's KiCad libraries). You may use
+your own environment or a customized devcontainer instead, as long as the checks below pass.
 
 If a change needs a new tool on the machine, adding it to the devcontainer is recommended, so that
 others get the same environment.
@@ -34,8 +34,9 @@ others get the same environment.
    with the behavior it describes, and add user-visible changes to the `[Unreleased]` section of
    [`CHANGELOG.md`](CHANGELOG.md) (mark breaking changes with **Breaking:**).
    Public items of `cuprite_wire`, `cuprite_wire_embedded_hal`, `cuprite_wire_ibis` and
-   `cuprite_wire_web` need doc comments, with `# Errors` / `# Panics` sections where they apply (clippy checks this).
-   `cuprite_wire_kicad_lib` needs the `# Errors` / `# Panics` sections too, but not a doc comment on every item.
+   `cuprite_wire_web` need doc comments, with `# Errors` / `# Panics` sections where they apply
+   (clippy checks this). `cuprite_wire_kicad_lib` needs the `# Errors` / `# Panics` sections too, but
+   not a doc comment on every item.
 3. Run the same checks as CI before opening the pull request:
 
    ```sh
@@ -161,7 +162,7 @@ Some hits were looked at and left as they are:
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
 | [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API and their reasons, by topic |
 | [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), CI and GitHub Pages, and the speed of its solvers |
-| [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
+| [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice, and generating the basic library |
 
 The user documentation is listed in [`README.md`](README.md#documentation).
 

@@ -12,7 +12,9 @@ The files are read by the crate `cuprite_wire_ibis`, re-exported as `cuprite_wir
 (section 8). See [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running
 ngspice; its section 3.5 compares IBIS buffers with the linear pin models of
 `cuprite_wire::spice::digital`, which are simpler when only the logic levels matter. A complete
-example is [`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity) (section 7):
+example is
+[`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity)
+(section 7):
 
 ```sh
 cargo run --example ibis_signal_integrity --features ibis
@@ -83,8 +85,9 @@ let io = IbisBuffer::of_pin_model(&ibs, "MCU", "14", "IO_8MA", Corner::Typ)?;
 - `read_library` reads a file that may be missing, given by a path with environment variables or by an
   `ExternalLibrary`, which says where to get it
   ([`ibis_part_macro.md`](ibis_part_macro.md#5-files-that-may-be-missing) section 5).
-- The errors (`IbisBufferError`) are `Read` (the file), `Missing` (a file of `read_library`), `Lookup` (no such component, pin, model
-  or pair, with what the file has) and `Subcircuit` (the model cannot be simulated).
+- The errors (`IbisBufferError`) are `Read` (the file), `Missing` (a file of `read_library`), `Lookup`
+  (no such component, pin, model or pair, with what the file has) and `Subcircuit` (the model cannot
+  be simulated).
 
 ## 3. Corners and models
 
@@ -137,8 +140,8 @@ The supported model types are:
 - `buffer.input()` gives `InputCharacteristics` with the model's `Vinl` / `Vinh` (those of
   `[Model Spec]` at the corner if given) as the thresholds, to `decode` the voltage of the pin.
   An `Input`, `I/O` or `I/O_open_*` model without them takes the defaults of the specification,
-  0.8 V and 2.0 V, listed in `buffer.notes()`; for other types (ECL, differential) it is `None`. Decode the voltage at the receiver's pin, where the device
-  sees it.
+  0.8 V and 2.0 V, listed in `buffer.notes()`; for other types (ECL, differential) it is `None`.
+  Decode the voltage at the receiver's pin, where the device sees it.
 - Both are subcircuits named after a hash of their definition (`cuprite_ibis_model_<hash>` for the
   model, `cuprite_ibis_<hash>` for the driver with its weights). The model has the ports `ku` and
   `kd` that switch its pullup and pulldown, so the sequence is not baked into the model, unlike
@@ -199,8 +202,9 @@ the circuit under test.
 
 ## 7. The example
 
-[`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity) links two chips of a made-up IBIS file (`demo_io.ibs`, written
-for the example; vendors' files are larger but read the same way) by traces of 1 ns:
+[`examples/ibis_signal_integrity/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/ibis_signal_integrity)
+links two chips of a made-up IBIS file (`demo_io.ibs`, written for the example; vendors' files are
+larger but read the same way) by traces of 1 ns:
 
 - a 50 MHz clock from a 3.3 V LVCMOS output (about 16 ohms) on a 50 ohm trace to an LVCMOS input,
   without and with a 33 ohm series resistor at the driver;

@@ -61,10 +61,10 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 | `ratings` | maximum ratings, as for `kicad_part!` | none |
 
 Port names such as `IN+` or `1` are not identifiers, so constants (`Tps3899Model::RESET_N`) are
-made only for the pins renamed with `pins` (whose IDs must differ in more than case, and must not be `pins`); `PINS` lists
-all of them. `kicad()` returns `None`, and
-`spice()` returns one element: `X` for a `.subckt`, `D` `Q` `M` `J` for a `.model` of type `D`,
-`NPN`/`PNP`, `NMOS`/`PMOS`/`VDMOS`, `NJF`/`PJF` (terminals `A K`, `C B E`, `D G S [B]`, `D G S`).
+made only for the pins renamed with `pins` (whose IDs must differ in more than case, and must not be
+`pins`); `PINS` lists all of them. `kicad()` returns `None`, and `spice()` returns one element: `X`
+for a `.subckt`, `D` `Q` `M` `J` for a `.model` of type `D`, `NPN`/`PNP`, `NMOS`/`PMOS`/`VDMOS`,
+`NJF`/`PJF` (terminals `A K`, `C B E`, `D G S [B]`, `D G S`).
 
 ### The `sim` block of `kicad_part!`
 
@@ -184,8 +184,8 @@ default mode.)
   own syntax; with it, the whole deck. Other decks run in the default mode.
 - `SpiceDeck::run` sets the mode for the run: see
   [`spice_netlist_usage.md`](spice_netlist_usage.md#53-compatibility-mode) section 5.3.
-- KiCad 9 sets the mode in the simulator settings ("Compatibility mode", e.g. "PSpice" or
-  "PSpice and LTSpice"). Its modes are `psa`, `lta`, `ltpsa` and `hsa` (strings of KiCad 9's
+- KiCad 9 and 10 set the mode in the simulator settings ("Compatibility mode", e.g. "PSpice" or
+  "PSpice and LTSpice"). Their modes are `psa`, `lta`, `ltpsa` and `hsa` (strings of their
   eeschema), always for the whole netlist. Choose the matching mode there to simulate the schematic
   with the same models.
 
@@ -252,11 +252,10 @@ TI's TPS3899 model) are meant for `.tran`, as in the vendor's test bench.
 
 ## 7. Licenses of vendor models
 
-Vendor models are usually free to use but restrict redistribution. Keep them out of your repository
-unless their terms allow it: give the path with an environment variable, and do not use
-`sim_model: inline`, which copies the definitions into your code.
+Many vendor models restrict redistribution, so keep them out of your repository unless their terms
+allow it ([`vendor_models.md`](vendor_models.md#1-licenses-of-vendor-models) section 1).
 
-[`vendor_models.md`](vendor_models.md) has the details, and how to share parts with such models between
+[`vendor_models.md`](vendor_models.md) also has how to share parts with such models between
 projects, use them without the model (`deferred`, `external`), get the models (`cargo cuprite`) and
 publish a crate of such parts.
 

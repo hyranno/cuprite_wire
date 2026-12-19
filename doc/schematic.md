@@ -22,7 +22,8 @@ preamp.write(&mut std::fs::File::create("preamp.json")?)?;              // one s
 ```
 
 `Schematic` is written with `Display` or `Schematic::write`. The output is deterministic.
-[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) writes its drawings:
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend)
+writes its drawings:
 
 ```sh
 cargo run --example sensor_frontend -- --schematic > board.json

@@ -6,7 +6,8 @@ or a digital model compiled into a shared library, such as an HDL design (sectio
 Rust models need the `shared-ngspice` feature and the ngspice shared library (`libngspice0`), which is
 not used to run them without a circuit (section 2.3); see
 [`spice_netlist_usage.md`](spice_netlist_usage.md) for test benches and running ngspice. A complete
-example is [`examples/pwm_dac_feedback.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/pwm_dac_feedback.rs)
+example is
+[`examples/pwm_dac_feedback.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/pwm_dac_feedback.rs)
 (`cargo run --example pwm_dac_feedback --features shared-ngspice`).
 
 ## 1. Overview
@@ -39,12 +40,14 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 - `CosimDevice::new(name)` is a simulation-only part standing for the device. Its pins are added
   with `.output(pin, OutputCharacteristics)`, `.input(pin, InputCharacteristics)`,
   `.bidirectional(pin, output, input)` and `.control(pin, ControlCharacteristics)` (section 2.2),
-  plus `gnd` (`CosimDevice::GND`), the reference of the pin voltages. Names are ASCII letters, digits and `_`; pin names are unique case-insensitively and
-  cannot be `gnd`, `ref` or `0` (nodes of the generated subcircuit).
+  plus `gnd` (`CosimDevice::GND`), the reference of the pin voltages. Names are ASCII letters, digits
+  and `_`; pin names are unique case-insensitively and cannot be `gnd`, `ref` or `0` (nodes of the
+  generated subcircuit).
 - A `DeviceModel` is the behavior: `step(&mut self, io)` is called at every accepted time point of
   the transient analysis, from its first point on: time 0, or one small time step after it with
   `uic` (section 2). The models need all the points ngspice computes: `tran` with a `tstart` and
-  `option interp` are `SimulationError::Cosimulation`. The commands of the background thread (`bg_run`, ...) are not supported (`SimulationError::SharedLibrary`).
+  `option interp` are `SimulationError::Cosimulation`. The commands of the background thread
+  (`bg_run`, ...) are not supported (`SimulationError::SharedLibrary`).
 - `deck.run_with(DeviceModels::new().with(name, &mut model))` runs the deck in the shared library
   (`SharedNgspice::new(path).run_with(...)` for another library file) and returns the same
   `Simulation` as `run()`. Models are bound to devices by name. Every device needs a model and every
@@ -696,7 +699,8 @@ let counter = bench.instantiate_part(Named("counter", counter));
 ```
 
 - The ports of the model are the inputs and the outputs in the order they are added; a model
-  without inputs gets `NULL`. Pin names follow the rules of `CosimDevice` (section 1). Bidirectional ports and high impedance are not supported.
+  without inputs gets `NULL`. Pin names follow the rules of `CosimDevice` (section 1). Bidirectional
+  ports and high impedance are not supported.
 - Each input has the load of its `InputCharacteristics` and an `adc_bridge` at its thresholds
   (`in_low` = `threshold_low`, `in_high` = `threshold_high`; between them the model sees the unknown
   state, without hysteresis). Each output has a `dac_bridge` from `low` to `high` with the rise and

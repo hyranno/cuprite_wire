@@ -3,9 +3,11 @@
 This document explains how to export a circuit described with cuprite_wire as a SPICE netlist and
 simulate it with ngspice from Rust. See [`circuits.md`](circuits.md) for describing circuits (parts,
 labels, subcircuits, errors) and [`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md)
-for the SPICE format. A complete example is in [`examples/spice_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/spice_rc_filter.rs)
-(`cargo run --example spice_rc_filter`); [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) tests each subcircuit of a
-board with a test bench.
+for the SPICE format. A complete example is in
+[`examples/spice_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/spice_rc_filter.rs)
+(`cargo run --example spice_rc_filter`);
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend)
+tests each subcircuit of a board with a test bench.
 
 ## 1. Pipeline
 
@@ -101,8 +103,9 @@ fn spice(&self) -> Option<SpicePartInfo> {
         .with_url("https://www.ti.com/lit/zip/SBOMAE9")
         .with_page("https://www.ti.com/product/OPA2189")
     ```
-  - The dialect is detected ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
-    section 4), or given: `ModelLibrary::new(path).pspice()`.
+  - The dialect is detected
+    ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section
+    4), or given: `ModelLibrary::new(path).pspice()`.
   - For a `.model`, give the device (`.with_model_device(ModelDevice::Npn)`); the ports are its
     terminals (`A K`, `C B E`, `D G S [B]`, `D G S`). A model of another device or polarity is an
     error of `to_spice`.
@@ -247,13 +250,12 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`),
   `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
   `interpolate`; `signal` to measure crossings, rise times, averages and more, see
-  [Verifying a circuit in tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
-  `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
-  `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
-  [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or
-  `NoiseResult` for `Noise`.
-  The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
-  analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
+  [Verifying a circuit in tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex`
+  values with `re`, `im`, `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and
+  `group_delay`; `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
+  [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or `NoiseResult` for
+  `Noise`. The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or
+  an analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.
 - Mix them with string commands: `meas`, `let`/`print` and other commands stay in `control`. A
   `meas ... WHEN` condition needs a vector, not an expression: write `vdb("/OUT")` with the node
@@ -536,7 +538,7 @@ in the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condi
 net name. To put a simulation-only element in place of a part between such nets (a resistor for
 the input impedance of an excluded ADC), replace the part's SPICE description with
 `PartExt::with_spice`
-([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2) rather
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) rather
 than writing the element line in a directive.
 
 ### 4.2 Errors and warnings of the conversion
@@ -565,8 +567,8 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
 they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, [`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts)
-section 2), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
+`DnpSimulated`, [`circuits.md`](circuits.md#21-overriding-an-instance)
+section 2.1), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
 [`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2), about a tolerance on a source
 with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
 section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or

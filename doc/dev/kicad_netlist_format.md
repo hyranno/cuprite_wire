@@ -1,7 +1,8 @@
 # KiCad Netlist (.net) Format
 
-This document describes the netlist that cuprite_wire emits for import into the PCB editor (pcbnew) of KiCad 9 and 10.
-The format is KiCad's S-expression netlist (the "KiCad" format of Eeschema, `version "E"`).
+This document describes the netlist that cuprite_wire emits for import into the PCB editor (pcbnew) of
+KiCad 9 and 10. The format is KiCad's S-expression netlist (the "KiCad" format of Eeschema,
+`version "E"`).
 
 > KiCad publishes no official specification of this format
 > (the File Formats section of dev-docs has no netlist page).
@@ -27,7 +28,8 @@ The format is KiCad's S-expression netlist (the "KiCad" format of Eeschema, `ver
 ```
 
 - The top level is a single `(export ...)`.
-- Eeschema writes `"E"` as `version`. pcbnew reads the value but does not validate it. We emit `"E"` for compatibility.
+- Eeschema writes `"E"` as `version`. pcbnew reads the value but does not validate it. We emit `"E"`
+  for compatibility.
 - pcbnew requires only `components` and `nets`. `design` and `libraries` are skipped,
   and `libparts` may be omitted (see section 4).
 
@@ -328,7 +330,8 @@ such a part `Part::global_labels`, a global label on each of these pins.
 
 The minimal netlist that pcbnew can read looks like this
 (omitting `libsource` / `sheetpath` / `tstamps` / `libparts` / `libraries` / `design`).
-However, without `tstamps` components cannot be matched when updating from a netlist, so this project emits them.
+However, without `tstamps` components cannot be matched when updating from a netlist, so this project
+emits them.
 
 ```
 (export (version "E")
@@ -375,5 +378,6 @@ checked against pcbnew and Eeschema.
 - **Do not copy or port KiCad source code** into the implementation (the GPL would propagate).
   Reading it to understand behavior is fine, but write the code independently.
 - Do not commit reference outputs generated from the KiCad demos, as they contain demo data
-  (part names, net names, UUIDs, etc.). Generate expected-output files for tests from circuits created in this project.
+  (part names, net names, UUIDs, etc.). Generate expected-output files for tests from circuits created
+  in this project.
 - Reference 6 has no license statement, so do not quote or reproduce it.

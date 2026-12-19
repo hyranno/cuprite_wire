@@ -5,7 +5,8 @@ subcircuits, and how errors are reported. The same circuit is exported to KiCad
 ([`kicad_netlist_usage.md`](kicad_netlist_usage.md)), simulated
 ([`spice_netlist_usage.md`](spice_netlist_usage.md)), checked ([`erc.md`](erc.md)) and drawn
 ([`schematic.md`](schematic.md)). The API reference is on [docs.rs](https://docs.rs/cuprite_wire).
-[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) shows a whole board with subcircuits, parts from its own libraries, and tests.
+[`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend)
+shows a whole board with subcircuits, parts from its own libraries, and tests.
 
 ## 1. Pipeline
 
@@ -70,11 +71,64 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
   (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then
   indexed by unit and role (section 3). The pins in no unit are common to every unit. A pin is in
-  one unit only and has one role, and `UnitPins::new` panics if a role is given twice; with KiCad information, the units of `unit_pins()` must be those
-  of the pins' `KicadPinInfo::unit` (0 for a common pin).
-- An instance can override the value, footprint, fields, flags (DNP, ...) and SPICE description
-  (`with_spice`, `with_spice_params`) of its part, e.g. `Resistor0603::new("10k").dnp()`, with `PartExt`
-  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2).
+  one unit only and has one role, and `UnitPins::new` panics if a role is given twice; with KiCad
+  information, the units of `unit_pins()` must be those of the pins' `KicadPinInfo::unit` (0 for a
+  common pin).
+- An instance can override the value, footprint, fields, flags (DNP, ...), SPICE description and more
+  of its part, e.g. `Resistor0603::new("10k").dnp()` (section 2.1).
+
+### 2.1 Overriding an instance
+
+An instance can override the value, footprint, fields, flags and SPICE description of its part
+with the methods of `PartExt` (implemented for every part and `Box<dyn Part>`), without writing
+a new part:
+
+```rust
+use cuprite_wire::parts::PartExt;
+
+c.instantiate_part(Resistor0603::new("10k").dnp());
+c.instantiate_part(Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL"));
+```
+
+The methods return an `Overridden`, on which they can be chained:
+
+| Method | Overrides |
+|---|---|
+| `with_value`, `with_footprint` | the value, the footprint |
+| `with_field` | a field: replaces that of the part or appends one; not the value or the footprint, which is the error `ReservedFieldName` |
+| `dnp`, `exclude_from_bom`, `exclude_from_board` | sets the flag |
+| `with_spice` | the SPICE description (below) |
+| `with_spice_params` | instance parameters of the SPICE elements (below) |
+| `with_tolerance`, `with_param_tolerance` | the tolerance of the value or of a parameter, for corners and Monte Carlo ([`verification.md`](verification.md#5-tolerances) section 5) |
+| `with_ratings` | the maximum ratings, for the stress check ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
+| `with_schematic_symbols` | the symbols in a schematic drawing ([`schematic.md`](schematic.md#3-symbols) section 3) |
+
+The KiCad overrides do not change what is simulated, and `to_spice`
+warns where that may be a mistake: about a DNP part, which is still simulated (`DnpSimulated`),
+and about a value given by `with_value` that the `R`, `C` or `L` element of the part does not have
+(`SimulatedValueDiffers`). Both are silent if the instance has a `with_spice`, such as
+`.dnp().with_spice(SpicePartInfo::Excluded)` to leave the part out of the simulation too.
+
+`with_spice` replaces the SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
+[`spice_netlist_usage.md`](spice_netlist_usage.md#2-defining-parts) section 2), e.g. of a part
+whose model `kicad_part!` cannot convert:
+
+```rust
+// An ideal amplifier for the first unit of a dual op-amp without a model (`spice: none`).
+let amp = Lm358Soic::new().with_spice(
+    SpicePartInfo::element(SpiceElement::new('E', ["1", "4", "3", "2"], "100k"))
+        .with_unused_pins(["5", "6", "7", "8"]),
+);
+```
+
+`with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
+those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance; one the
+subcircuit does not have is an error of `to_spice`
+([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
+section 3).
+
+The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
+against the symbol and footprint), and a different pin set is a different part.
 
 ## 3. Nodes, parts and subcircuits
 
@@ -254,7 +308,8 @@ for unit in 1..=4 {
   ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5) by giving it a `SharedPart` of its own,
   made by another builder: `CircuitBuilder::<()>::new().shared_part(Lm339::new())`.
 
-[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs) places the four comparators of an LM339 in four channels.
+[`examples/comparator_bank.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/comparator_bank.rs)
+places the four comparators of an LM339 in four channels.
 
 ### 3.3 Boards
 
@@ -300,14 +355,13 @@ or on each [board](boards.md#1-boards) (`supply/R1`).
 - Sheet paths are made from the instance names of the subcircuits (`/amp_left/stage#1/`).
   `/` in names is written as `{slash}`, so `{` is not allowed in explicit names and labels.
 - A net with several names is not an error (as in KiCad). The name is chosen by:
-  global over local (those outside the boards first), then the label in the shallower subcircuit instance, then the smallest name.
-  A `MultipleNetNames` warning is reported, and the other names still connect nets
-  (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`). Each board has its
-  own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one named
-  `load:GND` and `load:PGND` does.
-  `netlist::Net::labels` keeps every label of the net with the path of the instance it is in,
-  and `Net::label_names()` lists the names. ERC compares the names that different boards give a net
-  ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
+  global over local (those outside the boards first), then the label in the shallower subcircuit
+  instance, then the smallest name. A `MultipleNetNames` warning is reported, and the other names
+  still connect nets (a net labeled `ALPHA` and `ZED` is connected to another net labeled `ZED`). Each
+  board has its own names for a net, so a net named `supply:GND` and `load:GND` gives no warning; one
+  named `load:GND` and `load:PGND` does. `netlist::Net::labels` keeps every label of the net with the
+  path of the instance it is in, and `Net::label_names()` lists the names. ERC compares the names that
+  different boards give a net ([`erc.md`](erc.md#32-circuits-of-several-boards) section 3.2).
 - An unnamed net is named after one of its pins, as Eeschema does: `Net-(<ref>-<pin name>)`, or
   `Net-(<ref>-Pad<number>)` for a pin without a name or named as its pad number. A pin name shared
   by several pins of the part is followed by the pad (`Net-(U1-GND-Pad5)`); duplicate pins (on the

@@ -96,7 +96,8 @@ with the same nickname.
 
 Parts that differ only in the footprint or in fields do not need a declaration each. Declare the part
 once, and override the rest per instance with `PartExt`
-([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2), in a function if it is used often:
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1), in a function if it is used
+often:
 
 ```rust
 /// The 10k resistor of the board, with its order number.
@@ -105,14 +106,15 @@ fn r_10k() -> impl Part {
 }
 ```
 
-**`with_footprint` is not checked against the footprint when compiling.** The macro reads the footprint given in the
-declaration, and a pin without a pad, or a pad without a pin, is a compile error (section 3). A
-footprint given with `with_footprint` is never read, neither when compiling nor by `to_kicad`: a
-name that does not exist, or a pad that is missing, is not an error there, and an exposed pad that the
-part does not have is left unconnected. `cargo cuprite check-footprints` finds all three in the
-netlist ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8): run it in CI. Use
-`with_footprint` only between footprints with the same pads (0603 and 0805 of a resistor), and declare another part for a package with other
-pads. The ratings (`ratings`) stay those of the declaration too; change them with `with_ratings`.
+**`with_footprint` is not checked against the footprint when compiling.** The macro reads the
+footprint given in the declaration, and a pin without a pad, or a pad without a pin, is a compile
+error (section 3). A footprint given with `with_footprint` is never read, neither when compiling nor
+by `to_kicad`: a name that does not exist, or a pad that is missing, is not an error there, and an
+exposed pad that the part does not have is left unconnected. `cargo cuprite check-footprints` finds
+all three in the netlist ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8): run it
+in CI. Use `with_footprint` only between footprints with the same pads (0603 and 0805 of a resistor),
+and declare another part for a package with other pads. The ratings (`ratings`) stay those of the
+declaration too; change them with `with_ratings`.
 
 ## 3. Pins and pads
 
@@ -195,7 +197,8 @@ pads. The ratings (`ratings`) stay those of the declaration too; change them wit
 
 ## 4. Simulation (`spice()`)
 
-With `spice: auto`, the SPICE description is derived from the symbol, following KiCad (9 and 10 derive the same elements):
+With `spice: auto`, the SPICE description is derived from the symbol, following KiCad (9 and 10 derive
+the same elements):
 
 | Symbol | Element |
 |---|---|
@@ -227,11 +230,11 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   (`per` 0 and `np` 1), as KiCad means it
   ([`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md#33-values-and-sources)
   section 3.3). The noise and random sources (`WHITENOISE`, `RANDUNIFORM`, ...) are not supported.
-- Values (the `Value`, and `Sim.Params` `r=` / `c=` / `l=` and the numbers of sources) are numbers in KiCad's notation,
-  converted to SPICE's as KiCad does: SI prefixes with `M` for mega (`1M` -> `1Meg`; SPICE reads `M`
-  as milli), the RKM code (`4k7` -> `4.7k`, `2R2` -> `2.2`), and an optional unit (`100nF`, `1kΩ`).
-  Other text is an error (at compile time, or in `new` for `value: param`). The parameters of
-  built-in models are converted when they are such numbers, and written as is otherwise
+- Values (the `Value`, and `Sim.Params` `r=` / `c=` / `l=` and the numbers of sources) are numbers in
+  KiCad's notation, converted to SPICE's as KiCad does: SI prefixes with `M` for mega (`1M` -> `1Meg`;
+  SPICE reads `M` as milli), the RKM code (`4k7` -> `4.7k`, `2R2` -> `2.2`), and an optional unit
+  (`100nF`, `1kΩ`). Other text is an error (at compile time, or in `new` for `value: param`). The
+  parameters of built-in models are converted when they are such numbers, and written as is otherwise
   (expressions); the parameters of subcircuits are written as is.
 - The device letter comes from the model (`Q` for `NPN`, `M` for `NMOS`, `X` for `SUBCKT`), and the
   element name gets it prepended when the reference does not start with it (`XU1`, `MQ2`), as in KiCad.
@@ -241,9 +244,10 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   A pin in stacked pin notation is one pin of the model (`Sim.Pins` `[4,6]=vee`), connected
   through its first pad; its other pads, connected inside the part, are unused. (KiCad 10.0.8's
   SPICE export leaves such a pin unconnected, `NC-<ref>-<n>`.)
-- `Sim.Library` paths: `${KICAD<n>_SYMBOL_DIR}` of any version (`${KICAD9_SYMBOL_DIR}`, `${KICAD10_SYMBOL_DIR}`) is the symbol directory
-  used, `${KIPRJMOD}` (KiCad's project directory) is `sim_library_dir`, other `${VAR}` are
-  environment variables, and relative paths are relative to `sim_library_dir`. The library is read (with the files it `.include`s) to find the model and to
+- `Sim.Library` paths: `${KICAD<n>_SYMBOL_DIR}` of any version (`${KICAD9_SYMBOL_DIR}`,
+  `${KICAD10_SYMBOL_DIR}`) is the symbol directory used, `${KIPRJMOD}` (KiCad's project directory) is
+  `sim_library_dir`, other `${VAR}` are environment variables, and relative paths are relative to
+  `sim_library_dir`. The library is read (with the files it `.include`s) to find the model and to
   check the pin mapping against the `.subckt` ports and the model type against `Sim.Device`.
 - `sim_model: include` (default) writes `.include "<absolute path>"` in the deck.
   `sim_model: inline` copies the definition, and the top-level definitions it refers to by name,
@@ -253,7 +257,7 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or
   `spice: excluded` explicitly. To simulate such a part anyway, give its SPICE description by
   hand to an instance with `PartExt::with_spice`
-  ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#2-kicad-information-of-parts) section 2). A
+  ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1). A
   `.subckt` built from XSPICE code models is a `SUBCKT` like any other; files its code models read
   are handled as in [`spice_part_macro.md`](spice_part_macro.md#5-xspice-code-models) section 5.
 - Built-in models are named after the generated type and the hash of the model
@@ -313,7 +317,8 @@ mapped pin. A list of models with suffixes (`sim: [{ ..., suffix: "A" }, ...]`) 
 single-amplifier model for each unit. `library: deferred("${VAR}/...")` and
 `library: external { ... }` are libraries that may be missing until the SPICE netlist is made
 ([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and
-5). See [`spice_part_macro.md`](spice_part_macro.md) for the keys, the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
+5). See [`spice_part_macro.md`](spice_part_macro.md) for the keys, the checks and the dialects, and
+for `spice_part!`, which makes a part from a model alone.
 
 ### 4.2 IBIS models
 
@@ -426,16 +431,17 @@ inductor (0603), diode (SOD-123), LED (0603), single op-amp (SOT-23-5) and dual 
 with SPICE models (`libs/symbols/cuprite_basic.sp`: a generic diode and LED, and a single-pole
 op-amp with a gain of 100k and a gain-bandwidth of 1 MHz, without supply rails,
 with the offset voltage as the parameter `vos`, or `vos1` and `vos2` for the dual).
-It is generated by `tools/generate_basic_library.py` from the common pinouts of the packages and
-nominal dimensions; nothing is copied from the KiCad libraries. Regenerate it after editing the script.
+It is made from the common pinouts of the packages and nominal dimensions; nothing is copied from the
+KiCad libraries.
 
 `cuprite_wire::basic` has the parts generated from it (`Resistor0603`, `Capacitor0603`,
 `Inductor0603`, `DiodeSod123`, `Led0603`, `OpAmpSot23`, `DualOpAmpSoic8`; all take the value as a
 constructor argument, the op-amps' models are inlined). They have typical ratings for the stress
-check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress)). To import their netlists into pcbnew, add
-`libs/footprints/cuprite_basic.pretty` to the footprint library table as `cuprite_basic`: `cargo cuprite footprints` copies it into the project
-([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8). The check scripts in `tools/` add it
-themselves.
+check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress)). To import
+their netlists into pcbnew, add `libs/footprints/cuprite_basic.pretty` to the footprint library table
+as `cuprite_basic`: `cargo cuprite footprints` copies it into the project
+([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8). The check scripts in `tools/`
+add it themselves.
 
 ## 8. Verifying
 
