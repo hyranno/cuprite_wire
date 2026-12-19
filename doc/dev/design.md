@@ -466,7 +466,11 @@ the text of a `Value` field.
   and does not judge them: what a value sets is known only to the tests of the circuit. A value is
   replaced only by values that stay, also in the combinations of two, so that following one suggestion
   never undoes another. Combinations are listed only for a value with a close one: without this limit
-  nearly every board would have rows like 20k = 10k + 10k, which save nothing worth the parts.
+  nearly every board would have rows like 20k = 10k + 10k, which save nothing worth the parts. They need
+  at most half the error of the close value, as one that is hardly better (4.7n in series with 220n for
+  3.9n) is not worth a part more either. A value to keep (`keeping`) still replaces others, as that
+  does save a kind of part; a value of the list that the BOM does not have is no error, so that one
+  list serves several boards and outlives a change of the circuit.
   Finding the dividers of a circuit is left out, as the netlist does not tell them from other pairs of
   resistors; `divider` takes the values and the ratio instead.
 - **The series is not the tolerance of a part.** `ESeries::tolerance` is the usual pairing only;

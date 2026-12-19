@@ -223,8 +223,8 @@ assert!(bom.row("TP1").is_none()); // excluded from the BOM
 **Fewer kinds of parts.** `bom.close_values(&options)` lists the values that another value of the same
 kind of part is close to (a ratio of at most `max_ratio`, 1.25 by default, which neighbors in E12
 have): the value used less becomes the one used more. Where two parts of the values that stay make
-the value more exactly, in series or in parallel, they are listed too (`combinations`, at most
-`max_combinations`, 3 by default), with the number of parts they add.
+the value with at most half the error, in series or in parallel, they are listed too (`combinations`,
+at most `max_combinations`, 3 by default), with the number of parts they add.
 
 ```rust
 use cuprite_wire::kicad::{BomOptions, CloseValueOptions};
@@ -247,6 +247,13 @@ for suggestion in bom.close_values(&CloseValueOptions::default().ignoring("MPN")
   tolerance or a voltage rating, has to be a column (`with_field`). A column that follows the value,
   as a part number or a description, makes every value a kind of its own, and nothing is found: name
   it with `ignoring`.
+- To turn down a suggestion for good, keep both of its values: `.keeping("3.9n").keeping("4.7n")`.
+  A value to keep is not replaced, but others may be replaced by it: with `3.9n` alone, the suggestion
+  can come back as `4.7n -> 3.9n`. The values are compared as numbers (`4k7` is `4.7k`) and hold for
+  resistors, capacitors and inductors alike. Values that the board does not have are ignored, so
+  several boards can share the options; text that is not a positive number panics.
+- To list only combinations with a small error, remove the others before printing:
+  `suggestion.combinations.retain(|c| c.error.abs() < 0.05)` (with `for mut suggestion in ...`).
 - These are suggestions, not mistakes. Change the value and run the tests of the circuit (ERC and
   SPICE), which tell whether it still works, as far as they cover what the value sets. For a divider,
   which depends on the ratio, choose both values with `values::divider`
