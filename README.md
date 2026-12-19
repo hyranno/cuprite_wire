@@ -35,15 +35,16 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
 - **SPICE simulation.** A subcircuit is placed in a test bench with simulation-only sources and
   simulated with ngspice from `cargo test`. Digital stimuli (UART, PWM, open-drain lines) drive it
   through the electrical models of the pins, or through the IBIS models of the I/O buffers
-  (feature `ibis`, read by `cuprite_wire_ibis`), and a Rust model of a microcontroller's firmware can
-  read and drive it in a closed loop (co-simulation), including firmware code written against the
-  `embedded-hal` traits (`cuprite_wire_embedded_hal`), and Verilog designs run in the circuit
-  through XSPICE (built with Verilator). A co-simulation can also run in a web page, built for
-  WebAssembly, with controls the page changes while the circuit runs (`cuprite_wire_web`). Vendor
-  models written for PSpice or LTspice are read as they are, through ngspice's compatibility modes;
-  those that may not be redistributed are declared by the parts and downloaded with `cargo cuprite`.
+  (feature `ibis`, read by `cuprite_wire_ibis`). Vendor models written for PSpice or LTspice are read
+  as they are, through ngspice's compatibility modes; those that may not be redistributed are
+  declared by the parts and downloaded with `cargo cuprite`.
   The simulation covers the circuit, not the layout: parasitics of traces and coupling between parts
   are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3.6).
+- **Co-simulation.** A Rust model of a microcontroller's firmware can read and drive the simulated
+  circuit in a closed loop, including firmware code written against the `embedded-hal` traits
+  (`cuprite_wire_embedded_hal`), and Verilog designs run in the circuit through XSPICE (built with
+  Verilator). A co-simulation can also run in a web page, built for WebAssembly, with controls the
+  page changes while the circuit runs (`cuprite_wire_web`).
 - **Verification.** Tests measure what the simulations give (rise times, overshoot, distortion,
   gains, bandwidths, stability margins, noise), run them over the tolerances of the parts (corners
   and Monte Carlo), and compare them with the limits of a specification in a report that shows the

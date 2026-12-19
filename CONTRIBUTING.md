@@ -161,7 +161,7 @@ Some hits were looked at and left as they are:
 | [`doc/dev/ibis.md`](doc/dev/ibis.md) | KiCad's IBIS conversion, how to reproduce it, and the design of the IBIS support |
 | [`doc/dev/design.md`](doc/dev/design.md) | design decisions about the API and their reasons, by topic |
 | [`doc/dev/wasm.md`](doc/dev/wasm.md) | building ngspice for WebAssembly (`tools/build_ngspice_wasm.sh`), linking it into a Rust program, checking `cuprite_wire_web` in Node (`cargo xtask wasm`), CI and GitHub Pages, and the speed of its solvers |
-| [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice |
+| [`doc/dev/verifying.md`](doc/dev/verifying.md) | the tests and the scripts in `tools/` that check the output against KiCad and ngspice, and generating the basic library |
 
 The user documentation is listed in [`README.md`](README.md#documentation).
 
