@@ -1,5 +1,5 @@
 (export (version "E")
-  (design (tool "cuprite_wire 0.8.0"))
+  (design (tool "cuprite_wire 0.9.0"))
   (components
     (comp (ref "R1")
       (value "10k")

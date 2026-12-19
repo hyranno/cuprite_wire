@@ -68,7 +68,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cargo-cuprite"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire_kicad_lib",
  "proc-macro2",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "cuprite_wire"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire_ibis",
  "cuprite_wire_kicad_lib",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "cuprite_wire_embedded_hal"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire",
  "embassy-futures",
@@ -193,11 +193,11 @@ dependencies = [
 
 [[package]]
 name = "cuprite_wire_ibis"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "cuprite_wire_kicad_lib"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire_ibis",
  "sha2",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "cuprite_wire_macros"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire_kicad_lib",
  "proc-macro2",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "cuprite_wire_web"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cuprite_wire",
 ]
