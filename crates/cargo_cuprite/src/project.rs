@@ -1,4 +1,4 @@
-//! The crates of a project that may declare models: those depending on `cuprite_wire`, from
+//! The crates of a project that may declare models and footprints: those depending on `cuprite_wire`, from
 //! `cargo metadata`.
 
 use std::{
@@ -8,6 +8,8 @@ use std::{
 };
 
 use serde_json::Value;
+
+use crate::footprints::Declaration;
 
 const CUPRITE_WIRE: &str = "cuprite_wire";
 
@@ -72,8 +74,13 @@ pub fn walk(dir: &Path, sources: bool, file: &mut impl FnMut(PathBuf)) -> Result
 pub struct Project {
     /// Those which depend on `cuprite_wire`, directly or not, with all their features.
     pub packages: Vec<Package>,
-    /// Why the declarations in the `Cargo.toml` of other packages are not used.
+    /// Why the declarations of models in the `Cargo.toml` of other packages are not used.
     pub skipped: Vec<String>,
+    /// What `cuprite_wire` and the packages depending on it declare as footprints, for those from
+    /// outside the workspace: the project has the files of the others already.
+    pub footprints: Vec<Declaration>,
+    /// As `skipped`, for footprints.
+    pub skipped_footprints: Vec<String>,
 }
 
 /// The project in the current directory, or that with the `Cargo.toml` given.
@@ -127,6 +134,7 @@ fn select(metadata: &Value) -> Option<Project> {
         let name = package["name"].as_str()?;
         let version = package["version"].as_str()?;
         let member = members.contains(id);
+        let footprints = &package["metadata"][CUPRITE_WIRE]["footprints"];
         if !dependents.contains(id) {
             let models = package["metadata"][CUPRITE_WIRE]["models"].as_object();
             if models.is_some_and(|models| !models.is_empty()) {
@@ -135,9 +143,23 @@ fn select(metadata: &Value) -> Option<Project> {
                      are skipped, as the crate does not depend on cuprite_wire"
                 ));
             }
+            if !footprints.is_null() && !member {
+                project.skipped_footprints.push(format!(
+                    "{name} {version}, Cargo.toml: the footprints in [package.metadata.cuprite_wire] are \
+                     skipped, as the crate does not depend on cuprite_wire"
+                ));
+            }
             continue;
         }
-        // cuprite_wire declares none itself; its tests do, where it is developed.
+        let manifest = PathBuf::from(package["manifest_path"].as_str()?);
+        if !member {
+            project.footprints.push(Declaration {
+                package: format!("{name} {version}"),
+                root: manifest.parent()?.to_path_buf(),
+                footprints: footprints.clone(),
+            });
+        }
+        // cuprite_wire declares no models itself; its tests do, where it is developed.
         if wires.contains(id) && !member {
             continue;
         }
@@ -159,7 +181,7 @@ fn select(metadata: &Value) -> Option<Project> {
         project.packages.push(Package {
             name: name.to_string(),
             version: version.to_string(),
-            manifest: package["manifest_path"].as_str()?.into(),
+            manifest,
             sources,
         });
     }
@@ -259,6 +281,47 @@ mod tests {
                  skipped, as the crate does not depend on cuprite_wire"
             ]
         );
+    }
+
+    /// The footprints of the crates from outside the workspace, `cuprite_wire` included.
+    #[test]
+    fn test_footprints() {
+        let with = |name: &str| {
+            let mut package = package(name, &[("lib", "src/lib.rs")]);
+            let footprints = json!([format!("{name}.pretty")]);
+            package["metadata"] = json!({ "cuprite_wire": { "footprints": footprints } });
+            package
+        };
+        let metadata = json!({
+            "packages": [
+                with("cuprite_wire"), with("parts"), package("old", &[]), with("board"),
+                with("forgotten"),
+            ],
+            "workspace_members": ["board"],
+            "resolve": { "nodes": [
+                { "id": "board", "dependencies": ["parts", "old", "forgotten"] },
+                { "id": "parts", "dependencies": ["cuprite_wire"] },
+                { "id": "old", "dependencies": ["cuprite_wire"] },
+                { "id": "forgotten", "dependencies": [] },
+            ] },
+        });
+        let project = select(&metadata).unwrap();
+        let declaration = |name: &str, footprints: Value| Declaration {
+            package: format!("{name} 1.0.0"),
+            root: format!("/{name}").into(),
+            footprints,
+        };
+        assert_eq!(
+            project.footprints,
+            [
+                declaration("cuprite_wire", json!(["cuprite_wire.pretty"])),
+                declaration("parts", json!(["parts.pretty"])),
+                declaration("old", Value::Null),
+            ]
+        );
+        assert_eq!(project.skipped_footprints.len(), 1);
+        assert!(project.skipped_footprints[0].starts_with("forgotten 1.0.0, Cargo.toml: "));
+        assert!(project.skipped.is_empty());
     }
 
     #[test]

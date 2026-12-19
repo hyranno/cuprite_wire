@@ -2,7 +2,8 @@
 
 A cargo subcommand for projects made with [cuprite_wire](https://crates.io/crates/cuprite_wire). It
 gets the SPICE and IBIS models of vendors which parts declare (`library: external { ... }`), but which
-may not be distributed with them.
+may not be distributed with them, and copies the footprint libraries of cuprite_wire and of crates of
+parts into the project.
 
 ```sh
 cargo install cargo-cuprite
@@ -14,13 +15,16 @@ cargo install cargo-cuprite
 | `cargo cuprite fetch [name]...` | downloads the missing ones, after showing where from and asking (`--yes` does not ask) |
 | `cargo cuprite add <path>...` | takes the declared files from files, directories and zip archives you downloaded |
 | `cargo cuprite hash <file>...` | prints the lines for `files` of a declaration |
+| `cargo cuprite footprints <directory>` | copies the footprint libraries of the crates the project uses into a directory of it, and prints the lines for `fp-lib-table` (`--check` only compares the copies) |
 
 Only files with the declared SHA-256 are used, and only `https://` URLs. The models are kept in
 `$CUPRITE_WIRE_MODELS_DIR`, or in the cache directory of the user. Builds and simulations download
 nothing themselves.
 
 See [`doc/vendor_models.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/vendor_models.md#6-getting-the-models)
-section 6.
+section 6 for the models, and
+[`doc/getting_started.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/getting_started.md#8-into-pcbnew)
+section 8 for the footprints.
 
 ## License
 

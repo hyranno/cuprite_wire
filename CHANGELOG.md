@@ -25,6 +25,11 @@ break the API).
 - `full_duplex` of `cuprite_wire_embedded_hal` gives the model of an SPI chip the bytes of a transaction
   as the chip sees them, however the driver splits them into operations, and the byte sent where
   embedded-hal does not define it is the model's choice.
+- `cargo cuprite footprints <directory>` copies the footprint libraries of `cuprite_wire` and of the
+  other crates a project uses into a directory of it, and prints the lines for `fp-lib-table`, so that
+  the KiCad project opens on every machine. With `--check` it fails if the copies differ. A crate
+  declares its libraries with `footprints = ["libs/my_parts.pretty"]` in
+  `[package.metadata.cuprite_wire]` of its `Cargo.toml`.
 
 ### Changed
 

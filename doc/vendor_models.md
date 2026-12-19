@@ -250,6 +250,19 @@ they are looked up. Install it with `cargo install cargo-cuprite`, and run it in
 6. Check that no model is in the package (section 3), and say in the documentation of the crate which
    parts need `cargo cuprite fetch` to be simulated.
 
+**Footprint libraries** in the crate are of use only where pcbnew finds them. Declare them in its
+`Cargo.toml`, so that `cargo cuprite footprints <directory>` copies them into the projects that use the
+crate ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8):
+
+```toml
+[package.metadata.cuprite_wire]
+footprints = ["libs/my_parts.pretty"]   # relative to this Cargo.toml
+```
+
+The name of the directory is the nickname the parts use (`my_parts:SOIC-8`). Choose one that no other
+crate has: two different libraries with the same name are an error. Check with `cargo package --list`
+that the directory is in the package.
+
 In CI, run `cargo cuprite fetch --yes` before step 4 if the terms of the vendor allow it, and keep the
 models out of artifacts and caches that others can read. Tests that make a SPICE netlist of
 the parts fail without the models; those of ERC, the KiCad netlist and netlist snapshots do not.
@@ -260,6 +273,8 @@ the parts fail without the models; those of ERC, the KiCad netlist and netlist s
 2. `cargo cuprite fetch` downloads what has a `url`. Get the rest from the pages it shows, and give the files
    to `cargo cuprite add`.
 3. Run the simulation. Nothing has to be compiled again.
+
+For pcbnew, `cargo cuprite footprints <directory>` copies the footprint libraries the crate declares.
 
 **A model of your own beside the vendor's** lets others simulate a circuit without getting anything.
 Give it under another name, so that which one is simulated is always visible, and let the

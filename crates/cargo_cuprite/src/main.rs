@@ -1,11 +1,13 @@
 //! `cargo cuprite`: gets the SPICE and IBIS models the parts of a project declare with `external`, which
-//! may not be distributed with them. See `doc/vendor_models.md` of `cuprite_wire`.
+//! may not be distributed with them, and copies the footprint libraries of its crates into it. See
+//! `doc/vendor_models.md` of `cuprite_wire`.
 
 #![warn(clippy::format_push_string)]
 
 mod archive;
 mod config;
 mod download;
+mod footprints;
 mod models;
 mod project;
 mod scan;
@@ -25,7 +27,8 @@ use models::{Model, Store};
 
 const USAGE: &str = "\
 Gets the SPICE and IBIS models that the parts of a project made with cuprite_wire declare
-(`library: external { ... }`) but do not include.
+(`library: external { ... }`) but do not include, and copies the footprint libraries of the crates
+into the project.
 
 Usage: cargo cuprite <command> [options]
 
@@ -38,10 +41,13 @@ Commands:
                          downloaded
   hash <file>...         Print the lines for `files` of a declaration; for a zip archive, those of
                          the files in it
+  footprints <directory> Copy the footprint libraries of cuprite_wire and of the other crates the
+                         project uses into a directory of it, and print the lines for fp-lib-table
 
 Options:
   --manifest-path <path> The Cargo.toml of the project, if it is not in the current directory
   -y, --yes              fetch: do not ask
+  --check                footprints: copy nothing, and fail if the copies differ
   --toml                 hash: print the lines for Cargo.toml, not those for a macro
   -h, --help             Print this help
   -V, --version          Print the version
@@ -57,6 +63,7 @@ enum Action {
     Fetch { names: Vec<String>, yes: bool },
     Add(Vec<PathBuf>),
     Hash { files: Vec<PathBuf>, toml: bool },
+    Footprints { to: PathBuf, check: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,7 +78,7 @@ impl Args {
         let mut args = args.into_iter().peekable();
         // Cargo gives the name of the subcommand first.
         args.next_if(|arg| arg == "cuprite");
-        let (mut manifest, mut yes, mut toml) = (None, false, false);
+        let (mut manifest, mut yes, mut toml, mut check) = (None, false, false, false);
         let mut words = Vec::new();
         let mut only_words = false;
         while let Some(arg) = args.next() {
@@ -82,6 +89,7 @@ impl Args {
                 "-V" | "--version" => words.insert(0, "version".into()),
                 "-y" | "--yes" => yes = true,
                 "--toml" => toml = true,
+                "--check" => check = true,
                 "--manifest-path" => {
                     let path = args.next().ok_or("--manifest-path needs a path")?;
                     manifest = Some(path.into());
@@ -107,6 +115,9 @@ impl Args {
         if toml && command != "hash" {
             return Err("--toml is for hash".into());
         }
+        if check && command != "footprints" {
+            return Err("--check is for footprints".into());
+        }
         let action = match command.as_str() {
             "help" => Action::Help,
             "version" => Action::Version,
@@ -118,6 +129,13 @@ impl Args {
                 toml,
             },
             "fetch" => Action::Fetch { names: rest, yes },
+            "footprints" => match rest.as_slice() {
+                [to] => Action::Footprints {
+                    to: to.into(),
+                    check,
+                },
+                _ => return Err("footprints needs one directory to copy them into".into()),
+            },
             _ => {
                 return Err(format!(
                     "unknown command {command}; see cargo cuprite --help"
@@ -156,6 +174,15 @@ fn run() -> Result<(), String> {
         _ => {}
     }
     let project = project::project(args.manifest.as_deref())?;
+    if let Action::Footprints { to, check } = &args.action {
+        for message in &project.skipped_footprints {
+            eprintln!("warning: {message}");
+        }
+        for message in copy_footprints(&project.footprints, to, *check, &mut out)? {
+            eprintln!("warning: {message}");
+        }
+        return Ok(());
+    }
     let (models, unreadable) = models::collect(&project.packages)?;
     for message in project.skipped.iter().chain(&unreadable) {
         eprintln!("warning: {message}");
@@ -173,7 +200,7 @@ fn run() -> Result<(), String> {
             yes_or_ask(yes, question)
         }),
         Action::Add(paths) => app.add(&paths),
-        Action::Help | Action::Version | Action::Hash { .. } => Ok(()),
+        Action::Help | Action::Version | Action::Hash { .. } | Action::Footprints { .. } => Ok(()),
     }
 }
 
@@ -223,6 +250,92 @@ fn hash(files: &[PathBuf], toml: bool, out: &mut dyn Write) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// Copies the footprint libraries of the `declarations` into the directory `to`, or only compares them;
+/// returns the warnings.
+fn copy_footprints(
+    declarations: &[footprints::Declaration],
+    to: &Path,
+    check: bool,
+    out: &mut dyn Write,
+) -> Result<Vec<String>, String> {
+    let libraries = footprints::collect(declarations)?;
+    // An older version has the footprints, but does not say so.
+    let mut warnings: Vec<String> = (declarations.iter())
+        .filter(|d| d.package.starts_with("cuprite_wire ") && d.footprints.is_null())
+        .map(|d| {
+            format!(
+                "{} declares no footprint libraries in its Cargo.toml; those of `cuprite_wire::basic` are \
+                 declared from the version after 0.8.0 on",
+                d.package
+            )
+        })
+        .collect();
+    if libraries.is_empty() {
+        warnings.push("no crate from outside the project declares footprint libraries".into());
+        return Err(warnings.join("\n"));
+    }
+    let mut different = Vec::new();
+    for library in &libraries {
+        let differences = library.compare(to)?;
+        if !check {
+            library.write(to, &differences)?;
+        }
+        for (state, paths) in [
+            (
+                if check { "missing" } else { "added" },
+                &differences.missing,
+            ),
+            (
+                if check { "different" } else { "replaced" },
+                &differences.changed,
+            ),
+        ] {
+            different.extend(
+                paths
+                    .iter()
+                    .map(|path| format!("{state}: {}", path.display())),
+            );
+        }
+        warnings.extend((differences.extra.iter()).map(|path| {
+            format!(
+                "{} is not a footprint of the crate (any more)",
+                path.display()
+            )
+        }));
+    }
+    let names: Vec<&str> = libraries.iter().map(|l| l.directory.as_str()).collect();
+    if different.is_empty() {
+        print(
+            out,
+            &format!("the copies are up to date: {}", names.join(", ")),
+        )?;
+    } else if check {
+        return Err(format!(
+            "the copies in {} are not those of the crates; run `cargo cuprite footprints` without \
+             --check\n  {}",
+            to.display(),
+            different.join("\n  ")
+        ));
+    } else {
+        print(out, &different.join("\n"))?;
+    }
+    if !check {
+        let current = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+        let (project, to) = footprints::from_kicad_project(to, &current)?;
+        let lines = libraries.iter().map(|library| library.table_line(&to));
+        print(
+            out,
+            &format!(
+                "\nfp-lib-table of a KiCad project in {} needs, in (fp_lib_table ...):\n{}",
+                // Windows puts this before a canonical path.
+                project.to_string_lossy().trim_start_matches(r"\\?\"),
+                lines.collect::<Vec<_>>().join("\n")
+            ),
+        )?;
+    }
+    Ok(warnings)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

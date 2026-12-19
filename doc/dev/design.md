@@ -1078,3 +1078,16 @@ Not checked:
     nearest entry; `include` and `--config` of cargo are not supported.
   - The certificates are those of the system, for networks with a proxy that has its own. The crypto
     provider is `aws-lc-rs`, as rustls deprecates `ring`.
+- **`cargo cuprite footprints` copies the footprint libraries of the crates into the project**, as the
+  place where cargo keeps a crate depends on the machine and the version and cannot be in a
+  `fp-lib-table` that is committed.
+  - The crates declare them (`[package.metadata.cuprite_wire] footprints`), `cuprite_wire` too: the
+    command knows no crate by name, and a crate of parts has the same problem. `cargo metadata` gives
+    the declaration with the directory of the version that is used.
+  - The crates of the workspace are left out: their files are in the project already, at a relative path.
+  - `fp-lib-table` is not written, only the lines for it are printed: the project may be elsewhere, and
+    the table has the lines of the user.
+  - Two different libraries with the same name are an error (also from two versions of `cuprite_wire`),
+    as the netlist does not tell which is meant. Everything is checked before anything is written.
+  - A footprint only the copy has is a warning: it may be one of the user, or one the crate has removed,
+    which the board may still use. Line ends are not compared, as git may change them.
