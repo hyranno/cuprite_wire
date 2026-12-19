@@ -40,8 +40,8 @@ by `cuprite_wire`, which writes the subcircuits ([`ibis.md`](ibis.md)).
 
 For a KiCad symbol simulating an IBIS pin (`Sim.Device IBIS`, or KiCad's
 `Simulation_SPICE:IBIS_DRIVER` with the model given in the macro), `kicad_part!` generates a part
-with the symbol's pins instead ([`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice)
-section 4, "IBIS models"); it shares the checks of `ibis_part!`.
+with the symbol's pins instead ([`kicad_part_macro.md`](kicad_part_macro.md#42-ibis-models)
+section 4.2); it shares the checks of `ibis_part!`.
 
 ## 1. Options
 
@@ -118,7 +118,7 @@ for SPICE models (sections 2 and 3 there).
 ## 5. Files that may be missing
 
 The `library` of `ibis_part!`, and of the `ibis` block of `kicad_part!`
-([`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice) section 4), can be a file that is not
+([`kicad_part_macro.md`](kicad_part_macro.md#42-ibis-models) section 4.2), can be a file that is not
 needed to compile, so that a crate with the part can be published:
 
 ```rust

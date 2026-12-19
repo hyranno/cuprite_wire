@@ -70,7 +70,7 @@ fn spice(&self) -> Option<SpicePartInfo> {
     are deduplicated by name (case-insensitively); different definitions with one name are an error.
     Models written for PSpice or LTspice are marked with `.pspice()` / `.ltspice()`
     (`ModelSource::include(path).pspice()`), so that ngspice reads them in its compatibility
-    mode (section 5).
+    mode (section 5.3).
 - `SpiceElement::from_library(library, args, pins)` is an element of a model library that is **read
   when the SPICE netlist is made**. Use it where the file may be missing, such as a vendor's model
   that may not be redistributed: ERC, the KiCad netlist, the BOM and the schematic work without it.
@@ -171,7 +171,7 @@ Analyses and stimuli belong to the test, not to the circuit:
   For a subcircuit (a `spice_part!`, a `kicad_part!` with `sim`, a `Behavioral`), they override
   the defaults of its `params:` for that instance, e.g. the time a fault starts, without a control
   pin or a global net. A parameter the subcircuit does not have is an error of `to_spice`
-  (`UnknownSpiceParam`, section 4), since ngspice would simulate the default without one.
+  (`UnknownSpiceParam`, section 4.2), since ngspice would simulate the default without one.
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
   The `.control` block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
@@ -215,8 +215,8 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `device_parameter` probes a parameter of a device (`p` and `i` of a resistor, `id` of a diode,
   `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
   `save all <vectors>` before an analysis with one, as ngspice records them only when saved
-  ([Verifying a circuit in tests](verification.md) 7 checks the parts against their ratings
-  with them).
+  ([`verification.md`](verification.md#7-ratings-and-stress) section 7 checks the parts against their
+  ratings with them).
 - **The sign of a current**: `current` is the current flowing into the positive pin of the
   voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
@@ -232,14 +232,14 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   (the voltage at the start of a `Tran` with `with_uic`) and `deck.nodeset(net, volts)?` adds
   `.nodeset` (a first guess for the operating point). The net is checked like a probe, whereas
   ngspice ignores a `.ic` directive on an unknown node and starts from 0 V, with a warning only
-  (`Simulation::warnings()`, section 5).
+  (`Simulation::warnings()`, section 5.2).
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
   `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records
-  its noise densities without probes ([Verifying a circuit in tests](verification.md) 3).
-  Add the probes with `probe` or
-  `probes`, then add the analysis to the deck. Invalid values panic when the analysis is made
+  its noise densities without probes ([`verification.md`](verification.md#3-noise) section 3).
+  Add the probes with `probe` or `probes`, then add the analysis to the deck. Invalid values panic
+  when the analysis is made
   (a step or stop time that is not finite and positive, a start time not before the stop, a DC
   step going away from the stop, zero AC points or a frequency range that is empty or not
   finite), rather than when ngspice rejects or ignores them. A deck writes each typed analysis with a `wrdata`
@@ -250,8 +250,9 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   [Verifying a circuit in tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`, `im`,
   `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
   `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
-  [Verifying a circuit in tests](verification.md) 2) or `NoiseResult` for `Noise`. The
-  result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
+  [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or
+  `NoiseResult` for `Noise`.
+  The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or an
   analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.
 - Mix them with string commands: `meas`, `let`/`print` and other commands stay in `control`. A

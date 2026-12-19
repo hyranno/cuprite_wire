@@ -65,7 +65,7 @@ corner. There are three ways to get one:
 | Gives | `IbisBuffer`, `IbisDiffBuffer`, `IbisSeries` | the same, one function per pin | a part (driver or receiver) with the pins of a KiCad symbol |
 | The pin is checked | when the test runs (`Err`) | at compile time | at compile time |
 | Use for | files chosen at run time, tools | test benches | KiCad symbols with `Sim.Device IBIS` |
-| Documented in | this document | [`ibis_part_macro.md`](ibis_part_macro.md) | [`kicad_part_macro.md`](kicad_part_macro.md#4-simulation-spice) section 4 |
+| Documented in | this document | [`ibis_part_macro.md`](ibis_part_macro.md) | [`kicad_part_macro.md`](kicad_part_macro.md#42-ibis-models) section 4.2 |
 
 ```rust
 let ibs = read_file("mcu.ibs")?; // or cuprite_wire::ibis::parse(&text)

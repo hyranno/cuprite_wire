@@ -47,7 +47,7 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 
 | Key | Value | Default |
 |---|---|---|
-| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")`, `external { ... }` or `external("name")` if it may be missing ([`vendor_models.md`](vendor_models.md) sections 4 and 5) | required |
+| `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")`, `external { ... }` or `external("name")` if it may be missing ([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and 5) | required |
 | `name` | the `.subckt` or `.model` (case-insensitive) | required |
 | `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`. An error if the model is another one | that of the model; required for a `.model` with `deferred` or `external` |
 | `ports` | `["IN+", ...]`: the ports of the model, all of them, which are the pins in this order | those in the library; required for a `.subckt` with `deferred` or `external` |

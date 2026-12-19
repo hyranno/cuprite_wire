@@ -207,7 +207,7 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
 | `Sim.Device` `V` `I` with `Sim.Type` `SIN` `PULSE` `EXP` `AM` `SFFM` `PWL` | the waveform of `Sim.Params` (`SIN( 0 1 1k )`), as KiCad writes it (see below) |
 | `Sim.Device` `D`, `NPN` `PNP` (Gummel-Poon), `NMOS` `PMOS` (`VDMOS`, `MOS1`), `NJFET` `PJFET` (Shichman-Hodges) | a built-in model `.model __<TypeName>_<hash> <type> <Sim.Params>`, or the `.model` `Sim.Name` of `Sim.Library` |
 | `Sim.Device` `SUBCKT` with `Sim.Library` and `Sim.Name` | `X` element with the `.subckt` and `Sim.Params` as parameters |
-| `Sim.Device` `IBIS` (KiCad 10) | the driver or receiver of a pin of an IBIS file (feature `ibis`; see "IBIS models" below) |
+| `Sim.Device` `IBIS` (KiCad 10) | the driver or receiver of a pin of an IBIS file (feature `ibis`; section 4.2) |
 
 - Sources take the `Sim.Params` of KiCad's source symbols (`Simulation_SPICE:VSIN`, `VPULSE`, ...),
   in this order, each followed by `ac` and `ph`:
@@ -267,7 +267,9 @@ With `spice: auto`, the SPICE description is derived from the symbol, following 
   ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
   section 4).
 
-**The `sim` block.** When the symbol has no (or wrong) `Sim.*` fields, e.g. a vendor's symbol,
+### 4.1 The `sim` block
+
+When the symbol has no (or wrong) `Sim.*` fields, e.g. a vendor's symbol,
 give the model and the mapping in the macro. The keys are those of `Sim.*`, with the pins mapped
 by number to the `.subckt` ports, as in `Sim.Pins`:
 
@@ -313,7 +315,9 @@ single-amplifier model for each unit. `library: deferred("${VAR}/...")` and
 ([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and
 5). See [`spice_part_macro.md`](spice_part_macro.md) for the keys, the checks and the dialects, and for `spice_part!`, which makes a part from a model alone.
 
-**IBIS models** (feature `ibis`). A symbol with `Sim.Device IBIS` is a pin (or a differential
+### 4.2 IBIS models
+
+With the feature `ibis`, a symbol with `Sim.Device IBIS` is a pin (or a differential
 pair) of an IBIS file, as KiCad 10 simulates it, and the generated type holds the part of
 `cuprite_wire::spice::ibis` that simulates it ([`ibis.md`](ibis.md)):
 

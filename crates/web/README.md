@@ -101,3 +101,6 @@ On a host that cannot set the headers (e.g. GitHub Pages), `ensureCrossOriginIso
 
 MIT. The module built with ngspice is also under the licenses of ngspice: mainly the Modified BSD
 license, and the LGPL for some parts (`numparam`, and KLU when built with it).
+
+[`probe`]: https://docs.rs/cuprite_wire_web/latest/cuprite_wire_web/fn.probe.html
+[`WebPanel`]: https://docs.rs/cuprite_wire_web/latest/cuprite_wire_web/struct.WebPanel.html
