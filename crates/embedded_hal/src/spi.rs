@@ -38,10 +38,13 @@ pub trait SpiChip {
     /// read (`Read`, the read buffer of `Transfer`, `TransferInPlace`).
     ///
     /// embedded-hal leaves to the implementation of the bus which words are sent during a `Read`
-    /// and after the end of a write buffer shorter than the read buffer of its `Transfer`. A model
-    /// takes them as 0x00. If they matter to the chip (it decodes a command while it sends data),
-    /// its driver should choose them with `Transfer` or `TransferInPlace`, as another
-    /// implementation may send others, such as 0xFF.
+    /// and after the end of a write buffer shorter than the read buffer of its `Transfer`. If they
+    /// matter to the chip (it decodes a command while it sends data), its driver should choose them
+    /// with `Transfer` or `TransferInPlace`.
+    ///
+    /// A driver may split the same bytes into operations in several ways. [`full_duplex`] gives them
+    /// as the chip sees them, one byte sent for each one received, with the undefined ones of the
+    /// model's choice.
     ///
     /// A blocking transaction takes no simulated time, `DelayNs` operations included: they are
     /// in `operations` for a chip that checks its timing, but do not advance the time. An async
@@ -51,6 +54,85 @@ pub trait SpiChip {
     /// If the chip sets an output to another level ([`DeviceIo::set`]), the transaction ends with
     /// the edge, so the firmware reads the new level after it; a blocking one ends before it.
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]);
+}
+
+/// Runs `f` on the bytes of a transaction as the chip sees them, whatever the operations they are
+/// split into: those the firmware sends while the chip select is low (`mosi`), and as many that the
+/// chip answers (`miso`, 0x00 until `f` writes them), which are then given to the operations that
+/// read. Returns what `f` returns. For use in [`SpiChip::transaction`].
+///
+/// ```
+/// use cuprite_wire::spice::cosim::DeviceIo;
+/// use cuprite_wire_embedded_hal::{SpiChip, full_duplex};
+/// use embedded_hal::spi::Operation;
+///
+/// /// Answers the register of the address in the first byte, from the second byte on.
+/// struct Registers([u8; 128]);
+///
+/// impl SpiChip for Registers {
+///     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
+///         full_duplex(operations, 0x00, |mosi, miso| match *mosi {
+///             [address, _] if address & 0x80 != 0 => {
+///                 miso[1] = self.0[usize::from(address & 0x7f)];
+///             }
+///             [address, value] => self.0[usize::from(address)] = value,
+///             _ => io.warn("a transaction that is not of 2 bytes"),
+///         });
+///     }
+/// }
+/// ```
+///
+/// `fill` is the byte sent where embedded-hal leaves it to the implementation of the bus: during a
+/// `Read`, and after the end of a write buffer shorter than the read buffer of its `Transfer`. A
+/// driver that works with 0x00 and with 0xFF does not depend on it. The bytes answered during a
+/// `Write`, or after the end of a read buffer shorter than the write buffer, are lost, as on the
+/// bus.
+///
+/// `DelayNs` operations have no bytes and are skipped: a chip that checks the time within a
+/// transaction looks at `operations` itself.
+pub fn full_duplex<R>(
+    operations: &mut [Operation<'_, u8>],
+    fill: u8,
+    f: impl FnOnce(&[u8], &mut [u8]) -> R,
+) -> R {
+    let mut mosi = Vec::new();
+    for operation in operations.iter() {
+        let end = mosi.len() + clocked_words(operation);
+        match operation {
+            Operation::Write(words) | Operation::Transfer(_, words) => {
+                mosi.extend_from_slice(words);
+            }
+            Operation::TransferInPlace(words) => mosi.extend_from_slice(words),
+            Operation::Read(_) | Operation::DelayNs(_) => {}
+        }
+        mosi.resize(end, fill);
+    }
+    let mut miso = vec![0x00; mosi.len()];
+    let result = f(&mosi, &mut miso);
+
+    let mut rest = miso.as_slice();
+    for operation in operations {
+        let (answered, after) = rest.split_at(clocked_words(operation));
+        rest = after;
+        match operation {
+            Operation::Read(words)
+            | Operation::Transfer(words, _)
+            | Operation::TransferInPlace(words) => words.copy_from_slice(&answered[..words.len()]),
+            Operation::Write(_) | Operation::DelayNs(_) => {}
+        }
+    }
+    result
+}
+
+/// The number of words on the bus during `operation`.
+pub(crate) fn clocked_words(operation: &Operation<'_, u8>) -> usize {
+    match operation {
+        Operation::Read(words) => words.len(),
+        Operation::Write(words) => words.len(),
+        Operation::Transfer(read, write) => read.len().max(write.len()),
+        Operation::TransferInPlace(words) => words.len(),
+        Operation::DelayNs(_) => 0,
+    }
 }
 
 /// A chip shared with the test, which keeps a clone to look at the chip or change it (make it fail)
@@ -140,5 +222,87 @@ impl spi::SpiDevice for SpiDeviceHandle {
     fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
         self.run(operations);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the operations on a chip answering 1, 2, 3, ...; returns the bytes sent.
+    fn count_up(operations: &mut [Operation<'_, u8>], fill: u8) -> Vec<u8> {
+        full_duplex(operations, fill, |mosi, miso| {
+            assert_eq!(miso, vec![0; mosi.len()]);
+            for (byte, count) in miso.iter_mut().zip(1..) {
+                *byte = count;
+            }
+            mosi.to_vec()
+        })
+    }
+
+    /// The same bytes on the bus, split in several ways.
+    #[test]
+    fn test_split_transactions() {
+        let mut data = [0xee; 2];
+        let mut operations = [Operation::Write(&[0xa0, 0xa1]), Operation::Read(&mut data)];
+        assert_eq!(count_up(&mut operations, 0x00), [0xa0, 0xa1, 0, 0]);
+        assert_eq!(data, [3, 4]);
+
+        let mut data = [0xee; 2];
+        let (first, second) = data.split_at_mut(1);
+        let mut operations = [
+            Operation::Write(&[0xa0]),
+            Operation::DelayNs(100),
+            Operation::Write(&[]),
+            Operation::Write(&[0xa1]),
+            Operation::Read(first),
+            Operation::DelayNs(100),
+            Operation::Read(second),
+        ];
+        assert_eq!(count_up(&mut operations, 0x00), [0xa0, 0xa1, 0, 0]);
+        assert_eq!(data, [3, 4]);
+
+        let mut data = [0xee; 4];
+        let mut operations = [Operation::Transfer(&mut data, &[0xa0, 0xa1])];
+        assert_eq!(count_up(&mut operations, 0x00), [0xa0, 0xa1, 0, 0]);
+        assert_eq!(data, [1, 2, 3, 4]);
+
+        let mut data = [0xa0, 0xa1, 0, 0];
+        let mut operations = [Operation::TransferInPlace(&mut data)];
+        assert_eq!(count_up(&mut operations, 0xff), [0xa0, 0xa1, 0, 0]);
+        assert_eq!(data, [1, 2, 3, 4]);
+    }
+
+    /// A read buffer shorter than the write buffer, and the operations after it.
+    #[test]
+    fn test_short_read_buffer() {
+        let (mut short, mut after) = ([0xee; 1], [0xee; 1]);
+        let mut operations = [
+            Operation::Transfer(&mut short, &[0xa0, 0xa1, 0xa2]),
+            Operation::Read(&mut after),
+        ];
+        assert_eq!(count_up(&mut operations, 0x00), [0xa0, 0xa1, 0xa2, 0]);
+        assert_eq!((short, after), ([1], [4]));
+    }
+
+    /// The bytes that embedded-hal does not define.
+    #[test]
+    fn test_fill() {
+        let (mut long, mut data) = ([0; 3], [0; 1]);
+        let mut operations = [
+            Operation::Transfer(&mut long, &[0xa0]),
+            Operation::Read(&mut data),
+            Operation::Write(&[0xa1]),
+        ];
+        let sent = count_up(&mut operations, 0xff);
+        assert_eq!(sent, [0xa0, 0xff, 0xff, 0xff, 0xa1]);
+        assert_eq!((long, data), ([1, 2, 3], [4]));
+    }
+
+    #[test]
+    fn test_no_bytes() {
+        assert_eq!(count_up(&mut [], 0xff), []);
+        let mut operations = [Operation::DelayNs(5), Operation::Read(&mut [])];
+        assert_eq!(count_up(&mut operations, 0xff), []);
     }
 }

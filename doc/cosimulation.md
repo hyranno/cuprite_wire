@@ -481,15 +481,31 @@ struct Dac;
 
 impl SpiChip for Dac {
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
-        if let [Operation::Write([high, low])] = operations {
-            let code = u16::from_be_bytes([*high, *low]);
-            io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
-        }
+        full_duplex(operations, 0x00, |mosi, _miso| match *mosi {
+            [high, low] => {
+                let code = u16::from_be_bytes([high, low]);
+                io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
+            }
+            _ => io.warn("a transaction that is not of 2 bytes"),
+        });
     }
 }
 
 let dac = board.spi_device("dac", 8e6, Dac);
 ```
+
+`full_duplex(operations, fill, closure)` gives the closure the bytes the chip receives while its chip
+select is low, and as many to answer (0x00 until it writes them), which then go to the operations that
+read. A driver may send the same bytes as one `Write`, as several, or as a `Transfer`: a model that
+matches `operations` takes only one of these.
+
+- `fill` is the byte sent where embedded-hal does not define it: during a `Read`, and after the end of a
+  write buffer shorter than the read buffer of its `Transfer`. Test with 0x00 and with 0xFF to see that
+  the driver does not depend on it.
+- `DelayNs` operations are skipped. A chip that checks the time within a transaction looks at
+  `operations` itself.
+- Report a transaction the chip does not know, with `io.warn` or a panic: ignored, it looks like a
+  chip that does not react.
 
 **I2C.** `board.i2c_bus(clock)` gives the firmware an `I2c` (`I2cBusHandle`, 7-bit addresses),
 and `with_chip(device, address, chip)` puts the chips on it (a second chip at an address panics).

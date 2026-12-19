@@ -34,7 +34,8 @@ simulation (as the firmware initializes before its loop), then calls its step fu
 period (as a timer interrupt or the body of a super loop would), and the pins handed to it read the
 circuit at that time and drive it from then on. Digital input, output and open-drain pins, PWM and minimal
 ADC and DAC channel traits are provided, and `SpiDevice`s and `I2c` buses reaching models of the chips on
-them (`SpiChip`, `I2cChip`), each with the pins of a co-simulated device of its own.
+them (`SpiChip`, `I2cChip`), each with the pins of a co-simulated device of its own. `full_duplex` gives
+the model of an SPI chip the bytes on the bus, however the driver splits them into operations.
 
 Blocking waits (`DelayNs`) cannot advance the simulated time from inside a step, so they are not
 provided: write the waits as states of the periodic task, or write the firmware as async tasks.

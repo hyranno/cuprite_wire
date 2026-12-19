@@ -22,6 +22,9 @@ break the API).
 - `NetlistDiff::renumbered` gives the components whose reference changed, with the old and the new one.
 - `Samples::run_with_worst_corners` runs the samples, then the worst corners of each metric found from
   them, and gives the results of both. `SampleResults::chain` joins the results of two runs.
+- `full_duplex` of `cuprite_wire_embedded_hal` gives the model of an SPI chip the bytes of a transaction
+  as the chip sees them, however the driver splits them into operations, and the byte sent where
+  embedded-hal does not define it is the model's choice.
 
 ### Changed
 
