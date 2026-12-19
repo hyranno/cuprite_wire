@@ -32,6 +32,8 @@ REPOSITORY = Path(__file__).resolve().parent.parent
 PROJECT_LIB_DIRS = [REPOSITORY / "libs", *sorted(REPOSITORY.glob("examples/*/libs"))]
 # More directories of symbol libraries, searched first (e.g. the test libraries).
 EXTRA_SYMBOL_DIRS = []
+# {nickname: path} of more footprint libraries, which take precedence (see `add_footprint_dirs`).
+EXTRA_FOOTPRINT_LIBS = {}
 
 
 @functools.cache
@@ -48,8 +50,32 @@ def kicad_version():
 
 
 def project_footprint_libs():
-    """{nickname: path} of the footprint libraries in `footprints` of PROJECT_LIB_DIRS."""
-    return {p.stem: p for d in PROJECT_LIB_DIRS for p in sorted((d / "footprints").glob("*.pretty"))}
+    """{nickname: path} of the footprint libraries in `footprints` of PROJECT_LIB_DIRS and EXTRA_FOOTPRINT_LIBS."""
+    libs = {p.stem: p for d in PROJECT_LIB_DIRS for p in sorted((d / "footprints").glob("*.pretty"))}
+    return {**libs, **EXTRA_FOOTPRINT_LIBS}
+
+
+def add_footprint_dirs(directories, footprint_dir=KICAD_FOOTPRINT_DIR):
+    """Adds the footprint libraries `DIR/*.pretty` of each directory to EXTRA_FOOTPRINT_LIBS.
+
+    Returns a message for each library used instead of one of the same nickname. Raises
+    ValueError for a directory without libraries and for two libraries of the same nickname.
+    """
+    messages = []
+    for directory in directories:
+        libs = sorted(p.resolve() for p in Path(directory).glob("*.pretty") if p.is_dir())
+        if not libs:
+            raise ValueError(f"no footprint libraries ({directory}/*.pretty)")
+        for path in libs:
+            hidden = footprint_lib_path(path.stem, footprint_dir)
+            if hidden.resolve() == path:
+                continue
+            if path.stem in EXTRA_FOOTPRINT_LIBS:
+                raise ValueError(f"two footprint libraries {path.stem}: {hidden} and {path}")
+            if hidden.is_dir():
+                messages.append(f"footprint library {path.stem}: using {path} instead of {hidden}")
+            EXTRA_FOOTPRINT_LIBS[path.stem] = path
+    return messages
 
 
 def project_symbol_libs():

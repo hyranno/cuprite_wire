@@ -128,6 +128,11 @@ If "Link footprints using symbol references" is selected in the dialog, matching
   footprint as a different one and it must be placed again. cuprite_wire derives them (UUID v5 with
   a fixed namespace) from the hierarchical path and the instance name
   ([`doc/kicad_netlist_usage.md`](../kicad_netlist_usage.md#3-uuids) section 3).
+- A footprint whose component is no longer in the netlist stays on the board (unless the import
+  dialog is told to delete it), but pcbnew empties its path; its own UUID does not change. If the
+  component comes back in a later netlist, the footprint is therefore not linked to it again: a new
+  one is added beside it. Observed with KiCad 10.0.8 (`tools/check_netlist_import.py --relink`, and
+  an import of the first netlist into the resulting board).
 - For multi-unit parts (e.g. a dual op-amp), Eeschema has one symbol per unit, so they are merged into
   one `comp` whose `tstamps` lists several UUIDs
   (`(tstamps "uuid-A" "uuid-B" "uuid-C")`). pcbnew keeps all of them.

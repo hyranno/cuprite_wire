@@ -21,11 +21,15 @@ or value changed, footprints of new components are added, and footprints of
 removed components are left as they are. What happened to each footprint is
 printed.
 
+The footprint libraries are those of KiCad, of this repository, and the
+`DIR/*.pretty` of each `--footprints DIR` (e.g. the directory written by
+`cargo cuprite footprints`).
+
 KiCad runs with a throwaway configuration under a temporary directory, so the
 user's KiCad settings are neither used nor changed.
 
-Usage: python3 tools/check_netlist_import.py [--keep DIR] NETLIST...
-       python3 tools/check_netlist_import.py [--keep DIR] --relink BEFORE AFTER...
+Usage: python3 tools/check_netlist_import.py [--keep DIR] [--footprints DIR]... NETLIST...
+       python3 tools/check_netlist_import.py [--keep DIR] [--footprints DIR]... --relink BEFORE AFTER...
 """
 
 import argparse
@@ -36,12 +40,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from kicad_netlist import KICAD_TEMPLATE_DIR, kicad_version, project_footprint_libs, project_symbol_libs, read
+from kicad_netlist import (KICAD_TEMPLATE_DIR, add_footprint_dirs, kicad_version, project_footprint_libs,
+                           project_symbol_libs, quote, read)
 
 PLUGIN = Path(__file__).resolve().parent / "pcbnew_gui" / "import_netlist_plugin.py"
 TOTALS = re.compile(r"Total warnings: (\d+), errors: (\d+)\.")
+# Seconds after the timeout of the plugin, which reports what it was waiting for, until pcbnew is killed.
+KILL_AFTER_S = 10
+# A line of a library table.
+LIB_NAME = re.compile(r'\s*\(lib \(name "([^"]*)"\)')
 
 
 class KicadEnv:
@@ -59,13 +69,16 @@ class KicadEnv:
         settings = f"{kicad_version()[0]}.0"
         config = self.root / "config" / "kicad" / settings
         config.mkdir(parents=True, exist_ok=True)
-        # The installed libraries and the project's (libs/).
+        # The installed libraries and the project's (libs/), which replace those of the same name.
         for table, libs in (("fp-lib-table", project_footprint_libs()), ("sym-lib-table", project_symbol_libs())):
             text = (KICAD_TEMPLATE_DIR / table).read_text().rstrip()
             assert text.endswith(")"), table
-            entries = "".join(f'  (lib (name "{name}")(type "KiCad")(uri "{path}")(options "")(descr ""))\n'
+            installed = "".join(line for line in text[:-1].splitlines(keepends=True)
+                                if not ((name := LIB_NAME.match(line)) and name.group(1) in libs))
+            entries = "".join(f'  (lib (name {quote(name)})(type "KiCad")(uri {quote(str(path))})'
+                              '(options "")(descr ""))\n'
                               for name, path in libs.items())
-            (config / table).write_text(text[:-1] + entries + ")\n")
+            (config / table).write_text(installed + entries + ")\n")
         # An existing kicad_common.json skips the first-run "Welcome to KiCad" dialog (KiCad 9);
         # KiCad 10 shows its "KiCad Setup" wizard unless these prompts are dismissed and
         # a design block library table exists.
@@ -112,6 +125,7 @@ def run_import(env, display, netlist, board_in, out_dir, timeout):
         "board_out": str(out_dir / "imported.kicad_pcb"),
         "result": str(out_dir / "result.json"),
         "screenshot": str(out_dir / "report.png"),
+        "deadline": time.time() + timeout,
     }
     (out_dir / "job.json").write_text(json.dumps(job, indent=2))
     with open(out_dir / "pcbnew.log", "w") as log:
@@ -119,7 +133,7 @@ def run_import(env, display, netlist, board_in, out_dir, timeout):
             subprocess.run(["pcbnew", str(board)], stdout=log, stderr=subprocess.STDOUT,
                            env={**os.environ, **env.vars, "DISPLAY": display,
                                 "NETLIST_IMPORT_JOB": str(out_dir / "job.json")},
-                           timeout=timeout)
+                           timeout=timeout + KILL_AFTER_S)
         except subprocess.TimeoutExpired:
             pass
     if not Path(job["result"]).exists():
@@ -148,14 +162,23 @@ def board_problems(board, netlist, orphans=()):
     """Differences between an imported board and the netlist it was imported from.
 
     Footprints are matched to components by path (sheet and symbol unique ids), as pcbnew
-    does. Footprints whose path is in `orphans` may stay on the board.
+    does. `orphans` are the unique ids of footprints that may stay on the board without a
+    component. They are not looked up by path: pcbnew empties the path of a footprint whose
+    component is gone.
     """
     problems = []
-    footprints = {fp.GetPath().AsString(): fp for fp in board.GetFootprints()}
+    footprints = {}
+    for fp in board.GetFootprints():
+        if fp.m_Uuid.AsString() in orphans:
+            continue
+        other = footprints.setdefault(fp.GetPath().AsString(), fp)
+        if other is not fp:
+            problems.append(f"{fp.GetReference()}: same path as {other.GetReference()} "
+                            f"({fp.GetPath().AsString()!r})")
     components = {comp.path: comp for comp in netlist.components.values()}
     for path in sorted(set(components) - set(footprints)):
         problems.append(f"{components[path].ref}: missing on the board")
-    for path in sorted(set(footprints) - set(components) - set(orphans)):
+    for path in sorted(set(footprints) - set(components)):
         problems.append(f"{footprints[path].GetReference()}: on the board but not in the netlist")
     for ref, comp in sorted(netlist.components.items()):
         fp = footprints.get(comp.path)
@@ -190,9 +213,9 @@ def board_problems(board, netlist, orphans=()):
 
 
 def placement(board):
-    """{path: (reference, value, unique id, position)} of every footprint."""
-    return {fp.GetPath().AsString(): (fp.GetReference(), fp.GetValue(), fp.m_Uuid.AsString(),
-                                      (fp.GetPosition().x, fp.GetPosition().y))
+    """{unique id: (reference, value, path, position)} of every footprint."""
+    return {fp.m_Uuid.AsString(): (fp.GetReference(), fp.GetValue(), fp.GetPath().AsString(),
+                                   (fp.GetPosition().x, fp.GetPosition().y))
             for fp in board.GetFootprints()}
 
 
@@ -230,26 +253,28 @@ def check(path, work, display, env, timeout, revised=None):
         return problems, warnings, []
     after_board = pcbnew.LoadBoard(second["board"])
     revised_paths = {comp.path for comp in revised_netlist.components.values()}
-    orphans = set(before) - revised_paths
+    orphans = {uuid for uuid, (_, _, fp_path, _) in before.items() if fp_path not in revised_paths}
     problems += [f"reimport: {p}" for p in board_problems(after_board, revised_netlist, orphans)]
     after = placement(after_board)
 
     # Footprints are linked by path: a footprint whose path is still in the netlist must be kept
-    # (same unique id and position) even if its reference changed; orphans are left as they are.
+    # (same unique id, path and position) even if its reference changed; orphans are left as they are.
     notes = []
-    for path in sorted(before.keys() & after.keys(), key=lambda p: before[p][0]):
-        (old_ref, old_value, old_id, old_pos) = before[path]
-        (new_ref, new_value, new_id, new_pos) = after[path]
-        if old_id != new_id:
-            problems.append(f"reimport: {old_ref}: footprint was replaced (unique id changed)")
-        elif old_pos != new_pos:
+    for uuid, (old_ref, old_value, old_path, old_pos) in sorted(before.items(), key=lambda item: item[1]):
+        if uuid not in after:
+            problems.append(f"reimport: {old_ref}: footprint was replaced or removed")
+            continue
+        (new_ref, new_value, new_path, new_pos) = after[uuid]
+        if old_pos != new_pos:
             problems.append(f"reimport: {old_ref}: moved from {old_pos} to {new_pos}")
-        elif path in orphans:
+        elif uuid in orphans:
             notes.append(f"{old_ref}: no longer in the netlist, left on the board")
+        elif old_path != new_path:
+            problems.append(f"reimport: {old_ref}: path changed from {old_path!r} to {new_path!r}")
         elif (old_ref, old_value) != (new_ref, new_value):
             notes.append(f"{old_ref} ({old_value}): kept in place as {new_ref} ({new_value})")
-    for path in sorted(after.keys() - before.keys(), key=lambda p: after[p][0]):
-        notes.append(f"{after[path][0]} ({after[path][1]}): added")
+    for ref, value, _, _ in sorted(after[uuid] for uuid in after.keys() - before.keys()):
+        notes.append(f"{ref} ({value}): added")
     return problems, warnings, notes if revised != path else []
 
 
@@ -259,6 +284,9 @@ def main():
                         help="keep the boards, reports, screenshots and logs in DIR")
     parser.add_argument("--timeout", type=float, default=120,
                         help="seconds allowed for one pcbnew run (default: 120)")
+    parser.add_argument("--footprints", metavar="DIR", action="append", default=[],
+                        help="also use the footprint libraries DIR/*.pretty, e.g. those of your "
+                             "project (repeatable)")
     parser.add_argument("--relink", action="store_true",
                         help="take the netlists in pairs (BEFORE AFTER): import BEFORE, move the "
                              "footprints, then import AFTER, and check that footprints are linked "
@@ -271,6 +299,11 @@ def main():
         jobs = list(zip(args.netlists[::2], args.netlists[1::2]))
     else:
         jobs = [(path, None) for path in args.netlists]
+    try:
+        for message in add_footprint_dirs(args.footprints):
+            print(message)
+    except ValueError as error:
+        parser.error(str(error))
 
     root = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="netlist-import-"))
     root.mkdir(parents=True, exist_ok=True)
