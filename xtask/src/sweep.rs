@@ -231,7 +231,26 @@ mod tests {
 
     fn set_time(path: &Path, time: SystemTime) {
         let times = FileTimes::new().set_accessed(time).set_modified(time);
-        File::open(path).unwrap().set_times(times).unwrap();
+        open(path).set_times(times).unwrap();
+    }
+
+    /// Opens a file or a directory to set its times: Windows needs write access for that, and
+    /// `FILE_FLAG_BACKUP_SEMANTICS` to open a directory.
+    #[cfg(windows)]
+    fn open(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        File::options()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    }
+
+    /// Opens a file or a directory to set its times (a directory cannot be opened for writing).
+    #[cfg(not(windows))]
+    fn open(path: &Path) -> File {
+        File::open(path).unwrap()
     }
 
     /// A unit not used for 40 days stays stale after `sweep` has listed its directories, and a
