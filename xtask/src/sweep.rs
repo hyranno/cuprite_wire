@@ -151,8 +151,8 @@ fn collect_units(profile: &Path, units: &mut Vec<Unit>) -> Result<(), String> {
     Ok(())
 }
 
-/// The latest access or modification of `dir` and the entries in it and in its subdirectories
-/// (`fingerprint/`, `out/`, the sessions of an incremental cache). cargo reads the fingerprint of a
+/// The latest use of `dir` and the entries in it and in its subdirectories (`fingerprint/`, `out/`,
+/// the sessions of an incremental cache), as [`used`] tells it. cargo reads the fingerprint of a
 /// unit it uses again without compiling it, and the file systems mounted with `relatime` record
 /// such a read once a day at least.
 fn last_use(dir: &Path) -> Result<SystemTime, String> {
@@ -169,9 +169,18 @@ fn last_use(dir: &Path) -> Result<SystemTime, String> {
     Ok(latest)
 }
 
+/// The last modification of a directory, the last access or modification of a file.
+///
+/// The access of a directory is not a use: this task lists the directories itself (in
+/// [`last_use`] and [`size_of`]), which moves their access time to now on a file system mounted
+/// with `relatime`, so that a unit would look used at every `sweep` (or `--dry-run`) and never
+/// grow older than [`MAX_AGE`].
 fn used(data: &Metadata) -> SystemTime {
-    let accessed = data.accessed().unwrap_or(SystemTime::UNIX_EPOCH);
     let modified = data.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    if data.is_dir() {
+        return modified;
+    }
+    let accessed = data.accessed().unwrap_or(SystemTime::UNIX_EPOCH);
     accessed.max(modified)
 }
 
@@ -213,4 +222,78 @@ fn metadata(path: &Path) -> Result<Metadata, String> {
 
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::FileTimes;
+
+    fn set_time(path: &Path, time: SystemTime) {
+        let times = FileTimes::new().set_accessed(time).set_modified(time);
+        open(path).set_times(times).unwrap();
+    }
+
+    /// Opens a file or a directory to set its times: Windows needs write access for that, and
+    /// `FILE_FLAG_BACKUP_SEMANTICS` to open a directory.
+    #[cfg(windows)]
+    fn open(path: &Path) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        File::options()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    }
+
+    /// Opens a file or a directory to set its times (a directory cannot be opened for writing).
+    #[cfg(not(windows))]
+    fn open(path: &Path) -> File {
+        File::open(path).unwrap()
+    }
+
+    /// A unit not used for 40 days stays stale after `sweep` has listed its directories, and a
+    /// unit whose fingerprint file was read recently is kept.
+    #[test]
+    fn listing_a_unit_is_not_a_use() {
+        let target = std::env::temp_dir().join(format!("xtask-sweep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        let profile = target.join("debug");
+        let old = SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+        let mut paths = Vec::new();
+        for hash in ["stale", "read"] {
+            let unit = profile.join("build/p").join(hash);
+            for sub in ["fingerprint", "out"] {
+                fs::create_dir_all(unit.join(sub)).unwrap();
+                let file = unit.join(sub).join("file");
+                fs::write(&file, "x").unwrap();
+                paths.push(file);
+                paths.push(unit.join(sub));
+            }
+            paths.push(unit);
+        }
+        fs::write(profile.join(BUILD_LOCK), "").unwrap();
+        for path in &paths {
+            set_time(path, old);
+        }
+        // cargo reading the fingerprint of a unit it uses again.
+        let fingerprint = profile.join("build/p/read/fingerprint/file");
+        let times = FileTimes::new().set_accessed(SystemTime::now());
+        File::options()
+            .write(true)
+            .open(&fingerprint)
+            .unwrap()
+            .set_times(times)
+            .unwrap();
+
+        sweep(&target, true).unwrap();
+        sweep(&target, true).unwrap();
+        sweep(&target, false).unwrap();
+        let stale_removed = !profile.join("build/p/stale").exists();
+        let read_kept = profile.join("build/p/read").exists();
+        fs::remove_dir_all(&target).unwrap();
+        assert!(stale_removed, "the unit unused for 40 days was kept");
+        assert!(read_kept, "the unit whose fingerprint was read was removed");
+    }
 }
