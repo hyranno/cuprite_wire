@@ -5,6 +5,7 @@
 //! `CONTRIBUTING.md` run these tasks.
 
 mod docs;
+mod sweep;
 
 use std::env;
 use std::ffi::OsString;
@@ -34,10 +35,14 @@ Tasks:
               tools/build_ngspice_wasm.sh unless CUPRITE_NGSPICE_WASM_DIR is set)
   schematic   Draw the schematic goldens and the drawings of sensor_frontend with netlist2svg
               and netlistsvg into target/schematic (needs both on PATH, as in the devcontainer)
+  sweep       Prune target/ (CARGO_TARGET_DIR if set): remove the build units and incremental
+              caches unused for 30 days, then the oldest ones until it fits in 10 GB (the
+              devcontainer runs it when it starts)
 
 Options:
   --no-kicad        test: skip the tests (and clippy) reading the KiCad libraries and demos
   --no-kicad-demos  test: skip the tests reading the KiCad demos (Debian's packages lack them)
+  --dry-run         sweep: only tell what would be removed
 ";
 
 #[derive(Clone, Copy)]
@@ -50,6 +55,7 @@ enum Task {
     Test,
     Wasm,
     Schematic,
+    Sweep,
 }
 
 /// The tests reading the KiCad installation that `test` runs.
@@ -73,6 +79,7 @@ fn main() -> ExitCode {
 fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut tasks = Vec::new();
     let mut kicad = KicadTests::LibrariesAndDemos;
+    let mut dry_run = false;
     for arg in args {
         match arg.as_str() {
             "help" | "-h" | "--help" => {
@@ -87,9 +94,11 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             "test" => tasks.push(Task::Test),
             "wasm" => tasks.push(Task::Wasm),
             "schematic" => tasks.push(Task::Schematic),
+            "sweep" => tasks.push(Task::Sweep),
             "all" => tasks.extend([Task::Fmt, Task::Lint, Task::Deny, Task::Test]),
             "--no-kicad" => kicad = KicadTests::None,
             "--no-kicad-demos" => kicad = kicad.min(KicadTests::Libraries),
+            "--dry-run" => dry_run = true,
             _ => return Err(format!("unknown argument `{arg}`\n\n{USAGE}")),
         }
     }
@@ -108,6 +117,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             Task::Test => test(kicad)?,
             Task::Wasm => wasm()?,
             Task::Schematic => schematic()?,
+            Task::Sweep => sweep::sweep(&target_dir(), dry_run)?,
         }
     }
     Ok(())
