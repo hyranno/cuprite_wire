@@ -27,6 +27,11 @@ your own environment or a customized devcontainer instead, as long as the checks
 If a change needs a new tool on the machine, adding it to the devcontainer is recommended, so that
 others get the same environment.
 
+When it starts, the devcontainer prunes `target/` with `cargo xtask sweep`: the build units and
+incremental caches unused for 30 days, then the oldest ones until it fits in 10 GB
+(`cargo xtask sweep --dry-run` tells what it would remove). cargo-sweep 0.8.0 does not know the layout of
+`target/` that cargo 1.100 makes (`xtask/src/sweep.rs`).
+
 ## Making changes
 
 1. `main` is protected. Create a topic branch and open a pull request.
