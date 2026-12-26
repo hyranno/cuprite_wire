@@ -31,7 +31,7 @@ use crate::{
     sim::{Args, ElementDef, Elements, ModelDef, ModelMode},
     spice_lib::{
         Definition, DefinitionKind, Dialect, DialectHint, FileRef, LIMIT, defines_limit, file_refs,
-        same_section, spice_path,
+        floating_gnd_elements, same_section, spice_path,
     },
 };
 
@@ -164,6 +164,9 @@ pub struct ModelInfo {
     /// The parameters an instance of the `.subckt` can set ([`Definition::instance_params`]):
     /// those of `params` and those defined in its body.
     pub instance_params: Option<Vec<String>>,
+    /// The elements of the model and of those it uses whose node `GND` ngspice does not read as the
+    /// ground ([`floating_gnd_elements`]; none if the library is deferred).
+    pub floating_gnd: Vec<String>,
     pub dialect: Dialect,
     /// Why the dialect was chosen.
     pub dialect_reason: String,
@@ -493,6 +496,7 @@ fn bind_unread(
             ports: model.ports,
             params: Vec::new(),
             instance_params: None,
+            floating_gnd: Vec::new(),
             dialect,
             dialect_reason: dialect_reason.to_string(),
         }),
@@ -612,6 +616,9 @@ fn bind_read(
         &model.what,
     )?;
     let instance_params = found.instance_params();
+    let floating_gnd = (dependencies.iter())
+        .flat_map(|(definition, _)| floating_gnd_elements(&definition.text))
+        .collect();
     // Without the library, `to_spice` checks the parameters: it accepts those of the body too.
     let more_params = match mode {
         ModelMode::Deferred => instance_params.as_deref().unwrap_or_default(),
@@ -659,6 +666,7 @@ fn bind_read(
             ports: model.ports,
             params: model.defaults.unwrap_or_default(),
             instance_params,
+            floating_gnd,
             dialect,
             dialect_reason,
         }),

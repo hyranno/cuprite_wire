@@ -544,6 +544,36 @@ pub fn defines_limit(text: &str) -> bool {
     })
 }
 
+/// Whether `name` is `gnd` in any case, which ngspice reads as the ground (node 0) everywhere, even as
+/// a port of a `.subckt`.
+pub fn is_gnd(name: &str) -> bool {
+    name.eq_ignore_ascii_case("gnd")
+}
+
+/// The starts of the lines whose case ngspice 44.2 keeps, as it reads them as commands (`inp_read` in
+/// `inpcom.c`), of those that are also elements. The others (`source`, `shell`, `write`, ...) do not
+/// make a valid element.
+const CASE_KEPT: [&str; 4] = ["cd ", "codemodel", "echo", "load"];
+
+/// The names of the elements in `text` whose node `GND` is not the ground: ngspice looks for `gnd` in
+/// lowercase, but keeps the case of a line that starts like a command, such as that of a
+/// capacitor `CD`. The node is then `gnd`, which nothing else is connected to, without an error.
+/// Continuation lines are not affected, nor is `gnd` in lowercase.
+pub fn floating_gnd_elements(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| strip_comment(line).trim_start())
+        .filter(|line| {
+            let line = line.to_ascii_lowercase();
+            CASE_KEPT.iter().any(|start| line.starts_with(start))
+        })
+        .filter(|line| {
+            line.split(|c: char| c.is_whitespace() || "(),".contains(c))
+                .any(|token| is_gnd(token) && token != "gnd")
+        })
+        .map(|line| keyword(line).to_string())
+        .collect()
+}
+
 /// The name of the subcircuit and the names of the parameters in `args`, the arguments of an `X`
 /// element after its nodes (`NAME [PARAMS:] a=1 b={2 * k}`). `None` without a name.
 pub fn instance_args(args: &str) -> Option<(String, Vec<String>)> {
@@ -1267,6 +1297,33 @@ R1 a b 1k
         assert_eq!(lib.includes(Some("tt")).count(), 1);
         assert_eq!(lib.includes(None).count(), 0);
         assert!(lib.hints.is_empty());
+    }
+
+    #[test]
+    fn test_floating_gnd_elements() {
+        // Each checked with ngspice 44.2 (`listing e`).
+        for line in [
+            "CD in GND 4p",
+            "  cd in Gnd 4p",
+            "CODEMODEL1 in GND 4p",
+            "LOAD in GND 1u",
+            "ECHO1 out 0 in GND 2",
+        ] {
+            let text = format!(".subckt P in GND\nR1 in GND 1k\n{line}\n.ends\n");
+            let name = line.split_whitespace().next().unwrap();
+            assert_eq!(floating_gnd_elements(&text), [name], "{line}");
+        }
+        for line in [
+            "CD in gnd 4p",
+            "CD in\n+ GND 4p",
+            "CD\tin GND 4p",
+            "CDX in GND 4p",
+            "CD in GND1 4p",
+            "CD in 0 4p ; to GND",
+            "* cd GND",
+        ] {
+            assert_eq!(floating_gnd_elements(line), [""; 0], "{line}");
+        }
     }
 
     #[test]

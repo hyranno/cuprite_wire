@@ -614,17 +614,27 @@ fn element_tokens(element: &ElementDef, krate: &TokenStream) -> TokenStream {
     });
     let suffix = &element.suffix;
     let suffix = (!suffix.is_empty()).then(|| quote!(.with_suffix(#suffix)));
-    // `to_spice` does not read included libraries; an inline definition has its parameters.
+    // `to_spice` does not read included libraries; an inline definition has its parameters
+    // and ports.
     let included = (element.models.iter()).any(|model| matches!(model, ModelDef::Include(_)));
     let params = (element.info.as_ref())
         .and_then(|info| info.instance_params.as_ref())
         .filter(|_| included)
         .map(|params| quote!(.with_declared_params::<&str>([#(#params),*])));
+    let ground = (element.info.as_ref())
+        .filter(|info| included && info.sim_device == "SUBCKT")
+        .map(|info| {
+            let ports = &info.ports;
+            let floating = &info.floating_gnd;
+            let floating =
+                (!floating.is_empty()).then(|| quote!(.with_floating_gnd([#(#floating),*])));
+            quote!(.with_declared_ports::<&str>([#(#ports),*]) #floating)
+        });
     let new = match deferred_tokens(element, &args, krate) {
         Some(new) => new,
         None => quote!(#krate::spice::SpiceElement::new(#device, [#(#nodes),*], #args)),
     };
-    quote!(#new #suffix #(#models)* #params)
+    quote!(#new #suffix #(#models)* #params #ground)
 }
 
 /// An element of a library that is read when the SPICE netlist is made, if it is one: the nodes by the

@@ -330,3 +330,25 @@ fn test_misread_limit() {
     let function = ModelSource::inline("limit", ".func limit(x, a, b) {min(max(x, a), b)}");
     assert_eq!(warnings_of(part(element(model).with_model(function))), []);
 }
+
+#[test]
+fn test_floating_gnd() {
+    let definition = ".subckt load2 a b\nR1 a b 1k\nCD a GND 4p\n.ends";
+    let part = |definition: &str| {
+        let element = SpiceElement::new('X', ["1", "2"], "load2");
+        CustomPart {
+            spice: Some(SpicePartInfo::element(
+                element.with_model(ModelSource::inline("load2", definition)),
+            )),
+            ..CustomPart::valid()
+        }
+    };
+    assert_eq!(
+        warnings_of(part(definition)),
+        [CircuitWarningKind::FloatingGnd {
+            model: "load2".into(),
+            elements: vec!["CD".into()],
+        }]
+    );
+    assert_eq!(warnings_of(part(&definition.replace("GND", "gnd"))), []);
+}

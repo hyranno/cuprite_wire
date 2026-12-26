@@ -128,6 +128,7 @@ fn test_spice_part() {
             SpiceElement::new('X', Supervisor::PINS.iter().copied(), "VSUP01 VTH=0.6")
                 .with_model(ModelSource::include(format!("{MODELS}/vsup01.lib")).pspice())
                 .with_declared_params(["VTH", "VDDMIN"])
+                .with_declared_ports(["CTR", "CTS", "GND", "RESET_B", "SENSE", "VDD"])
         ))
     );
 
@@ -165,6 +166,7 @@ fn test_sim_block() {
             SpiceElement::new('X', ["1", "2", "3", "reset_n", "5", "4"], "VSUP01")
                 .with_model(ModelSource::include(format!("{MODELS}/vsup01.lib")).pspice())
                 .with_declared_params(["VTH", "VDDMIN"])
+                .with_declared_ports(["CTR", "CTS", "GND", "RESET_B", "SENSE", "VDD"])
         ))
     );
     let fields = part.kicad().unwrap().fields;
@@ -217,11 +219,13 @@ fn test_several_models() {
             SpiceElement::new('X', ["3", "2", "8", "4", "1"], "amp")
                 .with_suffix("A")
                 .with_model(ModelSource::include(&lib))
-                .with_declared_params(["GAIN"]),
+                .with_declared_params(["GAIN"])
+                .with_declared_ports(["in+", "in-", "vcc", "vee", "out"]),
             SpiceElement::new('X', ["5", "6", "8", "4", "7"], "amp")
                 .with_suffix("B")
                 .with_model(ModelSource::include(&lib))
-                .with_declared_params(["GAIN"]),
+                .with_declared_params(["GAIN"])
+                .with_declared_ports(["in+", "in-", "vcc", "vee", "out"]),
         ]))
     );
     // KiCad's Sim.* fields describe one model, so none are written for several.
@@ -254,6 +258,30 @@ fn test_unknown_instance_params() {
                 subcircuit: "VSUP01".into(),
                 param: "VTHR".into(),
                 known: strings(&["VTH", "VDDMIN"]),
+            }]
+        );
+    }
+}
+
+/// The port `GND` of the model on another net is reported, whether the library is included or copied.
+#[test]
+fn test_gnd_port_not_grounded() {
+    let parts: [Box<dyn Part>; 2] = [Box::new(Vsup::new()), Box::new(VsupNgspice::new())];
+    for part in parts {
+        let mut circuit = CircuitBuilder::new();
+        let nodes = circuit.instantiate_part(part);
+        circuit.label(nodes["3"], NetLabel::local("VREF"));
+        circuit.label(nodes["1"], NetLabel::global("GND"));
+        let errors = (circuit.build(&()).to_netlist().unwrap().to_spice()).unwrap_err();
+        let kinds: Vec<_> = errors.errors.into_iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [CircuitErrorKind::GndPortNotGrounded {
+                ref_name: "U1".into(),
+                pin_id: "3".into(),
+                net: "/VREF".into(),
+                subcircuit: "VSUP01".into(),
+                port: "GND".into(),
             }]
         );
     }

@@ -228,6 +228,10 @@ section 6).
   or use a generic model.
 - **`OPTIONAL:` ports** and PSpice digital parts (`U` devices, `$G_DPWR` / `$G_DGND`). If an analog
   model has them only for its supply, a copy with the optional ports made regular can be used.
+- **A port named `GND` on another net than the ground**: ngspice reads `GND` (in any case) as the
+  ground, also inside a `.subckt` that has it as a port. The part compiles, but `to_spice` reports
+  the pin (`GndPortNotGrounded`) unless its net is the ground: rename the port in a copy of the model,
+  e.g. to `REF`. A `.subckt` with such a port that the model uses itself is not checked.
 - **Model bodies are not checked**: syntax ngspice cannot read even in its compatibility mode is
   reported when the deck runs (`SimulationError::Ngspice` with the log).
 - Verilog-A, the `.model` of an XSPICE code model as a part by itself (wrap it in a

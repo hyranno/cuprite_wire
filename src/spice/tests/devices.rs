@@ -12,6 +12,7 @@ on_each_simulator!(
     simulate_devices,
     simulate_coupled_inductors,
     simulate_instance_params,
+    simulate_misread_names,
 );
 
 /// The stray coupling of two inductors added as a `K` line, as `doc/spice_netlist_usage.md`
@@ -311,5 +312,42 @@ fn simulate_instance_params(simulator: &dyn Simulator) {
                 at(&late, t)
             );
         }
+    }
+}
+
+/// Nets named as functions and variables of ngspice can be read by the expression of a `B` source.
+/// If a new version of ngspice misreads another name, `spice_node_name` must change it too.
+fn simulate_misread_names(simulator: &dyn Simulator) {
+    use crate::spice::{analysis::Op, devices::Behavioral};
+    let names = "limit temper gauss agauss unif aunif time pi e min max abs sin hertz boltz c kelvin \
+                 echarge ln log u if pwl pow table v i temp tnom planck nint sgn uramp ddt yes no \
+                 true false";
+    let mut c = CircuitBuilder::new();
+    let mut nets = Vec::new();
+    for (i, name) in names.split_whitespace().enumerate() {
+        let value = 1.0 + i as f64;
+        let source = c.instantiate_part(IndependentSource::voltage(value));
+        let double = Behavioral::new(["a", "o"], ["B1 o 0 V = max(V(a), 0) + V(a)", "R1 o 0 1k"]);
+        let double = c.instantiate_part(double);
+        c.label(
+            source[IndependentSource::P],
+            NetLabel::local(name.to_uppercase()),
+        );
+        c.label(source[IndependentSource::N], NetLabel::global("GND"));
+        c.connect(source[IndependentSource::P], double["a"]);
+        c.label(double["o"], NetLabel::local(format!("OUT{i}")));
+        nets.push((name, format!("/OUT{i}"), 2.0 * value));
+    }
+    let deck = deck_of(&c);
+    let probes: Vec<_> = nets
+        .iter()
+        .map(|(_, net, _)| deck.voltage(net).unwrap())
+        .collect();
+    let op = Op::new().probes(probes.clone());
+    let sim = simulator.run(&deck.analysis(&op)).unwrap();
+    let result = sim.result(&op).unwrap();
+    for ((name, _, expected), probe) in nets.iter().zip(&probes) {
+        let value = result.get(probe).unwrap();
+        assert!((value - expected).abs() < 1e-6, "{name}: {value}");
     }
 }

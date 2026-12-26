@@ -431,7 +431,8 @@ def spice_node_name(net):
     name = re.sub(r"[%(),\[\]<>~\s]", "_", net.replace("{slash}", "/"))
     if name == "0" or name.lower() == "gnd":
         return "0"
-    return "/root/" + name[2:] if name.startswith("//") else name
+    name = "/root/" + name[2:] if name.startswith("//") else name
+    return re.sub(r"(?i)(?<![^-+*/^:?!&|\\])(limit|temper|a?gauss|a?unif)(?![^-+*/^:?!&|\\])", r"\1_", name)
 
 
 def read_deck(path):

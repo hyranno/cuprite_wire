@@ -8,7 +8,9 @@ use std::{
     path::PathBuf,
 };
 
-use cuprite_wire_kicad_lib::spice_lib::{SpiceLib, instance_args};
+use cuprite_wire_kicad_lib::spice_lib::{
+    Definition, DefinitionKind, SpiceLib, instance_args, is_gnd,
+};
 
 use crate::{
     parts::PartPins,
@@ -187,6 +189,12 @@ pub struct SpiceElement {
     /// The parameters of the subcircuit of an `X` element that its arguments may set, if known
     /// (see [`SpiceElement::with_declared_params`]).
     pub declared_params: Option<Vec<String>>,
+    /// The ports of the subcircuit of an `X` element, in the order of `nodes`, if known (see
+    /// [`SpiceElement::with_declared_ports`]).
+    pub declared_ports: Option<Vec<String>>,
+    /// The elements of the included model whose node `GND` floats
+    /// ([`CircuitWarningKind::FloatingGnd`](crate::error::CircuitWarningKind::FloatingGnd)).
+    pub(crate) floating_gnd: Vec<String>,
     /// The library with the model named by the arguments, read when the SPICE netlist is made
     /// ([`SpiceElement::from_library`]). The nodes are then in the order of [`LibraryModel::ports`].
     pub library: Option<LibraryModel>,
@@ -206,6 +214,8 @@ impl SpiceElement {
             args: args.into(),
             models: Vec::new(),
             declared_params: None,
+            declared_ports: None,
+            floating_gnd: Vec::new(),
             library: None,
         }
     }
@@ -300,6 +310,50 @@ impl SpiceElement {
         self
     }
 
+    /// Declares the ports of the subcircuit of an `X` element, in the order of its nodes. ngspice
+    /// reads a port named `GND` (in any case) as the ground, whatever it is connected to, so a pin on
+    /// it that is not on the ground is then an error when the SPICE netlist is made
+    /// ([`CircuitErrorKind::GndPortNotGrounded`](crate::error::CircuitErrorKind::GndPortNotGrounded)).
+    /// Needed only for a subcircuit of an included library ([`ModelSource::include`]), which is
+    /// not read then; an inline definition is. The part macros declare them.
+    pub fn with_declared_ports<S: Into<String>>(
+        mut self,
+        ports: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.declared_ports = Some(ports.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Declares the elements of the included model whose node `GND` floats, found by the part macros.
+    #[doc(hidden)]
+    pub fn with_floating_gnd<S: Into<String>>(
+        mut self,
+        elements: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.floating_gnd = elements.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The ports named `GND` of the subcircuit of an `X` element, as far as they are known: the
+    /// name of the subcircuit, and the port with its index in `nodes`.
+    pub(crate) fn gnd_ports(&self) -> Option<(String, Vec<(usize, String)>)> {
+        if self.device != 'X' {
+            return None;
+        }
+        let (subcircuit, _) = instance_args(&self.args)?;
+        let ports = (self.declared_ports.clone()).or_else(|| self.inline_ports(&subcircuit))?;
+        let ports = ports.into_iter().enumerate();
+        Some((subcircuit, ports.filter(|(_, port)| is_gnd(port)).collect()))
+    }
+
+    /// The ports of `subcircuit` in the inline definitions of the element.
+    fn inline_ports(&self, subcircuit: &str) -> Option<Vec<String>> {
+        self.inline_definition(subcircuit, |definition| match &definition.kind {
+            DefinitionKind::Subckt { ports, .. } => Some(ports.clone()),
+            _ => None,
+        })
+    }
+
     /// The parameters that the arguments of an `X` element set but its subcircuit does not have,
     /// as far as they are known. `m` (the number of instances in parallel) is one of every
     /// subcircuit.
@@ -331,12 +385,21 @@ impl SpiceElement {
 
     /// The parameters of `subcircuit` in the inline definitions of the element.
     fn inline_params(&self, subcircuit: &str) -> Option<Vec<String>> {
+        self.inline_definition(subcircuit, Definition::instance_params)
+    }
+
+    /// What `read` gives for the definition of `subcircuit` in the inline models of the element.
+    fn inline_definition<T>(
+        &self,
+        subcircuit: &str,
+        read: impl Fn(&Definition) -> Option<T>,
+    ) -> Option<T> {
         self.models.iter().find_map(|model| {
             let ModelSource::Inline { text, .. } = model else {
                 return None;
             };
             let lib = SpiceLib::parse(text).ok()?;
-            lib.find_in(subcircuit, None)?.instance_params()
+            read(lib.find_in(subcircuit, None)?)
         })
     }
 
