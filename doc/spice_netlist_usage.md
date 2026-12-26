@@ -697,8 +697,9 @@ that failed on its result. They are not removed afterwards: delete them by hand.
 
 Results without errors can still be wrong. For a floating node or a node without a DC path to
 ground, ngspice falls back to gmin and source stepping and then to a transient operating point, and
-may report a plausible-looking result instead of failing. ERC ([`erc.md`](erc.md)) catches
-unconnected pins but not a missing DC path, but ngspice prints a warning for it (`Warning: singular
+may report a plausible-looking result instead of failing. ERC ([`erc.md`](erc.md#3-rules)
+section 3) catches unconnected pins and nets that connect only capacitors (`NoDcPath`), but not every missing DC
+path, such as one inside a model. ngspice prints a warning for it (`Warning: singular
 matrix: check node /mid`). `Simulation::warnings()` returns the warnings of the run, and they are
 logged at the `warn` level of the `log` crate, once per run. Check them in every test:
 [`verification.md`](verification.md#15-warnings-of-a-run) section 1.5 shows how, also if one of them

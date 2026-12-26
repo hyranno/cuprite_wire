@@ -915,8 +915,9 @@ Not checked:
 - **The footprints of hand-written parts and of `with_footprint`**: checking them needs the footprint
   libraries, which the library does not read at run time. `cargo cuprite check-footprints` checks them
   in the netlist ([section 18](#18-footprint-libraries-and-the-checks-of-cargo-cuprite)).
-- **A missing DC path to ground**, before the simulation: the paths inside a model are not known from
-  the netlist. ngspice's own warning reports it (`Simulation::warnings`).
+- **A missing DC path to ground in general**, before the simulation: the paths inside a model are not known from
+  the netlist. ERC finds only a net that connects nothing but capacitors (`NoDcPath`,
+  [section 15](#15-erc)); ngspice's own warning reports the others (`Simulation::warnings`).
 - **Convergence to a wrong operating point, corners that miss the worst case, and where a loop is
   broken for its gain**: nothing in the result tells them from a correct one.
 - **The distortion of a circuit of linear models** (`Signal::thd`,
