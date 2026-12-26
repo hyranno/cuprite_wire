@@ -235,8 +235,8 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   depending on the power symbol's value. Every circuit needs a ground reference.
 - Floating nodes / no DC path to ground: ngspice 44 falls back to gmin/source stepping and
   "transient op", and may report a plausible-looking operating point instead of failing.
-  ERC finds unconnected pins but not a missing DC path, since the paths inside a model are not known
-  from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
+  ERC finds unconnected pins and nets that connect only capacitors (`NoDcPath`), but not every missing DC
+  path, since the paths inside a model are not known from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
   (section 6.8, [`design.md`](design.md#12-errors-warnings-and-what-is-not-checked) section 12).
 
 ## 5. Models and subcircuits
