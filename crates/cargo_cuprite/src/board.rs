@@ -1,7 +1,7 @@
 //! Compares a board (`.kicad_pcb`) with the netlist it should have been imported from.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
 };
 
@@ -18,6 +18,9 @@ const OLDEST_VERSION: u32 = 20_240_108;
 
 /// The fields pcbnew does not take from the `fields` of a component. Eeschema writes the last.
 const NOT_FIELDS: [&str; 3] = ["Reference", "Value", "Footprint"];
+
+/// The field with the path of the SPICE model.
+const MODEL_FILE: &str = "Sim.Library";
 
 #[derive(Debug, PartialEq)]
 pub struct Board {
@@ -121,7 +124,8 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
             by_path.insert(&footprint.path, footprint);
         }
     }
-    let (mut linked, mut missing) = (HashSet::new(), Vec::new());
+    let mut linked = HashSet::new();
+    let (mut placed, mut missing) = (Vec::new(), Vec::new());
     for component in &netlist.components {
         let paths = component.paths.iter().map(String::as_str);
         let footprints: Vec<&Footprint> = paths.filter_map(|p| by_path.get(p).copied()).collect();
@@ -148,12 +152,21 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
                 let nets = nets
                     .remove(component.reference.as_str())
                     .unwrap_or_default();
-                let differences = differences(component, &nets, footprint);
-                if !differences.is_empty() {
-                    let differences = differences.join("; ");
-                    (problems.errors).push(format!("{}: {differences}", component.reference));
-                }
+                placed.push((component, *footprint, nets));
             }
+        }
+    }
+    let renamed = renamed_nets(&placed);
+    let mut renumbered = Vec::new();
+    for (component, footprint, nets) in &placed {
+        let differences = differences(component, nets, footprint, &renamed);
+        let (old, new) = (footprint.reference(), &component.reference);
+        if !differences.is_empty() {
+            let reference = (old != new).then(|| different("the reference", old, new));
+            let differences: Vec<String> = reference.into_iter().chain(differences).collect();
+            (problems.errors).push(format!("{new}: {}", differences.join("; ")));
+        } else if old != new {
+            renumbered.push((old, new));
         }
     }
     let mut gone: Vec<&Footprint> = (board.footprints.iter())
@@ -187,7 +200,47 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
                 .into(),
         );
     }
+    // Many, and they say little: they come last.
+    if !renumbered.is_empty() || !renamed.is_empty() {
+        problems.errors.push(format!(
+            "only the reference, or an automatic net name, differs (on the board -> in the netlist; \
+             components: {}, nets: {}):",
+            renumbered.len(),
+            renamed.len()
+        ));
+        let components = (renumbered.iter()).map(|(old, new)| format!("  {old} -> {new}"));
+        let nets = (renamed.iter()).map(|(old, new)| format!("  net {old} -> {new}"));
+        problems.errors.extend(components.chain(nets));
+    }
     problems
+}
+
+/// A component, its footprint, and the nets of its pads in the netlist.
+type Placed<'a> = (&'a Component, &'a Footprint, HashMap<&'a str, &'a str>);
+
+/// The nets of the board, and their names in the netlist, of which only the automatic name differs
+/// (`Net-(R1-Pad2)`), as the pads on them are the same.
+fn renamed_nets<'a>(placed: &[Placed<'a>]) -> BTreeMap<&'a str, &'a str> {
+    let mut new_names = BTreeMap::<&str, BTreeSet<&str>>::new();
+    let mut old_names = HashMap::<&str, BTreeSet<&str>>::new();
+    for (_, footprint, nets) in placed {
+        for (pad, old) in &footprint.pads {
+            let new = nets.get(pad.as_str()).copied().unwrap_or_default();
+            new_names.entry(old).or_default().insert(new);
+            old_names.entry(new).or_default().insert(old);
+        }
+    }
+    let is_renamed = |old: &str, new: &str| {
+        let both = |form: &str| old.starts_with(form) && new.starts_with(form);
+        let is_only = || new_names[old].len() == 1 && old_names[new].len() == 1;
+        // There may be several unconnected pads with one number (`is_unconnected`).
+        old != new
+            && (both("Net-(") && is_only() || both("unconnected-(") && !is_unconnected(old, new))
+    };
+    (new_names.iter())
+        .filter_map(|(old, names)| Some((*old, *names.first()?)))
+        .filter(|(old, new)| is_renamed(old, new))
+        .collect()
 }
 
 /// The text of a field without what KiCad may write differently: `~` is an empty one.
@@ -208,26 +261,37 @@ fn is_unconnected(net: &str, expected: &str) -> bool {
         && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// What is different in the `footprint` of `component`, whose pads are on `nets`.
+fn different(what: &str, actual: &str, expected: &str) -> String {
+    format!("{what} is {actual:?} on the board, {expected:?} in the netlist")
+}
+
+/// The last part of a path, also of one written on another system.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// What is different in the `footprint` of `component`, whose pads are on `nets`, apart from the
+/// reference and the `renamed` nets.
 fn differences(
     component: &Component,
     nets: &HashMap<&str, &str>,
     footprint: &Footprint,
+    renamed: &BTreeMap<&str, &str>,
 ) -> Vec<String> {
     let mut differences = Vec::new();
     let mut compare = |what: &str, actual: &str, expected: &str| {
         if actual != expected {
-            let message = format!("{what} is {actual:?} on the board, {expected:?} in the netlist");
-            differences.push(message);
+            differences.push(different(what, actual, expected));
         }
     };
-    compare("the reference", footprint.reference(), &component.reference);
     compare("the footprint", &footprint.id, &component.footprint);
     compare("the value", footprint.field("Value"), &component.value);
     let fields = (component.fields.iter()).filter(|(name, _)| !NOT_FIELDS.contains(&name.as_str()));
     for (name, text) in fields {
         let actual = footprint.field(name);
-        if field_text(actual) != field_text(text) {
+        // The directory of a model depends on the machine, and on the version of the crate it is in.
+        let is_same_model = name == MODEL_FILE && file_name(actual) == file_name(text);
+        if !is_same_model && field_text(actual) != field_text(text) {
             compare(&format!("the field {name}"), actual, text);
         }
     }
@@ -247,6 +311,7 @@ fn differences(
     for (pad, net) in pads {
         match nets.get(pad.as_str()) {
             Some(expected) if is_unconnected(net, expected) => {}
+            Some(expected) if renamed.get(net.as_str()) == Some(expected) => {}
             Some(expected) => compare(&format!("the net of pad {pad}"), net, expected),
             None if net.starts_with("unconnected-") => {}
             None => compare(&format!("the net of pad {pad}"), net, ""),
@@ -324,11 +389,6 @@ mod tests {
     fn test_differences() {
         for (from, to, expected) in [
             (
-                "\"R1\"",
-                "\"R7\"",
-                "the reference is \"R7\" on the board, \"R1\" in the netlist",
-            ),
-            (
                 "lib:R",
                 "lib:C",
                 "the footprint is \"lib:C\" on the board, \"lib:R\" in the netlist",
@@ -372,6 +432,106 @@ mod tests {
             let problems = check_board(&R1.replace(from, to));
             assert_eq!(problems.errors, [format!("R1: {expected}")]);
             assert_eq!(problems.warnings, [""; 0]);
+        }
+    }
+
+    const RENUMBERED: &str = "only the reference, or an automatic net name, differs (on the board -> in the \
+                              netlist; components: ";
+
+    #[test]
+    fn test_renumbered() {
+        let errors = |footprints: &str| check_board(footprints).errors;
+        let r7 = R1.replace("\"R1\"", "\"R7\"");
+        let expected = [&format!("{RENUMBERED}1, nets: 0):"), "  R7 -> R1"];
+        assert_eq!(errors(&r7), expected);
+        // With another difference it is one line.
+        let expected = "R1: the reference is \"R7\" on the board, \"R1\" in the netlist; the value is \"2k\" \
+                        on the board, \"1k\" in the netlist";
+        assert_eq!(errors(&r7.replace("\"1k\"", "\"2k\"")), [expected]);
+    }
+
+    #[test]
+    fn test_renamed_nets() {
+        let component = |reference: &str| Component {
+            reference: reference.into(),
+            paths: vec![format!("/{reference}")],
+            ..Component::default()
+        };
+        let node = |reference: &str, net: &str| Node {
+            reference: reference.into(),
+            pad: "1".into(),
+            net: net.into(),
+        };
+        let netlist = Netlist {
+            components: ["R1", "R2", "R3", "R4"].map(component).into(),
+            nodes: vec![
+                node("R1", "Net-(R1-Pad1)"),
+                node("R2", "Net-(R1-Pad1)"),
+                node("R3", "unconnected-(R3-Pad1)"),
+                node("R4", "/A"),
+            ],
+        };
+        let errors = |nets: [&str; 4]| {
+            let footprints: String = (nets.iter().enumerate())
+                .map(|(i, net)| {
+                    let i = i + 1;
+                    format!(
+                        "(footprint \"\" (property \"Reference\" \"R{i}\") (path \"/R{i}\") \
+                         (pad \"1\" smd rect (net \"{net}\")))"
+                    )
+                })
+                .collect();
+            let text = format!("(kicad_pcb (version 20260206) {footprints})");
+            check(&netlist, &Board::parse(&text).unwrap()).errors
+        };
+        let expected = [
+            &format!("{RENUMBERED}0, nets: 2):"),
+            "  net Net-(R8-Pad1) -> Net-(R1-Pad1)",
+            "  net unconnected-(R9-Pad1)_1 -> unconnected-(R3-Pad1)",
+        ];
+        let automatic = ["Net-(R8-Pad1)", "Net-(R8-Pad1)", "unconnected-(R9-Pad1)_1"];
+        let [r1, r2, r3] = automatic;
+        assert_eq!(errors([r1, r2, r3, "/A"]), expected);
+
+        // Connected differently, although the names look alike.
+        let r3 = "unconnected-(R3-Pad1)";
+        for nets in [[r1, "Net-(R2-Pad1)", r3, "/A"], [r1, r2, r3, r1]] {
+            let errors = errors(nets);
+            assert!(
+                !errors.is_empty() && errors.iter().all(|e| e.contains("the net of pad 1")),
+                "{errors:?}"
+            );
+        }
+        // A name of a label is not automatic.
+        let errors = errors(["Net-(R1-Pad1)", "Net-(R1-Pad1)", r3, "/B"]);
+        assert_eq!(
+            errors,
+            ["R4: the net of pad 1 is \"/B\" on the board, \"/A\" in the netlist"]
+        );
+    }
+
+    #[test]
+    fn test_model_file() {
+        let mut netlist = netlist();
+        let model = "/home/me/.cargo/git/checkouts/parts-1a2b/3c4d5e6/libs/shunt.lib";
+        (netlist.components[0].fields).push((MODEL_FILE.into(), model.into()));
+        let errors = |model: &str| {
+            let property = format!("(property \"Sim.Library\" \"{model}\") (path");
+            let text = format!(
+                "(kicad_pcb (version 20260206) {})",
+                R1.replace("(path", &property)
+            );
+            check(&netlist, &Board::parse(&text).unwrap()).errors
+        };
+        assert_eq!(errors("/other/9f8e7d6/libs/shunt.lib"), [""; 0]);
+        assert_eq!(errors(r"C:\\parts\\shunt.lib"), [""; 0]);
+        for other in ["/other/shunt2.lib", ""] {
+            let errors = errors(other);
+            assert_eq!(errors.len(), 1);
+            assert!(
+                errors[0].starts_with("R1: the field Sim.Library is "),
+                "{errors:?}"
+            );
         }
     }
 

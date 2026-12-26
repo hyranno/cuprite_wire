@@ -26,12 +26,25 @@ break the API).
   switch left in `unused`: the signal ended there without a message.
   `SpicePartInfo::with_ignored_pins`, and `ignored` in the `sim` block of `kicad_part!`, declare the
   pins where that is intended.
+- `cargo cuprite check-board` warns about patterns of net classes, in the project (`.kicad_pro`) beside the
+  board, that are for no net of the netlist: after a subcircuit is renamed, DRC silently stops checking their
+  clearances and widths.
+
+### Changed
+
+- `cargo cuprite check-board` lists the components of which only the reference differs, and the nets of which
+  only the automatic name does, at the end, so that they do not hide the other differences.
+- `cargo cuprite check-board` compares only the name of the file in the field `Sim.Library`. The directory,
+  which differs between machines and versions of a crate, made the check fail.
 
 ### Fixed
 
 - A net named `LIMIT`, `TEMPER`, `GAUSS`, `AGAUSS`, `UNIF` or `AUNIF`, also in a subcircuit
   (`/x/LIMIT`), made ngspice fail or crash if the expression of a `B` source used it. Its node in the SPICE
   netlist now ends with a `_` (`/x/LIMIT_`); the name of the net does not change.
+- `kicad_part!`, `cargo cuprite check-footprints` and `check-board` read the footprints and boards with teardrops
+  that the release candidates of KiCad 9.0.0 wrote without a parenthesis (`(curved_edges no)filter_ratio 0.9)`),
+  as KiCad does, instead of the error "unexpected text after the top-level expression".
 
 ## [0.9.0] - 2026-12-19
 

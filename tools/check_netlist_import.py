@@ -21,6 +21,13 @@ or value changed, footprints of new components are added, and footprints of
 components that are removed, or excluded from the board, are left as they are.
 What happened to each footprint is printed.
 
+With `--by-reference` as well, AFTER is imported with "Link footprints using symbol
+references", as after a change of instance names: every footprint whose reference
+is still in the netlist must be kept in place and get the path of AFTER.
+
+Before step 2, every net gets two copper zones: a filled one at a pad, and one that
+is connected to nothing. They must be on the new net of the pads after the import.
+
 The footprint libraries are those of KiCad, of this repository, and the
 `DIR/*.pretty` of each `--footprints DIR` (e.g. the directory written by
 `cargo cuprite footprints`).
@@ -29,7 +36,7 @@ KiCad runs with a throwaway configuration under a temporary directory, so the
 user's KiCad settings are neither used nor changed.
 
 Usage: python3 tools/check_netlist_import.py [--keep DIR] [--footprints DIR]... NETLIST...
-       python3 tools/check_netlist_import.py [--keep DIR] [--footprints DIR]... --relink BEFORE AFTER...
+       python3 tools/check_netlist_import.py [--keep DIR] [--footprints DIR]... --relink [--by-reference] BEFORE AFTER...
 """
 
 import argparse
@@ -114,7 +121,7 @@ class Xvfb:
         self.process.wait()
 
 
-def run_import(env, display, netlist, board_in, out_dir, timeout):
+def run_import(env, display, netlist, board_in, out_dir, timeout, by_reference=False):
     """Imports `netlist` into a copy of `board_in` in the pcbnew GUI; returns the plugin's result."""
     out_dir.mkdir(parents=True, exist_ok=True)
     board = out_dir / "board.kicad_pcb"
@@ -126,6 +133,7 @@ def run_import(env, display, netlist, board_in, out_dir, timeout):
         "result": str(out_dir / "result.json"),
         "screenshot": str(out_dir / "report.png"),
         "deadline": time.time() + timeout,
+        "by_reference": by_reference,
     }
     (out_dir / "job.json").write_text(json.dumps(job, indent=2))
     with open(out_dir / "pcbnew.log", "w") as log:
@@ -225,9 +233,61 @@ def placement(board):
             for fp in board.GetFootprints()}
 
 
-def check(path, work, display, env, timeout, revised=None):
+def add_zones(board):
+    """Adds two zones on every net but those of unconnected pins: a filled one at its first pad, and one
+    on the other side of the board, away from all pads.
+    Returns {name of the zone: [(unique id of a footprint, pad number) of the net]}."""
+    import pcbnew
+
+    pads_of = {}
+    for fp in sorted(board.GetFootprints(), key=lambda fp: fp.GetReference()):
+        for pad in fp.Pads():
+            if pad.GetNetname() and not pad.GetNetname().startswith("unconnected-"):
+                pads_of.setdefault(pad.GetNetname(), []).append((fp, pad))
+    zones = {}
+    mm = pcbnew.FromMM
+    for i, (net, pads) in enumerate(sorted(pads_of.items())):
+        members = [(fp.m_Uuid.AsString(), pad.GetNumber()) for fp, pad in pads]
+        pad = pads[0][1]
+        copper = next(layer for layer in (pcbnew.F_Cu, pcbnew.B_Cu) if pad.IsOnLayer(layer))
+        for kind, layer, center in (("at a pad", copper, pad.GetPosition()),
+                                    ("away", pcbnew.B_Cu, pcbnew.VECTOR2I(mm(20 + 5 * i), mm(-50)))):
+            zone = pcbnew.ZONE(board)
+            zone.SetLayer(layer)
+            zone.SetNet(pad.GetNet())
+            zone.SetAssignedPriority(len(zones))
+            zone.SetZoneName(f"{net} {kind}")
+            zone.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+            zone.Outline().NewOutline()
+            for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                zone.Outline().Append(center.x + mm(x), center.y + mm(y))
+            board.Add(zone)
+            zones[zone.GetZoneName()] = members
+    board.BuildConnectivity()
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    return zones
+
+
+def zone_problems(board, zones):
+    """The zones (`add_zones`) that are not on the net of their pads any more."""
+    nets = {}
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            nets[fp.m_Uuid.AsString(), pad.GetNumber()] = pad.GetNetname()
+    problems = []
+    for zone in board.Zones():
+        # Pads of footprints that are linked to no component any more keep the old net.
+        expected = {nets[pad] for pad in zones[zone.GetZoneName()] if nets.get(pad)}
+        if expected and zone.GetNetname() not in expected:
+            problems.append(f"the zone {zone.GetZoneName()!r} is on net {zone.GetNetname()!r}, "
+                            f"its pads on {sorted(expected)}")
+    return problems
+
+
+def check(path, work, display, env, timeout, revised=None, by_reference=False):
     """Imports `path` into an empty board, moves the footprints and imports `revised`
-    (by default `path` again). Returns (problems, warnings, notes)."""
+    (by default `path` again), linked by unique ids or by reference.
+    Returns (problems, warnings, notes)."""
     import pcbnew  # needs the XDG variables set by main()
 
     netlist = read(path)
@@ -247,11 +307,12 @@ def check(path, work, display, env, timeout, revised=None):
     for i, fp in enumerate(sorted(board.GetFootprints(), key=lambda fp: fp.GetReference())):
         fp.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(20 + 10 * (i % 10)),
                                        pcbnew.FromMM(20 + 10 * (i // 10))))
+    zones = add_zones(board)
     placed = work / "placed.kicad_pcb"
     pcbnew.SaveBoard(str(placed), board)
     before = placement(pcbnew.LoadBoard(str(placed)))
 
-    second = run_import(env, display, revised, placed, work / "2-reimport", timeout)
+    second = run_import(env, display, revised, placed, work / "2-reimport", timeout, by_reference)
     errors, more_warnings = read_report(second)
     problems += [f"reimport: {p}" for p in errors]
     warnings += [f"reimport: {w}" for w in more_warnings if w not in warnings]
@@ -260,11 +321,16 @@ def check(path, work, display, env, timeout, revised=None):
     after_board = pcbnew.LoadBoard(second["board"])
     revised_paths = placed_components(revised_netlist)
     excluded = {comp.path for comp in revised_netlist.components.values()} - set(revised_paths)
-    orphans = {uuid for uuid, (_, _, fp_path, _) in before.items() if fp_path not in revised_paths}
+    paths_by_ref = {comp.ref: comp_path for comp_path, comp in revised_paths.items()}
+    # The path each footprint has after the import, if it is still linked to a component.
+    linked = {uuid: paths_by_ref.get(ref) if by_reference else fp_path if fp_path in revised_paths else None
+              for uuid, (ref, _, fp_path, _) in before.items()}
+    orphans = {uuid for uuid, new_path in linked.items() if new_path is None}
     problems += [f"reimport: {p}" for p in board_problems(after_board, revised_netlist, orphans)]
+    problems += [f"reimport: {p}" for p in zone_problems(after_board, zones)]
     after = placement(after_board)
 
-    # Footprints are linked by path: a footprint whose path is still in the netlist must be kept
+    # Linked by path, a footprint whose path is still in the netlist must be kept
     # (same unique id, path and position) even if its reference changed; orphans are left as they are.
     notes = []
     for uuid, (old_ref, old_value, old_path, old_pos) in sorted(before.items(), key=lambda item: item[1]):
@@ -277,8 +343,10 @@ def check(path, work, display, env, timeout, revised=None):
         elif uuid in orphans:
             why = "excluded from the board" if old_path in excluded else "no longer in the netlist"
             notes.append(f"{old_ref}: {why}, left on the board")
+        elif new_path != linked[uuid]:
+            problems.append(f"reimport: {old_ref}: path is {new_path!r}, expected {linked[uuid]!r}")
         elif old_path != new_path:
-            problems.append(f"reimport: {old_ref}: path changed from {old_path!r} to {new_path!r}")
+            notes.append(f"{old_ref} ({old_value}): kept in place, linked to another component")
         elif (old_ref, old_value) != (new_ref, new_value):
             notes.append(f"{old_ref} ({old_value}): kept in place as {new_ref} ({new_value})")
     for ref, value, _, _ in sorted(after[uuid] for uuid in after.keys() - before.keys()):
@@ -299,8 +367,12 @@ def main():
                         help="take the netlists in pairs (BEFORE AFTER): import BEFORE, move the "
                              "footprints, then import AFTER, and check that footprints are linked "
                              "by unique ids")
+    parser.add_argument("--by-reference", action="store_true",
+                        help="with --relink: import AFTER with \"Link footprints using symbol references\"")
     parser.add_argument("netlists", nargs="+")
     args = parser.parse_args()
+    if args.by_reference and not args.relink:
+        parser.error("--by-reference is for --relink")
     if args.relink:
         if len(args.netlists) % 2:
             parser.error("--relink needs pairs of netlists")
@@ -325,7 +397,7 @@ def main():
                 work = root / f"{i}-{Path(path).stem}"
                 work.mkdir(exist_ok=True)
                 problems, warnings, notes = check(path, work, xvfb.display, env, args.timeout,
-                                                  revised)
+                                                  revised, args.by_reference)
                 name = f"{path} -> {revised}" if revised else path
                 for line in warnings + problems + notes:
                     print(f"{name}: {line}")

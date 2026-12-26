@@ -5,13 +5,14 @@ throwaway KiCad configuration, so pcbnew loads it at startup. It reads a job
 description (JSON) from the file named by `NETLIST_IMPORT_JOB`:
 
     {"board": "...", "netlist": "...", "board_out": "...", "result": "...",
-     "screenshot": "..." | null, "deadline": <Unix time to give up at>}
+     "screenshot": "..." | null, "deadline": <Unix time to give up at>,
+     "by_reference": <whether to link by reference designators>}
 
 and then, through the normal wx event handlers of the dialog:
 
 1. waits until pcbnew has loaded `board` and its libraries, then opens
    File -> Import -> Netlist...,
-2. enters the netlist path and selects linking by unique ids (tstamps),
+2. enters the netlist path and selects linking by unique ids (tstamps) or references,
 3. clicks "Update PCB" and records the report (full text, and only
    errors/warnings),
 4. closes the dialog, saves the board to `board_out` and exits pcbnew.
@@ -32,7 +33,9 @@ JOB_FILE = os.environ.get("NETLIST_IMPORT_JOB")
 POLL_MS = 200
 DIALOG_TITLE = "Import Netlist"
 MENU_PATH = ["File", "Import", "Netlist..."]
-LINK_BY_UUID = 0  # radio box: 0 = unique ids (tstamps), 1 = reference designators
+# The entries of the radio box.
+LINK_BY_UUID = 0
+LINK_BY_REFERENCE = 1
 
 
 def walk(window):
@@ -151,7 +154,7 @@ class Driver:
         self.dialog = dialog
         find(dialog, wx.TextCtrl).SetValue(self.job["netlist"])
         link = find(dialog, wx.RadioBox)
-        link.SetSelection(LINK_BY_UUID)
+        link.SetSelection(LINK_BY_REFERENCE if self.job["by_reference"] else LINK_BY_UUID)
         send(link, wx.wxEVT_RADIOBOX)
         self.result["link_method"] = link.GetString(link.GetSelection())
         send(find(dialog, wx.Button, "Update PCB"), wx.wxEVT_BUTTON)
