@@ -980,6 +980,16 @@ Not checked:
   a node at two positions is not, as the ground of a board is often on several pins. A
   different number of nodes is a run-time error even for arrays, so that slices of a larger
   interface can be given to the same method.
+- **Interfaces are nested, and connected only as a whole with the same type** (`connect_interface`), so
+  that a forgotten or a wrong signal is a compile error. Rejected: connecting two different types by the
+  names of their values, with a function that renames them. It cannot tell a signal that is left out on
+  purpose from a forgotten one, and `BoardPortNotConnected` reports those of boards only: between
+  subcircuits, ERC finds them only by the pins behind them. The signals that two blocks share can be a field of the same type instead.
+- **The derive of `Interface` takes arrays apart itself**: a trait implementation for `[I; N]` with
+  `I: Interface<T>` would overlap the one for `[T; N]`. So `[SpiPorts<T>; 2]` is a field of an interface, but
+  no interface by itself; the error of the compiler has a note about it.
+- **The names in a nested interface are joined with `.`, also before an index** (`leds.0`), so that
+  splitting at `.` gives each step of the path. Messages write `leds[0]`, as in the source.
 
 ## 14. Pins and names of parts, and the macros
 

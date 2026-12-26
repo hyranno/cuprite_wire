@@ -23,41 +23,43 @@ mod supply;
 use std::{fs::File, path::PathBuf, process::ExitCode};
 
 use cuprite_wire::{
-    circuit::{CircuitBuilder, Named, Node},
+    circuit::{CircuitBuilder, Named},
     erc::ErcSettings,
 };
 
 use crate::{
-    lamp::Lamp,
-    supply::{OUTPUTS, Supply},
+    lamp::{Lamp, LampPins},
+    supply::{Supply, SupplyPins},
 };
 
 /// The boards, each lamp board connected by `cable`, which is given the pins of the connector on
 /// the supply board and those on the lamp board. Returns the circuit and the interface of the
 /// supply board.
-fn boards(cable: impl Fn(&mut CircuitBuilder, &[Node], &[Node])) -> (CircuitBuilder, [Node; 12]) {
+fn boards(
+    cable: impl Fn(&mut CircuitBuilder, &LampPins, &LampPins),
+) -> (CircuitBuilder, SupplyPins) {
     let mut c = CircuitBuilder::new();
     let supply = c.instantiate_board(Named("supply", Supply));
-    for index in 0..OUTPUTS {
-        let lamp = c.instantiate_board(Named(&format!("lamp{}", index + 1), Lamp));
-        cable(&mut c, Supply::output(&supply, index), &lamp);
+    for (n, output) in (1..).zip(&supply.outputs) {
+        let lamp = c.instantiate_board(Named(&format!("lamp{n}"), Lamp));
+        cable(&mut c, output, &lamp);
     }
     (c, supply)
 }
 
 /// The product as ERC checks it: the boards connected by `cable`, and what is outside at the input
 /// connector of the supply board.
-fn product(cable: impl Fn(&mut CircuitBuilder, &[Node], &[Node])) -> CircuitBuilder {
+fn product(cable: impl Fn(&mut CircuitBuilder, &LampPins, &LampPins)) -> CircuitBuilder {
     let (mut c, supply) = boards(cable);
     // The 9 V adapter, on VIN and GND. The monitors are for a meter, and nothing is there.
-    c.power_flag(supply[0]);
-    c.power_flag(supply[1]);
+    c.power_flag(supply.input.vin);
+    c.power_flag(supply.input.gnd);
     c
 }
 
 /// A cable with each pin connected to the same pin at the other end.
-fn straight(c: &mut CircuitBuilder, supply: &[Node], lamp: &[Node]) {
-    c.connect_pins(supply, lamp);
+fn straight(c: &mut CircuitBuilder, supply: &LampPins, lamp: &LampPins) {
+    c.connect_interface(supply, lamp);
 }
 
 /// The boards to make, with the files of their netlists. `lamp2` is the same board as `lamp1`.
@@ -210,10 +212,10 @@ mod tests {
             }
         });
         let adapter = c.instantiate_part(Named("adapter", IndependentSource::voltage(9.0)));
-        c.connect(adapter[IndependentSource::P], supply[0]);
-        c.connect(adapter[IndependentSource::N], supply[1]);
+        c.connect(adapter[IndependentSource::P], supply.input.vin);
+        c.connect(adapter[IndependentSource::N], supply.input.gnd);
         // The voltages are relative to the ground of the supply board.
-        c.label(supply[1], NetLabel::global("GND"));
+        c.label(supply.input.gnd, NetLabel::global("GND"));
 
         let netlist = c.build(&()).to_netlist().unwrap();
         let deck = netlist.to_spice().unwrap().deck();

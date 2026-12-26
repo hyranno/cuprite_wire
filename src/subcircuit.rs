@@ -13,7 +13,8 @@ use crate::{
     trace::Loc,
 };
 
-/// Derives [`Interface`] for a struct with one type parameter whose fields all have that type.
+/// Derives [`Interface`] for a struct with one type parameter `T`, whose fields have the type `T`, that
+/// of another interface (`SpiPorts<T>`), or an array of them.
 pub use cuprite_wire_macros::Interface;
 
 /// The interface of a subcircuit: the nodes the circuit around it connects to, in a fixed order.
@@ -36,6 +37,37 @@ pub use cuprite_wire_macros::Interface;
 /// ```
 ///
 /// It is also implemented for arrays (`[Node; 2]`) and for `()` (no interface).
+///
+/// A field can also be another interface or an array, for the signals that belong together: a bus, or
+/// the pins of a connector. [`connect_interface`](CircuitBuilder::connect_interface) connects such a
+/// group as a whole. Its values are in the place of the field in the order, with the path to them as
+/// their names:
+///
+/// ```
+/// # use cuprite_wire::{circuit::Node, subcircuit::Interface};
+/// #[derive(Interface)]
+/// pub struct I2cPorts<T = Node> {
+///     pub sda: T,
+///     pub scl: T,
+/// }
+///
+/// #[derive(Interface)]
+/// pub struct McuPorts<T = Node> {
+///     pub sensors: [I2cPorts<T>; 2],
+///     pub leds: [T; 2],
+///     pub gnd: T,
+/// }
+///
+/// assert_eq!(
+///     McuPorts::<Node>::names(),
+///     ["sensors.0.sda", "sensors.0.scl", "sensors.1.sda", "sensors.1.scl", "leds.0", "leds.1", "gnd"]
+/// );
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an interface of `{T}`",
+    note = "derive `Interface` for a struct such as `struct Ports<T = Node> {{ input: T, output: T }}`, or use an array of nodes",
+    note = "an array of interfaces can be a field of such a struct, but not an interface by itself"
+)]
 pub trait Interface<T = Node>: Sized {
     /// The same interface holding `U`s.
     type With<U>: Interface<U>;
@@ -46,10 +78,11 @@ pub trait Interface<T = Node>: Sized {
     /// The values in order.
     fn values(&self) -> Vec<&T>;
 
-    /// The names of the values in order: the field names, or the indices of an array.
+    /// The names of the values in order: the field names, or the indices of an array. Those in a field
+    /// that is an interface or an array follow the name of the field and a `.` (`spi.miso`, `leds.0`).
     fn names() -> Vec<String>;
 
-    /// The value named `name` in [`names`](Interface::names), if any.
+    /// The value named `name` in [`names`](Interface::names), if any, e.g. `value("spi.miso")`.
     ///
     /// Not named `get`, which would hide `get(index)` of arrays (slices) wherever the trait is in
     /// scope.
@@ -115,6 +148,23 @@ pub struct InterfacePort {
     /// For the interface of a board, which net of the board alone the value is on. `None` if that
     /// net has no pin or virtual pin: a wire to the value ends there.
     pub(crate) board_net: Option<usize>,
+}
+
+/// The name of an interface value ([`Interface::names`]) as it is written in Rust after the interface,
+/// for messages: `leds[0]` for `leds.0`, and `[0]` for `0`, which would be taken for a pin number.
+pub(crate) fn port_expression(name: &str) -> String {
+    let mut expression = String::new();
+    for segment in name.split('.') {
+        if segment.bytes().all(|byte| byte.is_ascii_digit()) {
+            expression.extend(["[", segment, "]"]);
+        } else {
+            if !expression.is_empty() {
+                expression.push('.');
+            }
+            expression.push_str(segment);
+        }
+    }
+    expression
 }
 
 /// The values of `G`'s interface holding `U`s, e.g. `FollowerPorts<Option<PinType>>`.
@@ -383,6 +433,78 @@ mod tests {
         let labels: <Ports as Interface>::With<&str> =
             Interface::from_fn(|_| labels.next().unwrap());
         assert_eq!(labels.values(), [&"a", &"b"]);
+    }
+
+    const LANES: usize = 2;
+
+    #[derive(Interface, Debug, PartialEq)]
+    struct Nested<T = Node> {
+        first: T,
+        lanes: [Ports<T>; LANES],
+        table: [[T; 2]; 2],
+        none: [T; 0],
+        ports: Ports<T>,
+        last: T,
+    }
+
+    #[test]
+    fn test_nested_interface() {
+        let nested = Nested::<usize>::from_fn(|index| index);
+        let ports = |input| Ports {
+            input,
+            output: input + 1,
+        };
+        assert_eq!(
+            nested,
+            Nested {
+                first: 0,
+                lanes: [ports(1), ports(3)],
+                table: [[5, 6], [7, 8]],
+                none: [],
+                ports: ports(9),
+                last: 11,
+            }
+        );
+        assert_eq!(
+            nested.values(),
+            (0..12).collect::<Vec<_>>().iter().collect::<Vec<_>>()
+        );
+        let names = <Nested as Interface>::names();
+        assert_eq!(
+            names,
+            [
+                "first",
+                "lanes.0.input",
+                "lanes.0.output",
+                "lanes.1.input",
+                "lanes.1.output",
+                "table.0.0",
+                "table.0.1",
+                "table.1.0",
+                "table.1.1",
+                "ports.input",
+                "ports.output",
+                "last",
+            ]
+        );
+        assert_eq!(nested.value("lanes.1.input"), Some(&3));
+        assert_eq!(nested.value("lanes"), None);
+        let other: <Nested as Interface>::With<String> =
+            Interface::from_fn(|index| names[index].clone());
+        assert_eq!(other.lanes[1].output, "lanes.1.output");
+    }
+
+    #[test]
+    fn test_port_expression() {
+        for (name, expression) in [
+            ("gnd", "gnd"),
+            ("0", "[0]"),
+            ("spi.miso", "spi.miso"),
+            ("lanes.0.input", "lanes[0].input"),
+            ("table.1.0", "table[1][0]"),
+        ] {
+            assert_eq!(port_expression(name), expression);
+        }
     }
 
     #[test]

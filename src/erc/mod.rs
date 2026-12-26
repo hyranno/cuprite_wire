@@ -38,6 +38,7 @@ use crate::{
     naming::{HierPath, case_insensitive_duplicates},
     netlist::{Net, NetNode, Netlist},
     parts::PinType,
+    subcircuit::port_expression,
     trace::Trace,
 };
 use notes::Place;
@@ -443,7 +444,8 @@ pub enum ErcViolationKind {
         board: String,
         /// The names of the interface values ([`Interface::names`](crate::subcircuit::Interface::names))
         /// on the net: several if they are connected on the board. The names in an array are
-        /// indices from 0 (`index [0]` in the message), not the pin numbers of a connector.
+        /// indices from 0 (`index [0]`, or `leds[0]` for `leds.0`, in the message), not the pin
+        /// numbers of a connector.
         ports: Vec<String>,
         /// The pins on the net, all of them on the board: those of connectors (references starting
         /// with `J`) first. The message lists them by part, the first few parts and pins of each.
@@ -578,11 +580,12 @@ impl fmt::Display for ErcViolationKind {
 /// `index [0], [1]`, as they would be taken for the numbers of the pins next to them.
 fn port_names(names: &[String]) -> String {
     let is_index = |name: &String| name.bytes().all(|byte| byte.is_ascii_digit());
+    let ports: Vec<_> = names.iter().map(|name| port_expression(name)).collect();
+    let ports = ports.join(", ");
     if names.iter().all(is_index) {
-        let indices: Vec<_> = names.iter().map(|name| format!("[{name}]")).collect();
-        format!("index {}", indices.join(", "))
+        format!("index {ports}")
     } else {
-        names.join(", ")
+        ports
     }
 }
 
@@ -1321,15 +1324,17 @@ fn is_ground_name(name: &str) -> bool {
 
 impl Net {
     /// Whether the net is a ground net: its name is a ground name, or a word of the name of a
-    /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`). A name
-    /// given on a board counts without the name of the board, whichever board names the net.
+    /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`), or a part of
+    /// the path to a port in a nested interface (`port supply.vss`, `port vss.0`). A name given on a board counts without the name of the board, whichever board names the net.
     fn is_ground(&self) -> bool {
         let mut on_boards = self.labels.iter().filter(|label| label.board.is_some());
         let named_by_board = on_boards.clone().any(|label| label.net_name() == self.name);
         (!named_by_board && is_ground_name(&self.name))
             || on_boards.any(|label| is_ground_name(&label.name_on_board()))
             || self.marks.iter().any(|mark| match &mark.mark {
-                ErcMark::VirtualPin { name, .. } => name.split_whitespace().any(is_ground_name),
+                ErcMark::VirtualPin { name, .. } => name
+                    .split(|c: char| c.is_whitespace() || c == '.')
+                    .any(is_ground_name),
                 _ => false,
             })
     }

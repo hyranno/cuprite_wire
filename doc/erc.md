@@ -273,9 +273,10 @@ let ports = FollowerPorts {
 check_subcircuit(&Follower, &(), &ports, &ErcSettings::default())?.assert_clean();
 ```
 
-Each port becomes a virtual pin named `port <name>` (the field name, or the index in an array),
+Each port becomes a virtual pin named `port <name>` (the field name, the index in an array, or the path
+in a nested interface, `port spi.miso`),
 traced to the call of `check_subcircuit`. Nodes given `None` are checked as if nothing were
-connected to them. A port with a ground name (`gnd`, `gnd_iso`, `vss`) makes its net a ground net
+connected to them. A port with a ground name (`gnd`, `gnd_iso`, `supply.vss`) makes its net a ground net
 for `GroundPinNotGround`, so a subcircuit with a second, isolated ground on a port needs no `GND`
 label on it.
 
