@@ -84,7 +84,9 @@ that every footprint exists in the installed libraries (or in `libs/` and `examp
 every `pin` is a pad of it. `--footprints DIR` adds libraries as in section 3.
 
 `cargo cuprite check-footprints` makes the same checks without KiCad, for users. After changing it,
-compare the two on the goldens (`tests/golden/*.net`): the same components must have errors.
+compare the two on the goldens (`tests/golden/*.net`), giving both the same `--footprints`
+(`crates/kicad_lib/tests/fixtures/footprints`, and `libs/footprints` for the command): the same
+components must have errors.
 
 After changing `cargo cuprite check-board`, run it on boards made by pcbnew: those `--keep` of section 3
 leaves (`imported.kicad_pcb`) must not differ from their netlist, and with `--relink` the board of the
@@ -93,7 +95,8 @@ with the netlists of `kicad-cli sch export netlist`, and look at each difference
 
 It also looks for net classes whose pattern is for no net. The cases of `test_matches` in
 `crates/cargo_cuprite/src/net_classes.rs` give the same result in KiCad 10, except that a pattern the
-Rust crate `regex` cannot read (`(?!...)`) counts as one that may match. To ask KiCad about a pattern:
+Rust crate `regex` cannot read (`(?!...)`) counts as one that may match. To ask KiCad about a pattern
+(one for each run of Python: a new `BOARD()` still has the patterns set before):
 
 ```python
 import pcbnew
@@ -178,7 +181,9 @@ equivalent to each netlist, exports it with `kicad-cli`, and compares the result
   `Footprint`/`Datasheet`/`Description` fields, properties repeating fields, ...) is ignored; the
   `datasheet` and `description` of components are compared (the synthesized symbols get them).
   Each subcircuit instance becomes a sheet; local nets reaching other sheets are connected through
-  hierarchical labels. Two cases are not checked: an unnamed net crossing sheets (Eeschema needs a
+  hierarchical labels. A part with several units differs here, as its one symbol has no units (its
+  `tstamps`, and names such as `Net-(U2A-+)`): compare it with `--library-symbols`. Two cases are not
+  checked: an unnamed net crossing sheets (Eeschema needs a
   label to connect sheets, so it is connected by global labels named after it), and the choice
   among several labels of one net (only the label that named the net is in the netlist).
   cuprite_wire writes the KiCad 9 form of the format, which KiCad 10 reads; with KiCad 10, what
@@ -193,11 +198,12 @@ equivalent to each netlist, exports it with `kicad-cli`, and compares the result
   `tests/golden/kicad_pair.net` / `kicad_pair.cir` is such a pair.
 - **Library symbols** (`--library-symbols`, with or without `--spice`): builds the schematic from
   the components' library symbols (with their `Sim.*` fields for `--spice`, replaced by those of
-  the netlist for parts with a `sim` block) and compares pin numbers, names and types, and the SPICE
-  elements KiCad derives from the symbols. `--symbol-dir DIR` adds a symbol library directory.
-  `tests/golden/basic_parts.net`, `tests/golden/kicad_libraries.net` and (with
-  `--symbol-dir crates/kicad_lib/tests/fixtures/symbols`) `tests/golden/spice_part.net` are the
-  same as KiCad's.
+  the netlist for parts with a `sim` block) and compares pin numbers, names and types, the UUIDs of the
+  units (in any order), and the SPICE elements KiCad derives from the symbols. `--symbol-dir DIR`
+  adds a symbol library directory. `tests/golden/basic_parts.net`,
+  `tests/golden/kicad_libraries.net` and (with
+  `--symbol-dir crates/kicad_lib/tests/fixtures/symbols`) `tests/golden/spice_part.net` are the same
+  as KiCad's.
 
 ## 5. The basic library
 

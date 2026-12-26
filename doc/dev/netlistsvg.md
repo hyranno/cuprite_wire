@@ -103,9 +103,9 @@ written as cells, and the reasons.
   the name of a pin and not on its net, which would tear the pins of a connector apart.
 - **`DNP` is in the name of the cell**, not in its value: diodes, transistors, op-amps, crystals and boxes
   do not show the value (section 2). The skins have no way to cross a symbol out or to color it.
-- **Pins left open.** The skins have no cross either, and a cell of an unknown type is a large box. The name of a
-  pin is shown on a box only, so the pins of symbols get a flag (a module port) instead. The names of
-  module ports are keys of a JSON object, hence `NC_2`, `NC_3`.
+- **Pins left open.** The skins have no cross either, and a cell of an unknown type is a large box.
+  The name of a pin is shown on a box only, so the pins of symbols get a flag (a module port)
+  instead. The names of module ports are keys of a JSON object, hence `NC_2`, `NC_3`.
 - The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
   part has them and an instance can replace them like its other information
   ([`design.md`](design.md#1-part-types-and-instance-overrides) section 1); the parts of the basic
