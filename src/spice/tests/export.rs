@@ -631,7 +631,7 @@ fn test_unknown_spice_params() {
 fn test_gnd_port_not_grounded() {
     let to_spice = |header: &str, declared: Option<[&str; 2]>, options: &SpiceOptions| {
         let model = match declared {
-            Some(_) => ModelSource::include("/models/p.lib"),
+            Some(_) => ModelSource::include(concat!(env!("CARGO_MANIFEST_DIR"), "/p.lib")),
             None => ModelSource::inline("p", format!("{header}\nR1 in GND 1k\n.ends")),
         };
         let mut element = SpiceElement::new('X', ["1", "2"], "p").with_model(model);
