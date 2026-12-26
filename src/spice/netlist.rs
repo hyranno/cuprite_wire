@@ -9,17 +9,12 @@ use std::{
     sync::Arc,
 };
 
-use cuprite_wire_kicad_lib::spice_lib::{
-    InnerGndPort, floating_gnd_elements, instance_args, misreads_limit,
-};
+use cuprite_wire_kicad_lib::spice_lib::InnerGndPort;
 
 use crate::{
-    error::{
-        CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
-    },
-    naming::{case_insensitive_duplicates, natural_cmp, plain_text},
+    error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, warn},
+    naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
-    parts::{PartOverrides, PinType},
     spice::{
         ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
         SpiceProblem, library,
@@ -31,7 +26,16 @@ use crate::{
         variation::{Adjustment, Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
-    values::{parse_value, same},
+};
+
+mod node_name;
+mod warnings;
+
+use node_name::check_node_name;
+pub use node_name::spice_node_name;
+use warnings::{
+    floating_unplaced_units, inner_gnd_warnings, simulated_dnp, tolerance_not_in_transient,
+    unsimulated_value, unused_pins,
 };
 
 /// The node name of the ground.
@@ -44,6 +48,8 @@ pub struct SpiceOptions {
     /// Nets connected to the ground (node [`GROUND`]) besides `GND` (in any case) and `0`, by their
     /// exact net names (e.g. `AGND`, or `/sensor/AGND` for a local label in a subcircuit). A name no
     /// net has is reported ([`CircuitWarningKind::UnknownGroundNet`]).
+    ///
+    /// [`CircuitWarningKind::UnknownGroundNet`]: crate::error::CircuitWarningKind::UnknownGroundNet
     pub ground_nets: Vec<String>,
     /// Whether to leave out the parts without SPICE information
     /// ([`SpiceOptions::exclude_unsupported`]).
@@ -297,42 +303,6 @@ fn value_parameter<'a>(device: char, tokens: &[&'a str]) -> Option<&'a str> {
         })
 }
 
-/// The keyword of the waveform of a `V` or `I` element with the arguments `args`, if it has one
-/// whose values replace the DC value in a transient analysis. (`TRNOISE` and `TRRANDOM` add to it.)
-fn transient_waveform(device: char, args: &str) -> Option<String> {
-    if !matches!(device, 'V' | 'I') {
-        return None;
-    }
-    args.split_whitespace()
-        .filter_map(|token| token.split('(').next())
-        .map(str::to_ascii_uppercase)
-        .find(|word| {
-            matches!(
-                word.as_str(),
-                "SIN" | "PULSE" | "EXP" | "AM" | "SFFM" | "PWL"
-            )
-        })
-}
-
-/// The warning about a tolerance on the value of `component` with a waveform in its `elements`.
-fn tolerance_not_in_transient(
-    component: &Component,
-    elements: &[SpiceElement],
-    tolerances: &[(Parameter, Tolerance)],
-) -> Option<CircuitWarning> {
-    if !tolerances.iter().any(|(p, _)| *p == Parameter::Value) {
-        return None;
-    }
-    let waveform = (elements.iter()).find_map(|e| transient_waveform(e.device, &e.args))?;
-    Some(CircuitWarning::new(
-        CircuitWarningKind::ToleranceNotInTransient {
-            ref_name: component.ref_name.clone(),
-            waveform,
-        },
-        component.trace.clone(),
-    ))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpiceLine {
     name: String,
@@ -448,88 +418,6 @@ impl<'a> Models<'a> {
             }
         }
     }
-
-    /// Adds the elements with a floating node `GND` of the included model of `element`, used by the
-    /// component at `trace`.
-    fn add_floating_gnd(&mut self, element: &SpiceElement, trace: &Trace) {
-        if element.floating_gnd.is_empty() {
-            return;
-        }
-        let model = instance_args(&element.args).map_or_else(String::new, |(name, _)| name);
-        let elements = element.floating_gnd.clone();
-        self.floating_gnd
-            .entry(model.to_ascii_lowercase())
-            .or_insert_with(|| floating_gnd(model, elements, trace));
-    }
-
-    /// The warnings about the nodes `GND` of the models that ngspice does not read as the ground.
-    fn floating_gnds(&self) -> Vec<CircuitWarning> {
-        let inline = self.inline.values().filter_map(|model| {
-            let elements = floating_gnd_elements(&model.text);
-            (!elements.is_empty()).then(|| floating_gnd(model.name.clone(), elements, model.trace))
-        });
-        self.floating_gnd.values().cloned().chain(inline).collect()
-    }
-
-    /// The warnings about PSpice's `LIMIT` in the inline models and the arguments of `lines`, unless
-    /// ngspice reads the whole deck in its PSpice mode or a model defines the function.
-    fn misread_limits(&self, lines: &[PendingLine]) -> Vec<CircuitWarning> {
-        // With `a`, the mode applies to the deck, not only to the included files.
-        let mode = SpiceDialect::ngbehavior(self.dialects.iter().copied());
-        if matches!(mode, Some("psa" | "ltpsa")) || self.inline.contains_key("limit") {
-            return Vec::new();
-        }
-        let models = (self.inline.values()).map(|m| (&m.name, &m.text, m.trace));
-        let elements = lines
-            .iter()
-            .map(|line| (&line.name, &line.args, line.trace));
-        models
-            .chain(elements)
-            .filter(|(_, text, _)| misreads_limit(text))
-            .map(|(name, _, trace)| {
-                CircuitWarning::new(
-                    CircuitWarningKind::MisreadLimitFunction { name: name.clone() },
-                    trace.clone(),
-                )
-            })
-            .collect()
-    }
-}
-
-/// The warnings about the ports `GND` in the models that are not on the ground with the node names
-/// `nodes`, once for each line of a model.
-fn inner_gnd_warnings(
-    lines: &[PendingLine],
-    nodes: &BTreeMap<usize, String>,
-) -> Vec<CircuitWarning> {
-    let mut reported = HashSet::new();
-    let mut warnings = Vec::new();
-    for line in lines {
-        for (inner, net) in &line.inner_gnd {
-            if net.is_some_and(|net| nodes[&net] == GROUND)
-                || !reported.insert((&inner.within, &inner.element))
-            {
-                continue;
-            }
-            warnings.push(CircuitWarning::new(
-                CircuitWarningKind::InnerGndPort {
-                    model: inner.within.clone(),
-                    element: inner.element.clone(),
-                    subcircuit: inner.subcircuit.clone(),
-                    node: inner.node.clone(),
-                },
-                line.trace.clone(),
-            ));
-        }
-    }
-    warnings
-}
-
-fn floating_gnd(model: String, elements: Vec<String>, trace: &Trace) -> CircuitWarning {
-    CircuitWarning::new(
-        CircuitWarningKind::FloatingGnd { model, elements },
-        trace.clone(),
-    )
 }
 
 /// Writes the line of an element: its name, its nodes and the arguments, if any.
@@ -547,86 +435,6 @@ pub(crate) fn write_element_line(
         write!(f, " {args}")?;
     }
     writeln!(f)
-}
-
-/// Converts a net name to a SPICE node name like KiCad: escapes are undone, text markup is
-/// replaced by its text (`~{CS}` -> `~CS`, `V_{OUT}` -> `VOUT`, `x^{2}` -> `x2`),
-/// `% ( ) , [ ] < > ~` and whitespace become `_` (`Net-(R1-Pad2)` -> `Net-_R1-Pad2_`,
-/// `Net-(U1-~{CS})` -> `Net-_U1-_CS_`),
-/// a leading `//` (a comment in ngspice) becomes `/root/`, and the ground net (`GND` in any case, or `0`)
-/// becomes [`GROUND`].
-///
-/// Unlike KiCad, it adds a `_` to the words `limit`, `temper`, `gauss`, `agauss`, `unif` and `aunif` (in
-/// any case) in the name (`/x/LIMIT` -> `/x/LIMIT_`): ngspice reads them as its functions in the
-/// expression of a `B` source with the voltage of the node, and fails or crashes.
-pub fn spice_node_name(net_name: &str) -> String {
-    let name: String = plain_text(net_name)
-        .chars()
-        .map(|c| match c {
-            '%' | '(' | ')' | ',' | '[' | ']' | '<' | '>' | '~' => '_',
-            c if c.is_whitespace() => '_',
-            c => c,
-        })
-        .collect();
-    if name == GROUND || name.eq_ignore_ascii_case("GND") {
-        GROUND.to_string()
-    } else if let Some(rest) = name.strip_prefix("//") {
-        escape_functions(&format!("/root/{rest}"))
-    } else {
-        escape_functions(&name)
-    }
-}
-
-/// The words ngspice 44.2 looks for in the text of an expression without regard to the `V(...)`
-/// they are in (`inp_parse_temper` and `eval_agauss` in `inp.c`). Other names of functions and
-/// variables are safe.
-const MISREAD_WORDS: [&str; 6] = ["limit", "temper", "gauss", "agauss", "unif", "aunif"];
-
-/// `name` with a `_` after each of [`MISREAD_WORDS`] in it. They are delimited as ngspice does it
-/// (`search_identifier` in `inpcom.c`), by the characters of operators.
-fn escape_functions(name: &str) -> String {
-    let mut escaped = String::new();
-    for piece in name.split_inclusive(is_operator) {
-        let word = piece.trim_end_matches(is_operator);
-        escaped.push_str(word);
-        if MISREAD_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w)) {
-            escaped.push('_');
-        }
-        escaped.push_str(&piece[word.len()..]);
-    }
-    escaped
-}
-
-/// Whether ngspice reads `c` as an operator in an expression, as far as it can be in a node name.
-fn is_operator(c: char) -> bool {
-    "+-*/^:?!&|\\".contains(c)
-}
-
-/// Why a converted node name cannot be used, found by testing ngspice 44.2.
-fn check_node_name(node: &str) -> Option<String> {
-    if node.is_empty() {
-        return Some("the name is empty".into());
-    }
-    if let Some(c) = node.chars().find(|c| !c.is_ascii()) {
-        return Some(format!(
-            "{c:?} is not ASCII (ngspice replaces it, which can merge nets)"
-        ));
-    }
-    if let Some(c) = node.chars().find(|c| c.is_ascii_control()) {
-        return Some(format!("it contains the control character {c:?}"));
-    }
-    if let Some(c) = node
-        .chars()
-        .find(|c| matches!(c, '=' | '{' | '}' | '\'' | '"' | ';'))
-    {
-        return Some(format!("ngspice cannot parse {c:?} in a node name"));
-    }
-    // A `$` after whitespace starts a comment. A leading `*` or `+` only matters at the start of a line,
-    // where node names never are.
-    if node.starts_with('$') {
-        return Some("a node name cannot start with '$'".into());
-    }
-    None
 }
 
 /// The name of the element of `device` of `component` with the suffix `suffix`.
@@ -661,146 +469,6 @@ fn element_name(device: char, ref_name: &str, suffix: &str) -> String {
     } else {
         format!("{device}{ref_name}{suffix}")
     }
-}
-
-/// The warning about the units of `component` that are not placed and have a pin used by
-/// `elements` alone on its net, if any: the pin floats in the SPICE netlist.
-fn floating_unplaced_units(
-    component: &Component,
-    elements: &[SpiceElement],
-    alone: impl Fn(&str) -> bool,
-) -> Option<CircuitWarning> {
-    let unplaced = component.unplaced_units();
-    if unplaced.is_empty() {
-        return None;
-    }
-    let used: HashSet<&str> = elements
-        .iter()
-        .flat_map(|element| element.nodes.iter().map(String::as_str))
-        .collect();
-    let unit_pins = component.part.unit_pins();
-    let units: Vec<String> = unplaced
-        .iter()
-        .copied()
-        .filter(|&unit| {
-            unit_pins[unit as usize - 1]
-                .pins
-                .values()
-                .any(|pin| used.contains(pin.as_str()) && alone(pin))
-        })
-        .map(|unit| component.unit_name(unit))
-        .collect();
-    (!units.is_empty()).then(|| {
-        CircuitWarning::new(
-            CircuitWarningKind::UnplacedUnitPinsFloating {
-                ref_name: component.ref_name.clone(),
-                units,
-            },
-            component.trace.clone(),
-        )
-    })
-}
-
-/// The overrides of the part of `component`, if it has any.
-fn overrides(component: &Component) -> Option<&PartOverrides> {
-    component.part.overridden().map(|(_, overrides)| overrides)
-}
-
-/// The pins of `component` that its model does not have (`unused`, without those `ignored`), and
-/// whose connection may matter: not power inputs and pins without a connection, whose types say so,
-/// and not pins connected inside the part to one of `elements`.
-fn unused_pins(
-    component: &Component,
-    elements: &[SpiceElement],
-    unused: Vec<String>,
-    ignored: &[String],
-) -> Vec<String> {
-    let used: HashSet<&str> = (elements.iter())
-        .flat_map(|element| element.nodes.iter().map(String::as_str))
-        .collect();
-    let mut seen = HashSet::new();
-    unused
-        .into_iter()
-        .filter(|pin| {
-            !ignored.contains(pin)
-                && !used.contains(pin.as_str())
-                && !matches!(
-                    component.pin_type(pin),
-                    PinType::PowerIn | PinType::NoConnect
-                )
-                && !(component.pins).is_connected_to(pin, |other| used.contains(other))
-                && seen.insert(pin.clone())
-        })
-        .collect()
-}
-
-/// The warning about `component` marked DNP but simulated, unless its SPICE description is given
-/// for the instance.
-fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
-    let overrides = overrides(component);
-    let dnp = overrides
-        .and_then(|o| o.dnp)
-        .unwrap_or_else(|| component.kicad.as_ref().is_some_and(|info| info.flags.dnp));
-    if !dnp || overrides.is_some_and(|o| o.spice.is_some()) {
-        return None;
-    }
-    Some(CircuitWarning::new(
-        CircuitWarningKind::DnpSimulated {
-            ref_name: component.ref_name.clone(),
-        },
-        component.trace.clone(),
-    ))
-}
-
-/// The warning about the value of `component` replaced by
-/// [`PartExt::with_value`](crate::parts::PartExt::with_value) while its `elements` keep another
-/// one. Only certain cases are reported: both values are numbers, and the element the value
-/// belongs to is known.
-fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option<CircuitWarning> {
-    let (part, overrides) = component.part.overridden()?;
-    if overrides.spice.is_some() {
-        return None;
-    }
-    let value = overrides.value.as_ref()?;
-    let number = parse_value(value)?;
-    let own = parse_value(&part.value());
-    if own.is_some_and(|own| same(own, number)) {
-        return None;
-    }
-    let simulated: Vec<(&str, f64)> = elements.iter().filter_map(element_value).collect();
-    if simulated.iter().any(|&(_, v)| same(v, number)) {
-        return None;
-    }
-    // Of several elements (a capacitor with its series resistance), the one with the value of the
-    // part before the override.
-    let (text, _) = match (simulated.as_slice(), elements) {
-        ([only], [_]) => only,
-        _ => simulated
-            .iter()
-            .find(|(_, v)| own.is_some_and(|own| same(own, *v)))?,
-    };
-    Some(CircuitWarning::new(
-        CircuitWarningKind::SimulatedValueDiffers {
-            ref_name: component.ref_name.clone(),
-            value: value.clone(),
-            simulated: (*text).to_string(),
-        },
-        component.trace.clone(),
-    ))
-}
-
-/// The value of an `R`, `C` or `L` element, as written and as a number. `None` if a parameter
-/// (`r=`, `resistance=`, ...) gives it, which ngspice prefers to the first argument.
-fn element_value(element: &SpiceElement) -> Option<(&str, f64)> {
-    if !matches!(element.device, 'R' | 'C' | 'L') {
-        return None;
-    }
-    let tokens: Vec<&str> = element.args.split_whitespace().collect();
-    let text = *tokens.first()?;
-    if value_parameter(element.device, &tokens).is_some() {
-        return None;
-    }
-    Some((text, parse_spice_number(text)?))
 }
 
 /// What [`Netlist::to_spice_with`] collects from the components, in their order.
@@ -1004,40 +672,6 @@ fn gnd_ports(
 }
 
 impl Netlist {
-    /// The warnings about the names of [`SpiceOptions::ground_nets`] no net has. Nets without part
-    /// pins are known by name too: [`CircuitWarningKind::LabelOnlyNet`] reports them.
-    fn unknown_ground_nets(&self, options: &SpiceOptions) -> Vec<CircuitWarning> {
-        let last_part = |name: &str| name.rsplit('/').next().map(str::to_ascii_lowercase);
-        options
-            .ground_nets
-            .iter()
-            .filter(|&name| {
-                // A name of the ground has no effect, whether there is a net or not.
-                spice_node_name(name) != GROUND
-                    && !self.nets.iter().any(|net| &net.name == name)
-                    && !self.pinless_nets.iter().any(|net| net.names.contains(name))
-            })
-            .map(|name| {
-                let similar = self
-                    .nets
-                    .iter()
-                    .filter(|net| {
-                        (net.labeled && last_part(&net.name) == last_part(name))
-                            || net.label_names().contains(name)
-                    })
-                    .map(|net| net.name.clone())
-                    .collect();
-                CircuitWarning::new(
-                    CircuitWarningKind::UnknownGroundNet {
-                        name: name.clone(),
-                        similar,
-                    },
-                    Trace::default(),
-                )
-            })
-            .collect()
-    }
-
     /// Resolves the SPICE information of every component and checks it, with the default
     /// [`SpiceOptions`].
     ///
@@ -1131,43 +765,6 @@ impl Netlist {
                 cosim_devices: elements.cosim_devices,
             },
         )
-    }
-
-    /// The warnings about the pins of `parts` that are connected to an element of another component
-    /// in `lines`, on a net other than the ground.
-    fn unused_pin_warnings(
-        &self,
-        parts: Vec<UnusedPins>,
-        lines: &[PendingLine],
-        nodes: &BTreeMap<usize, String>,
-    ) -> Vec<CircuitWarning> {
-        let mut lines_of_net: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (index, line) in lines.iter().enumerate() {
-            for &net in &line.nets {
-                lines_of_net.entry(net).or_default().push(index);
-            }
-        }
-        (parts.into_iter())
-            .filter_map(|part| {
-                let pins: Vec<(String, String)> = (part.pins.into_iter())
-                    .filter(|(_, net)| {
-                        let simulated = (lines_of_net.get(net).into_iter().flatten())
-                            .any(|line| !part.lines.contains(line));
-                        simulated && nodes[net] != GROUND
-                    })
-                    .map(|(pin_id, net)| (pin_id, self.nets[net].name.clone()))
-                    .collect();
-                (!pins.is_empty()).then(|| {
-                    CircuitWarning::new(
-                        CircuitWarningKind::UnusedPinsConnected {
-                            ref_name: part.component.ref_name.clone(),
-                            pins,
-                        },
-                        part.component.trace.clone(),
-                    )
-                })
-            })
-            .collect()
     }
 
     /// Reports the pins on ports named `GND` whose net is not the ground in `nodes`, once each.
@@ -1479,6 +1076,16 @@ impl SpiceNetlist {
     /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
     /// Those of the netlist are in [`Netlist::warnings`].
+    ///
+    /// [`CircuitWarningKind::SimulatedValueDiffers`]: crate::error::CircuitWarningKind::SimulatedValueDiffers
+    /// [`CircuitWarningKind::DnpSimulated`]: crate::error::CircuitWarningKind::DnpSimulated
+    /// [`CircuitWarningKind::UnknownGroundNet`]: crate::error::CircuitWarningKind::UnknownGroundNet
+    /// [`CircuitWarningKind::MisreadLimitFunction`]: crate::error::CircuitWarningKind::MisreadLimitFunction
+    /// [`CircuitWarningKind::FloatingGnd`]: crate::error::CircuitWarningKind::FloatingGnd
+    /// [`CircuitWarningKind::InnerGndPort`]: crate::error::CircuitWarningKind::InnerGndPort
+    /// [`CircuitWarningKind::UnusedPinsConnected`]: crate::error::CircuitWarningKind::UnusedPinsConnected
+    /// [`CircuitWarningKind::ToleranceNotInTransient`]: crate::error::CircuitWarningKind::ToleranceNotInTransient
+    /// [`CircuitWarningKind::UnplacedUnitPinsFloating`]: crate::error::CircuitWarningKind::UnplacedUnitPinsFloating
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
     }
@@ -1757,72 +1364,6 @@ impl fmt::Display for SpiceNetlist {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_spice_node_names() {
-        let cases = [
-            ("/OUT", "/OUT"),
-            ("Net-(R1-Pad2)", "Net-_R1-Pad2_"),
-            ("Net-(U1-+)", "Net-_U1-+_"),
-            ("unconnected-(U1-NC-Pad7)", "unconnected-_U1-NC-Pad7_"),
-            ("/amp/I{slash}O", "/amp/I/O"),
-            ("/a b,c[d]<e>~f%", "/a_b_c_d__e__f_"),
-            ("{slash}{slash}x", "/root/x"),
-            ("GND", "0"),
-            ("gnd", "0"),
-            ("0", "0"),
-            ("/GND", "/GND"),
-            ("/stage#1/OUT", "/stage#1/OUT"),
-            // Markup, as KiCad 10 converts it.
-            ("Net-(U1-~{CS})", "Net-_U1-_CS_"),
-            ("Net-(U1-~{SYNC}{slash}~{RESET})", "Net-_U1-_SYNC/_RESET_"),
-            ("/V_{OUT}", "/VOUT"),
-            ("/x^{2}", "/x2"),
-            ("/~{A_{1}}", "/_A1"),
-            ("/~{a{b}c}", "/_a{b}c"),
-            ("/~{open", "/_{open"),
-            ("/a{b}", "/a{b}"),
-            ("/~{}", "/_"),
-            // Words ngspice misreads, as it delimits them.
-            ("/x/limit", "/x/limit_"),
-            ("LIMIT", "LIMIT_"),
-            ("TEMPER/limit", "TEMPER_/limit_"),
-            ("Net-(U1-GAUSS-Pad1)", "Net-_U1-GAUSS_-Pad1_"),
-            ("Net-(U1-LIMIT)", "Net-_U1-LIMIT_"),
-            ("board:Unif", "board:Unif_"),
-            ("{slash}{slash}aunif", "/root/aunif_"),
-            ("/limit_", "/limit_"),
-            ("/x#1/i_limit.1", "/x#1/i_limit.1"),
-        ];
-        for (net, node) in cases {
-            assert_eq!(spice_node_name(net), node, "{net}");
-        }
-    }
-
-    #[test]
-    fn test_invalid_node_names() {
-        for node in [
-            "/é", "/a=b", "/a{b}", "/a'b", "/a\"b", "/a;b", "$a", "/a\tb",
-        ] {
-            assert!(
-                check_node_name(node).is_some(),
-                "{node:?} should be rejected"
-            );
-        }
-        for node in [
-            "/a$b",
-            "/a*b",
-            "/a+b",
-            "+5V",
-            "*a",
-            "-5V",
-            "/stage#1/OUT",
-            "/a:b.c@d",
-            "0",
-        ] {
-            assert_eq!(check_node_name(node), None, "{node:?} should be accepted");
-        }
-    }
 
     #[test]
     fn test_element_names() {
