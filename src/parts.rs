@@ -12,8 +12,12 @@ use dyn_clone::DynClone;
 use petgraph::{graph::NodeIndex, unionfind::UnionFind};
 
 use crate::{
-    circuit::SharedUnits, kicad::KicadPartInfo, naming::HierPath, schematic::SchematicSymbol,
-    spice::SpicePartInfo, trace::Trace,
+    circuit::{PinNodes, SharedUnits},
+    kicad::KicadPartInfo,
+    naming::HierPath,
+    schematic::SchematicSymbol,
+    spice::SpicePartInfo,
+    trace::Trace,
 };
 
 mod overrides;
@@ -27,8 +31,17 @@ pub use overrides::{Overridden, PartExt, PartOverrides};
 /// Parts supporting different formats may be mixed in one circuit; exporting a circuit
 /// that contains an unsupported part to that format is an error.
 ///
-/// `Any` lets [`PartExt`] add to the overrides of a boxed [`Overridden`] instead of nesting it.
+/// `Any` lets the type of a [`Component::part`](crate::netlist::Component::part) be found.
 pub trait Part: Any + Debug + DynClone {
+    /// What [`CircuitBuilder::instantiate_part`](crate::circuit::CircuitBuilder::instantiate_part)
+    /// returns for the part: the nodes of its pins.
+    ///
+    /// Write `type Pins = PartNodes;` ([`PartNodes`](crate::circuit::PartNodes)) in a part written
+    /// by hand. The macros generate a struct with a field for each pin.
+    type Pins: PinNodes
+    where
+        Self: Sized;
+
     /// Reference designator prefix (e.g. `"R"`), followed by a number in the reference.
     ///
     /// It must not be empty, end with a digit (`U1` + `1` would be `U11`), or contain whitespace,
@@ -110,6 +123,11 @@ pub trait Part: Any + Debug + DynClone {
     /// [`KicadPinInfo::unit`]: crate::kicad::KicadPinInfo::unit
     fn unit_pins(&self) -> Vec<UnitPins> {
         Vec::new()
+    }
+    /// The part and the overrides, if this is an [`Overridden`], whose type depends on the part.
+    #[doc(hidden)]
+    fn overridden(&self) -> Option<(&dyn Part, &PartOverrides)> {
+        None
     }
 }
 dyn_clone::clone_trait_object!(Part);

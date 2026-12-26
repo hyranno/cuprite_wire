@@ -8,7 +8,7 @@ use std::{
 };
 
 use cuprite_wire::{
-    circuit::CircuitBuilder,
+    circuit::{CircuitBuilder, PartNodes},
     parts::{Part, UnitPins},
 };
 
@@ -16,6 +16,8 @@ use cuprite_wire::{
 struct Dual;
 
 impl Part for Dual {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }

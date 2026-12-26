@@ -16,9 +16,9 @@ let mut c: CircuitBuilder = CircuitBuilder::new();
 let r1 = c.instantiate_part(Named("r1", Resistor0603::new("10k")));
 let c1 = c.instantiate_part(Named("c1", Capacitor0603::new("100n")));
 let amp = c.instantiate_part(Named("amp", OpAmpSot23::new("LMV321")));
-c.connect(r1["2"], c1["1"]);
-c.connect(r1["2"], amp[OpAmpSot23::IN_P]);
-c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
+c.connect(r1.p2, c1.p1);
+c.connect(r1.p2, amp.in_p);
+c.connect(amp.out, amp.in_n);
 ```
 
 ## What it does

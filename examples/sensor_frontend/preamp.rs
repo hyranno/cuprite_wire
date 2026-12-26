@@ -57,21 +57,21 @@ impl SubcircuitGenerator for Preamp {
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         let amp = c.instantiate_part(Named("amp", RrioOpAmp::new()));
         // Input coupling, biased at the reference.
-        c.connect(input, coupling["1"]);
-        c.connect(coupling["2"], amp[RrioOpAmp::IN_P]);
-        c.connect(amp[RrioOpAmp::IN_P], bias["1"]);
-        c.connect(bias["2"], vref);
+        c.connect(input, coupling.p1);
+        c.connect(coupling.p2, amp.in_p);
+        c.connect(amp.in_p, bias.p1);
+        c.connect(bias.p2, vref);
         // Gain.
-        c.connect(amp[RrioOpAmp::OUT], feedback["1"]);
-        c.connect(feedback["2"], amp[RrioOpAmp::IN_N]);
-        c.connect(amp[RrioOpAmp::IN_N], ground["1"]);
-        c.connect(ground["2"], vref);
-        c.connect(amp[RrioOpAmp::OUT], output);
+        c.connect(amp.out, feedback.p1);
+        c.connect(feedback.p2, amp.in_n);
+        c.connect(amp.in_n, ground.p1);
+        c.connect(ground.p2, vref);
+        c.connect(amp.out, output);
         // Supply.
-        c.connect(vcc, amp[RrioOpAmp::VCC]);
-        c.connect(gnd, amp[RrioOpAmp::VEE]);
-        c.connect(vcc, decoupling["1"]);
-        c.connect(gnd, decoupling["2"]);
+        c.connect(vcc, amp.vcc);
+        c.connect(gnd, amp.vee);
+        c.connect(vcc, decoupling.p1);
+        c.connect(gnd, decoupling.p2);
     }
 }
 

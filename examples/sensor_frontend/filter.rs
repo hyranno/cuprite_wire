@@ -41,20 +41,20 @@ impl SubcircuitGenerator for LowPass {
         let c_ground = c.instantiate_part(Named("c_ground", capacitor("10n")));
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         let amp = c.instantiate_part(Named("amp", RrioOpAmp::new()));
-        c.connect(input, r1["1"]);
-        c.connect(r1["2"], r2["1"]);
-        c.connect(r2["2"], amp[RrioOpAmp::IN_P]);
-        c.connect(r1["2"], c_feedback["1"]);
-        c.connect(c_feedback["2"], output);
-        c.connect(amp[RrioOpAmp::IN_P], c_ground["1"]);
-        c.connect(c_ground["2"], vref);
-        c.connect(amp[RrioOpAmp::OUT], amp[RrioOpAmp::IN_N]);
-        c.connect(amp[RrioOpAmp::OUT], output);
+        c.connect(input, r1.p1);
+        c.connect(r1.p2, r2.p1);
+        c.connect(r2.p2, amp.in_p);
+        c.connect(r1.p2, c_feedback.p1);
+        c.connect(c_feedback.p2, output);
+        c.connect(amp.in_p, c_ground.p1);
+        c.connect(c_ground.p2, vref);
+        c.connect(amp.out, amp.in_n);
+        c.connect(amp.out, output);
         // Supply.
-        c.connect(vcc, amp[RrioOpAmp::VCC]);
-        c.connect(gnd, amp[RrioOpAmp::VEE]);
-        c.connect(vcc, decoupling["1"]);
-        c.connect(gnd, decoupling["2"]);
+        c.connect(vcc, amp.vcc);
+        c.connect(gnd, amp.vee);
+        c.connect(vcc, decoupling.p1);
+        c.connect(gnd, decoupling.p2);
     }
 }
 

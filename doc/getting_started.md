@@ -123,26 +123,27 @@ impl SubcircuitGenerator for BufferedLowPass {
         let amp = c.instantiate_part(Named("amp", OpAmpSot23::new("LMV321")));
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         // The filter.
-        c.connect(ports.input, r["1"]);
-        c.connect(r["2"], cap["1"]);
-        c.connect(cap["2"], ports.gnd);
+        c.connect(ports.input, r.p1);
+        c.connect(r.p2, cap.p1);
+        c.connect(cap.p2, ports.gnd);
         // The follower.
-        c.connect(r["2"], amp[OpAmpSot23::IN_P]);
-        c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
-        c.connect(amp[OpAmpSot23::OUT], ports.output);
+        c.connect(r.p2, amp.in_p);
+        c.connect(amp.out, amp.in_n);
+        c.connect(amp.out, ports.output);
         // The supply.
-        c.connect(ports.vcc, amp[OpAmpSot23::VCC]);
-        c.connect(ports.gnd, amp[OpAmpSot23::VEE]);
-        c.connect(ports.vcc, decoupling["1"]);
-        c.connect(ports.gnd, decoupling["2"]);
+        c.connect(ports.vcc, amp.vcc);
+        c.connect(ports.gnd, amp.vee);
+        c.connect(ports.vcc, decoupling.p1);
+        c.connect(ports.gnd, decoupling.p2);
     }
 }
 ```
 
 `Named` gives each part an instance name. Instance names make the UUIDs that pcbnew uses to keep
 a footprint linked to its component, so name the parts whose placement you want to keep
-([`circuits.md`](circuits.md#4-instance-names)). Parts are referred to by pin ID (`r["1"]`) or by
-the constants of their type (`OpAmpSot23::OUT`).
+([`circuits.md`](circuits.md#4-instance-names)). An instantiated part has a field for
+each pin, which the editor completes: `amp.out`, or `r.p1` for a pin that has only a number
+([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3).
 
 ## 5. Testing the subcircuit
 
@@ -186,13 +187,9 @@ fn corner_frequency() {
     let supply = bench.instantiate_part(Named("supply", IndependentSource::voltage(5.0)));
     let input =
         bench.instantiate_part(Named("input", IndependentSource::voltage(0.0).with_ac(1.0)));
-    bench.connect(supply[IndependentSource::P], filter.vcc);
-    bench.connect(input[IndependentSource::P], filter.input);
-    for gnd in [
-        filter.gnd,
-        supply[IndependentSource::N],
-        input[IndependentSource::N],
-    ] {
+    bench.connect(supply.p, filter.vcc);
+    bench.connect(input.p, filter.input);
+    for gnd in [filter.gnd, supply.n, input.n] {
         bench.label(gnd, NetLabel::global("GND"));
     }
     bench.label(filter.output, NetLabel::local("OUT"));
@@ -245,19 +242,19 @@ fn board() -> CircuitBuilder {
         },
     ));
 
-    board.label(j1["1"], NetLabel::global("+5V"));
-    board.label(j1["2"], NetLabel::global("GND"));
+    board.label(j1.p1, NetLabel::global("+5V"));
+    board.label(j1.p2, NetLabel::global("GND"));
     // The supply comes in through the connector's passive pins: flag it for ERC, as with
     // KiCad's PWR_FLAG.
-    board.power_flag(j1["1"]);
-    board.power_flag(j1["2"]);
+    board.power_flag(j1.p1);
+    board.power_flag(j1.p2);
 
-    board.connect(j1["1"], filter.vcc);
-    board.connect(j1["2"], filter.gnd);
-    board.connect(j1["3"], filter.input);
-    board.connect(filter.output, j1["4"]);
-    board.label(j1["3"], NetLabel::local("IN"));
-    board.label(j1["4"], NetLabel::local("OUT"));
+    board.connect(j1.p1, filter.vcc);
+    board.connect(j1.p2, filter.gnd);
+    board.connect(j1.p3, filter.input);
+    board.connect(filter.output, j1.p4);
+    board.label(j1.p3, NetLabel::local("IN"));
+    board.label(j1.p4, NetLabel::local("OUT"));
     board
 }
 

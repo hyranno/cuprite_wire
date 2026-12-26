@@ -9,6 +9,7 @@
 use std::{fmt::Write, path::PathBuf};
 
 use crate::{
+    circuit::PartNodes,
     parts::Part,
     spice::{
         SpicePartInfo,
@@ -227,6 +228,8 @@ impl DCosim {
 }
 
 impl Part for DCosim {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }

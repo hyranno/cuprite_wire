@@ -1,9 +1,10 @@
 //! Overriding the value, footprint, fields, flags, SPICE description and schematic symbols of a
 //! part instance, e.g. marking it DNP.
 
-use std::{any::Any, collections::BTreeMap};
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 use crate::{
+    circuit::{IntoPart, PartNodes, PinNodes},
     kicad::{KicadPartInfo, LibId},
     parts::{Part, PinType},
     schematic::SchematicSymbol,
@@ -94,15 +95,41 @@ fn set_field(fields: &mut Vec<(String, String)>, name: String, value: String) {
 ///
 /// The KiCad overrides are ignored for a part that cannot be exported to KiCad
 /// ([`Part::kicad`] is `None`).
-#[derive(Debug, Clone)]
-pub struct Overridden {
+///
+/// `N` is the type of the nodes of its pins, that of the part ([`Part::Pins`]): the pins of an
+/// instance are the same with and without overrides. A function that takes any part with its overrides
+/// has a parameter of `impl IntoPart` ([`IntoPart`]).
+pub struct Overridden<N = PartNodes> {
     /// The part.
     pub part: Box<dyn Part>,
     /// What is overridden.
     pub overrides: PartOverrides,
+    pins: PhantomData<fn() -> N>,
 }
 
-impl Part for Overridden {
+// Not derived, which would need `N: Debug` and `N: Clone`.
+impl<N> fmt::Debug for Overridden<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Overridden")
+            .field("part", &self.part)
+            .field("overrides", &self.overrides)
+            .finish()
+    }
+}
+
+impl<N> Clone for Overridden<N> {
+    fn clone(&self) -> Self {
+        Overridden {
+            part: self.part.clone(),
+            overrides: self.overrides.clone(),
+            pins: PhantomData,
+        }
+    }
+}
+
+impl<N: PinNodes + 'static> Part for Overridden<N> {
+    type Pins = N;
+
     fn ref_prefix(&self) -> String {
         self.part.ref_prefix()
     }
@@ -160,6 +187,9 @@ impl Part for Overridden {
     fn unit_pins(&self) -> Vec<super::UnitPins> {
         self.part.unit_pins()
     }
+    fn overridden(&self) -> Option<(&dyn Part, &PartOverrides)> {
+        Some((self.part.as_ref(), &self.overrides))
+    }
 }
 
 /// Overriding the information of a part instance, implemented for every part and
@@ -174,21 +204,33 @@ impl Part for Overridden {
 ///
 /// The methods return an [`Overridden`]; called on one, they add to its overrides (a later
 /// override of the same item wins).
-pub trait PartExt: Sized {
+pub trait PartExt: IntoPart + Sized {
     /// The part as an [`Overridden`], with no overrides unless it is one.
-    fn into_overridden(self) -> Overridden;
+    fn into_overridden(self) -> Overridden<Self::Pins> {
+        let (_, part) = self.into_named_part();
+        let (part, overrides) = match part.overridden() {
+            // Its overrides are added to, instead of nesting it.
+            Some((part, overrides)) => (dyn_clone::clone_box(part), overrides.clone()),
+            None => (part, PartOverrides::new()),
+        };
+        Overridden {
+            part,
+            overrides,
+            pins: PhantomData,
+        }
+    }
 
     /// The part with the value `value`. It does not change what is simulated (see
     /// [`PartExt::with_spice`]): [`Netlist::to_spice`](crate::netlist::Netlist::to_spice) warns if
     /// the `R`, `C` or `L` element of the part has another value
     /// ([`CircuitWarningKind::SimulatedValueDiffers`](crate::error::CircuitWarningKind::SimulatedValueDiffers)).
-    fn with_value(self, value: impl Into<String>) -> Overridden {
+    fn with_value(self, value: impl Into<String>) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.value = Some(value.into());
         part
     }
     /// The part with the footprint `footprint`.
-    fn with_footprint(self, footprint: LibId) -> Overridden {
+    fn with_footprint(self, footprint: LibId) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.footprint = Some(footprint);
         part
@@ -199,7 +241,11 @@ pub trait PartExt: Sized {
     /// [`ReservedFieldName`](crate::error::CircuitErrorKind::ReservedFieldName) of
     /// [`Netlist::to_kicad`](crate::netlist::Netlist::to_kicad), as pcbnew ignores it. Use
     /// [`PartExt::with_value`] and [`PartExt::with_footprint`].
-    fn with_field(self, name: impl Into<String>, value: impl Into<String>) -> Overridden {
+    fn with_field(
+        self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         set_field(&mut part.overrides.fields, name.into(), value.into());
         part
@@ -222,7 +268,7 @@ pub trait PartExt: Sized {
     /// let mut c: CircuitBuilder = CircuitBuilder::new();
     /// c.instantiate_part(ptc);
     /// ```
-    fn with_spice(self, spice: SpicePartInfo) -> Overridden {
+    fn with_spice(self, spice: SpicePartInfo) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.spice = Some(spice);
         part
@@ -257,7 +303,7 @@ pub trait PartExt: Sized {
     fn with_spice_params<N: Into<String>, V: Into<String>>(
         self,
         params: impl IntoIterator<Item = (N, V)>,
-    ) -> Overridden {
+    ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         for (name, value) in params {
             let (name, value) = (name.into(), value.into());
@@ -293,7 +339,7 @@ pub trait PartExt: Sized {
     /// c.instantiate_part(Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0)));
     /// c.instantiate_part(Capacitor0603::new("10u").with_tolerance(Tolerance::range(-20.0, 80.0)));
     /// ```
-    fn with_tolerance(self, tolerance: Tolerance) -> Overridden {
+    fn with_tolerance(self, tolerance: Tolerance) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         set_tolerance(&mut part.overrides.tolerances, Parameter::Value, tolerance);
         part
@@ -325,7 +371,11 @@ pub trait PartExt: Sized {
     ///         .with_param_tolerance("tc1", Tolerance::absolute(-100e-6, 100e-6)),
     /// );
     /// ```
-    fn with_param_tolerance(self, name: impl Into<String>, tolerance: Tolerance) -> Overridden {
+    fn with_param_tolerance(
+        self,
+        name: impl Into<String>,
+        tolerance: Tolerance,
+    ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         set_tolerance(
             &mut part.overrides.tolerances,
@@ -351,7 +401,7 @@ pub trait PartExt: Sized {
     /// // A pulse-proof resistor: 0.25 W instead of the typical 0.1 W of an 0603 resistor.
     /// c.instantiate_part(Resistor0603::new("10").with_ratings(Ratings::new().power(0.25)));
     /// ```
-    fn with_ratings(self, ratings: Ratings) -> Overridden {
+    fn with_ratings(self, ratings: Ratings) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.ratings = part.overrides.ratings.merged(ratings);
         part
@@ -372,7 +422,7 @@ pub trait PartExt: Sized {
     fn with_schematic_symbols(
         self,
         symbols: impl IntoIterator<Item = SchematicSymbol>,
-    ) -> Overridden {
+    ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.schematic_symbols = Some(symbols.into_iter().collect());
         part
@@ -386,47 +436,33 @@ pub trait PartExt: Sized {
     ///
     /// let not_populated = Resistor0603::new("10k").dnp().with_spice(SpicePartInfo::Excluded);
     /// ```
-    fn dnp(self) -> Overridden {
+    fn dnp(self) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.dnp = Some(true);
         part
     }
     /// The part excluded from the bill of materials.
-    fn exclude_from_bom(self) -> Overridden {
+    fn exclude_from_bom(self) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.exclude_from_bom = Some(true);
         part
     }
     /// The part marked as not placed on the board.
-    fn exclude_from_board(self) -> Overridden {
+    fn exclude_from_board(self) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.exclude_from_board = Some(true);
         part
     }
 }
 
-impl<P: Part> PartExt for P {
-    fn into_overridden(self) -> Overridden {
-        (Box::new(self) as Box<dyn Part>).into_overridden()
-    }
-}
+impl<P: Part> PartExt for P {}
 
-impl PartExt for Box<dyn Part> {
-    fn into_overridden(self) -> Overridden {
-        if (&*self as &dyn Any).is::<Overridden>() {
-            let part: Box<dyn Any> = self;
-            *part.downcast().expect("the part is an `Overridden`")
-        } else {
-            Overridden {
-                part: self,
-                overrides: PartOverrides::new(),
-            }
-        }
-    }
-}
+impl PartExt for Box<dyn Part> {}
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
+
     use super::*;
     use crate::{
         circuit::CircuitBuilder,
@@ -574,6 +610,12 @@ mod tests {
         assert!((&*part.part as &dyn Any).is::<Resistor>(), "{part:?}");
         let flags = part.kicad().unwrap().flags;
         assert!(flags.dnp && flags.exclude_from_bom && flags.exclude_from_board);
+
+        // So does one with the pins of its part, whose type is another one.
+        let boxed: Box<dyn Part> = Box::new(crate::basic::OpAmpSot23::new("X").with_value("Y"));
+        let overridden = boxed.dnp();
+        assert!((&*overridden.part as &dyn Any).is::<crate::basic::OpAmpSot23>());
+        assert_eq!(overridden.value(), "Y");
     }
 
     #[test]

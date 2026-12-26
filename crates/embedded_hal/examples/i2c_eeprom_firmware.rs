@@ -240,15 +240,15 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
     let [mcu, eeprom] = devices().map(|device| bench.instantiate_part(device));
     let r = bench.instantiate_part(Resistor0603::new("1k"));
     let c = bench.instantiate_part(Capacitor0603::new("100n"));
-    bench.connect(driver[DigitalDriver::OUT], mcu["button"]);
-    bench.connect(mcu["pwm"], r["1"]);
-    bench.connect(r["2"], c["1"]);
-    bench.label(c["1"], NetLabel::local("OUT"));
+    bench.connect(driver.out, mcu["button"]);
+    bench.connect(mcu["pwm"], r.p1);
+    bench.connect(r.p2, c.p1);
+    bench.label(c.p1, NetLabel::local("OUT"));
     for gnd in [
-        driver[DigitalDriver::GND],
+        driver.gnd,
         mcu[CosimDevice::GND],
         eeprom[CosimDevice::GND],
-        c["2"],
+        c.p2,
     ] {
         bench.label(gnd, NetLabel::global("GND"));
     }

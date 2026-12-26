@@ -2,7 +2,7 @@
 
 use super::{check_golden, errors_of, rc_filter_bench};
 use crate::{
-    circuit::{CircuitBuilder, Named, Node},
+    circuit::{CircuitBuilder, Named, Node, PartNodes},
     error::{CircuitErrorKind, CircuitWarningKind},
     naming::NetLabel,
     parts::PartExt,
@@ -207,6 +207,8 @@ fn test_markup_node_names() {
 struct DualOpAmp;
 
 impl crate::parts::Part for DualOpAmp {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{OptionKey, PartError, PinDef, err, err_at};
+use super::{OptionKey, PartError, PinDef, UnitDef, err, err_at};
 use crate::{
     sim::{self, Elements, SpiceDef},
     symbol::{ElectricalType, Symbol},
@@ -212,6 +212,102 @@ fn is_identifier(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && text != "_"
+}
+
+/// The field of a pin in the struct of the pins the macros generate: its ID if that can be the name
+/// of a field, or `p1` for the ID `1`. `None` for other IDs (`IN+`, `6#2`), which only index the
+/// struct.
+fn pin_field(id: &str) -> Option<String> {
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        return Some(format!("p{id}"));
+    }
+    // These keywords cannot be raw identifiers. The names starting with `__` are left to the
+    // generated code.
+    let reserved = ["self", "Self", "super", "crate"].contains(&id) || id.starts_with("__");
+    (is_identifier(id) && !reserved).then(|| id.to_string())
+}
+
+/// The fields of the pins of a part and of its units.
+pub(super) struct PinFields {
+    /// As `(field name, pin ID)`.
+    pub(super) part: Vec<(String, String)>,
+    /// As `(field name, role)` for each unit, then the common pins.
+    pub(super) units: Vec<Vec<(String, String)>>,
+}
+
+/// The fields of `pins` and of `units`. `renames` are the entries of the option `pins`, and `roles`
+/// those of `unit_pins`, which the errors point at.
+///
+/// # Errors
+///
+/// If two pins would have the same field, or a pin the one of a unit (`unit1`).
+pub(super) fn pin_fields(
+    pins: &[PinDef],
+    units: &[UnitDef],
+    renames: &[(String, String)],
+    roles: &[(String, String)],
+) -> Result<PinFields, PartError> {
+    // Points at the last entry of the first option giving one of the names.
+    let clash = |names: [&str; 2], options: &[(OptionKey, &[(String, String)])], message| {
+        let entry = options.iter().find_map(|&(key, given)| {
+            let entry = given
+                .iter()
+                .rposition(|(_, name)| names.contains(&name.as_str()))?;
+            Some((key, entry))
+        });
+        match entry {
+            Some((key, entry)) => err_at(key, entry, message),
+            None => err(OptionKey::Pins, message),
+        }
+    };
+    let renames = (OptionKey::Pins, renames);
+    let roles = (OptionKey::UnitPins, roles);
+    let mut part: Vec<(String, String)> = Vec::new();
+    for PinDef { id, .. } in pins {
+        let Some(field) = pin_field(id) else {
+            continue;
+        };
+        if let Some((_, other)) = part.iter().find(|(name, _)| *name == field) {
+            let message = format!(
+                "the pins {other:?} and {id:?} would both be the field `{field}` of the \
+                 instantiated part: give one of them another pin ID with `pins`"
+            );
+            return clash([other, id], &[renames], message);
+        }
+        if (1..=units.len()).any(|unit| field == format!("unit{unit}")) {
+            let message = format!(
+                "the pin {id:?} would be the field `{field}` of the instantiated part, which has \
+                 the pins of a unit: give it another pin ID with `pins`"
+            );
+            return clash([id, id], &[renames], message);
+        }
+        part.push((field, id.clone()));
+    }
+    let common = pins.iter().filter(|pin| pin.unit == 0).map(|pin| &pin.id);
+    let mut unit_fields = Vec::new();
+    for (number, unit) in (1..).zip(units) {
+        let mut fields: Vec<(String, String)> = Vec::new();
+        let unit_roles = unit.pins.iter().map(|(role, _)| role);
+        for role in unit_roles.chain(common.clone()) {
+            let Some(field) = pin_field(role) else {
+                continue;
+            };
+            if let Some((_, other)) = fields.iter().find(|(name, _)| *name == field) {
+                let message = format!(
+                    "the pins {other:?} and {role:?} of unit {number} would both be the field \
+                     `{field}` of the unit: give one of them another name with `unit_pins`, or \
+                     `pins` for a pin common to every unit"
+                );
+                return clash([other, role], &[roles, renames], message);
+            }
+            fields.push((field, role.clone()));
+        }
+        unit_fields.push(fields);
+    }
+    Ok(PinFields {
+        part,
+        units: unit_fields,
+    })
 }
 
 /// The default pin IDs: the pad numbers, with `#2`, `#3`, ... appended for the second and later

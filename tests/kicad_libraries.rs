@@ -328,7 +328,12 @@ fn test_sources() {
     let pulse = c.instantiate_part(Named("pulse", Ipulse));
     let pwl = c.instantiate_part(Named("pwl", Vpwl));
     let dc = c.instantiate_part(Named("dc", Vdc::new("2.5")));
-    for (name, source) in [("SIN", &sin), ("PULSE", &pulse), ("PWL", &pwl), ("DC", &dc)] {
+    for (name, source) in [
+        ("SIN", &*sin),
+        ("PULSE", &*pulse),
+        ("PWL", &*pwl),
+        ("DC", &*dc),
+    ] {
         let r = c.instantiate_part(Named(&format!("r_{name}"), Resistor::new("1k")));
         c.label(source["1"], NetLabel::local(name));
         c.connect(source["1"], r["1"]);

@@ -27,6 +27,7 @@ pub use sequence::DigitalSequence;
 pub(crate) use sequence::Pwl;
 
 use crate::{
+    __pin_nodes,
     parts::Part,
     spice::{
         SpicePartInfo,
@@ -104,7 +105,19 @@ impl DigitalDriver {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`DigitalDriver`].
+    pub struct DigitalDriverNodes {
+        /// The output pin.
+        out: DigitalDriver::OUT,
+        /// The reference pin the output voltages are relative to.
+        gnd: DigitalDriver::GND,
+    }
+}
+
 impl Part for DigitalDriver {
+    type Pins = DigitalDriverNodes;
+
     fn ref_prefix(&self) -> String {
         "DRV".into()
     }
@@ -155,7 +168,19 @@ impl DigitalLoad {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`DigitalLoad`].
+    pub struct DigitalLoadNodes {
+        /// The input pin.
+        r#in: DigitalLoad::IN,
+        /// The reference pin the voltages of the input are relative to.
+        gnd: DigitalLoad::GND,
+    }
+}
+
 impl Part for DigitalLoad {
+    type Pins = DigitalLoadNodes;
+
     fn ref_prefix(&self) -> String {
         "DL".into()
     }

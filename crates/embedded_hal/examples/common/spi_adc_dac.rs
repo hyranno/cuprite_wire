@@ -207,7 +207,7 @@ pub fn run(
     let ramp = bench.instantiate_part(
         IndependentSource::voltage(0.0).with_waveform(Waveform::Pwl(vec![(0.0, 0.0), RAMP])),
     );
-    bench.connect(ramp[IndependentSource::P], adc["ain"]);
+    bench.connect(ramp.p, adc["ain"]);
     bench.connect(adc["drdy"], mcu_device["drdy"]);
     bench.label(dac["out"], NetLabel::local("OUT"));
     bench.label(mcu_device["led"], NetLabel::local("LED"));
@@ -215,7 +215,7 @@ pub fn run(
         mcu_device[CosimDevice::GND],
         adc[CosimDevice::GND],
         dac[CosimDevice::GND],
-        ramp[IndependentSource::N],
+        ramp.n,
     ] {
         bench.label(gnd, NetLabel::global("GND"));
     }

@@ -5,6 +5,7 @@
 //! Put them in a test bench circuit that instantiates the circuit under test as a subcircuit.
 
 use crate::{
+    __pin_nodes,
     parts::Part,
     spice::{SpiceElement, SpicePartInfo, spice_number},
 };
@@ -400,7 +401,19 @@ impl IndependentSource {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IndependentSource`].
+    pub struct IndependentSourceNodes {
+        /// The positive pin.
+        p: IndependentSource::P,
+        /// The negative pin.
+        n: IndependentSource::N,
+    }
+}
+
 impl Part for IndependentSource {
+    type Pins = IndependentSourceNodes;
+
     fn ref_prefix(&self) -> String {
         self.device().to_string()
     }
@@ -431,7 +444,19 @@ impl Ammeter {
     pub const N: &'static str = "n";
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`Ammeter`].
+    pub struct AmmeterNodes {
+        /// The pin the measured current flows into.
+        p: Ammeter::P,
+        /// The pin the measured current flows out of.
+        n: Ammeter::N,
+    }
+}
+
 impl Part for Ammeter {
+    type Pins = AmmeterNodes;
+
     fn ref_prefix(&self) -> String {
         "VM".into()
     }
@@ -501,7 +526,23 @@ impl TransmissionLine {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`TransmissionLine`].
+    pub struct TransmissionLineNodes {
+        /// The positive pin of port 1.
+        p1: TransmissionLine::P1,
+        /// The reference pin of port 1.
+        n1: TransmissionLine::N1,
+        /// The positive pin of port 2.
+        p2: TransmissionLine::P2,
+        /// The reference pin of port 2.
+        n2: TransmissionLine::N2,
+    }
+}
+
 impl Part for TransmissionLine {
+    type Pins = TransmissionLineNodes;
+
     fn ref_prefix(&self) -> String {
         "T".into()
     }

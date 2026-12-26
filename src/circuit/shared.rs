@@ -155,7 +155,7 @@ impl<B> CircuitBuilder<B> {
     ///
     /// ```
     /// use cuprite_wire::{
-    ///     circuit::{CircuitBuilder, Named, SharedPart},
+    ///     circuit::{CircuitBuilder, Named, PartNodes, SharedPart},
     ///     parts::{Part, UnitPins},
     ///     subcircuit::SubcircuitGenerator,
     /// };
@@ -165,6 +165,8 @@ impl<B> CircuitBuilder<B> {
     /// struct DualComparator;
     ///
     /// impl Part for DualComparator {
+    ///     type Pins = PartNodes;
+    ///
     ///     fn ref_prefix(&self) -> String {
     ///         "U".to_string()
     ///     }

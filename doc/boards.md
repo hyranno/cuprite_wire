@@ -144,8 +144,8 @@ let product = boards(|c, a, b| c.connect_pins(a, b));
 let bench = boards(|c, a, b| {
     for (&from, &to) in a.iter().zip(b) {
         let wire = c.instantiate_part(Resistor0603::new("0.5"));   // outside the boards: in no netlist
-        c.connect(from, wire["1"]);
-        c.connect(wire["2"], to);
+        c.connect(from, wire.p1);
+        c.connect(wire.p2, to);
     }
 });
 ```

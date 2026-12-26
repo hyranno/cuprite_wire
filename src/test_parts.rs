@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    circuit::{CircuitBuilder, Named, Node},
+    circuit::{CircuitBuilder, Named, Node, PartNodes},
     kicad::{KicadPartInfo, KicadPinInfo, LibId},
     naming::NetLabel,
     parts::{Part, PinType, UnitPins},
@@ -84,6 +84,8 @@ pub fn two_pin_kicad_info(footprint: &str, symbol: &str) -> KicadPartInfo {
 pub struct Resistor(pub &'static str);
 
 impl Part for Resistor {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "R".into()
     }
@@ -112,6 +114,8 @@ impl Part for Resistor {
 pub struct Capacitor(pub &'static str);
 
 impl Part for Capacitor {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "C".into()
     }
@@ -141,6 +145,8 @@ impl Part for Capacitor {
 pub struct OpAmp;
 
 impl Part for OpAmp {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }
@@ -191,6 +197,8 @@ E1 out 0 inp inn 100k
 pub struct MultiGndIc;
 
 impl Part for MultiGndIc {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }
@@ -332,6 +340,8 @@ impl CustomPart {
 }
 
 impl Part for CustomPart {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         self.ref_prefix.into()
     }

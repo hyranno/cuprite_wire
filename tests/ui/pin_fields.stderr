@@ -1,0 +1,17 @@
+error: the pins "p2" and "2" would both be the field `p2` of the instantiated part: give one of them another pin ID with `pins`
+ --> tests/ui/pin_fields.rs:7:17
+  |
+7 |         pins: { "1" => "p2" },
+  |                 ^^^^^^^^^^^
+
+error[E0609]: no field `p3` on type `ResistorNodes`
+  --> tests/ui/pin_fields.rs:23:22
+   |
+23 |     c.connect(r.a, r.p3);
+   |                      ^^ unknown field
+   |
+help: a field with a similar name exists
+   |
+23 -     c.connect(r.a, r.p3);
+23 +     c.connect(r.a, r.p2);
+   |

@@ -3,7 +3,6 @@
 //! See [SPICE Netlist Format](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/spice_netlist_format.md) for the format.
 
 use std::{
-    any::Any,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
     fmt, io,
     path::PathBuf,
@@ -19,7 +18,7 @@ use crate::{
     },
     naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
-    parts::{Overridden, PartOverrides, PinType},
+    parts::{PartOverrides, PinType},
     spice::{
         ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem, library,
         spice_number, spice_path,
@@ -737,9 +736,7 @@ fn floating_unplaced_units(
 
 /// The overrides of the part of `component`, if it has any.
 fn overrides(component: &Component) -> Option<&PartOverrides> {
-    let part: &dyn Any = component.part.as_ref();
-    part.downcast_ref::<Overridden>()
-        .map(|part| &part.overrides)
+    component.part.overridden().map(|(_, overrides)| overrides)
 }
 
 /// The pins of `component` that its model does not have (`unused`, without those `ignored`), and
@@ -793,8 +790,7 @@ fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
 /// one. Only certain cases are reported: both values are numbers, and the element the value
 /// belongs to is known.
 fn unsimulated_value(component: &Component, elements: &[SpiceElement]) -> Option<CircuitWarning> {
-    let part: &dyn Any = component.part.as_ref();
-    let Overridden { part, overrides } = part.downcast_ref()?;
+    let (part, overrides) = component.part.overridden()?;
     if overrides.spice.is_some() {
         return None;
     }
@@ -1632,8 +1628,8 @@ impl SpiceNetlist {
     ///
     /// let mut c: CircuitBuilder = CircuitBuilder::new();
     /// let r = c.instantiate_part(Named("r1", Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0))));
-    /// c.label(r["1"], NetLabel::global("IN"));
-    /// c.label(r["2"], NetLabel::global("GND"));
+    /// c.label(r.p1, NetLabel::global("IN"));
+    /// c.label(r.p2, NetLabel::global("GND"));
     /// let netlist = c.build(&()).to_netlist().unwrap().to_spice().unwrap();
     ///
     /// let high = netlist.vary(&Variation::new().with("/r1", Parameter::Value, 1.01));

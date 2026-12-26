@@ -232,8 +232,8 @@ On a net with many pins, `erc_allow` also hides the mistakes made there later. `
 rule for one pin of a part, such as an unused output or GPIO that is grounded on purpose:
 
 ```rust
-circuit.connect(pmic["lsout1"], gnd);
-circuit.erc_allow_pin(pmic["lsout1"], ErcRule::PinToPin);
+circuit.connect(pmic.lsout1, gnd);
+circuit.erc_allow_pin(pmic.lsout1, ErcRule::PinToPin);
 ```
 
 - For `PinToPin`, the pin may be connected to a supply (a `power_out` or `power_in` pin, or a virtual

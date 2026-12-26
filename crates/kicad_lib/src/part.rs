@@ -22,7 +22,7 @@ mod units;
 
 use pins::{
     PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, pin_constants,
-    rename_pins, symbol_internal_connections, symbol_part_pins,
+    pin_fields, rename_pins, symbol_internal_connections, symbol_part_pins,
 };
 use spice::{sim_block, sim_fields};
 use units::unit_defs;
@@ -193,8 +193,13 @@ pub struct PartDef {
     /// The associated constants of the pins given an ID that can be one, as
     /// `(constant name, pin ID)` (`out_a` -> `OUT_A`).
     pub pin_constants: Vec<(String, String)>,
+    /// The fields of the pins in the generated struct, as `(field name, pin ID)`: the ID if it can be
+    /// one, `p1` for `1`. Pins with other IDs (`IN+`) have none.
+    pub pin_fields: Vec<(String, String)>,
     /// The units of a part made from a multi-unit symbol, from unit 1; empty otherwise.
     pub units: Vec<UnitDef>,
+    /// The fields of the pins of each unit, as `(field name, role)`, then those of the common pins.
+    pub unit_fields: Vec<Vec<(String, String)>>,
 }
 
 /// A unit of a part made from a multi-unit symbol.
@@ -255,6 +260,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     correct_pin_types(&mut pins, &options.pin_types)?;
     let global_labels = global_labels(&symbol, &pins);
     let units = unit_defs(&symbol, &pins, &options.unit_pins)?;
+    let fields_of_pins = pin_fields(&pins, &units, &common.pins, &options.unit_pins)?;
     let ids = PinIds::new(&pins, &symbol);
     let internal_connections =
         symbol_internal_connections(&symbol, &pins, &ids, &common.internal_connections)?;
@@ -291,7 +297,9 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
         global_labels,
         spice,
         pin_constants,
+        pin_fields: fields_of_pins.part,
         units,
+        unit_fields: fields_of_pins.units,
     })
 }
 
@@ -713,6 +721,7 @@ pub fn load_spice_part(
         ignored_pins: Vec::new(),
     });
     let pin_constants = pin_constants(&common.pins, &spice)?;
+    let fields = pin_fields(&pins, &[], &common.pins, &[])?;
     Ok(PartDef {
         kicad: None,
         ref_prefix,
@@ -722,7 +731,9 @@ pub fn load_spice_part(
         global_labels: Vec::new(),
         spice,
         pin_constants,
+        pin_fields: fields.part,
         units: Vec::new(),
+        unit_fields: Vec::new(),
     })
 }
 
@@ -993,6 +1004,92 @@ mod tests {
                 unit(&[("3", "5"), ("in_n", "6"), ("out", "7")], 1),
                 unit(&[("4", "4"), ("vcc", "8")], 3),
             ]
+        );
+    }
+
+    /// The fields of the generated struct: a pin ID that can be one, `p2` for `2`, none for others;
+    /// those of the units have the roles and the common pins.
+    #[test]
+    fn test_pin_fields() {
+        let pairs = |fields: &[(&str, &str)]| -> Vec<(String, String)> {
+            (fields.iter())
+                .map(|&(field, name)| (field.to_string(), name.to_string()))
+                .collect()
+        };
+        let mut opts = dual_amp_options();
+        for (pin, id) in [("2", "in"), ("3", "IN+"), ("4", "self"), ("5", "__x")] {
+            opts.common.pins.push((pin.into(), id.into()));
+        }
+        opts.unit_pins = vec![("1".into(), "out".into())];
+        let part = load_part(&opts, &mut resolver()).unwrap();
+        assert_eq!(
+            part.pin_fields,
+            pairs(&[
+                ("out_a", "out_a"),
+                ("in", "in"),
+                ("p6", "6"),
+                ("p7", "7"),
+                ("p8", "8"),
+                ("ep", "ep"),
+            ])
+        );
+        let unit = pairs(&[("out", "out"), ("in", "in"), ("ep", "ep")]);
+        let sorted = |fields: &[(String, String)]| {
+            let mut fields = fields.to_vec();
+            fields.sort();
+            fields
+        };
+        assert_eq!(part.unit_fields.len(), 3);
+        assert_eq!(sorted(&part.unit_fields[0]), sorted(&unit));
+        assert_eq!(sorted(&part.unit_fields[1]), sorted(&unit));
+        assert_eq!(part.unit_fields[2], pairs(&[("p8", "8"), ("ep", "ep")]));
+    }
+
+    /// Two pins that would be the same field are an error at the entry that names one of them.
+    #[test]
+    fn test_pin_field_clashes() {
+        let error = |pins: &[(&str, &str)], unit_pins: &[(&str, &str)]| {
+            let owned = |entries: &[(&str, &str)]| -> Vec<(String, String)> {
+                (entries.iter())
+                    .map(|&(pin, name)| (pin.to_string(), name.to_string()))
+                    .collect()
+            };
+            let mut opts = dual_amp_options();
+            opts.common.pins = owned(pins);
+            opts.unit_pins = owned(unit_pins);
+            let e = load_part(&opts, &mut resolver()).unwrap_err();
+            (e.key, e.entry, e.error.message)
+        };
+        assert_eq!(
+            error(&[("8", "vcc"), ("1", "p2")], &[]),
+            (
+                OptionKey::Pins,
+                Some(1),
+                "the pins \"p2\" and \"2\" would both be the field `p2` of the instantiated part: \
+                 give one of them another pin ID with `pins`"
+                    .into()
+            )
+        );
+        assert_eq!(
+            error(&[("1", "unit3")], &[]),
+            (
+                OptionKey::Pins,
+                Some(0),
+                "the pin \"unit3\" would be the field `unit3` of the instantiated part, which has \
+                 the pins of a unit: give it another pin ID with `pins`"
+                    .into()
+            )
+        );
+        assert_eq!(
+            error(&[], &[("1", "p9")]),
+            (
+                OptionKey::UnitPins,
+                Some(0),
+                "the pins \"p9\" and \"9\" of unit 1 would both be the field `p9` of the unit: \
+                 give one of them another name with `unit_pins`, or `pins` for a pin common to \
+                 every unit"
+                    .into()
+            )
         );
     }
 
