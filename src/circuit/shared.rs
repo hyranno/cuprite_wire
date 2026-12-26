@@ -118,6 +118,11 @@ pub(super) struct UnitPlacement {
 }
 
 impl UnitPlacement {
+    /// Whether `node` is that of a pin of the placement.
+    pub(super) fn has_node(&self, node: NodeIndex) -> bool {
+        self.pins.iter().any(|&(_, placed)| placed == node)
+    }
+
     /// This placement, in the circuit that a subcircuit with the nodes `index_map` is merged into
     /// at `location`. The nodes of the part are outside the subcircuit and stay as they are.
     pub(super) fn merged(
@@ -315,6 +320,9 @@ impl ExpandedCircuit {
                     shared.placed.insert(placement.unit);
                     for (part_node, node) in placement.pins {
                         self.nets.add_edge(part_node, node, placement.location);
+                        // The allowances are about the pin of the part.
+                        let allowances = std::mem::take(&mut self.nets[node].allowances);
+                        self.nets[part_node].allowances.extend(allowances);
                     }
                 }
             }

@@ -60,8 +60,8 @@ impl Netlist {
             let Some(board) = self.only_board(net) else {
                 continue;
             };
-            if net.allows(ErcRule::BoardPortNotConnected)
-                || net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect)
+            if net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect)
+                || report.is_allowed(&net.marks, ErcRule::BoardPortNotConnected)
             {
                 continue;
             }
@@ -98,9 +98,6 @@ impl Netlist {
     /// compared, nor are the names given outside the boards.
     pub(super) fn check_board_net_names(&self, report: &mut Reporter) {
         for net in &self.nets {
-            if net.allows(ErcRule::BoardNetNamesDiffer) {
-                continue;
-            }
             let mut by_board = BTreeMap::<&HierPath, Vec<&NodeLabel>>::new();
             for label in &net.labels {
                 if let Some(board) = &label.board {
@@ -126,7 +123,7 @@ impl Netlist {
             let [(_, trace), others @ ..] = names.as_slice() else {
                 continue;
             };
-            if others.is_empty() {
+            if others.is_empty() || report.is_allowed(&net.marks, ErcRule::BoardNetNamesDiffer) {
                 continue;
             }
             let kind = ErcViolationKind::BoardNetNamesDiffer {

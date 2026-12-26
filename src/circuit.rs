@@ -12,7 +12,7 @@ use std::{
 use petgraph::graph::{NodeIndex, UnGraph};
 
 use crate::{
-    erc::{ErcMark, ErcRule, NodeMark},
+    erc::{ErcMark, ErcRule, NodeMark, PinAllowance},
     error::{CircuitError, CircuitErrorKind},
     naming::{
         AUTO_NAME_SEPARATOR, HierPath, NetLabel, NodeLabel, check_instance_name, check_label_name,
@@ -52,6 +52,9 @@ pub(crate) struct NodeInfo {
     pub(crate) labels: Vec<NodeLabel>,
     /// ERC marks attached to the node (including those attached inside subcircuits).
     pub(crate) marks: Vec<NodeMark>,
+    /// The ERC rules allowed for the pin of the node ([`CircuitBuilder::erc_allow_pin`]). Only on
+    /// the node of a pin of a part, or of a placed unit until it is connected to its part.
+    pub(crate) allowances: Vec<PinAllowance>,
     /// Simulation aliases attached to the node (including those attached inside subcircuits),
     /// as local labels.
     pub(crate) sim_aliases: Vec<NodeLabel>,
@@ -66,6 +69,7 @@ impl NodeInfo {
             trace,
             labels: Vec::new(),
             marks: Vec::new(),
+            allowances: Vec::new(),
             sim_aliases: Vec::new(),
             interface_ports: Vec::new(),
         }
@@ -410,9 +414,62 @@ impl<B> CircuitBuilder<B> {
     /// Nothing is reported if there is no such violation. On a net without part pins, it allows
     /// the rules about such nets ([`ErcRule::NoConnectDangling`], [`ErcRule::VirtualPinDangling`]
     /// and [`ErcRule::LabelOnlyNet`]).
+    ///
+    /// Prefer [`erc_allow_pin`](Self::erc_allow_pin) on a net with many pins, such as a ground:
+    /// this also hides the mistakes made later on the net.
     #[track_caller]
     pub fn erc_allow(&mut self, node: Node, rule: ErcRule) {
         self.mark(node, ErcMark::Allow(rule));
+    }
+
+    /// Leaves the violations of `rule` about the pin `pin` of a part out of ERC, e.g.
+    /// [`ErcRule::PinToPin`] for an unused output that is grounded on purpose. The other pins of
+    /// the net are still checked.
+    ///
+    /// For [`ErcRule::PinToPin`], this allows the connection of the pin to a supply (a `power_out` or
+    /// `power_in` pin, or a virtual one) and to other pins the rule is allowed for. A conflict with
+    /// any other pin is still reported: an output of another part shorted to the same net is a mistake.
+    /// The other rules a pin can be allowed are [`ErcRule::PinNotConnected`],
+    /// [`ErcRule::PinNotDriven`], [`ErcRule::PowerPinNotDriven`], [`ErcRule::LabelSinglePin`] and
+    /// [`ErcRule::GroundPinNotGround`].
+    ///
+    /// Pins that ERC counts as one (connected inside the part, of the same type) are allowed
+    /// together. An allowance that excluded nothing is in
+    /// [`ErcReport::unused_allowances`](crate::erc::ErcReport::unused_allowances).
+    ///
+    /// ```
+    /// # use cuprite_wire::{circuit::CircuitBuilder, basic::OpAmpSot23, erc::ErcRule};
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let gnd = c.add_node();
+    /// let unused = c.instantiate_part(OpAmpSot23::new("OPA"));
+    /// c.connect(unused["out"], gnd);
+    /// c.erc_allow_pin(unused["out"], ErcRule::PinToPin);
+    /// ```
+    ///
+    /// Reported by the netlist conversion: a node that is not a pin of a part instantiated, or of a
+    /// unit placed, in this circuit ([`CircuitErrorKind::AllowanceNotOnPin`]), and a rule that is
+    /// about nets or parts ([`CircuitErrorKind::RuleNotAboutPins`]).
+    #[track_caller]
+    pub fn erc_allow_pin(&mut self, pin: Node, rule: ErcRule) {
+        let location = Location::caller();
+        let Some(node) = self.index_of(pin, location) else {
+            return;
+        };
+        let trace = Trace::new(location);
+        let is_pin = (self.parts.iter())
+            .any(|part| part.pin_mapping.values().any(|&pin| pin == node))
+            || (self.placements.iter()).any(|placement| placement.has_node(node));
+        let problem = if !is_pin {
+            CircuitErrorKind::AllowanceNotOnPin { rule }
+        } else if !rule.is_about_pins() {
+            CircuitErrorKind::RuleNotAboutPins { rule }
+        } else {
+            self.nets[node]
+                .allowances
+                .push(PinAllowance { rule, trace });
+            return;
+        };
+        self.errors.push(CircuitError::new(problem, trace));
     }
 
     #[track_caller]

@@ -274,6 +274,7 @@ pub(super) fn symbol_part_pins(
                 pad: pad.clone(),
                 name: pin.name.clone(),
                 electrical_type: pin.electrical_type,
+                symbol_type: None,
                 unit: pin.unit,
             })
         })
@@ -283,6 +284,7 @@ pub(super) fn symbol_part_pins(
         pad: pad.clone(),
         name: None,
         electrical_type: ElectricalType::Passive,
+        symbol_type: None,
         unit: 0,
     }));
     let default_ids = default_pin_ids(&pins);
@@ -291,6 +293,34 @@ pub(super) fn symbol_part_pins(
     }
     rename_pins(&mut pins, renames, PinKeys::PadNumbers)?;
     Ok(pins)
+}
+
+/// Replaces the types of `pins` by the `given` ones, keyed by their default pin IDs (the pin
+/// number, or `6#2`). The hidden pins that KiCad connects to a global net ([`global_labels`]) stay
+/// those of the symbol.
+pub(super) fn correct_pin_types(
+    pins: &mut [PinDef],
+    given: &[(String, ElectricalType)],
+) -> Result<(), PartError> {
+    let default_ids = default_pin_ids(pins);
+    for (entry, (key, pin_type)) in given.iter().enumerate() {
+        let error = |message: String| err_at(OptionKey::PinTypes, entry, message);
+        let Some(index) = default_ids.iter().position(|id| id == key) else {
+            return error(format!("the part has no pin {key:?}"));
+        };
+        let pin = &mut pins[index];
+        if pin.symbol_type.is_some() {
+            return error(format!("pin {key:?} is given a type twice"));
+        }
+        if pin.electrical_type == *pin_type {
+            return error(format!(
+                "pin {key:?} already has the type `{}`: remove the entry",
+                pin_type.as_str()
+            ));
+        }
+        pin.symbol_type = Some(std::mem::replace(&mut pin.electrical_type, *pin_type));
+    }
+    Ok(())
 }
 
 /// The pins of [`symbol_part_pins`] connected to global nets, as `(pin ID, net name)`: those of

@@ -29,6 +29,12 @@ break the API).
 - `cargo cuprite check-board` warns about patterns of net classes, in the project (`.kicad_pro`) beside the
   board, that are for no net of the netlist: after a subcircuit is renamed, DRC silently stops checking their
   clearances and widths.
+- `CircuitBuilder::erc_allow_pin` allows an ERC rule for one pin of a part, such as an output or a GPIO that is
+  grounded on purpose. `erc_allow` allows it on the whole net, which hides an output of another part
+  shorted to the same ground. `ErcReport::unused_allowances` lists the allowances of both kinds that
+  excluded nothing.
+- `pin_types` of `kicad_part!` corrects the electrical types of pins, for symbols with wrong or
+  `unspecified` ones.
 
 ### Changed
 

@@ -63,6 +63,7 @@ use quote::{format_ident, quote};
 /// | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs | stacked pins |
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
 /// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
+/// | `pin_types` | `{ "8" => power_out, ... }`: electrical types for ERC and the netlist, by pin number, where those of the symbol are wrong | the symbol's |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
 /// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, ignored, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }`; `library` as in `spice_part!` | the `Sim.*` fields |
@@ -874,6 +875,18 @@ impl PartDoc<'_> {
             ));
         }
         self.unit_roles();
+        let corrected: Vec<String> = (part.pins.iter())
+            .filter_map(|pin| {
+                let symbol_type = pin.symbol_type?.as_str();
+                Some(format!("`{}` ({symbol_type})", escape(&pin.id)))
+            })
+            .collect();
+        if !corrected.is_empty() {
+            self.paragraph(format!(
+                "Pins whose type is given by `pin_types`, with that of the symbol: {}.",
+                corrected.join(", ")
+            ));
+        }
         if !part.global_labels.is_empty() {
             let labels: Vec<String> = part
                 .global_labels
@@ -1038,7 +1051,8 @@ mod tests {
                 id: "a|b".into(),
                 pad: "1|2".into(),
                 name: Some("c|d".into()),
-                electrical_type: ElectricalType::Passive,
+                electrical_type: ElectricalType::PowerIn,
+                symbol_type: Some(ElectricalType::Passive),
                 unit: 0,
             }],
             internal_connections: Vec::new(),
@@ -1048,8 +1062,14 @@ mod tests {
             units: Vec::new(),
         };
         let lines = doc_lines(&part);
-        let row = lines.last().unwrap();
-        assert_eq!(row, r" | `a\|b` | 1\|2 | `c\|d` | passive | - |");
+        let [.., row, _, corrected] = lines.as_slice() else {
+            panic!("{lines:?}");
+        };
+        assert_eq!(row, r" | `a\|b` | 1\|2 | `c\|d` | power_in | - |");
+        assert_eq!(
+            corrected,
+            r" Pins whose type is given by `pin_types`, with that of the symbol: `a\|b` (passive)."
+        );
     }
 
     /// A part with units has a column of roles, and says which units take the roles of which.
@@ -1061,6 +1081,7 @@ mod tests {
             pad: id.into(),
             name: None,
             electrical_type: ElectricalType::Passive,
+            symbol_type: None,
             unit,
         };
         let unit = |pins: &[(&str, &str)], roles_from| UnitDef {

@@ -1,4 +1,4 @@
-error: unknown key `colour`; expected one of: symbol, footprint, value, ref_prefix, pins, internal_connections, extra_pads, unit_pins, spice, sim, ibis, sim_model, fields, ratings, symbol_dir, footprint_dir, sim_library_dir
+error: unknown key `colour`; expected one of: symbol, footprint, value, ref_prefix, pins, internal_connections, extra_pads, unit_pins, pin_types, spice, sim, ibis, sim_model, fields, ratings, symbol_dir, footprint_dir, sim_library_dir
  --> tests/ui/options.rs:4:9
   |
 4 |         colour: "red",

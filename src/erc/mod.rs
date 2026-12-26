@@ -6,7 +6,8 @@
 //! for the schematic items KiCad uses: a no-connect flag ([`CircuitBuilder::no_connect`]), a
 //! `PWR_FLAG` ([`CircuitBuilder::power_flag`]), and pins outside the circuit
 //! ([`CircuitBuilder::virtual_pin`]). A violation is excluded on one net with
-//! [`CircuitBuilder::erc_allow`]. [`check_subcircuit`] checks a subcircuit alone.
+//! [`CircuitBuilder::erc_allow`], and on one pin with [`CircuitBuilder::erc_allow_pin`].
+//! [`check_subcircuit`] checks a subcircuit alone.
 //!
 //! See the guide [Electrical rules check](https://github.com/hyranno/cuprite_wire/blob/main/doc/erc.md).
 //!
@@ -14,6 +15,7 @@
 //! [`CircuitBuilder::power_flag`]: crate::circuit::CircuitBuilder::power_flag
 //! [`CircuitBuilder::virtual_pin`]: crate::circuit::CircuitBuilder::virtual_pin
 //! [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
+//! [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin
 
 mod boards;
 mod rules;
@@ -32,7 +34,7 @@ pub use subcircuit::check_subcircuit;
 use crate::{
     error::{CircuitWarningKind, Diagnostic, write_lines},
     naming::{HierPath, case_insensitive_duplicates},
-    netlist::{Net, NetNode, Netlist, PinlessNet},
+    netlist::{Net, NetNode, Netlist},
     parts::PinType,
     trace::Trace,
 };
@@ -67,6 +69,15 @@ pub struct NodeMark {
     /// [`CircuitBuilder::instantiate_board`]: crate::circuit::CircuitBuilder::instantiate_board
     pub board: Option<HierPath>,
     /// Where the mark was attached, reported by violations about it.
+    pub trace: Trace,
+}
+
+/// A rule allowed for a pin
+/// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinAllowance {
+    pub rule: ErcRule,
+    /// Where it was allowed.
     pub trace: Trace,
 }
 
@@ -196,6 +207,30 @@ pub enum ErcRule {
 }
 
 impl ErcRule {
+    /// Whether the violations are about a pin, so that the rule can be allowed for one.
+    pub(crate) fn is_about_pins(self) -> bool {
+        match self {
+            ErcRule::PinToPin
+            | ErcRule::PinNotConnected
+            | ErcRule::PinNotDriven
+            | ErcRule::PowerPinNotDriven
+            | ErcRule::LabelSinglePin
+            | ErcRule::GroundPinNotGround => true,
+            ErcRule::NoConnectConnected
+            | ErcRule::NoConnectDangling
+            | ErcRule::VirtualPinDangling
+            | ErcRule::SimilarNetNames
+            | ErcRule::MultipleNetNames
+            | ErcRule::LabelOnlyNet
+            | ErcRule::MissingUnit
+            | ErcRule::MissingPowerPin
+            | ErcRule::MissingInputPin
+            | ErcRule::MissingBidiPin
+            | ErcRule::BoardPortNotConnected
+            | ErcRule::BoardNetNamesDiffer => false,
+        }
+    }
+
     /// The default severity, KiCad's except for [`ErcRule::LabelOnlyNet`] (an error in KiCad) and
     /// the rules KiCad does not have.
     pub fn default_severity(self) -> Severity {
@@ -587,12 +622,55 @@ impl fmt::Display for ErcViolation {
     }
 }
 
+/// An allowance that excluded nothing ([`ErcReport::unused_allowances`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnusedAllowance {
+    /// The allowed rule.
+    pub rule: ErcRule,
+    /// The net: its name, or the names its labels give it if it has no part pins.
+    pub net: String,
+    /// The pin, if the rule is allowed for a pin
+    /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)) and not
+    /// for the net ([`CircuitBuilder::erc_allow`](crate::circuit::CircuitBuilder::erc_allow)).
+    pub pin: Option<ErcPin>,
+    /// Where the rule was allowed.
+    pub trace: Trace,
+}
+
+impl fmt::Display for UnusedAllowance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let UnusedAllowance {
+            rule,
+            net,
+            pin,
+            trace,
+        } = self;
+        write!(f, "net {net:?}: {rule:?} is allowed")?;
+        if let Some(pin) = pin {
+            write!(f, " for {pin}")?;
+        }
+        write!(f, " but not violated")?;
+        if !trace.0.is_empty() {
+            write!(f, "\n{trace}")?;
+        }
+        Ok(())
+    }
+}
+
 /// The violations found by ERC, without the ignored ones.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ErcReport {
     /// The reported violations, errors and warnings alike.
     pub violations: Vec<ErcViolation>,
+    /// The allowances ([`CircuitBuilder::erc_allow`] and [`CircuitBuilder::erc_allow_pin`]) that
+    /// excluded nothing. They are not violations, and `Display` leaves them out: a subcircuit may
+    /// need an allowance only when it is checked alone, or only on the board.
+    ///
+    /// [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
+    /// [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin
+    pub unused_allowances: Vec<UnusedAllowance>,
 }
 
 impl ErcReport {
@@ -647,12 +725,15 @@ impl fmt::Display for ErcReport {
 
 impl Netlist {
     /// Checks the netlist. Its warnings are included in the report (as [`ErcRule::MultipleNetNames`]
-    /// and [`ErcRule::LabelOnlyNet`]). The violations of the rules a net allows
-    /// ([`ErcMark::Allow`]) are left out.
+    /// and [`ErcRule::LabelOnlyNet`]). The violations of the rules allowed for a net
+    /// ([`ErcMark::Allow`]) or a pin
+    /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)) are left out.
     pub fn erc(&self, settings: &ErcSettings) -> ErcReport {
         let mut report = Reporter {
             settings,
             violations: Vec::new(),
+            used_marks: HashSet::new(),
+            used_allowances: HashSet::new(),
         };
         self.check_nets(&mut report);
         self.check_ground_pins(&mut report);
@@ -663,7 +744,54 @@ impl Netlist {
         self.check_board_net_names(&mut report);
         self.report_warnings(&mut report);
         ErcReport {
+            unused_allowances: self.unused_allowances(&report),
             violations: report.violations,
+        }
+    }
+
+    /// The allowances that `report` did not use, after all checks.
+    fn unused_allowances(&self, report: &Reporter) -> Vec<UnusedAllowance> {
+        let of_marks = |net: &str, marks: &[NodeMark]| -> Vec<UnusedAllowance> {
+            (marks.iter())
+                .filter(|mark| !report.used_marks.contains(&std::ptr::from_ref(*mark)))
+                .filter_map(|mark| match mark.mark {
+                    ErcMark::Allow(rule) => Some(UnusedAllowance {
+                        rule,
+                        net: net.to_string(),
+                        pin: None,
+                        trace: mark.trace.clone(),
+                    }),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut unused = Vec::new();
+        for net in &self.nets {
+            unused.extend(of_marks(&net.name, &net.marks));
+            for node in &net.nodes {
+                let allowances = (node.allowances.iter())
+                    .filter(|a| !report.used_allowances.contains(&std::ptr::from_ref(*a)));
+                unused.extend(allowances.map(|allowance| UnusedAllowance {
+                    rule: allowance.rule,
+                    net: net.name.clone(),
+                    pin: Some(self.erc_pin(node)),
+                    trace: allowance.trace.clone(),
+                }));
+            }
+        }
+        for net in &self.pinless_nets {
+            unused.extend(of_marks(&net.names.join(", "), &net.marks));
+        }
+        unused
+    }
+
+    /// The part pin `node` in a message.
+    fn erc_pin(&self, node: &NetNode) -> ErcPin {
+        let component = &self.components[node.component];
+        ErcPin::Part {
+            ref_name: component.ref_name.clone(),
+            pin_id: node.pin_id.clone(),
+            pin_type: component.pin_type(&node.pin_id),
         }
     }
 
@@ -690,13 +818,17 @@ impl Netlist {
                 labeled: net.labeled,
             };
             for finding in check_net(&net_pins, flags, &report.settings.pin_map) {
+                if let NetFinding::Allowed { pin, rule } = finding {
+                    report.use_allowances(net_pins[pin].allowances, rule);
+                    continue;
+                }
                 report.net_finding(net, finding, &pins, &traces, no_connect);
             }
         }
     }
 
     /// The pins on `net` (part pins, then virtual pins) for ERC, with the trace of each.
-    fn net_pins(&self, net: &Net) -> (Vec<ErcPin>, Vec<NetPin>, Vec<Trace>) {
+    fn net_pins<'a>(&self, net: &'a Net) -> (Vec<ErcPin>, Vec<NetPin<'a>>, Vec<Trace>) {
         let mut pins = Vec::new();
         let mut net_pins = Vec::new();
         let mut traces = Vec::new();
@@ -710,12 +842,12 @@ impl Netlist {
                 },
                 None => Stack::Alone,
             };
-            pins.push(ErcPin::Part {
-                ref_name: component.ref_name.clone(),
-                pin_id: node.pin_id.clone(),
+            pins.push(self.erc_pin(node));
+            net_pins.push(NetPin {
                 pin_type,
+                stack,
+                allowances: &node.allowances,
             });
-            net_pins.push(NetPin { pin_type, stack });
             traces.push(component.trace.clone());
         }
         for mark in &net.marks {
@@ -727,6 +859,7 @@ impl Netlist {
                 net_pins.push(NetPin {
                     pin_type: *pin_type,
                     stack: Stack::Virtual,
+                    allowances: &[],
                 });
                 traces.push(mark.trace.clone());
             }
@@ -737,14 +870,14 @@ impl Netlist {
     /// Reports the power pins named like a ground that are not on a ground net, on parts with
     /// another power pin on one (KiCad 10's `ERC_TESTER::TestGroundPins`).
     fn check_ground_pins(&self, report: &mut Reporter) {
-        let net_of: HashMap<(usize, &str), &Net> = self
+        let net_of: HashMap<(usize, &str), (&Net, &NetNode)> = self
             .nets
             .iter()
             .flat_map(|net| {
                 net.nodes
                     .iter()
                     .filter(|node| self.is_placed(node))
-                    .map(move |node| ((node.component, node.pin_id.as_str()), net))
+                    .map(move |node| ((node.component, node.pin_id.as_str()), (net, node)))
             })
             .collect();
         for (index, component) in self.components.iter().enumerate() {
@@ -757,7 +890,7 @@ impl Netlist {
                 if !matches!(pin_type, PinType::PowerIn | PinType::PowerOut) {
                     continue;
                 }
-                let Some(&net) = net_of.get(&(index, pin_id.as_str())) else {
+                let Some(&(net, node)) = net_of.get(&(index, pin_id.as_str())) else {
                     continue;
                 };
                 let net_is_ground = net.is_ground();
@@ -766,31 +899,54 @@ impl Netlist {
                 if let Some(pin_name) = pin_name.filter(|name| is_ground_name(name))
                     && !net_is_ground
                 {
-                    mismatched.push((pin_id, pin_type, pin_name, net));
+                    mismatched.push((node, pin_name, net));
                 }
             }
             if !has_ground_net {
                 continue;
             }
-            for (pin_id, pin_type, pin_name, net) in mismatched {
-                if net.allows(ErcRule::GroundPinNotGround) {
+            for (node, pin_name, net) in mismatched {
+                let rule = ErcRule::GroundPinNotGround;
+                if report.is_allowed(&net.marks, rule)
+                    || self.is_allowed_for_pin(report, net, node, rule)
+                {
                     continue;
                 }
                 let kind = ErcViolationKind::GroundPinNotGround {
                     net: net.name.clone(),
-                    pin: ErcPin::Part {
-                        ref_name: component.ref_name.clone(),
-                        pin_id: pin_id.clone(),
-                        pin_type,
-                    },
+                    pin: self.erc_pin(node),
                     pin_name: pin_name.to_string(),
                 };
                 report.push(
-                    report.settings.severity(ErcRule::GroundPinNotGround),
+                    report.settings.severity(rule),
                     Diagnostic::new(kind, component.trace.clone()),
                 );
             }
         }
+    }
+
+    /// Whether `rule`, which the pin `node` of `net` violates, is allowed for it or for a pin
+    /// stacked with it. Records the use of the allowances.
+    fn is_allowed_for_pin(
+        &self,
+        report: &mut Reporter,
+        net: &Net,
+        node: &NetNode,
+        rule: ErcRule,
+    ) -> bool {
+        let component = &self.components[node.component];
+        let kind = |pin_id: &str| (component.pins.group(pin_id), component.pin_type(pin_id));
+        let (group, pin_type) = kind(&node.pin_id);
+        let mut allowed = false;
+        for other in &net.nodes {
+            let is_stacked = other.component == node.component
+                && group.is_some()
+                && kind(&other.pin_id) == (group, pin_type);
+            if other == node || is_stacked {
+                allowed |= report.use_allowances(&other.allowances, rule);
+            }
+        }
+        allowed
     }
 
     /// Whether the pin of `node` is placed
@@ -886,7 +1042,7 @@ impl Netlist {
                     ErcViolationKind::VirtualPinDangling { name: name.clone() },
                 ),
             };
-            if net.allows(rule) {
+            if report.is_allowed(&net.marks, rule) {
                 continue;
             }
             report.push(
@@ -901,7 +1057,10 @@ impl Netlist {
         for (i, first) in case_insensitive_duplicates(self.nets.iter().map(|net| net.name.as_str()))
         {
             let (net, other) = (&self.nets[i], &self.nets[first]);
-            if net.allows(ErcRule::SimilarNetNames) || other.allows(ErcRule::SimilarNetNames) {
+            // Both are asked, so that the allowances of both count as used.
+            let allowed =
+                [net, other].map(|net| report.is_allowed(&net.marks, ErcRule::SimilarNetNames));
+            if allowed.contains(&true) {
                 continue;
             }
             let kind = ErcViolationKind::SimilarNetNames {
@@ -922,14 +1081,16 @@ impl Netlist {
             let rule = match &warning.kind {
                 CircuitWarningKind::MultipleNetNames { used, .. } => {
                     let net = self.nets.iter().find(|net| &net.name == used);
-                    if net.is_some_and(|net| net.allows(ErcRule::MultipleNetNames)) {
+                    if net
+                        .is_some_and(|net| report.is_allowed(&net.marks, ErcRule::MultipleNetNames))
+                    {
                         continue;
                     }
                     ErcRule::MultipleNetNames
                 }
                 CircuitWarningKind::LabelOnlyNet { names } => {
                     let net = self.pinless_nets.iter().find(|net| &net.names == names);
-                    if net.is_some_and(|net| net.allows(ErcRule::LabelOnlyNet)) {
+                    if net.is_some_and(|net| report.is_allowed(&net.marks, ErcRule::LabelOnlyNet)) {
                         continue;
                     }
                     ErcRule::LabelOnlyNet
@@ -959,9 +1120,32 @@ impl Netlist {
 struct Reporter<'a> {
     settings: &'a ErcSettings,
     violations: Vec<ErcViolation>,
+    /// The allowances of nets and pins in the netlist that excluded a violation, by their address.
+    used_marks: HashSet<*const NodeMark>,
+    used_allowances: HashSet<*const PinAllowance>,
 }
 
 impl Reporter<'_> {
+    /// Whether `rule`, which a net violates, is allowed by its `marks`. Records the use of the marks.
+    fn is_allowed(&mut self, marks: &[NodeMark], rule: ErcRule) -> bool {
+        let mut allowed = false;
+        for mark in marks.iter().filter(|mark| mark.allows(rule)) {
+            self.used_marks.insert(std::ptr::from_ref(mark));
+            allowed = true;
+        }
+        allowed
+    }
+
+    /// Whether `rule`, which a pin violates, is in its `allowances`. Records the use of those.
+    fn use_allowances(&mut self, allowances: &[PinAllowance], rule: ErcRule) -> bool {
+        let mut allowed = false;
+        for allowance in allowances.iter().filter(|a| a.rule == rule) {
+            self.used_allowances.insert(std::ptr::from_ref(allowance));
+            allowed = true;
+        }
+        allowed
+    }
+
     fn push(&mut self, severity: Severity, diagnostic: Diagnostic<ErcViolationKind>) {
         if severity != Severity::Ignore {
             self.violations.push(ErcViolation {
@@ -1053,8 +1237,10 @@ impl Reporter<'_> {
                 }
                 (ErcRule::NoConnectConnected, diagnostic)
             }
+            // Handled by the caller.
+            NetFinding::Allowed { .. } => return,
         };
-        if net.allows(rule) {
+        if self.is_allowed(&net.marks, rule) {
             return;
         }
         let severity = self.settings.severity(rule);
@@ -1089,18 +1275,6 @@ impl Net {
                 ErcMark::VirtualPin { name, .. } => name.split_whitespace().any(is_ground_name),
                 _ => false,
             })
-    }
-
-    /// Whether the net has an [`ErcMark::Allow`] mark for `rule`.
-    fn allows(&self, rule: ErcRule) -> bool {
-        self.marks.iter().any(|mark| mark.allows(rule))
-    }
-}
-
-impl PinlessNet {
-    /// Whether the net has an [`ErcMark::Allow`] mark for `rule`.
-    fn allows(&self, rule: ErcRule) -> bool {
-        self.marks.iter().any(|mark| mark.allows(rule))
     }
 }
 

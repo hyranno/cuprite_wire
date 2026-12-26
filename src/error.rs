@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use crate::trace::{Loc, Trace};
+use crate::{
+    erc::ErcRule,
+    trace::{Loc, Trace},
+};
 
 /// An additional location related to a diagnostic (e.g. the other one of two duplicates).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +98,18 @@ pub enum CircuitErrorKind {
     /// A node created by another [`CircuitBuilder`](crate::circuit::CircuitBuilder) is used, e.g.
     /// a node of the circuit around a subcircuit inside the subcircuit. The use is ignored.
     ForeignNode,
+    /// [`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin) is given a
+    /// node that is not a pin of a part instantiated, or of a unit placed, in the same (sub)circuit.
+    AllowanceNotOnPin {
+        /// The rule to allow.
+        rule: ErcRule,
+    },
+    /// [`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin) is given a
+    /// rule whose violations are about a net or a part, not about a pin.
+    RuleNotAboutPins {
+        /// The rule to allow.
+        rule: ErcRule,
+    },
     /// A unit of a shared part ([`CircuitBuilder::shared_part`]) is placed more than once
     /// ([`CircuitBuilder::place_unit`]). The second placement is ignored.
     ///
@@ -470,6 +485,18 @@ impl fmt::Display for CircuitErrorKind {
                     f,
                     "a KiCad netlist is that of one board, but the circuit has the boards {}; convert the circuit of each (`BuiltCircuit::boards`)",
                     boards.join(", ")
+                )
+            }
+            CircuitErrorKind::AllowanceNotOnPin { rule } => {
+                write!(
+                    f,
+                    "the ERC rule {rule:?} is allowed for a pin, but the node is not a pin of a part in this circuit (use `erc_allow` for a net)"
+                )
+            }
+            CircuitErrorKind::RuleNotAboutPins { rule } => {
+                write!(
+                    f,
+                    "the ERC rule {rule:?} is not about pins, so it cannot be allowed for one (use `erc_allow` for a rule about nets, or `ErcSettings`)"
                 )
             }
             CircuitErrorKind::PinCountMismatch { first, second } => {

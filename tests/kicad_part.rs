@@ -54,6 +54,34 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// The dual amplifier with corrected pin types.
+    struct DualAmpTypes {
+        symbol: "test:DUAL_AMP",
+        footprint: "test:SOIC-8-EP",
+        pins: { "1" => "ref_out" },
+        extra_pads: ["9"],
+        pin_types: { "1" => power_out, "9" => power_in },
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+#[test]
+fn test_pin_types() {
+    let info = DualAmpTypes.kicad().unwrap();
+    assert_eq!(info.pins["ref_out"].pin_type, PinType::PowerOut);
+    assert_eq!(info.pins["9"].pin_type, PinType::PowerIn);
+    assert_eq!(info.pins["7"].pin_type, PinType::Output);
+    // The netlist has the corrected types.
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(DualAmpTypes);
+    circuit.connect(u["ref_out"], u["9"]);
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let kicad = netlist.to_kicad().unwrap().to_string();
+    assert!(kicad.contains(r#"(pintype "power_out")"#), "{kicad}");
+}
+
+kicad_part! {
     /// A regulator: its footprint comes from the symbol, and it is excluded from the simulation.
     struct Regulator {
         symbol: "test:REG",
