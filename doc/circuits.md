@@ -102,7 +102,7 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 | `with_ref` | the reference (`R4`), otherwise automatic (section 4.1) |
 | `with_value` | the value |
 | `with_footprint` | the footprint, as `"Library:Name"` or a `LibId`; another form is the error `InvalidFootprint` of `to_netlist`. Whether it exists is not checked here ([`kicad_part_macro.md`](kicad_part_macro.md#21-variants-of-a-part) section 2.1) |
-| `with_field` | a field: replaces that of the part or appends one; not the value or the footprint, which is the error `ReservedFieldName` |
+| `with_field` | a field: replaces that of the part or appends one; not `Reference`, `Value` or `Footprint`, which is the error `ReservedFieldName` of `to_kicad` |
 | `dnp`, `exclude_from_bom`, `exclude_from_board` | sets the flag |
 | `with_spice` | the SPICE description (below) |
 | `with_spice_params` | instance parameters of the SPICE elements (below) |
@@ -248,8 +248,8 @@ Use `connect` where the names are seen from each side (`tx` of one block to `rx`
 
 `names()` lists the names of the nodes in order: the field names, the indices of an array, and the path
 to each node in a field that is an interface or an array (`spi.miso`, `leds.0`; messages of ERC write
-`leds[0]`, as in Rust). `value(name)` looks a value up by its name. They let a table of names wire a block with many ports, such as the pin
-assignment of a microcontroller:
+`leds[0]`, as in Rust). `value(name)` looks a value up by its name. They let a table of names wire a
+block with many ports, such as the pin assignment of a microcontroller:
 
 ```rust
 const PIN_ASSIGNMENT: [(&str, &str); 3] = [("sda", "PB7"), ("scl", "PB6"), ("led", "PA5")];
@@ -531,8 +531,9 @@ Errors specific to a format are listed in
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2.
 
 Warnings (`MultipleNetNames`, `LabelOnlyNet`, and those of section 4.1) are kept in
-`Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!` (target `cuprite_wire::error`); nothing is printed unless
-the program installs a logger such as `env_logger`. When a conversion fails, `CircuitErrors` keeps
+`Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!`
+(target `cuprite_wire::error`); nothing is printed unless the program installs a logger such as
+`env_logger`. When a conversion fails, `CircuitErrors` keeps
 them next to the errors (`errors` and `warnings` fields), and its `Display` prints the errors, then
 the warnings, since a warning may explain an error (a net with several names next to a duplicate
 net name).

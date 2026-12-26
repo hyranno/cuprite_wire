@@ -875,7 +875,8 @@ fn fields(input: ParseStream) -> syn::Result<Pairs> {
             "Value" => "pcbnew ignores a field named `Value`; give it with `value`",
             "Footprint" => "pcbnew ignores a field named `Footprint`; give it with `footprint`",
             "Reference" => {
-                "pcbnew ignores a field named `Reference`; the circuit numbers the parts"
+                "pcbnew ignores a field named `Reference`; the circuit numbers the parts \
+                 (`PartExt::with_ref` gives an instance its reference)"
             }
             _ => continue,
         };
