@@ -6,10 +6,10 @@ use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 
 #[cfg(doc)]
 use super::CircuitBuilder;
-use super::{NetGraph, NodeInfo, shared::UnitPlacement};
+use super::{NetGraph, NodeInfo, References, references::number_parts, shared::UnitPlacement};
 use crate::{
     erc::{ErcMark, NodeMark, PinAllowance},
-    error::{CircuitError, CircuitErrorKind},
+    error::{CircuitError, CircuitErrorKind, CircuitWarning},
     naming::{HierPath, NetLabel, NodeLabel},
     parts::PartInstance,
     subcircuit::{InterfacePort, SubcircuitInstance},
@@ -30,8 +30,8 @@ pub(crate) struct ExpandedCircuit {
 /// A board in a [`BuiltCircuit`] ([`CircuitBuilder::instantiate_board`], [`BuiltCircuit::boards`]).
 #[derive(Debug, Clone)]
 pub struct Board {
-    path: HierPath,
-    circuit: BuiltCircuit,
+    pub(super) path: HierPath,
+    pub(super) circuit: BuiltCircuit,
     trace: Trace,
 }
 
@@ -271,32 +271,23 @@ impl ExpandedCircuit {
 }
 
 impl From<ExpandedCircuit> for BuiltCircuit {
-    /// Numbers the references of each prefix in the order of the parts, on each board and outside
-    /// the boards separately: a part on a board has its reference on the board alone, after the
-    /// name of the board.
+    /// Numbers the references ([`number_parts`]). Those kept from an earlier version of the circuit are
+    /// given afterwards ([`BuiltCircuit::with_references`]).
     fn from(expanded: ExpandedCircuit) -> Self {
-        let mut counters = HashMap::<(Option<&HierPath>, String), u32>::new();
-        let ref_names = expanded
-            .parts
-            .iter()
-            .map(|part| {
-                let prefix = part.part.ref_prefix();
-                let counter = counters
-                    .entry((part.board.as_ref(), prefix.clone()))
-                    .or_insert(0);
-                *counter += 1;
-                match &part.board {
-                    Some(board) => format!("{}/{prefix}{counter}", board.joined()),
-                    None => format!("{prefix}{counter}"),
-                }
-            })
-            .collect();
+        let boards = expanded.boards.iter().map(|board| &board.path).collect();
+        let (ref_names, warnings) = number_parts(
+            &expanded.parts,
+            boards,
+            &References::new(),
+            Trace::default(),
+        );
         BuiltCircuit {
             parts: expanded.parts,
             ref_names,
             nets: expanded.nets,
             boards: expanded.boards,
             errors: expanded.errors,
+            warnings,
         }
     }
 }
@@ -309,9 +300,11 @@ pub struct BuiltCircuit {
     /// The reference designator of each part.
     pub(crate) ref_names: Vec<String>,
     pub(crate) nets: NetGraph,
-    boards: Vec<Board>,
+    pub(super) boards: Vec<Board>,
     /// Errors found while describing the circuit (reported by the netlist conversion).
     pub(crate) errors: Vec<CircuitError>,
+    /// Warnings about the references given to the circuit (reported by the netlist conversion).
+    pub(crate) warnings: Vec<CircuitWarning>,
 }
 
 impl BuiltCircuit {

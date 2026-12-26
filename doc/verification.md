@@ -1013,7 +1013,9 @@ only the reference, or an automatic net name, changed:
 ```
 
 Adding a part shifts the references of those after it, and the names of unnamed nets that are made of
-them (`Net-(R1-Pad2)`). These changes are listed last, so that they do not hide the others.
+them (`Net-(R1-Pad2)`). These changes are listed last, so that they do not hide the others. To avoid
+them, build the circuit with the references of its snapshot ([`circuits.md`](circuits.md#41-references)
+section 4.1).
 
 | Item | Meaning |
 |---|---|

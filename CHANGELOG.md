@@ -52,7 +52,6 @@ break the API).
 - `CircuitBuilder::connect_interface` connects two interfaces of the same type as a whole. Leaving a
   signal out, or connecting it to another one, is no longer possible there, and different types are a
   compile error.
-
 - `kicad_part!` accepts symbols without pins, such as `Mechanical:MountingHole`, fiducials and logos. They are
   in the netlist and excluded from the simulation.
 - `footprint_pads` of `kicad_part!` lists the pads of a footprint whose file cannot be in the repository. The
@@ -61,6 +60,11 @@ break the API).
   `CircuitErrorKind::InvalidFootprint` of `to_netlist`.
 - Net labels, and the names of hidden `power_in` pins, can have KiCad's text markup (`~{RESET}`, `V_{OUT}`,
   `x^{2}`), which was the error `InvalidName`.
+- `PartExt::with_ref` gives a part its reference (`with_ref("R4")`), such as the one printed on a board that
+  is already made. The automatic references skip it.
+- `BuiltCircuit::with_references` keeps the references of an earlier version of the circuit, from its
+  `NetlistSnapshot` or a table by instance path (`circuit::References`): a part added in the middle
+  no longer renumbers those after it. Warnings tell which references were not kept.
 
 ### Changed
 

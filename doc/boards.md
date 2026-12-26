@@ -35,7 +35,8 @@ circuit.connect(supply.gnd, load.gnd);   // without it, the GND of the boards ar
   are in ERC and the simulations, and in the netlist of no board.
 - A part on a board has the reference it has on the board alone, after the name of the board in the
   whole circuit: `R1` of `supply` is `supply/R1` in the messages of ERC and in the whole circuit's
-  snapshot and schematic. Parts outside the boards are numbered separately (`R1`).
+  snapshot and schematic. Parts outside the boards are numbered separately (`R1`). To keep the
+  references of an earlier version, see [`circuits.md`](circuits.md#41-references) section 4.1.
 - A board inside a board is reported as `NestedBoard`, and a unit of a shared part placed on a board
   that does not have the part as `SharedPartAcrossBoards`. A board can be inside a subcircuit that
   is not a board.

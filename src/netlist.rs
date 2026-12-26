@@ -344,7 +344,7 @@ impl BuiltCircuit {
     /// circuit ([`BuiltCircuit::errors`]).
     pub fn to_netlist(&self) -> Result<Netlist, CircuitErrors> {
         let mut errors = self.errors.clone();
-        let mut warnings = Vec::new();
+        let mut warnings = self.warnings.clone();
 
         let (components, component_of_part) = self.sorted_components(&mut errors);
         // KiCad pin names and pads are used for naming unnamed nets, unless they are inconsistent
@@ -365,8 +365,14 @@ impl BuiltCircuit {
             }
         }
         nets.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        // Two parts with one reference also give their unnamed nets the same names, which says nothing new.
+        let duplicate_refs =
+            (errors.iter()).any(|e| matches!(e.kind, CircuitErrorKind::DuplicateRef { .. }));
+        let named: Vec<&Net> = (nets.iter())
+            .filter(|net| net.labeled || !duplicate_refs)
+            .collect();
         errors.extend(duplicate_name_errors(
-            &nets,
+            &named,
             |net| (&net.name, &net.trace),
             |name| CircuitErrorKind::DuplicateNetName { name },
             "the other net is named here",
