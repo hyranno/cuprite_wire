@@ -52,7 +52,7 @@ once.
 | `sim` | a library model mapped to the pins by hand, replacing the symbol's `Sim.*` fields (section 4) | the `Sim.*` fields |
 | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields: `{ library, component, pin, model, diff, driver }` (feature `ibis`, section 4) | the `Sim.*` fields |
 | `sim_model` | `include` or `inline` (section 4) | `include` |
-| `fields` | `{ "MPN" => "..." }`: fields written to the footprint; not `Sim.*`, which come from the symbol, `sim` or `ibis`, nor `Reference`, `Value` and `Footprint`, which pcbnew ignores (use `value` and `footprint`) | none |
+| `fields` | `{ "MPN" => "..." }`: fields written to the footprint; not `Sim.*`, which come from the symbol, `sim` or `ibis`, nor `Reference`, `Value` and `Footprint`, which pcbnew ignores (use `value` and `footprint`, and `PartExt::with_ref` for an instance) | none |
 | `ratings` | `{ power: 0.1, voltage: 75, current: 0.5, rms_current: 0.2 }`: maximum ratings (W, V, A, A RMS) for the stress check; see [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress) | none |
 | `symbol_dir` / `footprint_dir` | library directories, relative to the crate (`CARGO_MANIFEST_DIR`) | `$KICAD10_SYMBOL_DIR`, else `$KICAD9_SYMBOL_DIR` (relative to the crate if relative), else `/usr/share/kicad/symbols` (and `FOOTPRINT` / `footprints`) |
 | `sim_library_dir` | base of relative `Sim.Library` / `sim` / `ibis` library paths, relative to the crate | the crate |
@@ -210,8 +210,8 @@ declaration too; change them with `with_ratings`.
 - Every pin number must be a pad of the footprint. **Footprint pads without a symbol pin** (exposed
   pads, shields) are an error unless listed in `extra_pads`: an exposed pad that is forgotten is
   left unconnected. A listed pad becomes a pin (ID: its number, or the name given with `pins`) of
-  electrical type `passive` (or that given with `pin_types`), which can be connected with `internal_connections` (e.g. to the GND pin)
-  or in the circuit. Pads without a number (paste apertures, holes) are ignored.
+  electrical type `passive` (or that given with `pin_types`), which can be connected with
+  `internal_connections` (e.g. to the GND pin) or in the circuit. Pads without a number (paste apertures, holes) are ignored.
   The netlist then has a pad that is not a pin of the symbol, which a KiCad schematic cannot
   produce; pcbnew imports it and connects the pad (checked with
   `tools/check_netlist_import.py tests/golden/kicad_libraries_ep.net`).

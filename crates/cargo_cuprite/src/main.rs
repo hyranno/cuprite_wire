@@ -56,7 +56,8 @@ Commands:
                          the pads the netlists use
   check-board <netlist> <board>
                          Check that a board (.kicad_pcb) has the footprints, values and nets of the
-                         netlist, as after its import into pcbnew
+                         netlist, as after its import into pcbnew, and that the patterns of net
+                         classes in its project (.kicad_pro) are for nets of it
 
 Options:
   --manifest-path <path> The Cargo.toml of the project, if it is not in the current directory

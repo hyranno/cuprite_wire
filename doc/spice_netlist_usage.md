@@ -684,7 +684,8 @@ with an error, prints a line starting with `Error`, or reports an analysis that 
 analysis, which ngspice reports without an `Error` line and with exit status 0). Its message
 starts with the lines of the log that tell why (the errors, `doAnalyses: TRAN:  Timestep too
 small; ...: trouble with node "1"`, `singular matrix:  check node c`), each once, and where the nodes
-they name are in the circuit (section 5.2), and then the whole log after `log:`. Otherwise the directory is removed when the `Simulation` is dropped.
+they name are in the circuit (section 5.2), and then the whole log after `log:`. Otherwise the
+directory is removed when the `Simulation` is dropped.
 
 **Keeping the run directories.** With the environment variable `CUPRITE_WIRE_KEEP_RUNS` set to
 anything but empty or `0`, the directories of successful runs are kept too, and their paths logged
