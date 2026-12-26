@@ -8,7 +8,7 @@ use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 use super::CircuitBuilder;
 use super::{NetGraph, NodeInfo, shared::UnitPlacement};
 use crate::{
-    erc::{ErcMark, NodeMark},
+    erc::{ErcMark, NodeMark, PinAllowance},
     error::{CircuitError, CircuitErrorKind},
     naming::{HierPath, NetLabel, NodeLabel},
     parts::PartInstance,
@@ -119,6 +119,12 @@ impl Outward<'_> {
             trace: node.trace.prepended(self.location),
             labels: node.labels.iter().map(|l| self.label(l)).collect(),
             marks: node.marks.iter().map(|m| self.mark(m)).collect(),
+            allowances: (node.allowances.iter())
+                .map(|allowance| PinAllowance {
+                    rule: allowance.rule,
+                    trace: allowance.trace.prepended(self.location),
+                })
+                .collect(),
             sim_aliases: node.sim_aliases.iter().map(|l| self.label(l)).collect(),
             interface_ports: (node.interface_ports.iter())
                 .map(|port| self.interface_port(port))

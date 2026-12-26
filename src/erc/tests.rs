@@ -981,3 +981,158 @@ fn test_check_subcircuit_with_ports_on_one_net() {
     assert_eq!(conflicts(false, [source, source, source]), 1);
     assert_eq!(conflicts(true, [source, source, passive]), 1);
 }
+
+/// A part with the outputs 1 and 2 (`X1`).
+fn two_outputs() -> CustomPart {
+    let mut part = CustomPart::valid();
+    for pin in part.kicad.as_mut().unwrap().pins.values_mut() {
+        pin.pin_type = PinType::Output;
+    }
+    part
+}
+
+fn unused(report: &ErcReport) -> Vec<String> {
+    (report.unused_allowances.iter())
+        .map(|unused| unused.to_string().lines().next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn test_allowed_pins() {
+    let mut c = CircuitBuilder::new();
+    let gnd = c.add_node();
+    c.label(gnd, NetLabel::global("GND"));
+    c.power_flag(gnd);
+    let u = c.instantiate_part(two_outputs());
+    for pin in ["1", "2"] {
+        c.connect(u[pin], gnd);
+        c.erc_allow_pin(u[pin], ErcRule::PinToPin);
+    }
+    let report = erc(&c);
+    report.assert_clean();
+    assert_eq!(unused(&report), [""; 0]);
+
+    // The output of another part shorted to the ground is reported, once.
+    let other = c.instantiate_part(two_outputs());
+    c.connect(other["1"], gnd);
+    c.no_connect(other["2"]);
+    assert_eq!(
+        summary(&erc(&c)),
+        [error(
+            "net \"GND\": pins of type output and output are connected: X2.1 (output) and X1.1 (output)"
+        )]
+    );
+}
+
+#[test]
+fn test_unused_allowances() {
+    let mut c = CircuitBuilder::new();
+    let r = c.instantiate_part(Resistor0603::new("1k"));
+    c.connect(r["1"], r["2"]);
+    c.erc_allow_pin(r["1"], ErcRule::PinNotConnected);
+    c.erc_allow(r["2"], ErcRule::PinToPin);
+    let alone = c.instantiate_part(Resistor0603::new("1k"));
+    c.erc_allow_pin(alone["1"], ErcRule::PinNotConnected);
+    c.erc_allow(alone["2"], ErcRule::PinNotConnected);
+    let label = c.add_node();
+    c.label(label, NetLabel::global("SPARE"));
+    c.erc_allow(label, ErcRule::NoConnectDangling);
+    c.erc_allow(label, ErcRule::LabelOnlyNet);
+    let report = erc(&c);
+    // They are not violations.
+    report.assert_clean();
+    assert_eq!(
+        unused(&report),
+        [
+            "net \"Net-(R1-Pad1)\": PinToPin is allowed but not violated",
+            "net \"Net-(R1-Pad1)\": PinNotConnected is allowed for R1.1 (passive) but not violated",
+            "net \"SPARE\": NoConnectDangling is allowed but not violated",
+        ]
+    );
+    let trace = &report.unused_allowances[0].trace;
+    assert_eq!(trace.0[0].file(), file!());
+}
+
+#[test]
+fn test_allowed_ground_pin() {
+    let mut part = CustomPart::valid();
+    let info = part.kicad.as_mut().unwrap();
+    for pin in info.pins.values_mut() {
+        pin.pin_type = PinType::PowerIn;
+        pin.name = Some("GND".into());
+    }
+    let mut c = CircuitBuilder::new();
+    let u = c.instantiate_part(part);
+    for (pin, net) in [("1", "GND"), ("2", "SENSE")] {
+        c.label(u[pin], NetLabel::global(net));
+        c.power_flag(u[pin]);
+    }
+    assert_eq!(erc(&c).violations.len(), 1);
+    c.erc_allow_pin(u["2"], ErcRule::GroundPinNotGround);
+    let report = erc(&c);
+    report.assert_clean();
+    assert_eq!(unused(&report), [""; 0]);
+}
+
+/// The allowance of a pin of a placed unit is one of the pin of the part, in the subcircuit alone
+/// and in the circuit around it.
+#[derive(Debug, Clone)]
+struct GroundedUnit(SharedPart);
+
+impl SubcircuitGenerator for GroundedUnit {
+    type Options = ();
+    type Interface = [Node; 1];
+
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
+        let u = c.place_unit(&self.0, 1);
+        for pin in ["in_p", "in_n", "out"] {
+            c.connect(u[pin], gnd);
+        }
+        c.erc_allow_pin(u["out"], ErcRule::PinToPin);
+    }
+}
+
+#[test]
+fn test_allowed_pin_of_a_placed_unit() {
+    let ports = [Some(PinType::PowerOut)];
+    let generator = GroundedUnit(outer_comparator());
+    let report = check_subcircuit(&generator, &(), &ports, &ErcSettings::default()).unwrap();
+    report.assert_clean();
+    assert_eq!(unused(&report), [""; 0]);
+
+    let mut c = CircuitBuilder::new();
+    let part = typed_dual_comparator(PinType::Output, PinType::Input, PinType::Passive);
+    let shared = c.shared_part(part);
+    let [gnd] = c.instantiate_subcircuit(GroundedUnit(shared));
+    c.power_flag(gnd);
+    let settings = ErcSettings::default()
+        .with_severity(ErcRule::MissingUnit, Severity::Ignore)
+        .with_severity(ErcRule::MissingInputPin, Severity::Ignore)
+        .with_severity(ErcRule::PinNotConnected, Severity::Ignore);
+    let report = erc_with(&c, &(), &settings);
+    report.assert_clean();
+    assert_eq!(unused(&report), [""; 0]);
+}
+
+#[test]
+fn test_wrong_pin_allowances() {
+    let mut c = CircuitBuilder::<()>::new();
+    let r = c.instantiate_part(Resistor0603::new("1k"));
+    let node = c.add_node();
+    c.connect(node, r["1"]);
+    c.erc_allow_pin(node, ErcRule::PinToPin);
+    c.erc_allow_pin(r["1"], ErcRule::SimilarNetNames);
+    let built = c.build(&());
+    let kinds: Vec<_> = built.errors().iter().map(|e| e.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            CircuitErrorKind::AllowanceNotOnPin {
+                rule: ErcRule::PinToPin
+            },
+            CircuitErrorKind::RuleNotAboutPins {
+                rule: ErcRule::SimilarNetNames
+            },
+        ]
+    );
+}

@@ -1,0 +1,17 @@
+error: the part has no pin "10"
+ --> tests/ui/pin_types.rs:6:40
+  |
+6 |         pin_types: { "1" => power_out, "10" => power_in },
+  |                                        ^^^^^^^^^^^^^^^^
+
+error: pin "1" already has the type `output`: remove the entry
+  --> tests/ui/pin_types.rs:15:22
+   |
+15 |         pin_types: { "1" => output },
+   |                      ^^^^^^^^^^^^^
+
+error: expected `input` or `output` or `bidirectional` or `tri_state` or `passive` or `free` or `unspecified` or `power_in` or `power_out` or `open_collector` or `open_emitter` or `no_connect`
+  --> tests/ui/pin_types.rs:24:29
+   |
+24 |         pin_types: { "1" => power },
+   |                             ^^^^^

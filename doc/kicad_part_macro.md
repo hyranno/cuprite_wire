@@ -46,6 +46,7 @@ once.
 | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs connected inside the part | stacked pins only |
 | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins of the part | none |
 | `unit_pins` | `{ "1" => "out", ... }`: role names of pins in their unit, by pin number, as in `pins` (section 3) | the pin IDs |
+| `pin_types` | `{ "8" => power_out, ... }`: electrical types where those of the symbol are wrong, by pin number, as in `pins` (section 3) | the symbol's types |
 | `spice` | `auto`, `none` (`spice()` returns `None`) or `excluded` (excluded from the simulation) | `auto` |
 | `sim` | a library model mapped to the pins by hand, replacing the symbol's `Sim.*` fields (section 4) | the `Sim.*` fields |
 | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields: `{ library, component, pin, model, diff, driver }` (feature `ibis`, section 4) | the `Sim.*` fields |
@@ -155,6 +156,24 @@ declaration too; change them with `with_ratings`.
   To place the units in different subcircuits, as on the sheets of a KiCad schematic, use
   `CircuitBuilder::shared_part` and `place_unit`
   ([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2).
+- **Electrical types** come from the symbol. Some symbols have wrong ones, or `unspecified` for most
+  pins, so that [ERC](erc.md#2-pin-types) warns about each connection and cannot check the supplies.
+  `pin_types` replaces the types of the pins it lists, without a copy of the symbol:
+
+  ```rust
+  kicad_part! {
+      pub struct Mcu {
+          symbol: "MyLib:MCU",
+          pin_types: { "1" => power_in, "8" => power_out, "31" => power_in },
+      }
+  }
+  ```
+
+  The types are those of KiCad (`input`, `output`, `power_in`, ...). The part has them for ERC and in the
+  netlist (`pintype`), and its generated documentation lists the pins with the type in the symbol. A pin
+  that the part does not have, and a type that the pin already has (as after the symbol is fixed), are
+  errors. The pins of a stacked pin notation or at the same position are given a type one by one. Which
+  hidden pins are connected to a global net (below) still depends on the types in the symbol.
 - **Duplicate pins**: KiCad 10 allows several pins with the same number but different names or
   types (e.g. `Diode:BAT54SDW`, whose pad 6 is K of unit 1 and A of unit 2, or `74xx_IEEE:74278`,
   whose pad 6 is the outputs Y4 and ~{P1}). Each of them is a pin of the part, and they are
@@ -181,7 +200,7 @@ declaration too; change them with `with_ratings`.
 - Every pin number must be a pad of the footprint. **Footprint pads without a symbol pin** (exposed
   pads, shields) are an error unless listed in `extra_pads`: an exposed pad that is forgotten is
   left unconnected. A listed pad becomes a pin (ID: its number, or the name given with `pins`) of
-  electrical type `passive`, which can be connected with `internal_connections` (e.g. to the GND pin)
+  electrical type `passive` (or that given with `pin_types`), which can be connected with `internal_connections` (e.g. to the GND pin)
   or in the circuit. Pads without a number (paste apertures, holes) are ignored.
   The netlist then has a pad that is not a pin of the symbol, which a KiCad schematic cannot
   produce; pcbnew imports it and connects the pad (checked with

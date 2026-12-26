@@ -21,8 +21,8 @@ mod spice;
 mod units;
 
 use pins::{
-    PinIds, PinKeys, check_internal_connections, global_labels, pin_constants, rename_pins,
-    symbol_internal_connections, symbol_part_pins,
+    PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, pin_constants,
+    rename_pins, symbol_internal_connections, symbol_part_pins,
 };
 use spice::{sim_block, sim_fields};
 use units::unit_defs;
@@ -80,6 +80,8 @@ pub struct PartOptions {
     pub ibis: Option<IbisSource>,
     /// Role names of pins in their unit, by pin number (keyed as in `pins`).
     pub unit_pins: Vec<(String, String)>,
+    /// Electrical types replacing those of the symbol, by pin number (keyed as in `pins`).
+    pub pin_types: Vec<(String, ElectricalType)>,
 }
 
 /// The options of `spice_part!`: the model (its `pins` are not used) and the common options,
@@ -106,6 +108,7 @@ pub enum OptionKey {
     InternalConnections,
     ExtraPads,
     UnitPins,
+    PinTypes,
     Spice,
     /// An option of a model: of `spice_part!`, or of the `element`-th model of the `sim` block.
     Model {
@@ -166,6 +169,8 @@ pub struct PinDef {
     pub pad: String,
     pub name: Option<String>,
     pub electrical_type: ElectricalType,
+    /// The type in the symbol, if `pin_types` replaced it.
+    pub symbol_type: Option<ElectricalType>,
     /// The symbol unit (0: shared, or an extra pad).
     pub unit: u32,
 }
@@ -246,7 +251,8 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     };
     check_ref_prefix(&ref_prefix)?;
     let footprint = footprint(options, &symbol, &symbol_id, resolver)?;
-    let pins = symbol_part_pins(&symbol, &options.extra_pads, &common.pins)?;
+    let mut pins = symbol_part_pins(&symbol, &options.extra_pads, &common.pins)?;
+    correct_pin_types(&mut pins, &options.pin_types)?;
     let global_labels = global_labels(&symbol, &pins);
     let units = unit_defs(&symbol, &pins, &options.unit_pins)?;
     let ids = PinIds::new(&pins, &symbol);
@@ -677,6 +683,7 @@ pub fn load_spice_part(
             pad: port.clone(),
             name: None,
             electrical_type: ElectricalType::Passive,
+            symbol_type: None,
             unit: 0,
         })
         .collect();
@@ -986,6 +993,52 @@ mod tests {
                 unit(&[("3", "5"), ("in_n", "6"), ("out", "7")], 1),
                 unit(&[("4", "4"), ("vcc", "8")], 3),
             ]
+        );
+    }
+
+    /// `pin_types` replaces the types of the symbol, by pin number, and of extra pads.
+    #[test]
+    fn test_pin_types_option() {
+        use ElectricalType::{Output, Passive, PowerIn, PowerOut};
+        let mut opts = dual_amp_options();
+        // Pin 1 is renamed to `out_a`, and 9 to `ep`.
+        opts.pin_types = vec![("1".into(), PowerOut), ("9".into(), PowerIn)];
+        let part = load_part(&opts, &mut resolver()).unwrap();
+        let types = |id: &str| {
+            let pin = part.pins.iter().find(|pin| pin.id == id).unwrap();
+            (pin.electrical_type, pin.symbol_type)
+        };
+        assert_eq!(types("out_a"), (PowerOut, Some(Output)));
+        assert_eq!(types("ep"), (PowerIn, Some(Passive)));
+        assert_eq!(types("7"), (Output, None));
+
+        let error = |pin_types: &[(&str, ElectricalType)]| {
+            let mut opts = dual_amp_options();
+            opts.pin_types = (pin_types.iter())
+                .map(|&(pin, pin_type)| (pin.to_string(), pin_type))
+                .collect();
+            let e = load_part(&opts, &mut resolver()).unwrap_err();
+            assert_eq!(e.key, OptionKey::PinTypes);
+            (e.entry, e.error.message)
+        };
+        assert_eq!(
+            error(&[("1", PowerOut), ("10", PowerIn)]),
+            (Some(1), "the part has no pin \"10\"".into())
+        );
+        assert_eq!(
+            error(&[("out_a", PowerOut)]),
+            (Some(0), "the part has no pin \"out_a\"".into())
+        );
+        assert_eq!(
+            error(&[("1", Output)]),
+            (
+                Some(0),
+                "pin \"1\" already has the type `output`: remove the entry".into()
+            )
+        );
+        assert_eq!(
+            error(&[("1", PowerOut), ("1", PowerIn)]),
+            (Some(1), "pin \"1\" is given a type twice".into())
         );
     }
 

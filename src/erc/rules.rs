@@ -4,16 +4,18 @@
 //! `CONNECTION_GRAPH::ercCheckNoConnects` and `CONNECTION_GRAPH::ercCheckLabels`
 //! (`eeschema/connection_graph.cpp`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::{PinMap, Severity};
+use super::{ErcRule, PinAllowance, PinMap, Severity};
 use crate::parts::PinType;
 
 /// A pin of a net, as seen by the checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NetPin {
+pub(crate) struct NetPin<'a> {
     pub pin_type: PinType,
     pub stack: Stack,
+    /// The rules allowed for the pin.
+    pub allowances: &'a [PinAllowance],
 }
 
 /// Where a pin of a net comes from, and which pins it is connected to inside its part.
@@ -51,6 +53,11 @@ pub(crate) enum NetFinding {
     },
     LabelSinglePin {
         pin: usize,
+    },
+    /// Not a problem: a violation of `rule` was left out by the allowance of `pin`.
+    Allowed {
+        pin: usize,
+        rule: ErcRule,
     },
 }
 
@@ -100,6 +107,14 @@ fn is_stacked(a: &NetPin, b: &NetPin) -> bool {
     matches!(a.stack, Stack::Group { .. }) && a.stack == b.stack && a.pin_type == b.pin_type
 }
 
+/// The pins whose allowance of `rule` covers `pin`: the pin itself, and those stacked with it.
+fn allowing(pins: &[NetPin], pin: usize, rule: ErcRule) -> Vec<usize> {
+    (0..pins.len())
+        .filter(|&other| other == pin || is_stacked(&pins[other], &pins[pin]))
+        .filter(|&other| pins[other].allowances.iter().any(|a| a.rule == rule))
+        .collect()
+}
+
 /// Checks one net. `pins` are its part pins followed by its virtual pins. Findings are in a
 /// deterministic order.
 pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> Vec<NetFinding> {
@@ -126,10 +141,13 @@ pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> V
     // Pins needing a driver. A net with a `power_in` pin is a power net, which only `power_out`
     // pins drive; on it, a `power_in` pin is reported rather than an input pin.
     let power_net = pins.iter().any(|pin| pin.pin_type == PinType::PowerIn);
-    let needs_driver = pins
-        .iter()
-        .position(|pin| power_net && pin.pin_type == PinType::PowerIn)
-        .or_else(|| pins.iter().position(|pin| DRIVEN.contains(&pin.pin_type)));
+    let needs_driver = |pin: &NetPin| {
+        if power_net {
+            pin.pin_type == PinType::PowerIn
+        } else {
+            DRIVEN.contains(&pin.pin_type)
+        }
+    };
     let has_driver = pins.iter().any(|pin| {
         if power_net {
             pin.pin_type == PinType::PowerOut
@@ -137,15 +155,24 @@ pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> V
             DRIVING.contains(&pin.pin_type)
         }
     });
-    if let Some(pin) = needs_driver
-        && !has_driver
-        && !no_connect
-    {
-        findings.push(if power_net {
-            NetFinding::PowerPinNotDriven { pin }
+    if !has_driver && !no_connect {
+        let rule = if power_net {
+            ErcRule::PowerPinNotDriven
         } else {
-            NetFinding::PinNotDriven { pin }
-        });
+            ErcRule::PinNotDriven
+        };
+        // The first pin the rule is not allowed for.
+        for pin in (0..pins.len()).filter(|&pin| needs_driver(&pins[pin])) {
+            if report_allowed(pins, pin, rule, &mut findings) {
+                continue;
+            }
+            findings.push(if power_net {
+                NetFinding::PowerPinNotDriven { pin }
+            } else {
+                NetFinding::PinNotDriven { pin }
+            });
+            break;
+        }
     }
 
     if no_connect {
@@ -156,24 +183,60 @@ pub(crate) fn check_net(pins: &[NetPin], flags: NetFlags, pin_map: &PinMap) -> V
         // Like KiCad, a label counts as a connection of the pin, and is reported instead.
         let pin = unique[0];
         if labeled {
-            findings.push(NetFinding::LabelSinglePin { pin });
-        } else if !matches!(pins[pin].pin_type, PinType::NoConnect | PinType::Free) {
+            if !report_allowed(pins, pin, ErcRule::LabelSinglePin, &mut findings) {
+                findings.push(NetFinding::LabelSinglePin { pin });
+            }
+        } else if !matches!(pins[pin].pin_type, PinType::NoConnect | PinType::Free)
+            && !report_allowed(pins, pin, ErcRule::PinNotConnected, &mut findings)
+        {
             findings.push(NetFinding::PinNotConnected { pin });
         }
     }
     findings
 }
 
+/// Whether `rule` is allowed for `pin`, which violates it: adds the allowances to `findings` if so.
+fn report_allowed(
+    pins: &[NetPin],
+    pin: usize,
+    rule: ErcRule,
+    findings: &mut Vec<NetFinding>,
+) -> bool {
+    let allowing = allowing(pins, pin, rule);
+    findings.extend((allowing.iter()).map(|&pin| NetFinding::Allowed { pin, rule }));
+    !allowing.is_empty()
+}
+
 /// Conflicting pairs of pin types. Like KiCad, each pin with a conflict is reported once, starting
 /// from the pins with the larger [`report_weight`], and the conflicts reported with a pin are not
 /// reported again. KiCad pairs the pin with the nearest conflicting pin on the sheet; here it is
 /// paired with the conflicting pin of the highest severity (the first one among those).
+///
+/// A pin with an allowance may be connected to a supply and to the other pins with one. Its conflict
+/// with any other pin stays: the allowance of a grounded output does not hide the output of another
+/// part shorted to the ground, even if no pin of the type `power_out` is there to conflict with it.
 fn pin_to_pin(pins: &[NetPin], pin_map: &PinMap) -> Vec<NetFinding> {
+    let is_supply = |pin: &NetPin| matches!(pin.pin_type, PinType::PowerOut | PinType::PowerIn);
+    let allowing: Vec<Vec<usize>> = (0..pins.len())
+        .map(|pin| allowing(pins, pin, ErcRule::PinToPin))
+        .collect();
+    let mut used = BTreeSet::new();
     let mut conflicts = Vec::new();
     for (i, a) in pins.iter().enumerate() {
         for (j, b) in pins.iter().enumerate().skip(i + 1) {
             let severity = pin_map.get(a.pin_type, b.pin_type);
-            if severity != Severity::Ignore && !is_stacked(a, b) {
+            if severity == Severity::Ignore || is_stacked(a, b) {
+                continue;
+            }
+            let allowed = match (allowing[i].is_empty(), allowing[j].is_empty()) {
+                (true, true) => false,
+                (false, true) => is_supply(b),
+                (true, false) => is_supply(a),
+                (false, false) => true,
+            };
+            if allowed {
+                used.extend(allowing[i].iter().chain(&allowing[j]).copied());
+            } else {
                 conflicts.push((i, j, severity));
             }
         }
@@ -181,10 +244,17 @@ fn pin_to_pin(pins: &[NetPin], pin_map: &PinMap) -> Vec<NetFinding> {
     let mut order: Vec<usize> = (0..pins.len())
         .filter(|&pin| conflicts.iter().any(|&(i, j, _)| i == pin || j == pin))
         .collect();
-    // A stable sort keeps the pin order among the pins of the same weight.
-    order.sort_by_key(|&pin| std::cmp::Reverse(report_weight(pins[pin].pin_type)));
+    // A stable sort keeps the pin order among the pins of the same weight. The pins with an
+    // allowance come last, so that a pin that conflicts with several of them is reported once.
+    order.sort_by_key(|&pin| {
+        let weight = std::cmp::Reverse(report_weight(pins[pin].pin_type));
+        (!allowing[pin].is_empty(), weight)
+    });
 
-    let mut findings = Vec::new();
+    let rule = ErcRule::PinToPin;
+    let mut findings: Vec<_> = (used.into_iter())
+        .map(|pin| NetFinding::Allowed { pin, rule })
+        .collect();
     for pin in order {
         let (involved, rest): (Vec<_>, Vec<_>) = conflicts
             .into_iter()
@@ -211,20 +281,22 @@ mod tests {
     use PinType::*;
 
     /// Pins of different parts.
-    fn pins(types: &[PinType]) -> Vec<NetPin> {
+    fn pins(types: &[PinType]) -> Vec<NetPin<'static>> {
         types
             .iter()
             .map(|&pin_type| NetPin {
                 pin_type,
                 stack: Stack::Alone,
+                allowances: &[],
             })
             .collect()
     }
 
-    fn virtual_pin(pin_type: PinType) -> NetPin {
+    fn virtual_pin(pin_type: PinType) -> NetPin<'static> {
         NetPin {
             pin_type,
             stack: Stack::Virtual,
+            allowances: &[],
         }
     }
 
@@ -328,6 +400,7 @@ mod tests {
                     component: 0,
                     group: 0,
                 },
+                allowances: &[],
             },
             NetPin {
                 pin_type: Output,
@@ -335,6 +408,7 @@ mod tests {
                     component: 0,
                     group: 0,
                 },
+                allowances: &[],
             },
             NetPin {
                 pin_type: Input,
@@ -342,6 +416,7 @@ mod tests {
                     component: 1,
                     group: 0,
                 },
+                allowances: &[],
             },
         ];
         assert_eq!(check(&stacked), vec![]);
@@ -353,6 +428,7 @@ mod tests {
                     component: 0,
                     group: 0,
                 },
+                allowances: &[],
             },
             NetPin {
                 pin_type: Output,
@@ -360,6 +436,7 @@ mod tests {
                     component: 0,
                     group: 1,
                 },
+                allowances: &[],
             },
         ];
         assert_eq!(
@@ -453,6 +530,7 @@ mod tests {
                 component: 0,
                 group: 0,
             },
+            allowances: &[],
         }; 2];
         assert_eq!(
             check_with(&stacked, false, true),
@@ -463,5 +541,116 @@ mod tests {
             check_with(&[pins(&[Passive])[0], virtual_pin(PowerOut)], false, true),
             vec![]
         );
+    }
+
+    fn allowance(rule: ErcRule) -> [PinAllowance; 1] {
+        [PinAllowance {
+            rule,
+            trace: Default::default(),
+        }]
+    }
+
+    /// The pins `types`, of which those in `allowed` have `allowances`.
+    fn allowed_pins<'a>(
+        types: &[PinType],
+        allowed: &[usize],
+        allowances: &'a [PinAllowance],
+    ) -> Vec<NetPin<'a>> {
+        let mut pins = pins(types);
+        for &pin in allowed {
+            pins[pin].allowances = allowances;
+        }
+        pins
+    }
+
+    #[test]
+    fn test_allowed_conflicts() {
+        let rule = ErcRule::PinToPin;
+        let allowances = allowance(rule);
+        let used = |pin| NetFinding::Allowed { pin, rule };
+        let error = |pin, other| NetFinding::PinToPin {
+            pin,
+            other,
+            severity: Severity::Error,
+        };
+        let check = |types: &[PinType], allowed: &[usize]| {
+            check(&allowed_pins(types, allowed, &allowances))
+        };
+        // Two grounded outputs, with and without a source on the ground.
+        assert_eq!(
+            check(&[Output, Output, Passive], &[0, 1]),
+            [used(0), used(1)]
+        );
+        assert_eq!(
+            check(&[Output, Output, PowerOut], &[0, 1]),
+            [used(0), used(1)]
+        );
+        // A tri-state output conflicts with the ground pins of the other parts.
+        assert_eq!(check(&[TriState, PowerIn, PowerOut], &[0]), [used(0)]);
+        // The output of another part is still reported, whether or not a source is there.
+        assert_eq!(check(&[Output, Output], &[0]), [error(1, 0)]);
+        // Once, however many pins are allowed.
+        assert_eq!(
+            check(&[Output, Output, Output, PowerOut], &[0, 1]),
+            [used(0), used(1), error(2, 0)]
+        );
+        // Nothing to allow.
+        assert_eq!(check(&[Output, Passive], &[0]), []);
+    }
+
+    #[test]
+    fn test_allowed_pins_of_the_other_rules() {
+        // The next pin that is not driven is reported instead.
+        let allowances = allowance(ErcRule::PinNotDriven);
+        let used = |pin| NetFinding::Allowed {
+            pin,
+            rule: ErcRule::PinNotDriven,
+        };
+        assert_eq!(
+            check(&allowed_pins(&[Input, Input], &[0], &allowances)),
+            [used(0), NetFinding::PinNotDriven { pin: 1 }]
+        );
+        assert_eq!(
+            check(&allowed_pins(&[Input, Input], &[0, 1], &allowances)),
+            [used(0), used(1)]
+        );
+        // Another rule is not allowed with it.
+        assert_eq!(
+            check(&allowed_pins(&[Input], &[0], &allowances)),
+            [used(0), NetFinding::PinNotConnected { pin: 0 }]
+        );
+        assert_eq!(
+            check(&allowed_pins(&[PowerIn, Passive], &[0], &allowances)),
+            [NetFinding::PowerPinNotDriven { pin: 0 }]
+        );
+        let rule = ErcRule::PowerPinNotDriven;
+        assert_eq!(
+            check(&allowed_pins(&[PowerIn, Input], &[0], &allowance(rule))),
+            [NetFinding::Allowed { pin: 0, rule }]
+        );
+        let rule = ErcRule::LabelSinglePin;
+        assert_eq!(
+            check_with(
+                &allowed_pins(&[Passive], &[0], &allowance(rule)),
+                false,
+                true
+            ),
+            [NetFinding::Allowed { pin: 0, rule }]
+        );
+    }
+
+    #[test]
+    fn test_stacked_pins_are_allowed_together() {
+        let rule = ErcRule::PinNotConnected;
+        let allowances = allowance(rule);
+        let mut stacked = pins(&[Passive, Passive]);
+        for pin in &mut stacked {
+            pin.stack = Stack::Group {
+                component: 0,
+                group: 0,
+            };
+        }
+        stacked[1].allowances = &allowances;
+        assert_eq!(check(&stacked), [NetFinding::Allowed { pin: 1, rule }]);
     }
 }

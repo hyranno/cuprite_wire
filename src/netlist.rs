@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     circuit::BuiltCircuit,
-    erc::NodeMark,
+    erc::{NodeMark, PinAllowance},
     error::{
         CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
     },
@@ -326,6 +326,9 @@ pub struct NetNode {
     pub component: usize,
     /// The pin ID of the part.
     pub pin_id: String,
+    /// The ERC rules allowed for the pin
+    /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)).
+    pub(crate) allowances: Vec<PinAllowance>,
 }
 
 impl BuiltCircuit {
@@ -552,6 +555,7 @@ impl BuiltCircuit {
                         NetNode {
                             component,
                             pin_id: pin_id.clone(),
+                            allowances: self.nets[node].allowances.clone(),
                         },
                     )
                 })

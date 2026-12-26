@@ -9,6 +9,7 @@ use cuprite_wire_kicad_lib::{
         ibis::{IbisField, IbisSource},
     },
     spice_lib::Dialect,
+    symbol::ElectricalType,
 };
 use proc_macro2::{Ident as Ident2, Span, TokenStream, TokenTree};
 use syn::{
@@ -200,6 +201,7 @@ enum KicadKey {
     Footprint,
     ExtraPads,
     UnitPins,
+    PinTypes,
     Spice,
     Sim,
     Ibis,
@@ -239,6 +241,7 @@ const KICAD_KEYS: &[(&str, KicadPartKey)] = &[
     ),
     ("extra_pads", KicadPartKey::Kicad(KicadKey::ExtraPads)),
     ("unit_pins", KicadPartKey::Kicad(KicadKey::UnitPins)),
+    ("pin_types", KicadPartKey::Kicad(KicadKey::PinTypes)),
     ("spice", KicadPartKey::Kicad(KicadKey::Spice)),
     ("sim", KicadPartKey::Kicad(KicadKey::Sim)),
     ("ibis", KicadPartKey::Kicad(KicadKey::Ibis)),
@@ -336,6 +339,11 @@ impl Parse for PartInput {
                         let entries;
                         (options.unit_pins, entries) = string_map(content)?;
                         Some((OptionKey::UnitPins, entries))
+                    }
+                    KicadPartKey::Kicad(KicadKey::PinTypes) => {
+                        let entries;
+                        (options.pin_types, entries) = type_map(content)?;
+                        Some((OptionKey::PinTypes, entries))
                     }
                     KicadPartKey::Kicad(KicadKey::Spice) => {
                         options.spice =
@@ -773,12 +781,43 @@ pub(crate) type Pairs = Vec<(String, String)>;
 
 /// `{ "a" => "b", ... }` with distinct keys, with the places of the entries.
 pub(crate) fn string_map(input: ParseStream) -> syn::Result<(Pairs, Vec<Place>)> {
-    let entries = entries(input)?;
+    let entries: Vec<Entry> = entries(input)?;
     let places = entries
         .iter()
         .map(|e| Place::new(e.key.span(), e.value.span()))
         .collect();
     Ok((pairs(entries), places))
+}
+
+/// Electrical types by pin number.
+type PinTypes = Vec<(String, ElectricalType)>;
+
+/// `{ "8" => power_out, ... }`, with the places of the entries.
+fn type_map(input: ParseStream) -> syn::Result<(PinTypes, Vec<Place>)> {
+    let entries: Vec<Entry<PinTypeName>> = entries(input)?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let place = Place::new(entry.key.span(), entry.value.span);
+            ((entry.key.value(), entry.value.pin_type), place)
+        })
+        .unzip())
+}
+
+/// The name of an electrical type, as in KiCad's libraries (`power_out`).
+struct PinTypeName {
+    pin_type: ElectricalType,
+    span: Span,
+}
+
+impl Parse for PinTypeName {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let span = next_span(input);
+        let name = keyword(input, &ElectricalType::ALL.map(ElectricalType::as_str))?;
+        let pin_type = ElectricalType::parse(&name)
+            .ok_or_else(|| syn::Error::new(span, "unknown electrical type"))?;
+        Ok(PinTypeName { pin_type, span })
+    }
 }
 
 fn pairs(entries: Vec<Entry>) -> Pairs {
@@ -789,10 +828,10 @@ fn pairs(entries: Vec<Entry>) -> Pairs {
 }
 
 /// The entries of `{ "a" => "b", ... }`, rejecting a key given twice.
-fn entries(input: ParseStream) -> syn::Result<Vec<Entry>> {
+fn entries<V: Parse>(input: ParseStream) -> syn::Result<Vec<Entry<V>>> {
     let content;
     braced!(content in input);
-    let entries: Vec<Entry> = Punctuated::<Entry, Token![,]>::parse_terminated(&content)?
+    let entries: Vec<Entry<V>> = Punctuated::<Entry<V>, Token![,]>::parse_terminated(&content)?
         .into_iter()
         .collect();
     let mut keys = std::collections::BTreeSet::new();
@@ -811,7 +850,7 @@ fn entries(input: ParseStream) -> syn::Result<Vec<Entry>> {
 /// ignores `Reference`, `Value` and `Footprint` (its comparison is exact), so the user cannot give
 /// them.
 fn fields(input: ParseStream) -> syn::Result<Pairs> {
-    let entries = entries(input)?;
+    let entries: Vec<Entry> = entries(input)?;
     if let Some(entry) = entries
         .iter()
         .find(|e| e.key.value().to_ascii_lowercase().starts_with("sim."))
@@ -835,16 +874,16 @@ fn fields(input: ParseStream) -> syn::Result<Pairs> {
     Ok(pairs(entries))
 }
 
-struct Entry {
+struct Entry<V = LitStr> {
     key: LitStr,
-    value: LitStr,
+    value: V,
 }
 
-impl Parse for Entry {
+impl<V: Parse> Parse for Entry<V> {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let key: LitStr = input.parse()?;
         input.parse::<Token![=>]>()?;
-        let value: LitStr = input.parse()?;
+        let value: V = input.parse()?;
         if key.value().is_empty() {
             return Err(syn::Error::new(key.span(), "empty key"));
         }

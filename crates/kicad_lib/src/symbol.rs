@@ -26,6 +26,22 @@ pub enum ElectricalType {
 }
 
 impl ElectricalType {
+    /// All types, in the order of KiCad's pin conflict matrix.
+    pub const ALL: [ElectricalType; 12] = [
+        ElectricalType::Input,
+        ElectricalType::Output,
+        ElectricalType::Bidirectional,
+        ElectricalType::TriState,
+        ElectricalType::Passive,
+        ElectricalType::Free,
+        ElectricalType::Unspecified,
+        ElectricalType::PowerIn,
+        ElectricalType::PowerOut,
+        ElectricalType::OpenCollector,
+        ElectricalType::OpenEmitter,
+        ElectricalType::NoConnect,
+    ];
+
     pub fn parse(text: &str) -> Option<Self> {
         Some(match text {
             "input" => ElectricalType::Input,

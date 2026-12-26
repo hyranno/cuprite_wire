@@ -830,7 +830,7 @@ component, one reference, one model. The units are a view of its pins, not parts
   (`UnplacedUnitPinsFloating`): floating inputs make ngspice fail ("singular matrix"), and a
   SPICE test bench is often not checked by ERC. The check is connectivity, not pin types: a part
   from `spice_part!` has no types, and a floating input of any type stops ngspice. These violations
-  are per part, so `erc_allow` (per net) does not apply; `ErcSettings` sets their severity. KiCad's
+  are per part, so `erc_allow` (per net) and `erc_allow_pin` do not apply; `ErcSettings` sets their severity. KiCad's
   rules about units of one symbol that differ (`different_unit_net`, `different_unit_footprint`, ...)
   cannot occur with one part and are not implemented.
 - **Units and SPICE models are independent**: a part simulated with one model per unit uses
@@ -907,8 +907,9 @@ Not checked:
   [`doc/verification.md`](../verification.md#12-the-measurements) section 1.2): the signal alone does
   not tell a model without distortion from a circuit with little of it, and a limit below which it
   would be suspicious would reject correct circuits.
-- **An `erc_allow` that excluded nothing**: a subcircuit may need it only when checked alone, or only
-  on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).
+- **An `erc_allow` or `erc_allow_pin` that excluded nothing**: a subcircuit may need it only when checked
+  alone, or only on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).
+  `ErcReport::unused_allowances` lists them without making them violations.
 
 ## 13. Circuits of several boards
 
@@ -1017,6 +1018,16 @@ Not checked:
 - **A pin without a type is `passive`.** Typing the pins of an `IndependentSource` as `power_out` was
   the alternative, but the `n` pins of several sources are on one ground, where they would conflict
   with each other. A test bench states a supply with `power_flag` or a virtual pin instead.
+- **An allowed pin conflict needs both pins, or a supply on the other side** (`erc_allow_pin`). Dropping
+  every conflict of an allowed pin would hide the output of another part shorted to the same net where
+  the net has no `power_out` pin, as in a subcircuit whose `gnd` port has another type. `power_in` counts as a
+  supply, since a grounded `tri_state` output conflicts with the ground pins of every other part. The
+  pins with an allowance are reported last, so that the other output is reported once and not once per
+  allowed pin.
+- **`erc_allow_pin` keeps the allowance on the node, apart from the marks**, which are about the net.
+  That of a placed unit moves to the node of the part's pin when the unit is connected to its part.
+- **Corrected pin types are an option of `kicad_part!`** (`pin_types`), not of `Part::extra_pin_types`: a pin
+  has one source of its type, and the macro can compare with the symbol.
 
 ## 16. Generated subcircuits and Verilator builds
 
