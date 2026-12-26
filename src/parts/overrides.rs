@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 use crate::{
     circuit::{IntoPart, PartNodes, PinNodes},
-    kicad::{KicadPartInfo, LibId},
+    kicad::{KicadPartInfo, LibId, LibIdError},
     parts::{Part, PinType},
     schematic::SchematicSymbol,
     spice::{
@@ -31,6 +31,9 @@ pub struct PartOverrides {
     pub value: Option<String>,
     /// The footprint ([`KicadPartInfo::footprint`]).
     pub footprint: Option<LibId>,
+    /// The error of a text given to [`PartExt::with_footprint`] that is not a footprint, reported when
+    /// the part is instantiated.
+    pub(crate) footprint_error: Option<LibIdError>,
     /// Fields ([`KicadPartInfo::fields`]): one with the name of a field of the part replaces its
     /// value, the others are appended in order.
     pub fields: Vec<(String, String)>,
@@ -69,6 +72,9 @@ impl PartOverrides {
     pub fn apply(&self, mut info: KicadPartInfo) -> KicadPartInfo {
         if let Some(footprint) = &self.footprint {
             info.footprint = Some(footprint.clone());
+        } else if self.footprint_error.is_some() {
+            // Not the part's own: a part that hides these overrides would silently get it.
+            info.footprint = None;
         }
         for (name, value) in &self.fields {
             set_field(&mut info.fields, name.clone(), value.clone());
@@ -229,10 +235,30 @@ pub trait PartExt: IntoPart + Sized {
         part.overrides.value = Some(value.into());
         part
     }
-    /// The part with the footprint `footprint`.
-    fn with_footprint(self, footprint: LibId) -> Overridden<Self::Pins> {
+    /// The part with the footprint `footprint`, as `"Library:Name"` or a [`LibId`]. A text that is
+    /// not of this form is the error
+    /// [`InvalidFootprint`](crate::error::CircuitErrorKind::InvalidFootprint) of
+    /// [`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist).
+    ///
+    /// ```
+    /// use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, parts::PartExt};
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(Resistor0603::new("10k").with_footprint("Resistor_SMD:R_0805_2012Metric"));
+    /// ```
+    ///
+    /// The footprint is not read: `cargo cuprite check-footprints` checks that it exists and has the
+    /// pads of the part.
+    fn with_footprint(
+        self,
+        footprint: impl TryInto<LibId, Error: Into<LibIdError>>,
+    ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
-        part.overrides.footprint = Some(footprint);
+        let overrides = &mut part.overrides;
+        (overrides.footprint, overrides.footprint_error) = match footprint.try_into() {
+            Ok(footprint) => (Some(footprint), None),
+            Err(error) => (None, Some(error.into())),
+        };
         part
     }
     /// The part with the field `name` set to `value` (replaced, or appended if the part has no
@@ -466,6 +492,7 @@ mod tests {
     use super::*;
     use crate::{
         circuit::CircuitBuilder,
+        circuit::Named,
         kicad::PartFlags,
         naming::NetLabel,
         spice::SpiceElement,
@@ -508,6 +535,38 @@ mod tests {
         assert_eq!(info.pins, original.kicad().unwrap().pins);
         assert_eq!(part.pin_ids(), original.pin_ids());
         assert_eq!(part.spice(), original.spice());
+    }
+
+    #[test]
+    fn test_footprint_text() {
+        let footprint = |part: Overridden| part.kicad().unwrap().footprint;
+        let expected = Some(LibId::new("Lib", "Fp").unwrap());
+        assert_eq!(footprint(custom().with_footprint("Lib:Fp")), expected);
+        assert_eq!(
+            footprint(custom().with_footprint(String::from("Lib:Fp"))),
+            expected
+        );
+        // The last one counts, and a wrong one does not leave the footprint of the part.
+        let part = custom().with_footprint("Fp").with_footprint("Lib:Fp");
+        assert_eq!(footprint(part), expected);
+        let part = custom().with_footprint("Lib:Fp").with_footprint("Fp");
+        assert_eq!(footprint(part), None);
+    }
+
+    #[test]
+    fn test_invalid_footprint_is_reported() {
+        let mut c: CircuitBuilder = CircuitBuilder::new();
+        let line = line!() + 1;
+        c.instantiate_part(Named("r", custom().with_footprint("R_0603").dnp()));
+        let errors = c.build(&()).to_netlist().unwrap_err().errors;
+        let [error] = &errors[..] else {
+            panic!("{errors:?}")
+        };
+        assert_eq!(error.trace.0[0].line(), line);
+        assert_eq!(
+            error.kind.to_string(),
+            "part \"r\": invalid library identifier \"R_0603\": expected the form 'Library:Name'"
+        );
     }
 
     #[test]

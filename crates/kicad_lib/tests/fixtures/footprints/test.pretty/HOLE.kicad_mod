@@ -1,0 +1,7 @@
+(footprint "HOLE"
+	(version 20241229)
+	(generator "test")
+	(layer "F.Cu")
+	(attr exclude_from_pos_files exclude_from_bom)
+	(pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask"))
+)

@@ -199,7 +199,7 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
     `~{CS}`, `V_{OUT}`, `~{A_{1}}`, `x^{2}`, `~{open` and `~{SYNC}/~{RESET}`
     (nodes `/_CS`, `/VOUT`, `/_A1`, `/x2`, `/_{open`, `/_SYNC/_RESET`). cuprite_wire converts the
     same way (`spice_node_name`); `{` `}` left after it are rejected (below). In cuprite_wire,
-    markup only comes from pin names, since labels and instance names cannot contain `{`.
+    markup comes from labels and pin names, since instance names cannot contain `{`.
   - The characters `% ( ) , [ ] < > ~` and space are replaced by `_`
     (so `Net-(R1-Pad2)` becomes `Net-_R1-Pad2_`, `Net-(U1-+)` becomes `Net-_U1-+_`).
   - A name starting with `//` is rewritten to start with `/root/`, since `//` opens a comment.

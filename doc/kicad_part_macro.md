@@ -45,6 +45,7 @@ once.
 | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin (or extra pad) number | the pin numbers |
 | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs connected inside the part | stacked pins only |
 | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins of the part | none |
+| `footprint_pads` | `["1", "2"]`: the pad numbers of a footprint whose file is not there (section 3) | those in the file |
 | `unit_pins` | `{ "1" => "out", ... }`: role names of pins in their unit, by pin number, as in `pins` (section 3) | the pin IDs |
 | `pin_types` | `{ "8" => power_out, ... }`: electrical types where those of the symbol are wrong, by pin number, as in `pins` (section 3) | the symbol's types |
 | `spice` | `auto`, `none` (`spice()` returns `None`) or `excluded` (excluded from the simulation) | `auto` |
@@ -219,8 +220,30 @@ declaration too; change them with `with_ratings`.
   returns them from `Part::global_labels`, and each instance puts `NetLabel::global(<pin name>)`
   on them. What is connected to such a pin joins that net. ERC treats them as other `power_in`
   pins (the net needs a `power_out` pin or `power_flag`). A hidden `power_in` pin without a name,
-  or whose name has `{` (markup such as `~{VCC}`), is an error. The generated documentation lists
-  them.
+  or whose name cannot be a [net label](circuits.md#5-net-names), is an error. The generated
+  documentation lists them.
+- **Symbols without pins** (`Mechanical:MountingHole`, fiducials, logos) make parts without pins. They are in
+  the netlist, so that the import places them, and are excluded from the simulation. The pads are checked as
+  for other symbols: a footprint with a numbered pad (`MountingHole:MountingHole_3.2mm_M3_Pad`) needs the
+  symbol with a pin (`Mechanical:MountingHole_Pad`), or the pad in `extra_pads`.
+- **Footprints that cannot be in the repository**, such as those of a vendor that may not be redistributed:
+  name the footprint and list the numbers of its pads, and its file is not needed to compile.
+
+  ```rust
+  kicad_part! {
+      pub struct NfcConnector {
+          symbol: "Connector_Generic:Conn_01x02",
+          footprint: "Vendor:NFC_CONNECTOR",
+          footprint_pads: ["1", "2", "MP"],
+          extra_pads: ["MP"],
+      }
+  }
+  ```
+
+  The symbol and `extra_pads` are checked against the list. Where the file is there, as on the machine of
+  someone who has it, a list that differs from its pads is a compile error. Elsewhere nothing tells a wrong list
+  or a misspelled name: run `cargo cuprite check-footprints`
+  ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8) where the footprint is.
 - Not supported (compile error): power symbols (`power:GND`; use `NetLabel::global`).
 
 ## 4. Simulation (`spice()`)
@@ -230,7 +253,7 @@ the same elements):
 
 | Symbol | Element |
 |---|---|
-| `exclude_from_sim` or `Sim.Enable` `0` | `SpicePartInfo::Excluded` |
+| `exclude_from_sim` or `Sim.Enable` `0`, or no pins and no `Sim.Device` | `SpicePartInfo::Excluded` |
 | no `Sim.*` fields, reference `R`, `C` or `L`, two pins | inferred: the value (`value` must be a number, or `param`) |
 | no `Sim.*` fields, other references | no model: `spice()` returns `None` |
 | `Sim.Device` `R` `C` `L` | the value, or `Sim.Params` `r=` / `c=` / `l=` |

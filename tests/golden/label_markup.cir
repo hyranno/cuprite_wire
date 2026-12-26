@@ -1,0 +1,12 @@
+.title cuprite_wire
+R1 0 SWD._RESET 1k
+R2 SWD._RESET 0 2k
+R3 0 /SWD.RESET 1k
+R4 /SWD.RESET 0 2k
+R5 0 /_RD/WR 1k
+R6 /_RD/WR 0 2k
+R7 0 /VOUT 1k
+R8 /VOUT 0 2k
+R9 0 /x2 1k
+R10 /x2 0 2k
+.end

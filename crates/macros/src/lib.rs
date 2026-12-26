@@ -66,6 +66,7 @@ use quote::{format_ident, quote};
 /// | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin number | the pin numbers |
 /// | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs | stacked pins |
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
+/// | `footprint_pads` | `["1", "2"]`: the pads of a footprint whose file cannot be in the repository; it is not needed then | those of the file |
 /// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`u.unit2.out`, `u.unit(2)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `pin_types` | `{ "8" => power_out, ... }`: electrical types for ERC and the netlist, by pin number, where those of the symbol are wrong | the symbol's |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |

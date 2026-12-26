@@ -578,6 +578,64 @@ mod hygiene {
     }
 }
 
+kicad_part! {
+    /// A symbol without pins.
+    struct Hole {
+        symbol: "test:HOLE",
+        footprint: "test:HOLE",
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+/// A part without pins is in the netlist and in the snapshot, and not in the simulation.
+#[test]
+fn test_part_without_pins() {
+    assert!(Hole::PINS.is_empty());
+    let mut c: CircuitBuilder = CircuitBuilder::new();
+    let hole = c.instantiate_part(Named("hole", Hole::new().with_value("M3")));
+    assert!(hole.is_empty());
+    let r = c.instantiate_part(Resistor::new("1k"));
+    c.label(r.p1, NetLabel::global("GND"));
+    c.label(r.p2, NetLabel::global("OUT"));
+    c.connect(r.p1, r.p2);
+    let netlist = c.build(&()).to_netlist().unwrap();
+    assert!(
+        netlist
+            .snapshot()
+            .to_string()
+            .contains("component /hole H1")
+    );
+    assert!(netlist.to_schematic().to_string().contains("H1"));
+    let deck = netlist.to_spice().unwrap().deck().to_string();
+    assert!(!deck.contains("H1"), "{deck}");
+    let kicad = netlist.to_kicad().unwrap().to_string();
+    assert!(kicad.contains(r#"(footprint "test:HOLE")"#), "{kicad}");
+}
+
+kicad_part! {
+    /// A part whose footprint is not in the libraries.
+    struct UnsharedFootprint {
+        symbol: "test:R",
+        footprint: "vendor:R_SPECIAL",
+        footprint_pads: ["1", "2", "MP"],
+        extra_pads: ["MP"],
+        value: param,
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+#[test]
+fn test_footprint_pads() {
+    let part = UnsharedFootprint::new("1k");
+    assert_eq!(part.pin_ids(), ["1", "2", "MP"]);
+    assert_eq!(
+        part.kicad().unwrap().footprint,
+        Some("vendor:R_SPECIAL".parse().unwrap())
+    );
+}
+
 #[test]
 fn test_hygiene() {
     let resistor = hygiene::Resistor::new("10k");

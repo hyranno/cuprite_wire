@@ -35,6 +35,14 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// A symbol without pins, and a footprint without a pad that has a number.
+    struct MountingHole {
+        symbol: "Mechanical:MountingHole",
+        footprint: "MountingHole:MountingHole_3.2mm_M3",
+    }
+}
+
+kicad_part! {
     /// A diode with KiCad's built-in model (Sim.Device D, Sim.Pins 1=K 2=A).
     struct Diode {
         symbol: "Device:D",
@@ -370,4 +378,35 @@ fn test_sources() {
             sim.log()
         );
     }
+}
+
+/// Labels with KiCad's text markup, and a part without pins, in both netlists. The files are also
+/// imported into pcbnew and compared with Eeschema's (`doc/dev/verifying.md`).
+#[test]
+fn test_label_markup_and_part_without_pins() {
+    let mut c: CircuitBuilder = CircuitBuilder::new();
+    c.instantiate_part(Named("hole", MountingHole::new()));
+    let labels = ["SWD.~{RESET}", "SWD.RESET", "~{RD/WR}", "V_{OUT}", "x^{2}"];
+    let gnd = c.add_node();
+    c.label(gnd, NetLabel::global("GND"));
+    for (i, label) in labels.into_iter().enumerate() {
+        let r = c.instantiate_part(Named(&format!("r{i}"), Resistor::new("1k")));
+        let r_gnd = c.instantiate_part(Named(&format!("r_gnd{i}"), Resistor::new("2k")));
+        // A global one, too.
+        let label = match i {
+            0 => NetLabel::global(label),
+            _ => NetLabel::local(label),
+        };
+        c.label(r.p2, label);
+        c.connect(r.p2, r_gnd.p1);
+        c.connect(r_gnd.p2, gnd);
+        c.connect(r.p1, gnd);
+    }
+    let netlist = c.build(&()).to_netlist().unwrap();
+    netlist.erc(&Default::default()).assert_clean();
+    check_golden("label_markup.net", &netlist.to_kicad().unwrap().to_string());
+    check_golden(
+        "label_markup.cir",
+        &netlist.to_spice().unwrap().deck().to_string(),
+    );
 }

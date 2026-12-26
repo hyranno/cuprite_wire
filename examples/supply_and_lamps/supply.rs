@@ -9,7 +9,7 @@ use cuprite_wire::{
 
 use crate::{
     lamp::LampPins,
-    parts::{Header1x04, Regulator5V},
+    parts::{Header1x04, MountingHole, Regulator5V},
 };
 
 /// The number of lamp boards the supply board has connectors for.
@@ -60,6 +60,10 @@ impl SubcircuitGenerator for Supply {
             let output = c.instantiate_subcircuit(Named(&format!("output{n}"), LampOutput));
             c.connect_pins(connector, output.values());
             c.connect(output.monitor, monitor);
+        }
+
+        for n in 1..=4 {
+            c.instantiate_part(Named(&format!("hole{n}"), MountingHole::new()));
         }
     }
 }

@@ -16,8 +16,8 @@ pub(crate) const AUTO_NAME_SEPARATOR: char = '#';
 /// ngspice reads it in node names like a letter.
 const BOARD_SEPARATOR: char = ':';
 
-/// Character starting an escape sequence (`{slash}`). Rejected in names and labels so that
-/// [`escape_name`] is injective on them.
+/// Character starting an escape sequence (`{slash}`). Rejected in names, and in labels except in
+/// KiCad's text markup ([`check_markup`]), so that [`escape_name`] is injective on them.
 const ESCAPE_START: char = '{';
 
 /// Escapes characters that have a special meaning in KiCad net names and sheet paths.
@@ -147,6 +147,8 @@ pub(crate) fn unit_uuid(part: Uuid, unit: u32) -> Uuid {
 
 pub(crate) use cuprite_wire_kicad_lib::naming::natural_cmp;
 
+use cuprite_wire_kicad_lib::naming::check_markup;
+
 /// Why a name with a control character is rejected: KiCad keeps them in its files, but a NUL
 /// ends the text, and the others are not meant for names.
 const CONTROL_CHARACTER: &str = "names must not contain control characters";
@@ -205,12 +207,10 @@ pub(crate) fn check_ref_prefix(prefix: &str) -> Result<(), &'static str> {
 pub(crate) fn check_label_name(name: &str) -> Result<(), &'static str> {
     if name.is_empty() {
         Err("net labels must not be empty")
-    } else if name.contains(ESCAPE_START) {
-        Err("'{' is reserved for escape sequences such as {slash}")
     } else if name.contains(char::is_control) {
         Err(CONTROL_CHARACTER)
     } else {
-        Ok(())
+        check_markup(name)
     }
 }
 
@@ -247,9 +247,12 @@ pub(crate) fn case_insensitive_duplicates<'a>(
 /// A name given to a net.
 ///
 /// In the net name, `/` in the label is escaped as `{slash}` as KiCad does, since `/` separates
-/// the sheet path (`NetLabel::Global("A/B")` names the net `A{slash}B`). An empty label or one
-/// containing `{` is reported as [`CircuitErrorKind::InvalidName`], so that the escaped names
-/// stay distinct.
+/// the sheet path (`NetLabel::Global("A/B")` names the net `A{slash}B`).
+///
+/// A label can have KiCad's text markup: an overbar `~{RESET}`, a subscript `V_{OUT}` and a
+/// superscript `x^{2}`. It is part of the name, so `~{RESET}` and `RESET` are different nets. An
+/// empty label, or one with another `{`, is reported as [`CircuitErrorKind::InvalidName`], so that
+/// the escaped names stay distinct.
 ///
 /// [`CircuitErrorKind::InvalidName`]: crate::error::CircuitErrorKind::InvalidName
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -412,6 +415,10 @@ mod tests {
             "/amp/I{slash}O"
         );
         assert_eq!(unescape_name("/amp/I{slash}O"), "/amp/I/O");
+        assert_eq!(
+            label(NetLabel::local("~{RD/WR}"), &[]).net_name(),
+            "/~{RD{slash}WR}"
+        );
     }
 
     #[test]
@@ -464,5 +471,8 @@ mod tests {
         assert!(check_label_name("").is_err());
         assert!(check_label_name("I{slash}O").is_err());
         assert!(check_label_name("I\tO").is_err());
+        assert!(check_label_name("SWD_TRG.~{RESET}").is_ok());
+        assert!(check_label_name("~{I/O}").is_ok());
+        assert!(check_label_name("~{RESET").is_err());
     }
 }

@@ -647,6 +647,17 @@ impl<B> CircuitBuilder<B> {
         let name = self
             .part_names
             .assign(name.as_deref(), &prefix, &trace, &mut self.errors);
+        if let Some((_, overrides)) = part.overridden()
+            && let Some(error) = &overrides.footprint_error
+        {
+            self.errors.push(CircuitError::new(
+                CircuitErrorKind::InvalidFootprint {
+                    name: name.clone(),
+                    error: error.clone(),
+                },
+                trace.clone(),
+            ));
+        }
         let pin_mapping = add_pin_nodes(&mut self.nets, part.as_ref(), &trace, &mut self.errors);
         let pins = part
             .pin_ids()
