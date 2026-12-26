@@ -1231,6 +1231,35 @@ fn test_no_dc_path_tells_capacitors_from_other_parts() {
     assert_eq!(count(in_series(symbol("Device:C"), resistor)), 0);
 }
 
+/// The ground is the reference of the voltages, even if only capacitors are on it: two RC stages.
+#[test]
+fn test_no_dc_path_leaves_out_the_ground() {
+    let stages = |ground: &str| {
+        let mut c = CircuitBuilder::new();
+        let mut input = None;
+        for _ in 0..2 {
+            let r = c.instantiate_part(Resistor0603::new("1k"));
+            let cap = c.instantiate_part(Capacitor("1u"));
+            c.connect(r["2"], cap["1"]);
+            c.label(cap["2"], NetLabel::global(ground));
+            match input {
+                None => c.virtual_pin(r["1"], PinType::Passive, "in"),
+                Some(input) => c.connect(r["1"], input),
+            };
+            input = Some(cap["1"]);
+        }
+        c.virtual_pin(input.unwrap(), PinType::Passive, "out");
+        summary(&erc(&c))
+    };
+    assert_eq!(stages("GND"), []);
+    assert_eq!(
+        stages("MID"),
+        [warning(
+            "net \"MID\" connects only capacitors, so nothing sets its DC voltage: C1: 2; C2: 2"
+        )]
+    );
+}
+
 /// A capacitor with both pins on a net of its own is another mistake.
 #[test]
 fn test_shorted_capacitor() {

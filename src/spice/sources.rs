@@ -402,7 +402,7 @@ impl IndependentSource {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IndependentSource`].
+    /// The nodes of the pins of an [`IndependentSource`].
     pub struct IndependentSourceNodes {
         /// The positive pin.
         p: IndependentSource::P,
@@ -445,7 +445,7 @@ impl Ammeter {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`Ammeter`].
+    /// The nodes of the pins of an [`Ammeter`].
     pub struct AmmeterNodes {
         /// The pin the measured current flows into.
         p: Ammeter::P,

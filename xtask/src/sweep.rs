@@ -184,9 +184,14 @@ fn used(data: &Metadata) -> SystemTime {
     accessed.max(modified)
 }
 
-/// The total length of the files under `path` (the symbolic links are not followed).
+/// The total length of the files under `path` (the symbolic links are not followed). What has been
+/// removed meanwhile counts as 0: cargo may be building in a profile directory that is skipped.
 fn size_of(path: &Path) -> Result<u64, String> {
-    let data = metadata(path)?;
+    let data = match fs::symlink_metadata(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    };
     if !data.is_dir() {
         return Ok(data.len());
     }
@@ -251,6 +256,12 @@ mod tests {
     #[cfg(not(windows))]
     fn open(path: &Path) -> File {
         File::open(path).unwrap()
+    }
+
+    #[test]
+    fn a_removed_file_has_no_size() {
+        let path = std::env::temp_dir().join(format!("xtask-sweep-none-{}", std::process::id()));
+        assert_eq!(size_of(&path), Ok(0));
     }
 
     /// A unit not used for 40 days stays stale after `sweep` has listed its directories, and a

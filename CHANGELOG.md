@@ -111,6 +111,8 @@ break the API).
 - `kicad_part!`, `cargo cuprite check-footprints` and `check-board` read the footprints and boards with teardrops
   that the release candidates of KiCad 9.0.0 wrote without a parenthesis (`(curved_edges no)filter_ratio 0.9)`),
   as KiCad does, instead of the error "unexpected text after the top-level expression".
+- The name of a field `r#in` of a struct deriving `Interface` is `in` in `Interface::names`, `Interface::value`
+  and the messages with the name of a port (`port in`). It was `r#in`: change the names given to `value`.
 
 ## [0.9.0] - 2026-12-19
 
