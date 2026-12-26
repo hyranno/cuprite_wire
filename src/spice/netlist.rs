@@ -1373,4 +1373,42 @@ mod tests {
         assert_eq!(element_name('M', "Q2", ""), "MQ2");
         assert_eq!(element_name('R', "r1", ""), "Rr1");
     }
+
+    /// The names of nets, elements and what the stress check adds at the terminals of an element, as
+    /// ngspice writes them (in lowercase).
+    #[test]
+    fn test_locate() {
+        use crate::{
+            circuit::{CircuitBuilder, Named},
+            naming::NetLabel,
+            parts::PartExt,
+            spice::stress::Ratings,
+            test_parts::CustomPart,
+        };
+        let element = SpiceElement::new('X', ["1", "2"], "load");
+        let load = (CustomPart::valid().with_spice(SpicePartInfo::element(element)))
+            .with_ratings(Ratings::new().power(1.0));
+        let mut circuit = CircuitBuilder::new();
+        let load = circuit.instantiate_part(Named("load", load));
+        circuit.label(load["1"], NetLabel::local("IN"));
+        circuit.sim_alias(load["1"], "INPUT");
+        circuit.label(load["2"], NetLabel::global("GND"));
+        let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+
+        let terminals: Vec<&Terminal> = spice.terminals().collect();
+        assert_eq!(terminals.len(), 2);
+        let source = format!("{}#branch", terminals[0].source.to_lowercase());
+        let inner = terminals[0].inner.to_lowercase();
+        for node in ["x1.mid", "d.x1.d1", source.as_str(), inner.as_str()] {
+            let location = spice.locate(node).unwrap_or_else(|| panic!("{node}"));
+            let expected = format!("the node {node:?} belongs to X1 (/load)");
+            assert_eq!(location.to_string(), expected);
+        }
+        // The net, not its alias in the simulation.
+        assert_eq!(
+            spice.locate("/in").unwrap().to_string(),
+            "the node \"/in\" is the net \"/IN\": pin 1 of X1 (/load)"
+        );
+        assert_eq!(spice.locate("x2.mid"), None);
+    }
 }
