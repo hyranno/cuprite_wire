@@ -166,6 +166,9 @@ let sim = deck.run()?;
 assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
 ```
 
+The log also has where the nodes in the warnings are in the circuit; add `sim.warning_nodes()` to the message to
+have it in the failure of the test.
+
 If a warning comes from a model you cannot change, allow that one, and say why. The texts differ
 between the versions of ngspice, so compare a part of them:
 
@@ -254,7 +257,9 @@ assert!(band.high.unwrap() > 20e3);
 
 `AcResult::response` and the others fail (`SimulationError::Analysis`) for a probe the analysis
 does not record, for a frequency of 0 (an `Ac::linear` analysis from 0, which has no logarithm:
-start it above 0) and for a value of 0, which has no gain in dB. If every value is 0, the deck has
+start it above 0) and for a value of 0, which has no gain in dB. For the upper limit of a leakage or a
+crosstalk, which ideal models may make exactly 0, `max_transfer(&output, &input)` gives the highest
+`output / input` as a ratio and its frequency, 0 included; an input of 0 is an error there too. If every value is 0, the deck has
 probably no source with an AC value (`IndependentSource::with_ac`): ngspice runs the analysis
 without a warning, and `Simulation::result` logs one. `FrequencyResponse::new`
 makes a response from other values, with the same checks.

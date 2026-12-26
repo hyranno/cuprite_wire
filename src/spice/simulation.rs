@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::spice::{
-    SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, retry, switches,
-    temp_dir::TempDir,
+    NodeLocation, SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, location::locate,
+    retry, switches, temp_dir::TempDir,
 };
 
 /// The ngspice program, run in batch mode (`ngspice -b deck.cir`).
@@ -159,6 +159,7 @@ pub(crate) fn finish_run(
     if !succeeded || log.lines().any(is_error_line) {
         // The directory is kept for inspection.
         return Err(SimulationError::Ngspice {
+            nodes: locate(deck.netlist(), log_summary(&log)),
             log,
             dir: dir.keep(),
             retries: Vec::new(),
@@ -171,13 +172,15 @@ pub(crate) fn finish_run(
     }
     let mut warnings = log_warnings(&log);
     warnings.extend(switches::warning(&dir, &deck.small_signal_analyses()));
+    let warning_nodes = locate(deck.netlist(), warnings.iter().map(String::as_str));
     if !warnings.is_empty() {
-        log::warn!("{}", warnings_message(&warnings));
+        log::warn!("{}", warnings_message(&warnings, &warning_nodes));
     }
     Ok(Simulation {
         dir,
         log,
         warnings,
+        warning_nodes,
         analyses: deck.analyses().clone(),
         retry_options: None,
     })
@@ -270,8 +273,9 @@ fn log_warnings(log: &str) -> Vec<String> {
     warnings
 }
 
-/// The message logged for the `warnings` of a run: the first ones and the number of the others.
-fn warnings_message(warnings: &[String]) -> String {
+/// The message logged for the `warnings` of a run: the first ones and the number of the others, and
+/// where the first of their `nodes` are.
+fn warnings_message(warnings: &[String], nodes: &[NodeLocation]) -> String {
     const SHOWN: usize = 5;
     let mut message = String::from("ngspice gave warnings; the results may be wrong:");
     for warning in warnings.iter().take(SHOWN) {
@@ -285,6 +289,16 @@ fn warnings_message(warnings: &[String]) -> String {
             warnings.len() - SHOWN
         );
     }
+    for node in nodes.iter().take(SHOWN) {
+        let _ = write!(message, "\n  {node}");
+    }
+    if nodes.len() > SHOWN {
+        let _ = write!(
+            message,
+            "\n  ... and {} more nodes (Simulation::warning_nodes)",
+            nodes.len() - SHOWN
+        );
+    }
     message
 }
 
@@ -294,9 +308,11 @@ pub struct Simulation {
     dir: TempDir,
     log: String,
     warnings: Vec<String>,
+    /// The nodes named in the warnings of ngspice.
+    warning_nodes: Vec<NodeLocation>,
     /// The typed analyses of the deck.
     analyses: AnalysisFiles,
-    /// The options of the retry that converged.
+    /// The options of the retry that gave the result.
     retry_options: Option<SimOptions>,
 }
 
@@ -325,14 +341,31 @@ impl Simulation {
         &self.warnings
     }
 
+    /// Where the nodes named in the [`warnings`](Simulation::warnings) of ngspice are in the
+    /// circuit, each once, in order: the net with the pins on it, or the part whose model has the
+    /// node. The names of ngspice are in lowercase, and those of nets without a label
+    /// (`net-_c25-pad2_`) do not tell the subcircuit.
+    ///
+    /// They are logged with the warnings. In a test, print them too:
+    ///
+    /// ```no_run
+    /// # fn f(sim: cuprite_wire::spice::Simulation) {
+    /// assert!(sim.warnings().is_empty(), "{:#?} {:#?}", sim.warnings(), sim.warning_nodes());
+    /// # }
+    /// ```
+    pub fn warning_nodes(&self) -> &[NodeLocation] {
+        &self.warning_nodes
+    }
+
     /// Adds the warnings of the models of a co-simulation.
     #[cfg(feature = "shared-ngspice")]
     pub(crate) fn add_warnings(&mut self, warnings: Vec<String>) {
         self.warnings.extend(warnings);
     }
 
-    /// The options that made the deck converge in [`Simulator::run_retrying`]; `None` if it
-    /// converged as it is, or was run without retries.
+    /// The options of the retry that gave this result, in [`Simulator::run_retrying`] those that
+    /// made the deck converge; `None` if it is the result of the deck as it is, or was run without
+    /// retries.
     pub fn retry_options(&self) -> Option<&SimOptions> {
         self.retry_options.as_ref()
     }
@@ -523,16 +556,18 @@ pub enum SimulationError {
     Io(io::Error),
     /// ngspice failed or printed an error. The run directory is kept. The message starts with
     /// the lines of the log that tell why (errors, `Timestep too small`, `trouble with node`,
-    /// `singular matrix`, ...), followed by the whole log.
+    /// `singular matrix`, ...) and where the nodes they name are, followed by the whole log.
     #[non_exhaustive]
     Ngspice {
         /// The output of ngspice.
         log: String,
         /// The run directory, with the deck (`deck.cir`) to reproduce the run.
         dir: PathBuf,
-        /// The options [`Simulator::run_retrying`] tried after this run, none of which made it
-        /// converge. Empty for a run without retries.
+        /// The options [`Simulator::run_retrying`] or [`SpiceDeck::run_retrying_if`] tried after
+        /// this run without success. Empty for a run without retries.
         retries: Vec<SimOptions>,
+        /// Where the nodes named in the lines of the log that tell why are in the circuit.
+        nodes: Vec<NodeLocation>,
     },
     /// A `wrdata` file cannot be read, or not as a table: the file of [`Simulation::table`], or the
     /// output of a typed analysis ([`Simulation::result`]) that has the wrong columns or no rows.
@@ -577,7 +612,12 @@ impl fmt::Display for SimulationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SimulationError::Io(e) => write!(f, "cannot run ngspice: {e}"),
-            SimulationError::Ngspice { log, dir, retries } => {
+            SimulationError::Ngspice {
+                log,
+                dir,
+                retries,
+                nodes,
+            } => {
                 writeln!(
                     f,
                     "ngspice reported an error (run directory: {})",
@@ -588,8 +628,11 @@ impl fmt::Display for SimulationError {
                     for line in summary {
                         writeln!(f, "  {line}")?;
                     }
+                    for node in nodes {
+                        writeln!(f, "  {node}")?;
+                    }
                     if !retries.is_empty() {
-                        writeln!(f, "  did not converge either with:")?;
+                        writeln!(f, "  retried without success with:")?;
                         for options in retries {
                             writeln!(f, "    {options}")?;
                         }
@@ -634,6 +677,7 @@ mod tests {
             dir: TempDir::new("sim").unwrap(),
             log: log.to_string(),
             warnings: log_warnings(log),
+            warning_nodes: Vec::new(),
             analyses: AnalysisFiles::default(),
             retry_options: None,
         }
@@ -721,6 +765,7 @@ mod tests {
             log: log.into(),
             dir: "/run".into(),
             retries: Vec::new(),
+            nodes: Vec::new(),
         };
         assert!(error.is_convergence());
         assert!(
@@ -743,6 +788,7 @@ mod tests {
                 log: log.into(),
                 dir: "/run".into(),
                 retries: Vec::new(),
+                nodes: Vec::new(),
             }
             .is_convergence()
         };
@@ -800,10 +846,10 @@ mod tests {
         let warnings: Vec<String> = (1..=7).map(|i| format!("Warning: {i}")).collect();
         let header = "ngspice gave warnings; the results may be wrong:";
         assert_eq!(
-            warnings_message(&warnings[..1]),
+            warnings_message(&warnings[..1], &[]),
             format!("{header}\n  Warning: 1")
         );
-        let message = warnings_message(&warnings);
+        let message = warnings_message(&warnings, &[]);
         assert!(
             message.contains("Warning: 5\n  ... and 2 more"),
             "{message}"

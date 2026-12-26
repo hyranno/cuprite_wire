@@ -877,6 +877,19 @@ checks were considered and left out.
   are no default options, which would lower the accuracy without the user choosing it. A failure other
   than convergence is returned at once, even from a retry: more options do not correct a mistake
   in the deck. Without a success, the error is that of the deck as the user wrote it.
+- **What else to retry is the user's choice** (`SpiceDeck::run_retrying_if`). Retrying on any warning is not
+  offered as a setting: options can remove a warning and leave the mistake it is about, as `rshunt`
+  does for a net without a DC path, and the texts of the warnings differ between versions of ngspice. If no
+  result is accepted, it is that of the deck as it is, also a success: the user's own check of the
+  warnings then fails as it would without retries.
+- **Leaving out the parts without a model is an option of the test bench**
+  (`SpiceOptions::exclude_unsupported`), as the parts cannot know which of them a test needs. It is
+  not a warning, since the test asked for it, but `SpiceNetlist::excluded` lists the parts for the test
+  to compare. Only `Part::spice() == None` is covered: a wrong model or a missing library
+  is a mistake, or a part that the user meant to simulate.
+- **The locations of the nodes in ngspice's messages are values beside them** (`Simulation::warning_nodes`,
+  `nodes` of `SimulationError::Ngspice`), not added to the texts, which tests compare. They include the parts
+  that are not simulated: a net often floats because one of these would have driven it.
 - **The retries of a co-simulation take a closure that runs the deck** (`SpiceDeck::run_retrying_by`),
   because the state of the models cannot be taken back and each attempt needs new ones. A closure
   that only returns the `DeviceModels` would not do: they borrow the models, which the closure would

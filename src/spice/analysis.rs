@@ -26,7 +26,7 @@ pub use noise::{Noise, NoiseResult};
 
 use crate::spice::{
     GROUND, SimulationError, SpiceDeck, Waveform,
-    measure::{FrequencyResponse, Signal},
+    measure::{Extremum, FrequencyResponse, Signal},
     spice_number,
 };
 
@@ -1177,6 +1177,9 @@ impl AcResult {
     /// The frequency response from `input` to `output`, `output / input`: the gain of a stage
     /// whatever drives it.
     ///
+    /// An output that is 0 at a frequency has no gain in decibels and is an error; use
+    /// [`Self::max_transfer`] for a limit that an output of 0 meets.
+    ///
     /// # Errors
     /// As [`Self::response`], for either probe.
     pub fn transfer(
@@ -1187,6 +1190,52 @@ impl AcResult {
         let (output, input) = (self.get(output)?, self.get(input)?);
         let values = output.iter().zip(input).map(|(&o, &i)| o / i).collect();
         FrequencyResponse::new(self.frequency.clone(), values)
+    }
+
+    /// The highest magnitude of `output / input` (a ratio, not decibels) and the frequency it is
+    /// at: for the upper limit of a leakage or a crosstalk, which ideal models may make exactly 0.
+    /// [`Self::transfer`] does not take an output of 0. The frequencies between those of the
+    /// analysis are not looked at.
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SimulationError, analysis::{AcResult, Probe}};
+    /// # fn f(result: AcResult, monitor: Probe, dither: Probe) -> Result<(), SimulationError> {
+    /// let crosstalk = result.max_transfer(&monitor, &dither)?;
+    /// assert!(crosstalk.value < 1e-4, "{crosstalk:?}"); // below -80 dB
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if one of the two is not a probe of the analysis, a value is not
+    /// finite, or `input` is 0 at a frequency: nothing drives it, so that the ratio would say
+    /// nothing.
+    pub fn max_transfer(&self, output: &Probe, input: &Probe) -> Result<Extremum, SimulationError> {
+        let values = self.get(output)?.iter().zip(self.get(input)?);
+        let mut max: Option<Extremum> = None;
+        for (&frequency, (value, driven)) in self.frequency.iter().zip(values) {
+            let invalid = |reason: &str| {
+                SimulationError::Analysis(format!(
+                    "{output} over {input}: at {frequency} Hz, {reason}"
+                ))
+            };
+            if driven.norm() == 0.0 {
+                return Err(invalid(
+                    "the input is 0 (does the deck have a source with an AC value, \
+                     IndependentSource::with_ac?)",
+                ));
+            }
+            let ratio = value.norm() / driven.norm();
+            if !ratio.is_finite() {
+                return Err(invalid("a value is not finite"));
+            }
+            if max.is_none_or(|max| ratio > max.value) {
+                max = Some(Extremum {
+                    at: frequency,
+                    value: ratio,
+                });
+            }
+        }
+        max.ok_or_else(|| SimulationError::Analysis("an analysis without frequencies".into()))
     }
 
     /// The loop gain `T = -returned / driven` measured by a voltage source injected into the loop

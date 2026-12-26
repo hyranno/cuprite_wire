@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
     fmt, io,
     path::PathBuf,
+    sync::Arc,
 };
 
 use cuprite_wire_kicad_lib::spice_lib::{
@@ -20,7 +21,9 @@ use crate::{
     netlist::{Component, Netlist},
     parts::{PartOverrides, PinType},
     spice::{
-        ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem, library,
+        ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
+        SpiceProblem, library,
+        location::{self, NodePart},
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
         terminals::{self, Names, Terminal},
@@ -42,6 +45,9 @@ pub struct SpiceOptions {
     /// exact net names (e.g. `AGND`, or `/sensor/AGND` for a local label in a subcircuit). A name no
     /// net has is reported ([`CircuitWarningKind::UnknownGroundNet`]).
     pub ground_nets: Vec<String>,
+    /// Whether to leave out the parts without SPICE information
+    /// ([`SpiceOptions::exclude_unsupported`]).
+    pub exclude_unsupported: bool,
 }
 
 impl SpiceOptions {
@@ -57,9 +63,37 @@ impl SpiceOptions {
         self
     }
 
+    /// Leaves out the parts that do not say how to simulate them ([`Part::spice`] is `None`)
+    /// instead of reporting [`CircuitErrorKind::SpiceUnsupported`], as if they were
+    /// [`SpicePartInfo::Excluded`]: for a test bench that looks at a few parts of a large circuit.
+    ///
+    /// The result is that of a circuit without these parts, which nothing in it tells.
+    /// [`SpiceNetlist::excluded`] lists them: compare the list in the test, so that a part added
+    /// later is not left out unnoticed. Mistakes in the SPICE information of a part and missing
+    /// model libraries are still errors.
+    ///
+    /// [`Part::spice`]: crate::parts::Part::spice
+    #[must_use]
+    pub fn exclude_unsupported(mut self) -> Self {
+        self.exclude_unsupported = true;
+        self
+    }
+
     fn is_ground_net(&self, net_name: &str) -> bool {
         self.ground_nets.iter().any(|name| name == net_name)
     }
+}
+
+/// A part that [`SpiceOptions::exclude_unsupported`] left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExcludedPart {
+    /// The instance path ([`Component::instance_path`]).
+    pub instance: String,
+    /// The reference, e.g. `J1`.
+    pub ref_name: String,
+    /// Where it was instantiated.
+    pub trace: Trace,
 }
 
 /// A netlist checked and resolved for SPICE. Write it with [`SpiceNetlist::write`] or `Display`,
@@ -84,6 +118,10 @@ pub struct SpiceNetlist {
     parts: Vec<SimulatedPart>,
     /// The warnings of the conversion ([`SpiceNetlist::warnings`]).
     warnings: Vec<CircuitWarning>,
+    /// The parts left out by [`SpiceOptions::exclude_unsupported`], sorted by the instance path.
+    excluded: Vec<ExcludedPart>,
+    /// The parts of each net used by an element, keyed by the net name.
+    net_parts: Arc<BTreeMap<String, Vec<NodePart>>>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
@@ -844,6 +882,7 @@ struct Conversion<'a> {
     instances: BTreeMap<String, Vec<String>>,
     tolerances: Vec<TolerancedValue>,
     parts: Vec<SimulatedPart>,
+    excluded: Vec<ExcludedPart>,
     unused_pins: Vec<UnusedPins<'a>>,
     models: Models<'a>,
     /// Whether the elements of a component are missing because of an error.
@@ -854,14 +893,25 @@ struct Conversion<'a> {
 
 impl<'a> Conversion<'a> {
     /// Checks `component` and adds its elements, unless it has none or cannot be exported. `net`
-    /// is the index of the net of a pin, and `alone` whether the pin is the only one on it.
+    /// is the index of the net of a pin, and `alone` whether the pin is the only one on it. With
+    /// `exclude_unsupported`, one without SPICE information is left out.
     fn add_component(
         &mut self,
         component: &'a Component,
         net: impl Fn(&str) -> usize,
         alone: impl Fn(&str) -> bool,
+        exclude_unsupported: bool,
     ) {
-        let Some(info) = check_component(component, &mut self.errors) else {
+        let info = component.part.spice();
+        if info.is_none() && exclude_unsupported {
+            self.excluded.push(ExcludedPart {
+                instance: component.instance_path(),
+                ref_name: component.ref_name.clone(),
+                trace: component.trace.clone(),
+            });
+            return;
+        }
+        let Some(info) = check_component(component, info, &mut self.errors) else {
             self.incomplete = true;
             return;
         };
@@ -1081,6 +1131,7 @@ impl Netlist {
             instances,
             mut tolerances,
             mut parts,
+            mut excluded,
             unused_pins,
             models,
             incomplete,
@@ -1111,6 +1162,9 @@ impl Netlist {
             &mut errors,
         );
 
+        let simulated: HashSet<&str> = parts.iter().map(|part| part.instance.as_str()).collect();
+        let used_nets = nodes.keys().map(|&net| &self.nets[net]);
+        let net_parts = location::parts_of_nets(used_nets, &self.components, &simulated);
         let elements = Elements::new(lines, &nodes);
         let mut nodes: BTreeMap<String, String> = nodes
             .into_iter()
@@ -1119,6 +1173,7 @@ impl Netlist {
         self.add_sim_aliases(&mut nodes, &mut errors);
         tolerances.sort_by(|a, b| natural_cmp(&a.item.instance, &b.item.instance));
         parts.sort_by(|a, b| natural_cmp(&a.instance, &b.instance));
+        excluded.sort_by(|a, b| natural_cmp(&a.instance, &b.instance));
         for warning in &warnings {
             warn(warning);
         }
@@ -1141,6 +1196,8 @@ impl Netlist {
                 tolerances,
                 parts,
                 warnings,
+                excluded,
+                net_parts: Arc::new(net_parts),
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices: elements.cosim_devices,
             },
@@ -1238,7 +1295,7 @@ impl Netlist {
                     .expect("every pin of a component belongs to a net")
             };
             let alone = |pin_id: &str| self.nets[net(pin_id)].nodes.len() == 1;
-            conversion.add_component(component, net, alone);
+            conversion.add_component(component, net, alone, options.exclude_unsupported);
         }
         conversion
     }
@@ -1395,8 +1452,12 @@ impl Elements {
     }
 }
 
-/// Returns the SPICE information of a component if it can be exported.
-fn check_component(component: &Component, errors: &mut Vec<CircuitError>) -> Option<SpicePartInfo> {
+/// Returns the SPICE information `info` of a component if it can be exported.
+fn check_component(
+    component: &Component,
+    info: Option<SpicePartInfo>,
+    errors: &mut Vec<CircuitError>,
+) -> Option<SpicePartInfo> {
     let check = |info: &SpicePartInfo| -> Vec<_> {
         info.check(&component.pins)
             .into_iter()
@@ -1404,7 +1465,7 @@ fn check_component(component: &Component, errors: &mut Vec<CircuitError>) -> Opt
             .collect()
     };
     let unsupported = |ref_name| CircuitErrorKind::SpiceUnsupported { ref_name };
-    let info = component.checked_info(component.part.spice(), unsupported, check, errors)?;
+    let info = component.checked_info(info, unsupported, check, errors)?;
     let SpicePartInfo::Elements { elements, .. } = &info else {
         return Some(info);
     };
@@ -1491,6 +1552,47 @@ impl SpiceNetlist {
     /// Those of the netlist are in [`Netlist::warnings`].
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
+    }
+
+    /// The parts left out because of [`SpiceOptions::exclude_unsupported`], sorted by the instance
+    /// path. Empty without the option: parts that are [`SpicePartInfo::Excluded`] themselves are
+    /// not listed.
+    pub fn excluded(&self) -> &[ExcludedPart] {
+        &self.excluded
+    }
+
+    /// Where the node `node` of a message of ngspice is in the circuit, if it is known.
+    pub(crate) fn locate(&self, node: &str) -> Option<NodeLocation> {
+        let net = (self.nodes.iter())
+            .filter(|(_, n)| n.eq_ignore_ascii_case(node))
+            // A simulation alias has the node of its net, but no entry in `net_parts`.
+            .find_map(|(net, _)| self.net_parts.get_key_value(net));
+        if let Some((net, parts)) = net {
+            return Some(NodeLocation {
+                node: node.to_string(),
+                net: Some(net.clone()),
+                parts: parts.clone(),
+            });
+        }
+        let part = self.parts.iter().find(|part| {
+            self.elements[part.elements.clone()].iter().any(|element| {
+                location::belongs_to(node, &element.name)
+                    || (element.terminals.iter()).any(|terminal| {
+                        location::belongs_to(node, &terminal.source)
+                            || terminal.inner.eq_ignore_ascii_case(node)
+                    })
+            })
+        })?;
+        Some(NodeLocation {
+            node: node.to_string(),
+            net: None,
+            parts: vec![NodePart {
+                instance: part.instance.clone(),
+                ref_name: part.ref_name.clone(),
+                pins: Vec::new(),
+                simulated: true,
+            }],
+        })
     }
 
     /// Sets the title line (default: the crate name). Line breaks are replaced by spaces.

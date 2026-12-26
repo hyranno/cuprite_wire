@@ -65,9 +65,10 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   connects hidden `power_in` pins (`kicad_part!` generates it for them).
 - Parts supporting different formats may be mixed in one circuit (e.g. a simulation-only voltage
   source next to a connector that has no SPICE model). Only exporting such a circuit to the
-  unsupported format is an error (`KicadUnsupported`, `SpiceUnsupported`). There is no option to
-  skip unsupported parts; for SPICE, parts that should not be simulated are excluded explicitly
-  (`SpicePartInfo::Excluded`).
+  unsupported format is an error (`KicadUnsupported`, `SpiceUnsupported`). For SPICE, parts that should
+  not be simulated are excluded explicitly (`SpicePartInfo::Excluded`), or by the test bench
+  (`SpiceOptions::exclude_unsupported`,
+  [`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3).
 - A part with several units (e.g. a quad comparator) lists the pins of each unit with
   `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
   (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then

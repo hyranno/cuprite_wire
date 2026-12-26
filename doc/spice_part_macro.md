@@ -118,6 +118,10 @@ The ports of a `.model` are the terminals of the device (`A K`, `C B E`, `D G S 
 > (`Is`, `N`, `Rb`, `Cjo`) and the capacitances (`Cgs`, `Cgdmax`, `Cgdmin`) from the datasheet in
 > every `VDMOS` model.
 
+> **Powers in `B` sources lose the sign.** In ngspice's default mode (44.2), `V(a)^3`, `V(a)**3` and
+> `pow(V(a), 3)` are all `|V(a)|^3`: 8, not -8, at -2 V. An odd distortion becomes an even one, without a
+> message. Write `V(a)*V(a)*V(a)`, or `pwr(V(a), 3)`, which keeps the sign.
+
 ## 3. Checks and errors
 
 Mistakes are compile errors pointing at the option concerned:

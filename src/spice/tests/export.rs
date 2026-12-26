@@ -26,6 +26,61 @@ fn test_golden_rc_filter() {
     assert_eq!(netlist.node("/nothing"), None);
 }
 
+/// Parts without SPICE information are left out on request, and listed. Other mistakes stay errors.
+#[test]
+fn test_exclude_unsupported() {
+    let unsupported = || CustomPart {
+        spice: None,
+        ..CustomPart::valid()
+    };
+    let mut circuit = rc_filter_bench(IndependentSource::voltage(1.0));
+    for name in ["led", "button"] {
+        let part = circuit.instantiate_part(Named(name, unsupported()));
+        circuit.label(part["1"], NetLabel::local("OUT"));
+        circuit.label(part["2"], NetLabel::global("GND"));
+    }
+    // Excluded by its own type: not in the list.
+    let connector = Resistor("1k").with_spice(SpicePartInfo::Excluded);
+    let connector = circuit.instantiate_part(connector);
+    circuit.label(connector["1"], NetLabel::local("OUT"));
+    circuit.label(connector["2"], NetLabel::global("GND"));
+
+    let options = SpiceOptions::new().exclude_unsupported();
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    assert_eq!(netlist.to_spice().unwrap_err().errors.len(), 2);
+    let spice = netlist.to_spice_with(&options).unwrap();
+    let excluded: Vec<_> = (spice.excluded().iter())
+        .map(|part| (part.instance.as_str(), part.ref_name.as_str()))
+        .collect();
+    assert_eq!(excluded, [("/button", "X2"), ("/led", "X1")]);
+    assert_eq!(spice.warnings(), []);
+    let bench = rc_filter_bench(IndependentSource::voltage(1.0));
+    let bench = spice_netlist(&bench);
+    assert_eq!(spice.to_string(), bench.to_string());
+    assert_eq!(bench.excluded(), []);
+
+    let wrong = CustomPart {
+        spice: Some(SpicePartInfo::element(SpiceElement::new(
+            'X',
+            ["1", "2"],
+            "a;b",
+        ))),
+        ..CustomPart::valid()
+    };
+    let part = circuit.instantiate_part(wrong);
+    circuit.label(part["1"], NetLabel::local("OUT"));
+    circuit.label(part["2"], NetLabel::global("GND"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let errors = netlist.to_spice_with(&options).unwrap_err().errors;
+    assert!(
+        matches!(
+            errors.as_slice(),
+            [error] if matches!(error.kind, CircuitErrorKind::InvalidSpiceElement { .. })
+        ),
+        "{errors:?}"
+    );
+}
+
 /// Node names in subcircuits (including an automatic instance name with `#`), and parts excluded
 /// from the simulation.
 #[test]
