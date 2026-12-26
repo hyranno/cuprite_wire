@@ -9,7 +9,7 @@ use std::{
 };
 
 use cuprite_wire_kicad_lib::spice_lib::{
-    Definition, DefinitionKind, SpiceLib, instance_args, is_gnd,
+    Definition, DefinitionKind, InnerGndPort, SpiceLib, inner_gnd_ports, instance_args, is_gnd,
 };
 
 use crate::{
@@ -195,6 +195,9 @@ pub struct SpiceElement {
     /// The elements of the included model whose node `GND` floats
     /// ([`CircuitWarningKind::FloatingGnd`](crate::error::CircuitWarningKind::FloatingGnd)).
     pub(crate) floating_gnd: Vec<String>,
+    /// The ports `GND` that the included model connects to another node
+    /// ([`CircuitWarningKind::InnerGndPort`](crate::error::CircuitWarningKind::InnerGndPort)).
+    pub(crate) inner_gnd: Vec<InnerGndPort>,
     /// The library with the model named by the arguments, read when the SPICE netlist is made
     /// ([`SpiceElement::from_library`]). The nodes are then in the order of [`LibraryModel::ports`].
     pub library: Option<LibraryModel>,
@@ -216,6 +219,7 @@ impl SpiceElement {
             declared_params: None,
             declared_ports: None,
             floating_gnd: Vec::new(),
+            inner_gnd: Vec::new(),
             library: None,
         }
     }
@@ -332,6 +336,46 @@ impl SpiceElement {
     ) -> Self {
         self.floating_gnd = elements.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// Declares a port `GND` that the included model connects to another node, found by the part
+    /// macros.
+    #[doc(hidden)]
+    pub fn with_inner_gnd_port(
+        mut self,
+        within: &str,
+        element: &str,
+        subcircuit: &str,
+        node: &str,
+        port: Option<usize>,
+    ) -> Self {
+        self.inner_gnd.push(InnerGndPort {
+            within: within.to_string(),
+            element: element.to_string(),
+            subcircuit: subcircuit.to_string(),
+            node: node.to_string(),
+            port,
+        });
+        self
+    }
+
+    /// The ports `GND` that the subcircuit of an `X` element connects to another node, as far as
+    /// they are known.
+    pub(crate) fn inner_gnd_ports(&self) -> Vec<InnerGndPort> {
+        if self.device != 'X' || !self.inner_gnd.is_empty() {
+            return self.inner_gnd.clone();
+        }
+        let Some((subcircuit, _)) = instance_args(&self.args) else {
+            return Vec::new();
+        };
+        let definitions: Vec<Definition> = (self.models.iter())
+            .filter_map(|model| match model {
+                ModelSource::Inline { text, .. } => SpiceLib::parse(text).ok(),
+                ModelSource::Include { .. } => None,
+            })
+            .flat_map(|lib| lib.definitions)
+            .collect();
+        inner_gnd_ports(&subcircuit, &definitions)
     }
 
     /// The ports named `GND` of the subcircuit of an `X` element, as far as they are known: the

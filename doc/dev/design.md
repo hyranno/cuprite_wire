@@ -50,8 +50,11 @@ kind go there, not into macro options, so that there is one place to look for th
   (`SpiceElement::with_declared_params`). Where the parameters are not known, nothing is reported.
 - The ports of the subcircuit (`SpiceElement::with_declared_ports`) are known in the same way, for the
   error about a port `GND` that is not on the ground (`GndPortNotGrounded`): ngspice never does what the
-  circuit says. An element whose node `GND` floats (`FloatingGnd`) is only a warning, as the
-  file of an `ExternalLibrary` cannot be changed, and the element may not matter.
+  circuit says. An element whose node `GND` floats (`FloatingGnd`), or a port `GND` that a model connects to
+  another node (`InnerGndPort`), is only a warning, as the
+  file of an `ExternalLibrary` cannot be changed, and the element may not matter. A
+  hand-written `ModelSource::include` without declared ports gets no warning that it is not checked: it
+  would be given for every correct part too.
 - A model library that may be missing (`deferred`, `external`) is in section 17.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a

@@ -942,7 +942,8 @@ impl Netlist {
                 | CircuitWarningKind::ToleranceNotInTransient { .. }
                 | CircuitWarningKind::UnknownGroundNet { .. }
                 | CircuitWarningKind::MisreadLimitFunction { .. }
-                | CircuitWarningKind::FloatingGnd { .. } => continue,
+                | CircuitWarningKind::FloatingGnd { .. }
+                | CircuitWarningKind::InnerGndPort { .. } => continue,
             };
             let diagnostic = Diagnostic {
                 kind: ErcViolationKind::Netlist(warning.kind.clone()),

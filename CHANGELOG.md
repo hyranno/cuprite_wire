@@ -18,7 +18,9 @@ break the API).
   `SpiceOptions::ground_net`. `SpiceElement::with_declared_ports` gives the ports of a hand-written
   `ModelSource::include`.
 - `Netlist::to_spice` warns about the elements of a model whose node `GND` floats because ngspice
-  reads their line as a command, such as `CD OUT GND 4p` (`CircuitWarningKind::FloatingGnd`).
+  reads their line as a command, such as `CD OUT GND 4p` (`CircuitWarningKind::FloatingGnd`), and
+  about a port `GND` of a subcircuit that a model connects to another node than the ground, which
+  ngspice ignores (`CircuitWarningKind::InnerGndPort`).
 
 ### Fixed
 

@@ -386,6 +386,7 @@ fn resolve_element(
         element.declared_ports = Some(info.ports);
     }
     element.floating_gnd = info.floating_gnd;
+    element.inner_gnd = info.inner_gnd;
     element.library = None;
     Ok(())
 }

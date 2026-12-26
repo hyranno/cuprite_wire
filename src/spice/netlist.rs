@@ -9,7 +9,9 @@ use std::{
     path::PathBuf,
 };
 
-use cuprite_wire_kicad_lib::spice_lib::{floating_gnd_elements, instance_args, misreads_limit};
+use cuprite_wire_kicad_lib::spice_lib::{
+    InnerGndPort, floating_gnd_elements, instance_args, misreads_limit,
+};
 
 use crate::{
     error::{
@@ -325,6 +327,8 @@ struct PendingLine<'a> {
     args: String,
     /// The pins on ports named `GND`.
     gnd_ports: Vec<GndPort>,
+    /// The ports `GND` in its model that are not on the ground, or only if the net is.
+    inner_gnd: Vec<(InnerGndPort, Option<usize>)>,
     /// The pins of the nodes, if the currents of the terminals are measured.
     measured_pins: Option<Vec<String>>,
     /// The trace of the component.
@@ -444,6 +448,35 @@ impl<'a> Models<'a> {
             })
             .collect()
     }
+}
+
+/// The warnings about the ports `GND` in the models that are not on the ground with the node names
+/// `nodes`, once for each line of a model.
+fn inner_gnd_warnings(
+    lines: &[PendingLine],
+    nodes: &BTreeMap<usize, String>,
+) -> Vec<CircuitWarning> {
+    let mut reported = HashSet::new();
+    let mut warnings = Vec::new();
+    for line in lines {
+        for (inner, net) in &line.inner_gnd {
+            if net.is_some_and(|net| nodes[&net] == GROUND)
+                || !reported.insert((&inner.within, &inner.element))
+            {
+                continue;
+            }
+            warnings.push(CircuitWarning::new(
+                CircuitWarningKind::InnerGndPort {
+                    model: inner.within.clone(),
+                    element: inner.element.clone(),
+                    subcircuit: inner.subcircuit.clone(),
+                    node: inner.node.clone(),
+                },
+                line.trace.clone(),
+            ));
+        }
+    }
+    warnings
 }
 
 fn floating_gnd(model: String, elements: Vec<String>, trace: &Trace) -> CircuitWarning {
@@ -904,6 +937,13 @@ impl<'a> Conversion<'a> {
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
                 gnd_ports: gnd_ports(component, element, &net),
+                inner_gnd: (element.inner_gnd_ports().into_iter())
+                    .map(|inner| {
+                        let pin_id = inner.port.and_then(|port| element.nodes.get(port));
+                        let net = pin_id.map(|pin_id| net(pin_id));
+                        (inner, net)
+                    })
+                    .collect(),
                 measured_pins: (measured && terminals::DEVICES.contains(&element.device))
                     .then(|| element.nodes.clone()),
                 trace: &component.trace,
@@ -1017,6 +1057,7 @@ impl Netlist {
                 Trace::default(),
             ));
         }
+        warnings.extend(inner_gnd_warnings(&lines, &nodes));
         self.check_gnd_ports(&lines, &nodes, &mut errors);
         check_element_names(
             lines.iter().map(|line| (line.name.as_str(), line.trace)),
@@ -1358,7 +1399,7 @@ impl SpiceNetlist {
     /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
     /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`],
-    /// [`CircuitWarningKind::FloatingGnd`]), a
+    /// [`CircuitWarningKind::FloatingGnd`], [`CircuitWarningKind::InnerGndPort`]), a
     /// tolerance has no effect in a transient analysis
     /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).

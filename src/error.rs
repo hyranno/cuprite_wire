@@ -853,6 +853,19 @@ pub enum CircuitWarningKind {
         /// The names of the elements.
         elements: Vec<String>,
     },
+    /// A model connects a port named `GND` (in any case) of a subcircuit it uses to a node that is
+    /// not the ground. ngspice reads `GND` as the ground even as a port, so the subcircuit
+    /// ignores the node, without an error. Rename the port in the model.
+    InnerGndPort {
+        /// The name of the subcircuit with the element.
+        model: String,
+        /// The name of the `X` element.
+        element: String,
+        /// The name of the subcircuit with the port.
+        subcircuit: String,
+        /// The node, as written in the model.
+        node: String,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -903,6 +916,15 @@ impl fmt::Display for CircuitWarningKind {
                 f,
                 "the node `GND` of {} in the SPICE model {model:?} floats: ngspice reads the line as a command and does not find the ground in it (rename the element, or write `0`)",
                 elements.join(", ")
+            ),
+            CircuitWarningKind::InnerGndPort {
+                model,
+                element,
+                subcircuit,
+                node,
+            } => write!(
+                f,
+                "{element} in the SPICE model {model:?} connects the port `GND` of {subcircuit:?} to {node:?}, but ngspice connects it to the ground (rename the port in the model, e.g. to `REF`)"
             ),
         }
     }

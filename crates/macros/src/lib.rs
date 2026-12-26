@@ -22,7 +22,7 @@ use cuprite_wire_kicad_lib::{
     part::{KicadDef, OptionKey, PartDef, PartError, load_part, load_spice_part},
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
-    spice_lib::Dialect,
+    spice_lib::{Dialect, InnerGndPort},
 };
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
@@ -628,7 +628,21 @@ fn element_tokens(element: &ElementDef, krate: &TokenStream) -> TokenStream {
             let floating = &info.floating_gnd;
             let floating =
                 (!floating.is_empty()).then(|| quote!(.with_floating_gnd([#(#floating),*])));
-            quote!(.with_declared_ports::<&str>([#(#ports),*]) #floating)
+            let inner = info.inner_gnd.iter().map(|inner| {
+                let InnerGndPort {
+                    within,
+                    element,
+                    subcircuit,
+                    node,
+                    port,
+                } = inner;
+                let port = match port {
+                    Some(port) => quote!(::core::option::Option::Some(#port)),
+                    None => quote!(::core::option::Option::None),
+                };
+                quote!(.with_inner_gnd_port(#within, #element, #subcircuit, #node, #port))
+            });
+            quote!(.with_declared_ports::<&str>([#(#ports),*]) #floating #(#inner)*)
         });
     let new = match deferred_tokens(element, &args, krate) {
         Some(new) => new,

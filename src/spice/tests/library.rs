@@ -91,7 +91,7 @@ fn test_ports_by_name() {
 #[test]
 fn test_gnd_of_library() {
     let (_dir, path) = library(
-        ".subckt SUB A GND\nXI A GND INNER2\n.ends\n.subckt INNER2 A B\nCD A GND 1p\nR1 A B 1k\n.ends\n",
+        ".subckt SUB A GND\nXI A GND INNER2\nXG A M SUB2\n.ends\n.subckt SUB2 A GND\nR1 A GND 1k\n.ends\n.subckt INNER2 A B\nCD A GND 1p\nR1 A B 1k\n.ends\n",
     );
     let sub = |pins| part(SpiceElement::from_library(path.as_str(), "sub", pins));
     let warnings: Vec<_> = (bench(sub([("1", "A"), ("2", "GND")])).warnings().iter())
@@ -99,10 +99,18 @@ fn test_gnd_of_library() {
         .collect();
     assert_eq!(
         warnings,
-        [CircuitWarningKind::FloatingGnd {
-            model: "SUB".into(),
-            elements: vec!["CD".into()],
-        }]
+        [
+            CircuitWarningKind::FloatingGnd {
+                model: "SUB".into(),
+                elements: vec!["CD".into()],
+            },
+            CircuitWarningKind::InnerGndPort {
+                model: "SUB".into(),
+                element: "XG".into(),
+                subcircuit: "SUB2".into(),
+                node: "M".into(),
+            },
+        ]
     );
     let errors = errors_of(sub([("2", "A"), ("1", "GND")]));
     assert!(
