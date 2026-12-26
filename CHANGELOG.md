@@ -42,6 +42,12 @@ break the API).
   to the line of the part, which does not tell the connection of a part with many pins.
 - The violations of `check_subcircuit` on a net without a label have a note with the ports it is
   (`net "Net-(D1-A)" is the port vsys`).
+- A field of a struct deriving `Interface` can be another interface (`SpiPorts<T>`), an array
+  (`[T; 26]`), or an array of interfaces, for a bus or the pins of a connector. The names of the values are
+  the paths to them (`spi.miso`, `digital.0`).
+- `CircuitBuilder::connect_interface` connects two interfaces of the same type as a whole. Leaving a
+  signal out, or connecting it to another one, is no longer possible there, and different types are a
+  compile error.
 
 ### Changed
 

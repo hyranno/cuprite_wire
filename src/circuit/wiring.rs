@@ -1,15 +1,68 @@
-//! Connecting rows of nodes by their numbers, such as the pins of two connectors:
-//! [`CircuitBuilder::connect_pins`] and [`CircuitBuilder::connect_pin_map`].
+//! Connecting many nodes at once: interfaces ([`CircuitBuilder::connect_interface`]), and rows of nodes
+//! by their numbers, such as the pins of two connectors ([`CircuitBuilder::connect_pins`] and
+//! [`CircuitBuilder::connect_pin_map`]).
 
 use std::{borrow::Borrow, collections::HashSet, panic::Location};
 
 use super::{CircuitBuilder, Node};
 use crate::{
     error::{CircuitError, CircuitErrorKind},
+    subcircuit::Interface,
     trace::{Loc, Trace},
 };
 
 impl<B> CircuitBuilder<B> {
+    /// Connects each node of the interface `a` with the same one of `b`: a bus, or all ports of two
+    /// blocks. The types have to be the same, so that no signal is left out or mixed up.
+    ///
+    /// Make the signals that two blocks share an interface of its own, and that a field of the
+    /// [`Interface`] of both:
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     circuit::{CircuitBuilder, Node},
+    ///     subcircuit::Interface,
+    /// };
+    ///
+    /// #[derive(Interface)]
+    /// struct SpiPorts<T = Node> { sck: T, mosi: T, miso: T }
+    /// #[derive(Interface)]
+    /// struct McuPorts<T = Node> { spi: SpiPorts<T>, led: T }
+    /// #[derive(Interface)]
+    /// struct HeaderPorts<T = Node> { spi: SpiPorts<T>, reset: T }
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// // As returned by `instantiate_subcircuit`.
+    /// let mcu = McuPorts::from_fn(|_| c.add_node());
+    /// let header = HeaderPorts::from_fn(|_| c.add_node());
+    /// c.connect_interface(&mcu.spi, &header.spi);
+    /// ```
+    ///
+    /// Interfaces of different types do not compile, even with the same fields:
+    ///
+    /// ```compile_fail,E0308
+    /// # use cuprite_wire::{circuit::{CircuitBuilder, Node}, subcircuit::Interface};
+    /// # #[derive(Interface)]
+    /// # struct SpiPorts<T = Node> { sck: T, mosi: T, miso: T }
+    /// # #[derive(Interface)]
+    /// # struct OtherPorts<T = Node> { sck: T, mosi: T, miso: T }
+    /// # let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// # let spi = SpiPorts::from_fn(|_| c.add_node());
+    /// # let other = OtherPorts::from_fn(|_| c.add_node());
+    /// c.connect_interface(&spi, &other);
+    /// ```
+    ///
+    /// The nodes are connected as they are named. Where the names are seen from each side (`tx` to
+    /// `rx`), use [`connect`](Self::connect). For the pins of connectors, see
+    /// [`connect_pins`](Self::connect_pins).
+    #[track_caller]
+    pub fn connect_interface<I: Interface>(&mut self, a: &I, b: &I) {
+        let location = Location::caller();
+        for (&a, &b) in a.values().into_iter().zip(b.values()) {
+            self.connect_at(a, b, location);
+        }
+    }
+
     /// Connects the nodes of `a` and `b` in order, like a straight cable between two connectors or
     /// two connectors that mate: the first with the first, and so on.
     ///
@@ -165,7 +218,7 @@ mod tests {
         circuit::Named,
         erc::{ErcSettings, ErcViolationKind},
         naming::NetLabel,
-        subcircuit::{Interface, SubcircuitGenerator},
+        subcircuit::SubcircuitGenerator,
         test_parts::Resistor,
     };
 
@@ -341,6 +394,24 @@ mod tests {
             circuit.errors()[2].kind.to_string(),
             "the pair (1, 2) of the pin map: pin 1 of the first side is already in another pair"
         );
+    }
+
+    #[test]
+    fn test_interface() {
+        let (mut c, [a, b]) = boards([[1, 2, 3], [1, 2, 3]]);
+        let line = line!() + 1;
+        c.connect_interface(&a, &b);
+        assert_eq!(violations(&c), []);
+        assert_eq!(c.nets.edge_count(), 3);
+        assert!(
+            c.nets
+                .edge_weights()
+                .all(|location| location.line() == line)
+        );
+
+        let mut other: CircuitBuilder = CircuitBuilder::new();
+        c.connect_interface(&[a[0]], &[other.add_node()]);
+        assert_eq!(errors(&c), [CircuitErrorKind::ForeignNode]);
     }
 
     #[test]

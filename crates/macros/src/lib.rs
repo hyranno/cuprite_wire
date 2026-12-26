@@ -201,9 +201,10 @@ pub fn ibis_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     ibis::expand(&mut input, &mut resolver).into()
 }
 
-/// Implements `Interface` for a struct with one type parameter whose fields all have that type,
-/// e.g. `struct Ports<T = Node> { input: T, output: T }`. The order of the fields is the
-/// order of the interface. `cuprite_wire::subcircuit::Interface` documents it.
+/// Implements `Interface` for a struct with one type parameter whose fields have that type, that of
+/// another interface with the parameter, or an array of them, e.g.
+/// `struct Ports<T = Node> { spi: SpiPorts<T>, leds: [T; 8], gnd: T }`. The order of the fields is
+/// the order of the interface. `cuprite_wire::subcircuit::Interface` documents it.
 #[proc_macro_derive(Interface)]
 pub fn derive_interface(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);

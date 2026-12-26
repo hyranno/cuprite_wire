@@ -47,16 +47,26 @@ When the interface of a board is the pins of its connectors, the wires are pairs
 arrays, slices and iterators of nodes, on boards or not:
 
 ```rust
-// The interface of each board is `[Node; N]`: the pins of its connectors in order.
-let control = circuit.instantiate_board(Named("control", Control));   // a header of 20 pins, then one of 6
-let power = circuit.instantiate_board(Named("power", Power));         // a header of 20 pins
-let panel = circuit.instantiate_board(Named("panel", Panel));         // a header of 4 pins
+// The pins of each connector in order. A board with one connector needs no struct.
+#[derive(Interface)]
+struct ControlPins<T = Node> {
+    header: [T; 20],
+    front: [T; 6],
+}
 
-circuit.connect_pins(&control[..20], power);                          // a flat cable, or mating connectors
-circuit.connect_pin_map(&control[20..], panel, [(1, 4), (2, 3), (6, 1)]);   // a harness
+let control = circuit.instantiate_board(Named("control", Control));   // with the interface `ControlPins`
+let power = circuit.instantiate_board(Named("power", Power));         // `[Node; 20]`
+let panel = circuit.instantiate_board(Named("panel", Panel));         // `[Node; 4]`
+
+circuit.connect_pins(control.header, power);                          // a flat cable, or mating connectors
+circuit.connect_pin_map(control.front, panel, [(1, 4), (2, 3), (6, 1)]);   // a harness
 circuit.connect_pin_map(a, b, (1..=20).map(|pin| (pin, 21 - pin)));   // a cable that reverses the order
 ```
 
+- For connectors of the same type, `connect_interface(&control.header, &power)` does the same as
+  `connect_pins`, and a different number of pins does not compile
+  ([`circuits.md`](circuits.md#31-subcircuits) section 3.1). `connect_pins` also takes slices and
+  interfaces of different types (with `values()`).
 - `connect_pins` with different numbers of pins is reported as `PinCountMismatch`, where a loop over
   `zip` would leave the rest unconnected.
 - A number in the table that the connector does not have is reported as `UnknownPinNumber`, and one
@@ -75,17 +85,18 @@ left out, and with the connector at one end of the cables turned round:
 
 ```text
 warning: net "lamp1:GND": the interface of the board "lamp1" is not connected to anything outside the board: index [1], [2]; its pins on the board: lamp1/J1: 2, 3; lamp1/C1: 2; lamp1/D1: k; lamp1/D2: k; lamp1/D3: k; lamp1/D4: k; and 2 other pins
-  at examples/supply_and_lamps/main.rs:42:22
+  at examples/supply_and_lamps/main.rs:44:22
 ```
 
 ```text
 warning: net "supply:+5V" connects boards that name it differently: "/lamp1/MONITOR", "supply:+5V"
-  at examples/supply_and_lamps/lamp.rs:32:11
-  in subcircuit instantiated at examples/supply_and_lamps/main.rs:42:22
+  at examples/supply_and_lamps/lamp.rs:33:11
+  in subcircuit instantiated at examples/supply_and_lamps/main.rs:44:22
 ```
 
-`index [1], [2]` are the indices of the nodes in the interface, an array, counted from 0. The pins of
-the connectors (2 and 3 of `J1`) come first among the pins of the net, and show where the wires are missing.
+`index [1], [2]` are the indices of the nodes in the interface, an array, counted from 0; one in a field
+of an interface is written with it (`header[1]`). The pins of the connectors (2 and 3 of `J1`) come
+first among the pins of the net, and show where the wires are missing.
 
 Both are warnings, so check in a test that there are none: `report.assert_clean()`.
 

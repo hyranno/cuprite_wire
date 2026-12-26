@@ -7,43 +7,43 @@ use cuprite_wire::{
     subcircuit::{Interface, SubcircuitGenerator},
 };
 
-use crate::parts::{Header1x04, Regulator5V};
+use crate::{
+    lamp::LampPins,
+    parts::{Header1x04, Regulator5V},
+};
 
 /// The number of lamp boards the supply board has connectors for.
 pub const OUTPUTS: usize = 2;
 
-/// The supply board. Its interface is the pins of its connectors in order:
-///
-/// | Nodes | Connector | Pins |
-/// |---|---|---|
-/// | `[..4]` ([`Supply::input`]) | J1 | `VIN`, `GND`, the monitors of the outputs 1 and 2 |
-/// | `[4..8]` ([`Supply::output`] 0) | J2 | `+5V`, `GND`, `GND`, `MONITOR` |
-/// | `[8..]` ([`Supply::output`] 1) | J3 | the same |
+/// The interface of the supply board: the pins of each connector in order.
+#[derive(Interface)]
+pub struct SupplyPins<T = Node> {
+    /// J1.
+    pub input: InputPins<T>,
+    /// J2 and J3, for a lamp board each.
+    pub outputs: [LampPins<T>; OUTPUTS],
+}
+
+/// The pins of the input connector.
+#[derive(Interface)]
+pub struct InputPins<T = Node> {
+    pub vin: T,
+    pub gnd: T,
+    /// The monitor of each lamp board.
+    pub monitors: [T; OUTPUTS],
+}
+
+/// The supply board.
 #[derive(Debug, Clone)]
 pub struct Supply;
 
-impl Supply {
-    /// The pins of J1.
-    pub fn input(pins: &[Node; 12]) -> &[Node] {
-        &pins[..4]
-    }
-
-    /// The pins of the connector of output `index` (from 0).
-    pub fn output(pins: &[Node; 12], index: usize) -> &[Node] {
-        &pins[4 * (index + 1)..][..4]
-    }
-}
-
 impl SubcircuitGenerator for Supply {
     type Options = ();
-    type Interface = [Node; 12];
+    type Interface = SupplyPins;
 
-    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: [Node; 12]) {
+    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: SupplyPins) {
         let j1 = c.instantiate_part(Named("j1", Header1x04::new()));
-        c.connect_pins(
-            Supply::input(&pins),
-            ["1", "2", "3", "4"].map(|pin| j1[pin]),
-        );
+        c.connect_pins(pins.input.values(), ["1", "2", "3", "4"].map(|pin| j1[pin]));
         let (vin, gnd) = (j1["1"], j1["2"]);
         c.label(vin, NetLabel::global("VIN"));
         c.label(gnd, NetLabel::global("GND"));
@@ -56,11 +56,10 @@ impl SubcircuitGenerator for Supply {
         c.connect(c_in["1"], vin);
         c.connect(c_in["2"], gnd);
 
-        for index in 0..OUTPUTS {
-            let output =
-                c.instantiate_subcircuit(Named(&format!("output{}", index + 1), LampOutput));
-            c.connect_pins(Supply::output(&pins, index), output.values());
-            c.connect(output.monitor, Supply::input(&pins)[2 + index]);
+        for (n, (connector, monitor)) in (1..).zip(pins.outputs.iter().zip(pins.input.monitors)) {
+            let output = c.instantiate_subcircuit(Named(&format!("output{n}"), LampOutput));
+            c.connect_pins(connector, output.values());
+            c.connect(output.monitor, monitor);
         }
     }
 }

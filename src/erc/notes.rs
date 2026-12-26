@@ -1,7 +1,7 @@
 //! The notes of a violation: where its pins are connected, and which port of the subcircuit its net is.
 
 use super::{ErcPin, ErcViolationKind};
-use crate::{error::Diagnostic, netlist::Net, trace::Trace};
+use crate::{error::Diagnostic, netlist::Net, subcircuit::port_expression, trace::Trace};
 
 /// How many places a pin is connected at are shown.
 const SHOWN_CONNECTIONS: usize = 3;
@@ -45,10 +45,7 @@ impl Diagnostic<ErcViolationKind> {
         // The interfaces of the subcircuits inside it have the name of an instance in their path.
         let ports: Vec<String> = (net.interface_ports.iter())
             .filter(|port| port.instance.names().is_empty())
-            .map(|port| match port.name.parse::<usize>() {
-                Ok(index) => format!("[{index}]"),
-                Err(_) => port.name.clone(),
-            })
+            .map(|port| port_expression(&port.name))
             .collect();
         if net.labeled || ports.is_empty() {
             return self;

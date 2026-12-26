@@ -28,8 +28,62 @@ error: an `Interface` must have exactly one type parameter without bounds, e.g. 
 23 | struct Bounded<T: Clone> {
    |                ^
 
-error: every field of an `Interface` must have the type `T`
+error: a field of an `Interface` must have the type `T`, that of another interface (`Ports<T>`), or an array of them
   --> tests/ui/interface.rs:30:12
    |
 30 |     count: u32,
    |            ^^^
+
+error: a field of an `Interface` must have the type `T`, that of another interface (`Ports<T>`), or an array of them
+  --> tests/ui/interface.rs:35:11
+   |
+35 |     pair: (T, T),
+   |           ^^^^^^
+
+error: a field of an `Interface` must have the type `T`, that of another interface (`Ports<T>`), or an array of them
+  --> tests/ui/interface.rs:41:14
+   |
+41 |     counts: [u32; 2],
+   |              ^^^
+
+error[E0277]: `Vec<T>` is not an interface of `T`
+  --> tests/ui/interface.rs:47:13
+   |
+47 |     inputs: Vec<T>,
+   |             ^^^^^^ the trait `Interface<T>` is not implemented for `Vec<T>`
+   |
+   = note: derive `Interface` for a struct such as `struct Ports<T = Node> { input: T, output: T }`, or use an array of nodes
+   = note: an array of interfaces can be a field of such a struct, but not an interface by itself
+help: the following other types implement trait `Interface<T>`
+  --> tests/ui/interface.rs:45:10
+   |
+45 | #[derive(Interface)]
+   |          ^^^^^^^^^ `NotAnInterface<T>`
+...
+50 | #[derive(Interface)]
+   |          ^^^^^^^^^ `Pair<T>`
+   |
+  ::: src/subcircuit.rs
+   |
+   | impl<T, const N: usize> Interface<T> for [T; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[T; N]`
+...
+   | impl<T> Interface<T> for () {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()`
+   = note: this error originates in the derive macro `Interface` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `[Pair<u32>; 2]` is not an interface of `u32`
+  --> tests/ui/interface.rs:58:6
+   |
+58 |     <[Pair<u32>; 2] as Interface<u32>>::names()
+   |      ^^^^^^^^^^^^^^ the trait `Interface<u32>` is not implemented for `[Pair<u32>; 2]`
+   |
+   = note: derive `Interface` for a struct such as `struct Ports<T = Node> { input: T, output: T }`, or use an array of nodes
+   = note: an array of interfaces can be a field of such a struct, but not an interface by itself
+help: the trait `Interface<u32>` is not implemented for `[Pair<u32>; 2]`
+      but trait `Interface<Pair<u32>>` is implemented for it
+  --> src/subcircuit.rs
+   |
+   | impl<T, const N: usize> Interface<T> for [T; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Pair<u32>`, found `u32`

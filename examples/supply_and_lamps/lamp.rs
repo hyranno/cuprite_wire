@@ -12,17 +12,18 @@ use crate::parts::Header1x04;
 /// The number of LEDs on the board.
 pub const LEDS: usize = 5;
 
+/// The pins of J1 in order: `+5V`, `GND`, `GND`, `MONITOR`.
+pub type LampPins<T = Node> = [T; 4];
+
 /// LEDs on 5 V, and half of the supply voltage as it arrives at the board on the pin `MONITOR`.
-///
-/// The interface is the pins of J1 in order: `+5V`, `GND`, `GND`, `MONITOR`.
 #[derive(Debug, Clone)]
 pub struct Lamp;
 
 impl SubcircuitGenerator for Lamp {
     type Options = ();
-    type Interface = [Node; 4];
+    type Interface = LampPins;
 
-    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: [Node; 4]) {
+    fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: LampPins) {
         let j1 = c.instantiate_part(Named("j1", Header1x04::new()));
         c.connect_pins(pins, ["1", "2", "3", "4"].map(|pin| j1[pin]));
         let [vcc, gnd, gnd2, monitor] = pins;

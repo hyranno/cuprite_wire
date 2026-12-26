@@ -1333,6 +1333,62 @@ fn test_connections_in_subcircuits() {
     }
 }
 
+/// Ports in the fields of an interface that are interfaces or arrays themselves.
+#[test]
+fn test_nested_ports() {
+    #[derive(Interface)]
+    struct SupplyPorts<T = Node> {
+        vcc: T,
+        vss: T,
+    }
+
+    #[derive(Interface)]
+    struct NestedPorts<T = Node> {
+        supply: SupplyPorts<T>,
+        iso: [T; 2],
+    }
+
+    #[derive(Debug, Clone)]
+    struct Nested;
+
+    impl SubcircuitGenerator for Nested {
+        type Options = ();
+        type Interface = NestedPorts;
+
+        fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: NestedPorts) {
+            let inner = circuit.instantiate_subcircuit(IsolatedGrounds);
+            circuit.connect(inner.vcc, ports.supply.vcc);
+            circuit.connect(inner.gnd, ports.supply.vss);
+            circuit.connect(inner.iso, ports.iso[1]);
+        }
+    }
+
+    let settings = ErcSettings::default();
+    let mut ports = NestedPorts {
+        supply: SupplyPorts {
+            vcc: Some(PinType::PowerOut),
+            vss: Some(PinType::PowerOut),
+        },
+        iso: [None, Some(PinType::Passive)],
+    };
+    // `port supply.vss` makes its net a ground net, as `port vss` does.
+    check_subcircuit(&Nested, &(), &ports, &settings)
+        .unwrap()
+        .assert_clean();
+
+    // The messages name a port as it is written in Rust.
+    ports.iso[1] = None;
+    ports.supply.vcc = None;
+    let report = check_subcircuit(&Nested, &(), &ports, &settings).unwrap();
+    let notes: Vec<_> = (report.violations.iter())
+        .flat_map(|v| &v.diagnostic.notes)
+        .map(|note| note.message.as_str())
+        .collect();
+    for port in ["is the port supply.vcc", "is the port iso[1]"] {
+        assert!(notes.iter().any(|note| note.ends_with(port)), "{notes:?}");
+    }
+}
+
 /// A net without a label is told by the ports of the subcircuit; the name in the violation stays.
 #[test]
 fn test_ports_of_nets() {

@@ -182,12 +182,43 @@ impl SubcircuitGenerator for Follower {
 }
 ```
 
-`Interface` is also implemented for arrays (`type Interface = [Node; 2]`) and for `()`.
+`Interface` is also implemented for arrays of nodes (`type Interface = [Node; 2]`) and for `()`.
 The same struct holding other values gives them per interface node, e.g. the pin types of
 `check_subcircuit` ([`erc.md`](erc.md#5-checking-a-subcircuit) section 5).
 
-`names()` lists the field names (or the indices of an array) in order, and `value(name)` looks a
-value up by its name. They let a table of names wire a block with many ports, such as the pin
+Signals that belong together, such as a bus, can be an interface of their own. A field of an interface
+is a node (`T`), another interface, or an array of either:
+
+```rust
+#[derive(Interface)]
+pub struct SpiPorts<T = Node> {
+    pub sck: T,
+    pub mosi: T,
+    pub miso: T,
+}
+
+#[derive(Interface)]
+pub struct McuPorts<T = Node> {
+    pub spi: SpiPorts<T>,
+    pub leds: [T; 8],
+    pub gnd: T,
+}
+```
+
+`connect_interface` connects two interfaces of the same type, each node with the one of the same name.
+It takes the whole group, so no signal can be forgotten, and interfaces of different types do not
+compile. Give the blocks that share signals a field of the same type:
+
+```rust
+circuit.connect_interface(&mcu.spi, &display.spi);
+circuit.connect(mcu.gnd, display.gnd);
+```
+
+Use `connect` where the names are seen from each side (`tx` of one block to `rx` of the other).
+
+`names()` lists the names of the nodes in order: the field names, the indices of an array, and the path
+to each node in a field that is an interface or an array (`spi.miso`, `leds.0`; messages of ERC write
+`leds[0]`, as in Rust). `value(name)` looks a value up by its name. They let a table of names wire a block with many ports, such as the pin
 assignment of a microcontroller:
 
 ```rust

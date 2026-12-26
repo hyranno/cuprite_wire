@@ -30,4 +30,32 @@ struct OtherField<T> {
     count: u32,
 }
 
+#[derive(Interface)]
+struct TupleField<T> {
+    pair: (T, T),
+}
+
+#[derive(Interface)]
+struct ArrayOfOthers<T> {
+    input: T,
+    counts: [u32; 2],
+}
+
+// A type with the parameter that is no interface.
+#[derive(Interface)]
+struct NotAnInterface<T> {
+    inputs: Vec<T>,
+}
+
+#[derive(Interface)]
+struct Pair<T> {
+    p: T,
+    n: T,
+}
+
+// Arrays of interfaces are fields, not interfaces.
+fn names_of_array() -> Vec<String> {
+    <[Pair<u32>; 2] as Interface<u32>>::names()
+}
+
 fn main() {}
