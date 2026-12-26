@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use super::Direction;
 use crate::{
     kicad::{KicadPartInfo, KicadPinInfo},
+    naming::natural_cmp,
     netlist::Component,
     parts::{PartPins, PinType},
     spice::SpicePartInfo,
@@ -312,8 +313,8 @@ impl SchematicSymbol {
     }
 }
 
-/// The symbols of a component: the part's own, or inferred from its KiCad information, or from
-/// its SPICE description.
+/// The symbols of a component: the part's own, or inferred from its KiCad information, from its SPICE
+/// description, or from the name of its KiCad symbol if the simulation does not tell what it is.
 pub(super) fn symbols_of(component: &Component) -> Vec<SchematicSymbol> {
     if let Some(symbols) = component.part.schematic_symbols() {
         return symbols;
@@ -325,7 +326,10 @@ pub(super) fn symbols_of(component: &Component) -> Vec<SchematicSymbol> {
     {
         return symbols;
     }
-    from_spice(component).into_iter().collect()
+    from_spice(component)
+        .or_else(|| from_device_library(component.kicad.as_ref()?, &component.pins))
+        .into_iter()
+        .collect()
 }
 
 /// The symbols inferred from the KiCad information: op-amps, LEDs, Schottky diodes and
@@ -373,6 +377,36 @@ fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymb
         _ => return None,
     };
     Some(vec![symbol])
+}
+
+/// The symbol of a part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library
+/// `Device`, or a variant of it (`C_Polarized`, `D_Zener`). The pads are in the order 1, 2 from the top,
+/// as in KiCad, where the positive pin of a polarized capacitor is 1; a diode has its anode on top.
+fn from_device_library(info: &KicadPartInfo, pins: &PartPins) -> Option<SchematicSymbol> {
+    let lib_id = info.lib_source.as_ref()?;
+    if lib_id.library() != "Device" {
+        return None;
+    }
+    let mut pins: Vec<_> = (pins.ids().iter())
+        .map(|pin_id| Some((pin_id.as_str(), info.pins.get(pin_id)?)))
+        .collect::<Option<_>>()?;
+    pins.sort_by(|(_, a), (_, b)| natural_cmp(&a.pad, &b.pad));
+    let [(first, _), (second, _)] = pins[..] else {
+        return None;
+    };
+    let pin = |name: &str| {
+        let mut named = (pins.iter()).filter(|(_, pin)| pin.name.as_deref() == Some(name));
+        named.next().map(|(id, _)| *id)
+    };
+    let name = lib_id.name();
+    Some(match name.split_once('_').map_or(name, |(kind, _)| kind) {
+        "R" => SchematicSymbol::resistor(first, second),
+        "C" => SchematicSymbol::capacitor(first, second),
+        "L" => SchematicSymbol::inductor(first, second),
+        "Crystal" => SchematicSymbol::crystal(first, second),
+        "D" => SchematicSymbol::diode(pin("A")?, pin("K")?),
+        _ => return None,
+    })
 }
 
 /// The op-amps of a part, one for each unit with an input `+`, an input `-` and one output,

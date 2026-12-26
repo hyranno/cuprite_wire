@@ -1,0 +1,27 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "~RESET": {"direction": "output", "bits": [17]},
+        "NC": {"direction": "output", "bits": [14]},
+        "NC_2": {"direction": "output", "bits": [15]}
+      },
+      "cells": {
+        "R1 DNP": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [2], "B": [13]}, "attributes": {"value": "10k"}},
+        "U1": {"type": "op", "port_directions": {"+": "input", "-": "input", "OUT": "output", "VCC": "input", "VEE": "output"}, "connections": {"+": [10], "-": [14], "OUT": [15], "VCC": [3], "VEE": [7]}, "attributes": {"value": "OpAmp"}},
+        "X1": {"type": "X1", "port_directions": {"7:TX": "output", "3:SDA": "output", "5:PA0": "output", "6:PA1": "output", "2:VDD": "input", "8:VCCA": "input", "4:~RESET": "input", "1:GND": "input"}, "connections": {"7:TX": [10], "3:SDA": [13], "5:PA0": [11], "6:PA1": [12], "2:VDD": [4], "8:VCCA": [5], "4:~RESET": [17], "1:GND": [8]}, "attributes": {"value": "custom"}},
+        "X2": {"type": "X2", "port_directions": {"4:~INT (NC)": "output", "1:SDA": "output", "2:V+": "input", "3:GND": "input"}, "connections": {"4:~INT (NC)": [16], "1:SDA": [13], "2:V+": [6], "3:GND": [9]}, "attributes": {"value": "custom"}},
+        "X3": {"type": "xtal", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [11], "B": [12]}, "attributes": {"value": "custom"}},
+        "#PWR1": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [2]}, "attributes": {"name": "+3V3"}},
+        "#PWR2": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [3]}, "attributes": {"name": "+3V3"}},
+        "#PWR3": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [4]}, "attributes": {"name": "+3V3"}},
+        "#PWR4": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [5]}, "attributes": {"name": "+3V3"}},
+        "#PWR5": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [6]}, "attributes": {"name": "+3V3"}},
+        "#PWR6": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [7]}, "attributes": {"name": "GND"}},
+        "#PWR7": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [8]}, "attributes": {"name": "GND"}},
+        "#PWR8": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [9]}, "attributes": {"name": "GND"}}
+      }
+    }
+  }
+}

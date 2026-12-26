@@ -87,13 +87,254 @@ fn test_box() {
         ports,
         [
             ("out:OUT", Direction::Output),
-            ("vss:V-", Direction::Input),
+            ("vdd:V+", Direction::Input),
             ("in_p:+", Direction::Input),
             ("in_n:-", Direction::Input),
-            ("vdd:V+", Direction::Input),
+            ("vss:V-", Direction::Input),
         ]
     );
     assert_eq!(u.ports[0].bit, u.ports[3].bit);
+}
+
+/// A part with `pins` (pin ID and pad, name, type) of the KiCad symbol `symbol`, without SPICE.
+fn kicad_part(symbol: &str, pins: &[(&'static str, &str, PinType)]) -> CustomPart {
+    let mut info = test_parts::two_pin_kicad_info("Package_SO:SOIC-8", symbol);
+    info.pins = (pins.iter())
+        .map(|&(pin, name, pin_type)| {
+            let pin_info = KicadPinInfo::new(pin, Some(name), pin_type);
+            (pin.to_string(), pin_info)
+        })
+        .collect();
+    CustomPart {
+        pin_ids: pins.iter().map(|&(pin, ..)| pin).collect(),
+        kicad: Some(info),
+        spice: None,
+        ..CustomPart::valid()
+    }
+}
+
+/// The pins of a box are grouped by type and name, in the order of the part in each group, and named
+/// without the markup of KiCad.
+#[test]
+fn test_box_pin_order() {
+    use PinType::{Bidirectional, Input, Output, Passive, PowerIn, PowerOut};
+    let mut circuit = CircuitBuilder::new();
+    circuit.instantiate_part(kicad_part(
+        "MCU:X",
+        &[
+            ("1", "GND", PowerIn),
+            ("2", "PA0", Bidirectional),
+            ("3", "~{RESET}", Input),
+            ("4", "TX", Output),
+            ("5", "V_{CCA}", PowerIn),
+            ("6", "XTAL", Passive),
+            ("7", "GND", Passive),
+            ("8", "PA1{slash}SDA", Bidirectional),
+            ("9", "VDD", PowerIn),
+            ("10", "VREG", PowerOut),
+            ("11", "VS-", PowerIn),
+        ],
+    ));
+    // A connector keeps the order of its pins, whatever they are connected to.
+    let j = circuit.instantiate_part(kicad_part(
+        "Connector:Conn",
+        &[("1", "Pin_1", Passive), ("2", "Pin_2", Passive)],
+    ));
+    circuit.label(j["1"], NetLabel::global("GND"));
+    circuit.label(j["2"], NetLabel::global("+5V"));
+    let schematic = schematic(&circuit);
+    let side = |name: &str, side: Direction| -> Vec<String> {
+        (ports(cell(&schematic, name)).into_iter())
+            .filter(|(_, direction)| *direction == side)
+            .map(|(name, _)| name.to_string())
+            .collect()
+    };
+    assert_eq!(
+        side("X1", Direction::Input),
+        [
+            "5:VCCA", "9:VDD", "3:~RESET", "6:XTAL", "1:GND", "7:GND", "11:VS-"
+        ]
+    );
+    assert_eq!(
+        side("X1", Direction::Output),
+        ["10:VREG", "4:TX", "2:PA0", "8:PA1/SDA"]
+    );
+    assert_eq!(side("X2", Direction::Input), ["1:Pin_1", "2:Pin_2"]);
+}
+
+/// Without a SPICE element that tells what a part is, the name of its symbol in `Device` does.
+#[test]
+fn test_device_library() {
+    let part = |symbol: &str, names: [&str; 2]| {
+        let [a, b] = names;
+        kicad_part(
+            symbol,
+            &[("2", b, PinType::Passive), ("1", a, PinType::Passive)],
+        )
+    };
+    for (symbol, names, cell_type, top) in [
+        ("Device:R", ["", ""], "r_v", "1"),
+        ("Device:R_Small_US", ["", ""], "r_v", "1"),
+        ("Device:C_Polarized", ["", ""], "c_v", "1"),
+        ("Device:L", ["1", "2"], "l_v", "1"),
+        ("Device:Crystal", ["1", "2"], "xtal", "1"),
+        ("Device:D_Zener", ["K", "A"], "d_v", "2"),
+        // No symbol of the skin is one of these.
+        ("Device:D_TVS", ["A1", "A2"], "X1", "2:A2"),
+        ("Device:FerriteBead", ["", ""], "X1", "2"),
+        ("Device:RFShield", ["", ""], "X1", "2"),
+        ("Other:R", ["", ""], "X1", "2"),
+    ] {
+        let mut circuit = CircuitBuilder::new();
+        let x = circuit.instantiate_part(part(symbol, names));
+        circuit.label(x["1"], NetLabel::local("1"));
+        circuit.label(x["2"], NetLabel::local("2"));
+        let schematic = schematic(&circuit);
+        let x = cell(&schematic, "X1");
+        assert_eq!(x.cell_type, cell_type, "{symbol}");
+        if x.is_box() {
+            assert_eq!(x.ports[0].name, top, "{symbol}");
+        } else {
+            let flag = (schematic.ports.iter()).find(|port| port.bit == x.ports[0].bit);
+            assert_eq!(flag.unwrap().name, format!("/{top}"), "{symbol}");
+        }
+    }
+    // A crystal with its case on two more pins is a box.
+    let mut circuit = CircuitBuilder::new();
+    circuit.instantiate_part(kicad_part(
+        "Device:Crystal_GND24",
+        &["1", "2", "3", "4"].map(|pin| (pin, pin, PinType::Passive)),
+    ));
+    assert!(cell(&schematic(&circuit), "X1").is_box());
+    // A resistor left out of the simulation is still one.
+    let mut circuit = CircuitBuilder::new();
+    let excluded = Resistor("10k").with_spice(crate::spice::SpicePartInfo::Excluded);
+    circuit.instantiate_part(excluded);
+    assert_eq!(cell(&schematic(&circuit), "R1").cell_type, "r_v");
+}
+
+/// A small MCU with what a drawing marks: pins on both sides of the box, a part that is not populated,
+/// pins left open, and a bus between two boxes. `cargo xtask schematic` draws it with the renderers.
+#[test]
+fn test_golden_marks() {
+    use PinType::{Bidirectional, Input, Output, Passive, PowerIn};
+    let mut circuit = CircuitBuilder::new();
+    let mcu = circuit.instantiate_part(kicad_part(
+        "MCU:X",
+        &[
+            ("1", "GND", PowerIn),
+            ("2", "VDD", PowerIn),
+            ("3", "SDA", Bidirectional),
+            ("4", "~{RESET}", Input),
+            ("5", "PA0", Bidirectional),
+            ("6", "PA1", Bidirectional),
+            ("7", "TX", Output),
+            ("8", "V_{CCA}", PowerIn),
+        ],
+    ));
+    let sensor = circuit.instantiate_part(kicad_part(
+        "Sensor:X",
+        &[
+            ("1", "SDA", Bidirectional),
+            ("2", "V+", PowerIn),
+            ("3", "GND", PowerIn),
+            ("4", "~{INT}", Output),
+        ],
+    ));
+    let crystal = circuit.instantiate_part(kicad_part(
+        "Device:Crystal",
+        &[("1", "1", Passive), ("2", "2", Passive)],
+    ));
+    let pull_up = circuit.instantiate_part(
+        Resistor("10k")
+            .with_spice(crate::spice::SpicePartInfo::Excluded)
+            .dnp(),
+    );
+    let amp = circuit.instantiate_part(OpAmp);
+    for pin in [mcu["2"], mcu["8"], sensor["2"], pull_up["1"], amp["vdd"]] {
+        circuit.label(pin, NetLabel::global("+3V3"));
+    }
+    for pin in [mcu["1"], sensor["3"], amp["vss"]] {
+        circuit.label(pin, NetLabel::global("GND"));
+    }
+    circuit.connect(mcu["3"], sensor["1"]);
+    circuit.connect(mcu["3"], pull_up["2"]);
+    circuit.connect(mcu["5"], crystal["1"]);
+    circuit.connect(mcu["6"], crystal["2"]);
+    circuit.connect(mcu["7"], amp["in_p"]);
+    circuit.label(mcu["4"], NetLabel::global("~{RESET}"));
+    for pin in [sensor["4"], amp["in_n"], amp["out"]] {
+        circuit.no_connect(pin);
+    }
+    test_parts::check_golden("marks_schematic.json", &schematic(&circuit).to_string());
+}
+
+/// `DNP` is after the reference, on symbols and boxes.
+#[test]
+fn test_dnp() {
+    let mut circuit = CircuitBuilder::new();
+    circuit.instantiate_part(Resistor("10k").dnp());
+    circuit.instantiate_part(OpAmp.with_schematic_symbols([]).dnp());
+    circuit.instantiate_part(DualOpAmpSoic8::new("LM358").dnp());
+    assert_eq!(
+        cells(&schematic(&circuit)),
+        [
+            ("R1 DNP", "r_v"),
+            ("U1 DNP", "U1 DNP"),
+            ("U2A DNP", "op"),
+            ("U2B DNP", "op"),
+        ]
+    );
+}
+
+/// A pin left open on purpose is marked: in its name on a box, with a flag on a symbol.
+#[test]
+fn test_no_connect() {
+    let mut circuit = CircuitBuilder::new();
+    let boxed = circuit.instantiate_part(OpAmp.with_schematic_symbols([]));
+    let symbol = circuit.instantiate_part(OpAmp);
+    circuit.no_connect(boxed["out"]);
+    circuit.no_connect(symbol["out"]);
+    circuit.no_connect(symbol["in_n"]);
+    // Not alone on its net: not left open, which ERC reports.
+    circuit.connect(boxed["in_p"], symbol["in_p"]);
+    circuit.no_connect(boxed["in_p"]);
+    // A label of the same name keeps it.
+    circuit.label(boxed["in_n"], NetLabel::global("NC"));
+    let schematic = schematic(&circuit);
+    let names: Vec<_> = (ports(cell(&schematic, "U1")).into_iter())
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        names,
+        ["out:OUT (NC)", "vdd:V+", "in_p:+", "in_n:-", "vss:V-"]
+    );
+    let flag_of = |unit: &str, port: &str| {
+        let ports = &cell(&schematic, unit).ports;
+        let bit = ports.iter().find(|p| p.name == port).unwrap().bit;
+        let flag = schematic.ports.iter().find(|flag| flag.bit == bit);
+        flag.map(|flag| flag.name.as_str())
+    };
+    assert_eq!(flag_of("U1", "out:OUT (NC)"), None);
+    assert_eq!(flag_of("U1", "in_n:-"), Some("NC"));
+    let mut marks = [flag_of("U2", "OUT"), flag_of("U2", "-")];
+    marks.sort();
+    assert_eq!(marks, [Some("NC_2"), Some("NC_3")]);
+    assert_eq!(flag_of("U2", "+"), None);
+    assert_eq!(schematic.ports.len(), 3);
+}
+
+/// The names of nets are written without the markup of KiCad.
+#[test]
+fn test_net_name_markup() {
+    let mut circuit = CircuitBuilder::new();
+    let r = circuit.instantiate_part(Resistor("1k"));
+    circuit.label(r["1"], NetLabel::global("V_{CC}"));
+    circuit.power_flag(r["1"]);
+    circuit.label(r["2"], NetLabel::local("~{CS}"));
+    let schematic = schematic(&circuit);
+    assert_eq!(supplies(&schematic), [("vcc", "VCC")]);
+    assert_eq!(flags(&schematic), [("/~CS", Direction::Output)]);
 }
 
 /// An op-amp is inferred from the KiCad pins, with its supplies.
@@ -276,7 +517,7 @@ fn test_override() {
     assert_eq!(b.cell_type, "U1B");
     assert_eq!(
         ports(b),
-        [("vss:V-", Direction::Input), ("vdd:V+", Direction::Input)]
+        [("vdd:V+", Direction::Input), ("vss:V-", Direction::Input)]
     );
 }
 

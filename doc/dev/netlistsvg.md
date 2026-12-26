@@ -88,11 +88,24 @@ written as cells, and the reasons.
     and `LM2904` of KiCad have them in a separate unit, a single op-amp in its only unit.
   - A symbol derived from another (`BC547` from `Q_NPN_CBE`) does not tell what it is by its name,
     so it is not inferred: KiCad's netlist and `lib_source` carry the derived name.
-  - The two-terminal elements come from the SPICE information, which says what such a part is and in
-    which order its pins go; the KiCad symbol does not say it in a form that can be read reliably.
+  - The two-terminal elements come from the SPICE information first, which says what such a part is and in
+    which order its pins go. The KiCad symbol says it only by its name, so that is used last, for the
+    parts the simulation does not describe (excluded ones), and only for the library `Device`, whose
+    names are known: with KiCad 10, every symbol there named `R`, `C`, `L`, `D` or `Crystal`, or with one of
+    these before a `_`, that has two pins is a drawing of that element (`D_TVS` has no `A` and `K`,
+    and stays a box).
 - The two-terminal symbols are the vertical ones (`_v`), which fit the downward layout.
 - The pins of a box have the pin ID, which is what the code uses, and the name, which is what the
   symbol shows.
+- **The sides of a box.** Tried on an MCU with 12 pins: with only the outputs on the right, grouping the pins
+  on the left hardly helped, as nearly all pins of an IC are there and their wires cross. With the
+  bidirectional pins on the right too, most crossings were gone. The groups depend on the type and
+  the name of a pin and not on its net, which would tear the pins of a connector apart.
+- **`DNP` is in the name of the cell**, not in its value: diodes, transistors, op-amps, crystals and boxes
+  do not show the value (section 2). The skins have no way to cross a symbol out or to color it.
+- **Pins left open.** The skins have no cross either, and a cell of an unknown type is a large box. The name of a
+  pin is shown on a box only, so the pins of symbols get a flag (a module port) instead. The names of
+  module ports are keys of a JSON object, hence `NC_2`, `NC_3`.
 - The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
   part has them and an instance can replace them like its other information
   ([`design.md`](design.md#1-part-types-and-instance-overrides) section 1); the parts of the basic
