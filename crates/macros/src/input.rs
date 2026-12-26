@@ -275,6 +275,7 @@ const SIM_KEYS: &[(&str, BindingField)] = &[
     ("device", BindingField::Device),
     ("pins", BindingField::Pins),
     ("unused", BindingField::Unused),
+    ("ignored", BindingField::Ignored),
     ("params", BindingField::Params),
     ("dialect", BindingField::Dialect),
     ("suffix", BindingField::Suffix),
@@ -670,6 +671,7 @@ fn model_key(
         BindingField::Name => binding.name = content.parse::<LitStr>()?.value(),
         BindingField::Pins => (binding.pins, entries) = string_map(content)?,
         BindingField::Unused => (binding.unused, entries) = string_list(content)?,
+        BindingField::Ignored => (binding.ignored, entries) = string_list(content)?,
         BindingField::Params => (binding.params, entries) = string_map(content)?,
         BindingField::Dialect => {
             binding.dialect =

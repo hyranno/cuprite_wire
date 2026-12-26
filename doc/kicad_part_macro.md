@@ -285,7 +285,7 @@ kicad_part! {
             library: "models/vsup01.lib",
             name: "VSUP01",
             pins: { "1" => "CTR", "2" => "CTS", "3" => "GND", "4" => "VDD", "5" => "SENSE", "6" => "RESET_B" },
-            // unused: ["7"], params: { "VTH" => "0.6" }, dialect: pspice,
+            // unused: ["7"], ignored: ["8"], params: { "VTH" => "0.6" }, dialect: pspice,
         },
     }
 }

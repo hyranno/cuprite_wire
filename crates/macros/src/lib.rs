@@ -64,7 +64,7 @@ use quote::{format_ident, quote};
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
 /// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
-/// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
+/// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, ignored, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
 /// | `ibis` | an IBIS model replacing the symbol's `Sim.*` fields (feature `ibis`): `{ library, component, pin, model, diff: bool, driver: bool }`; `library` as in `spice_part!` | the `Sim.*` fields |
 /// | `sim_model` | `include` or `inline` (copy model definitions into the code) | `include` |
 /// | `fields` | `{ "MPN" => "..." }`: fields of the footprint (not `Value`, `Footprint`, `Reference`, which pcbnew ignores) | none |
@@ -553,12 +553,15 @@ fn spice_fn(
         SpiceDef::Elements(Elements {
             elements,
             unused_pins,
+            ignored_pins,
         }) => {
             let elements = elements
                 .iter()
                 .map(|element| element_tokens(element, krate));
             let unused =
                 (!unused_pins.is_empty()).then(|| quote!(.with_unused_pins([#(#unused_pins),*])));
+            let ignored = (!ignored_pins.is_empty())
+                .then(|| quote!(.with_ignored_pins([#(#ignored_pins),*])));
             let ratings = ratings.map(|ratings| {
                 let calls = ratings.entries.iter().map(|(method, value)| {
                     let method = format_ident!("{method}");
@@ -569,6 +572,7 @@ fn spice_fn(
             quote! {
                 #krate::spice::SpicePartInfo::elements([#(#elements),*])
                 #unused
+                #ignored
                 #ratings
             }
         }

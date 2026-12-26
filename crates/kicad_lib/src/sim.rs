@@ -54,6 +54,8 @@ pub struct Elements {
     pub elements: Vec<ElementDef>,
     /// Pins not connected to the model.
     pub unused_pins: Vec<String>,
+    /// Pins not connected to the model although the circuit may connect them.
+    pub ignored_pins: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,6 +539,7 @@ fn element(
     Elements {
         elements: vec![element],
         unused_pins,
+        ignored_pins: Vec::new(),
     }
 }
 
@@ -628,7 +631,7 @@ fn map_pins(symbol: &Symbol, terminals: &[&str]) -> Result<(Vec<String>, Vec<Str
     map_ports(
         &part_pins(symbol),
         &mapping,
-        &[],
+        [&[], &[]],
         &terminals,
         false,
         "the model",
@@ -738,6 +741,7 @@ mod tests {
             SpiceDef::Elements(Elements {
                 mut elements,
                 unused_pins,
+                ..
             }) if elements.len() == 1 => (elements.remove(0), unused_pins),
             other => panic!("{other:?}"),
         }

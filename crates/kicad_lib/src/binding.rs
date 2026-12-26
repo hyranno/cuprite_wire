@@ -86,6 +86,8 @@ pub struct ModelBinding {
     pub pins: Vec<(String, String)>,
     /// Pins not connected to the model.
     pub unused: Vec<String>,
+    /// Pins not connected to the model although the circuit may connect them.
+    pub ignored: Vec<String>,
     /// Parameters of the `.subckt`.
     pub params: Vec<(String, String)>,
     pub dialect: DialectOption,
@@ -103,6 +105,7 @@ pub enum BindingField {
     Name,
     Pins,
     Unused,
+    Ignored,
     Params,
     Dialect,
     Device,
@@ -114,7 +117,7 @@ pub struct BindingError {
     /// The index of the binding.
     pub element: usize,
     pub field: BindingField,
-    /// The index of the entry of the option (of `pins`, `unused` or `params`) the error is about.
+    /// The index of the entry of the option (of `pins`, `unused`, `ignored` or `params`) the error is about.
     pub entry: Option<usize>,
     pub error: Error,
 }
@@ -136,7 +139,7 @@ pub enum PartPins<'a> {
 
 pub struct BindOptions<'a> {
     pub pins: PartPins<'a>,
-    /// Every pin must be mapped, declared unused, or connected inside the part to a mapped pin.
+    /// Every pin must be mapped, declared unused or ignored, or connected inside the part to a mapped pin.
     /// Otherwise (KiCad's `Sim.Pins`), pins that are not mapped are unused, and without any mapping
     /// the pins are connected to the ports in order.
     pub strict: bool,
@@ -189,6 +192,7 @@ pub fn bind(
 ) -> Result<Elements, BindingError> {
     let mut elements = Vec::new();
     let mut unused: Vec<String> = Vec::new();
+    let mut ignored: Vec<String> = Vec::new();
     for (index, binding) in bindings.iter().enumerate() {
         let (element, unmapped) =
             bind_one(binding, options, resolver).map_err(|e| BindingError {
@@ -202,21 +206,31 @@ pub fn bind(
                 unused.push(pin.clone());
             }
         }
+        for pin in &binding.ignored {
+            if !ignored.contains(pin) {
+                ignored.push(pin.clone());
+            }
+        }
         elements.push(element);
     }
     let mapped: BTreeSet<&String> = elements.iter().flat_map(|e| &e.nodes).collect();
     for (index, binding) in bindings.iter().enumerate() {
-        if let Some((entry, pin)) =
-            (binding.unused.iter().enumerate()).find(|(_, pin)| mapped.contains(pin))
-        {
-            return Err(BindingError {
-                element: index,
-                field: BindingField::Unused,
-                entry: Some(entry),
-                error: Error::new(format!(
-                    "pin {pin:?} is mapped to a port, so it cannot be unused"
-                )),
-            });
+        for (field, pins, what) in [
+            (BindingField::Unused, &binding.unused, "unused"),
+            (BindingField::Ignored, &binding.ignored, "ignored"),
+        ] {
+            if let Some((entry, pin)) =
+                (pins.iter().enumerate()).find(|(_, pin)| mapped.contains(pin))
+            {
+                return Err(BindingError {
+                    element: index,
+                    field,
+                    entry: Some(entry),
+                    error: Error::new(format!(
+                        "pin {pin:?} is mapped to a port, so it cannot be {what}"
+                    )),
+                });
+            }
         }
     }
     let mut suffixes = BTreeSet::new();
@@ -241,6 +255,7 @@ pub fn bind(
         let covered = |pin: &String| {
             mapped.contains(pin)
                 || unused.contains(pin)
+                || ignored.contains(pin)
                 || options.internal_connections.iter().any(|group| {
                     group.contains(pin) && group.iter().any(|other| mapped.contains(other))
                 })
@@ -250,7 +265,7 @@ pub fn bind(
             let list: Vec<String> = missing.iter().map(|pin| describe_pin(pin)).collect();
             let ids: Vec<String> = missing.iter().map(|pin| format!("{:?}", pin.id)).collect();
             let mut message = format!(
-                "pins not mapped to the model: {}; map them in `pins`, or declare them with `unused: [{}]`",
+                "pins not mapped to the model: {}; map them in `pins`, or declare them with `unused: [{}]` (`ignored` if the circuit connects them)",
                 list.join(", "),
                 ids.join(", ")
             );
@@ -271,6 +286,7 @@ pub fn bind(
     Ok(Elements {
         elements,
         unused_pins: unused,
+        ignored_pins: ignored,
     })
 }
 
@@ -468,7 +484,7 @@ fn bind_unread(
     let (nodes, unmapped_pins) = map_ports(
         part_pins,
         &binding.pins,
-        &binding.unused,
+        [&binding.unused, &binding.ignored],
         &model.ports,
         options.strict,
         &model.what,
@@ -614,7 +630,7 @@ fn bind_read(
     let (nodes, unmapped_pins) = map_ports(
         &part_pins,
         &mapping,
-        &binding.unused,
+        [&binding.unused, &binding.ignored],
         &model.ports,
         options.strict,
         &model.what,
@@ -921,16 +937,17 @@ fn check_encrypted(
 /// pin. Not `strict`, an empty
 /// mapping connects the pins in order (KiCad without `Sim.Pins`).
 ///
-/// Returns the pins in port order and, not `strict`, the pins neither mapped nor in `unused`.
+/// Returns the pins in port order and, not `strict`, the pins neither mapped nor in `unused` or
+/// `ignored`.
 pub(crate) fn map_ports(
     part_pins: &[PartPin],
     mapping: &[(String, String)],
-    unused: &[String],
+    [unused, ignored]: [&[String]; 2],
     ports: &[String],
     strict: bool,
     what: &str,
 ) -> Result<(Vec<String>, Vec<String>), FieldError> {
-    use BindingField::{Pins, Unused};
+    use BindingField::{Ignored, Pins, Unused};
     let part_pin = |id: &str| part_pins.iter().any(|pin| pin.id == id);
     let mut nodes: Vec<Option<String>> = vec![None; ports.len()];
     if mapping.is_empty() && !strict {
@@ -988,13 +1005,16 @@ pub(crate) fn map_ports(
             ));
         }
     }
-    if let Some((entry, pin)) = unused.iter().enumerate().find(|(_, pin)| !part_pin(pin)) {
-        return Err(fail_at(
-            Unused,
-            entry,
-            format!("the part has no pin {pin:?}"),
-        ));
+    for (field, pins) in [(Unused, unused), (Ignored, ignored)] {
+        if let Some((entry, pin)) = pins.iter().enumerate().find(|(_, pin)| !part_pin(pin)) {
+            return Err(fail_at(
+                field,
+                entry,
+                format!("the part has no pin {pin:?}"),
+            ));
+        }
     }
+    let left_out = |pin: &String| unused.contains(pin) || ignored.contains(pin);
     let unmapped_ports: Vec<&str> = ports
         .iter()
         .zip(&nodes)
@@ -1016,7 +1036,7 @@ pub(crate) fn map_ports(
         }));
         let free_pins: Vec<&PartPin> = part_pins
             .iter()
-            .filter(|pin| !seen_pins.contains(&pin.id) && !unused.contains(&pin.id))
+            .filter(|pin| !seen_pins.contains(&pin.id) && !left_out(&pin.id))
             .collect();
         message.push_str(&suggestions(&free_pins, &unmapped_ports));
         return Err(fail(Pins, message));
@@ -1027,7 +1047,7 @@ pub(crate) fn map_ports(
     } else {
         part_pins
             .iter()
-            .filter(|pin| !nodes.contains(&pin.id) && !unused.contains(&pin.id))
+            .filter(|pin| !nodes.contains(&pin.id) && !left_out(&pin.id))
             .map(|pin| pin.id.clone())
             .collect()
     };
@@ -1296,6 +1316,7 @@ mod tests {
         let Elements {
             elements,
             unused_pins: unused,
+            ..
         } = run(&[binding.clone()], &symbol_pins(), ModelMode::Include).unwrap();
         let element = &elements[0];
         assert_eq!(element.device, 'X');
@@ -1363,6 +1384,7 @@ mod tests {
         let Elements {
             elements,
             unused_pins: unused,
+            ..
         } = bind(
             std::slice::from_ref(&binding),
             &options,
@@ -1391,6 +1413,11 @@ mod tests {
                 .unused_pins,
             ["3"]
         );
+        let mut ignored = binding.clone();
+        ignored.ignored = strings(&["3"]);
+        let ignored = run(&[ignored], &pins, ModelMode::Include).unwrap();
+        assert_eq!(ignored.ignored_pins, ["3"]);
+        assert!(ignored.unused_pins.is_empty());
         // ... or be connected to a mapped pin inside the part.
         let options = BindOptions {
             pins: PartPins::Given(&pins),
@@ -1486,6 +1513,21 @@ suggested from the names (not applied; check them against the datasheet):
                 Unused,
                 "pin \"6\" is mapped to a port, so it cannot be unused".into()
             )
+        );
+        let mut binding = vsup(VSUP_PINS);
+        binding.ignored = strings(&["6"]);
+        assert_eq!(
+            error(&[binding.clone()]),
+            (
+                0,
+                Ignored,
+                "pin \"6\" is mapped to a port, so it cannot be ignored".into()
+            )
+        );
+        binding.ignored = strings(&["7"]);
+        assert_eq!(
+            error(&[binding]),
+            (0, Ignored, "the part has no pin \"7\"".into())
         );
 
         let mut binding = vsup(VSUP_PINS);
@@ -1803,6 +1845,7 @@ suggested from the names (not applied; check them against the datasheet):
         let Elements {
             elements,
             unused_pins: unused,
+            ..
         } = run(&[unit("A", 1), unit("B", 5)], &pins, ModelMode::Include).unwrap();
         assert!(unused.is_empty());
         assert_eq!(elements[0].nodes, strings(&["1", "2", "9", "4", "3", "10"]));

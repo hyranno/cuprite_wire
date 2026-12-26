@@ -866,6 +866,22 @@ pub enum CircuitWarningKind {
         /// The node, as written in the model.
         node: String,
     },
+    /// Pins that the model of a part does not have are connected to simulated parts, so what the part
+    /// does on their nets is missing. They are declared with
+    /// [`SpicePartInfo::with_unused_pins`] (`unused` in the macros), or are missing from the
+    /// `Sim.Pins` of the symbol. Map them to the model, or, if the simulation does not need
+    /// them, declare them with [`SpicePartInfo::with_ignored_pins`] (`ignored` in the macros).
+    /// Pins on the ground, those of the types `power_in` and `no_connect`, and those connected inside
+    /// the part to a pin of the model are not reported.
+    ///
+    /// [`SpicePartInfo::with_unused_pins`]: crate::spice::SpicePartInfo::with_unused_pins
+    /// [`SpicePartInfo::with_ignored_pins`]: crate::spice::SpicePartInfo::with_ignored_pins
+    UnusedPinsConnected {
+        /// The reference of the part.
+        ref_name: String,
+        /// The IDs of the pins, each with the name of its net.
+        pins: Vec<(String, String)>,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -926,6 +942,16 @@ impl fmt::Display for CircuitWarningKind {
                 f,
                 "{element} in the SPICE model {model:?} connects the port `GND` of {subcircuit:?} to {node:?}, but ngspice connects it to the ground (rename the port in the model, e.g. to `REF`)"
             ),
+            CircuitWarningKind::UnusedPinsConnected { ref_name, pins } => {
+                let pins: Vec<String> = (pins.iter())
+                    .map(|(pin_id, net)| format!("{pin_id:?} (net {net:?})"))
+                    .collect();
+                write!(
+                    f,
+                    "{ref_name}: pins that the SPICE model does not have are connected to simulated parts: {} (map them to the model, or declare them with `SpicePartInfo::with_ignored_pins`, or `ignored` in the `sim` of `kicad_part!`)",
+                    pins.join(", ")
+                )
+            }
         }
     }
 }

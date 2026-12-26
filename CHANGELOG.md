@@ -21,6 +21,11 @@ break the API).
   reads their line as a command, such as `CD OUT GND 4p` (`CircuitWarningKind::FloatingGnd`), and
   about a port `GND` of a subcircuit that a model connects to another node than the ground, which
   ngspice ignores (`CircuitWarningKind::InnerGndPort`).
+- `Netlist::to_spice` warns about pins that the model of a part does not have although the circuit
+  connects them to simulated parts (`CircuitWarningKind::UnusedPinsConnected`), such as those of a third
+  switch left in `unused`: the signal ended there without a message.
+  `SpicePartInfo::with_ignored_pins`, and `ignored` in the `sim` block of `kicad_part!`, declare the
+  pins where that is intended.
 
 ### Fixed
 
