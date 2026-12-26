@@ -126,8 +126,12 @@ When updating from a netlist, pcbnew matches existing footprints to netlist comp
 **the `sheetpath` `tstamps` + the `comp` `tstamps` (i.e. the symbol path)**.
 If "Link footprints using symbol references" is selected in the dialog, matching uses the reference instead.
 The footprints found so keep their places and their own UUIDs, and get the paths of the new netlist. Observed
-with KiCad 10 by importing `basic_parts.net` with all the UUIDs changed, with `LINK_BY_UUID = 1` in a copy of
-`tools/pcbnew_gui/import_netlist_plugin.py`.
+with KiCad 10 by importing `basic_parts.net` with all the UUIDs changed
+(`tools/check_netlist_import.py --relink --by-reference`).
+
+If an import renames a net, its copper zones follow, whether they are connected to a pad or not, with either
+way to link. Observed with KiCad 10.0.8 with the same tool. The patterns of the net classes in the `.kicad_pro`
+do not follow: those of a net that was renamed have no effect any more, without a message.
 
 - Unless the **same UUID** is emitted for the same component on every export, pcbnew treats the
   footprint as a different one and it must be placed again. cuprite_wire derives them (UUID v5 with

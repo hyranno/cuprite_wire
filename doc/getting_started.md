@@ -376,7 +376,9 @@ cargo cuprite check-board my_board.net my_board.kicad_pcb
 
 `check-board` fails if a component is missing on the board, or is not in the netlist any more or excluded
 from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the
-net of a pad differs. An automatic net name that changed counts too: the import updates it. A
+net of a pad differs. An automatic net name that changed counts too: the import updates it. Where only
+references or automatic net names differ, as after a part was added before the others, they are listed at the
+end. Of the path of a SPICE model (`Sim.Library`) only the name of the file is compared. A
 footprint linked to no component is a warning; for one you added by hand, such as a mounting hole, set
 "Not in schematic" in its properties. The placement and the tracks are not checked;
 `kicad-cli pcb drc` does that. The board must be saved by KiCad 8 or newer.
@@ -385,7 +387,9 @@ If an instance name changed, or that of a subcircuit, the footprints of the part
 found by their UUIDs, and an import would add new ones to be placed again. `check-board` says which those
 are. Import once with "Link footprints using symbol references" selected in the dialog: the footprints
 with the same reference keep their places and get the new UUIDs. Make no other change that renumbers
-the parts before it.
+the parts before it. Copper zones follow the nets that are renamed with a subcircuit (`/a/X` to `/b/X`),
+but the net classes do not: `check-board` reads the project (`.kicad_pro`) beside the board, and warns of
+patterns of net classes that are for no net any more, whose clearances and widths DRC would no longer check.
 
 The footprint of a part removed from the circuit, or excluded from the board, stays there unless that
 option is on, but it is no longer linked to a component. If the part comes back in a later netlist,

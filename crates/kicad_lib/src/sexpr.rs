@@ -5,6 +5,10 @@
 //! `\n`, `\r`, `\t`, `\v`, a byte in hex (`\x41`, one or two digits) or octal (`\101`, one to
 //! three digits). A backslash before another character is kept (`\q` is `\q`), and `\x` without
 //! a hex digit is `x`.
+//!
+//! The release candidates 2 and 3 of KiCad 9.0.0 wrote `(curved_edges no)filter_ratio 0.9)` in the
+//! teardrops of pads, without the parenthesis before `filter_ratio`. KiCad reads it as if it were
+//! there, and so does this reader.
 
 use std::fmt;
 
@@ -169,6 +173,9 @@ fn parse_file(text: &str, heads: Option<&[&str]>) -> Result<Sexpr, ParseError> {
     Ok(expr)
 }
 
+/// The keyword that may follow a `)` without its `(`.
+const WITHOUT_PARENTHESIS: &str = "filter_ratio";
+
 /// The deepest nesting of lists read. KiCad's files nest about ten levels; the limit keeps a
 /// broken or hostile file from overflowing the stack of the compiler running the macro.
 const MAX_DEPTH: usize = 512;
@@ -284,6 +291,17 @@ impl Parser<'_> {
         !heads.contains(&head.as_str())
     }
 
+    /// Whether a list without its `(` starts here, right after a `)`.
+    fn is_without_parenthesis(&mut self) -> bool {
+        // The clone costs more than the look at one character.
+        if self.chars.peek() != WITHOUT_PARENTHESIS.chars().next().as_ref() {
+            return false;
+        }
+        let mut chars = self.chars.clone();
+        WITHOUT_PARENTHESIS.chars().all(|c| chars.next() == Some(c))
+            && chars.next().is_some_and(char::is_whitespace)
+    }
+
     /// Goes to the end of the list that starts here.
     fn skip_list(&mut self) -> Result<(), ParseError> {
         let start = self.pos;
@@ -304,8 +322,49 @@ impl Parser<'_> {
                     if depth == 0 {
                         return Ok(());
                     }
+                    if self.is_without_parenthesis() {
+                        depth += 1;
+                    }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Reads the list that starts at `start`, from after its `(`.
+    fn list(&mut self, start: Pos) -> Result<Sexpr, ParseError> {
+        if self.depth == MAX_DEPTH {
+            return Err(ParseError {
+                pos: start,
+                message: format!("lists nested more than {MAX_DEPTH} deep"),
+            });
+        }
+        self.depth += 1;
+        let mut items = Vec::new();
+        loop {
+            self.skip_whitespace();
+            match self.chars.peek().copied() {
+                None => {
+                    return Err(ParseError {
+                        pos: start,
+                        message: "unclosed list".into(),
+                    });
+                }
+                Some(')') => {
+                    self.bump();
+                    self.depth -= 1;
+                    return Ok(Sexpr::List(items, start));
+                }
+                Some(_) if self.is_left_out() => self.skip_list()?,
+                Some(_) => {
+                    let item = self.expr()?;
+                    let is_list = matches!(item, Sexpr::List(..));
+                    items.push(item);
+                    if is_list && self.is_without_parenthesis() {
+                        let start = self.pos;
+                        items.push(self.list(start)?);
+                    }
+                }
             }
         }
     }
@@ -315,30 +374,8 @@ impl Parser<'_> {
         match self.chars.peek() {
             None => Err(self.error("unexpected end of file")),
             Some('(') => {
-                if self.depth == MAX_DEPTH {
-                    return Err(self.error(format!("lists nested more than {MAX_DEPTH} deep")));
-                }
                 self.bump();
-                self.depth += 1;
-                let mut items = Vec::new();
-                loop {
-                    self.skip_whitespace();
-                    match self.chars.peek().copied() {
-                        None => {
-                            return Err(ParseError {
-                                pos: start,
-                                message: "unclosed list".into(),
-                            });
-                        }
-                        Some(')') => {
-                            self.bump();
-                            self.depth -= 1;
-                            return Ok(Sexpr::List(items, start));
-                        }
-                        Some(_) if self.is_left_out() => self.skip_list()?,
-                        Some(_) => items.push(self.expr()?),
-                    }
-                }
+                self.list(start)
             }
             Some(')') => Err(self.error("unexpected ')'")),
             Some('"') => {
@@ -419,6 +456,38 @@ mod tests {
             error("(x (b)))"),
             "1:8: unexpected text after the top-level expression"
         );
+    }
+
+    /// As the release candidates of KiCad 9.0.0 wrote it.
+    #[test]
+    fn test_without_parenthesis() {
+        let pad =
+            "(pad (teardrops (curved_edges no)filter_ratio 0.9)\n (enabled yes)) (net \"A\"))";
+        let text = format!("(footprint {pad} (layer x))");
+        let expr = parse(&text).unwrap();
+        let read = expr.child("pad").unwrap();
+        assert_eq!(read.child("net").unwrap().arg(0), Some("A"));
+        let teardrops = read.child("teardrops").unwrap();
+        let filter_ratio = teardrops.child("filter_ratio").unwrap();
+        assert_eq!(filter_ratio.arg(0), Some("0.9"));
+        assert_eq!(teardrops.flag("enabled"), Some(true));
+        // Read, and left out.
+        assert_eq!(parse_only(&text, &["pad", "layer"]).unwrap(), expr);
+        let only = parse_only(&text, &["layer"]).unwrap();
+        assert_eq!(only.items().len(), 2);
+        assert!(only.child("layer").is_some());
+
+        // Nothing else is read so.
+        for text in [
+            "(a (b (c no)other 0.9) (d)))",
+            "(a (b (c no) filter_ratio 0.9) (d)))",
+            "(a (b (c no)filter_ratios 0.9) (d)))",
+        ] {
+            let error = parse(text).unwrap_err().to_string();
+            assert!(error.contains("unexpected text after"), "{text}: {error}");
+            let error = parse_only(text, &["d"]).unwrap_err().to_string();
+            assert!(error.contains("unexpected text after"), "{text}: {error}");
+        }
     }
 
     #[test]

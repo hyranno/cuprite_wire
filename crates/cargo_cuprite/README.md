@@ -17,7 +17,7 @@ cargo install cargo-cuprite
 | `cargo cuprite hash <file>...` | prints the lines for `files` of a declaration |
 | `cargo cuprite footprints <directory>` | copies the footprint libraries of the crates the project uses into a directory of it, and prints the lines for `fp-lib-table` (`--check` only compares the copies) |
 | `cargo cuprite check-footprints <netlist>...` | checks that the footprints in netlists for KiCad exist and have the pads the netlists use (`--footprints <directory>` adds the libraries of the project) |
-| `cargo cuprite check-board <netlist> <board>` | checks that a board (`.kicad_pcb`) has the components, values and nets of the netlist, as after its import into pcbnew |
+| `cargo cuprite check-board <netlist> <board>` | checks that a board (`.kicad_pcb`) has the components, values and nets of the netlist, as after its import into pcbnew, and warns of patterns of net classes in its project that are for no net |
 
 Only files with the declared SHA-256 are used, and only `https://` URLs. The models are kept in
 `$CUPRITE_WIRE_MODELS_DIR`, or in the cache directory of the user. Builds and simulations download

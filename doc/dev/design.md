@@ -1128,6 +1128,11 @@ Not checked:
     that the part lacks, and nothing else tells. Pads without a number cannot be on a net and are left out.
   - If the directory of KiCad's libraries does not exist, that is one error naming the libraries needed,
     not one for each component.
+- **The reader of KiCad's files accepts `)filter_ratio 0.9)`**, without the `(`. The release candidates 2 and 3 of
+  KiCad 9.0.0 (January and February 2025) wrote the teardrops of pads so; 9.0.0-rc1, 9.0.0 and newer do not
+  (`formatTeardropParameters` in `pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp` at these tags, read for
+  reference only). KiCad reads such files, and a footprint of its demo `royalblue54L_feather` is one. Other
+  unbalanced parentheses stay errors.
 - **`cargo cuprite check-board` compares a board with the netlist**, as an import forgotten after a change
   of the circuit shows nowhere else. `kicad-cli pcb drc --schematic-parity` compares with a KiCad
   schematic, which there is none of.
@@ -1138,6 +1143,18 @@ Not checked:
   - A component with `exclude_from_board` may be missing: pcbnew does not place it (KiCad 10). A footprint still
     linked to one is an error, as the import would unlink it; afterwards it is one without a path.
   - The datasheet and the description of a component are not compared, as the import leaves them empty.
+  - Components of which only the reference differs, and nets of which only the automatic name does, come last,
+    as in the summary of a `NetlistDiff`: a part added in the middle renumbers all after it, and hides what
+    else is different. A net counts as renamed only if exactly the pads of the one are on the other;
+    two automatic names on one pad may also be a pad that is connected to another net.
+  - Of `Sim.Library` only the name of the file is compared. The directory is that of a crate on this machine,
+    with the version in it. The netlist keeps the full path, as KiCad opens the model with it.
+  - The nets of copper zones are not compared: pcbnew takes them along when an import renames a net.
+  - The patterns of the net classes in the `.kicad_pro` beside the board are compared with the nets, as after
+    a change of an instance name one may be for none, and its clearances and widths are no longer checked. It is
+    a warning, as a pattern may be there for later. The board itself does not have the patterns.
+  - There is no command that rewrites the paths and net names of a board after such a change: an import by
+    reference does it, and the zones follow.
   - Written differently by KiCad without a difference: `~` for an empty field, and the net of an unconnected
     pin, which gets `_1`, `_2`, ... where several pads have its number.
   - A footprint with the reference and value of a missing component is reported as linked to another, with the

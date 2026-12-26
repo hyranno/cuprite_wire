@@ -13,6 +13,7 @@ description = "Cargo subcommand for cuprite_wire: gets the vendor models the par
 cuprite_wire_kicad_lib = { workspace = true, features = ["manifest"] }
 # The lines of the declarations, for messages.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs"] }
 serde_json = "1.0.157"
 syn = { version = "3.0.10", default-features = false, features = ["parsing"] }

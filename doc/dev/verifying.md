@@ -91,6 +91,17 @@ leaves (`imported.kicad_pcb`) must not differ from their netlist, and with `--re
 first import must differ from the second netlist. For false reports, compare the boards of KiCad's demos
 with the netlists of `kicad-cli sch export netlist`, and look at each difference.
 
+It also looks for net classes whose pattern is for no net. The cases of `test_matches` in
+`crates/cargo_cuprite/src/net_classes.rs` give the same result in KiCad 10, except that a pattern the
+Rust crate `regex` cannot read (`(?!...)`) counts as one that may match. To ask KiCad about a pattern:
+
+```python
+import pcbnew
+settings = pcbnew.BOARD().GetDesignSettings().m_NetSettings
+settings.SetNetclassPatternAssignment("/a/*", "HV")
+print(settings.GetEffectiveNetClass("/a/b/X").GetName())
+```
+
 ## 3. Import into pcbnew
 
 `python3 tools/check_netlist_import.py [--keep DIR] NETLIST...` imports each netlist with the real
@@ -144,6 +155,13 @@ python3 tools/check_netlist_import.py --relink \
     $G/revision_before.net $G/revision_auto_inserted.net \
     $G/revision_named_added.net $G/revision_before.net
 ```
+
+`--relink --by-reference BEFORE AFTER` selects "Link footprints using symbol references" for AFTER, for a
+circuit of which the instance names, and so the UUIDs, changed but not the references.
+
+Before the second import, each net gets two copper zones, a filled one at a pad and one that is connected
+to nothing. Both must be on the new net of the pads after it. That pcbnew reconnects them
+matters when a net is renamed with its subcircuit (`/a/X` to `/b/X`).
 
 The IPC API of KiCad 9 and 10 has no netlist import; the `ImportNetlist` command and the headless
 `kicad-cli api-server` expected in KiCad 11 may allow a check without the GUI.

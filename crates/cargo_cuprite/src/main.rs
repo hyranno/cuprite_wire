@@ -11,6 +11,7 @@ mod config;
 mod download;
 mod footprints;
 mod models;
+mod net_classes;
 mod netlist;
 mod problems;
 mod project;
@@ -463,9 +464,19 @@ fn check_board(
         Ok(board) => board::check(netlist, &board),
         Err(message) => return (Vec::new(), Err(message)),
     };
-    let warnings = (problems.warnings.iter())
+    let mut warnings: Vec<String> = (problems.warnings.iter())
         .map(|message| format!("{name}: {message}"))
         .collect();
+    match net_classes::read(path) {
+        Ok(assignments) => {
+            let nets = netlist.nodes.iter().map(|node| node.net.as_str()).collect();
+            let project = path.with_extension("kicad_pro");
+            let unused = net_classes::unused(&assignments, &nets);
+            warnings
+                .extend((unused.iter()).map(|message| format!("{}: {message}", project.display())));
+        }
+        Err(message) => warnings.push(message),
+    }
     let result = if problems.errors.is_empty() {
         print(out, &format!("{name}: the board is that of the netlist"))
     } else {
