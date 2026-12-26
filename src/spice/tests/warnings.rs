@@ -330,3 +330,52 @@ fn test_misread_limit() {
     let function = ModelSource::inline("limit", ".func limit(x, a, b) {min(max(x, a), b)}");
     assert_eq!(warnings_of(part(element(model).with_model(function))), []);
 }
+
+#[test]
+fn test_floating_gnd() {
+    let definition = ".subckt load2 a b\nR1 a b 1k\nCD a GND 4p\n.ends";
+    let part = |definition: &str| {
+        let element = SpiceElement::new('X', ["1", "2"], "load2");
+        CustomPart {
+            spice: Some(SpicePartInfo::element(
+                element.with_model(ModelSource::inline("load2", definition)),
+            )),
+            ..CustomPart::valid()
+        }
+    };
+    assert_eq!(
+        warnings_of(part(definition)),
+        [CircuitWarningKind::FloatingGnd {
+            model: "load2".into(),
+            elements: vec!["CD".into()],
+        }]
+    );
+    assert_eq!(warnings_of(part(&definition.replace("GND", "gnd"))), []);
+}
+
+/// A port `GND` of a subcircuit used in a model: on an inner node, and on a port of the model.
+#[test]
+fn test_inner_gnd_port() {
+    let inner = ModelSource::inline("inner", ".subckt inner a GND\nR1 a GND 1k\n.ends");
+    let part = |node: &str, pins: [&str; 2]| {
+        let outer = format!(".subckt outer a ref\nR1 a mid 1k\nX1 a {node} inner\n.ends");
+        let element = SpiceElement::new('X', pins, "outer")
+            .with_model(ModelSource::inline("outer", outer))
+            .with_model(inner.clone());
+        CustomPart {
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        }
+    };
+    let warning = |node: &str| CircuitWarningKind::InnerGndPort {
+        model: "outer".into(),
+        element: "X1".into(),
+        subcircuit: "inner".into(),
+        node: node.into(),
+    };
+    assert_eq!(warnings_of(part("mid", ["1", "2"])), [warning("mid")]);
+    // `ref` is on the ground, or on `IN`.
+    assert_eq!(warnings_of(part("ref", ["1", "2"])), []);
+    assert_eq!(warnings_of(part("ref", ["2", "1"])), [warning("ref")]);
+    assert_eq!(warnings_of(part("0", ["1", "2"])), []);
+}

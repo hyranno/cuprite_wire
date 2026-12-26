@@ -501,6 +501,13 @@ section 5), converted as KiCad does, so that the deck can be compared with KiCad
 | `Net-(R1-Pad2)`, `unconnected-(U1-NC-Pad7)`, `/a(b) c` | `Net-_R1-Pad2_`, `unconnected-_U1-NC-Pad7_`, `/a_b__c` (`% ( ) , [ ] < > ~` and whitespace -> `_`) |
 | `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
 | `GND` (any case), `0` | `0` (the ground) |
+| `/x/LIMIT`, `Net-(U1-TEMPER-Pad3)` | `/x/LIMIT_`, `Net-_U1-TEMPER_-Pad3_` (**not as KiCad**, below) |
+
+ngspice reads the words `limit`, `temper`, `gauss`, `agauss`, `unif` and `aunif` in a node name as its
+functions when the expression of a `B` source has the voltage of the node, and stops or crashes. A word
+between characters such as `/`, `-`, `:` and `+` gets a `_` in the deck (`/x/limits` and `/x/i_limit`
+do not need it). The net keeps its name everywhere else: in the KiCad netlist, and for
+`SpiceNetlist::node` and the probes.
 
 The `GND` of a [board](boards.md#1-boards) (`supply:GND`) is not the ground: give the global label
 `GND` outside the boards to the net that is the reference of the simulation, or name it as below.
@@ -557,6 +564,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |
 | `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). For an `ExternalLibrary`, it says where to get it. Also for the IBIS file of a part of `kicad_part!`. Those of all the parts are reported at once |
 | `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, ngspice cannot read it, a file of an `ExternalLibrary` is not the one declared, or an IBIS model cannot drive the levels given |
+| `GndPortNotGrounded` | a pin is on a port named `GND` (any case) of its `.subckt`, but its net is not the ground. ngspice reads `GND` as the ground even as a port, so the model would ignore the net. Rename the port in the model (`REF`), or make the net the ground with `SpiceOptions::ground_net`. An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_ports`. For the subcircuits a model uses, it is the warning `InnerGndPort` |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
@@ -567,17 +575,21 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
 can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
 they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, [`circuits.md`](circuits.md#21-overriding-an-instance)
-section 2.1), about floating pins of units that are not placed (`UnplacedUnitPinsFloating`,
+`DnpSimulated`, [`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1), about floating
+pins of units that are not placed (`UnplacedUnitPinsFloating`,
 [`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2), about a tolerance on a source
 with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
-section 5), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or
-the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode ngspice evaluates it
-to 0 (a random value in a parameter) without an error: write `min(max(x, lo), hi)`, or mark a PSpice
-model with `.pspice()`. Libraries of `ModelSource::include` are not read by `to_spice`; the part
-macros check them
-([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes)
-section 4).
+section 5), about a node `GND` in a model that floats (`FloatingGnd`), about a port `GND` of a
+subcircuit that a model connects to another node than the ground, which ngspice ignores
+(`InnerGndPort`), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
+`Behavioral` or the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode
+ngspice evaluates it to 0 (a random value in a parameter) without an error: write `min(max(x, lo),
+hi)`, or mark a PSpice model with `.pspice()`. `FloatingGnd` is about elements whose name starts
+like a command of ngspice (`CODEMODEL`, `ECHO`, `LOAD`, or the name `CD`): it does not find a `GND`
+in uppercase in their line, and the node is connected to nothing. Rename the element, or write `0`.
+Libraries of `ModelSource::include` are not read by `to_spice`; the part macros check them
+([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section
+4).
 
 ## 5. Running ngspice
 

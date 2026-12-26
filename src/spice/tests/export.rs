@@ -625,3 +625,52 @@ fn test_unknown_spice_params() {
         [] as [String; 0]
     );
 }
+
+/// A port named `GND` (in any case) must be on the ground, also one made it by an option.
+#[test]
+fn test_gnd_port_not_grounded() {
+    let to_spice = |header: &str, declared: Option<[&str; 2]>, options: &SpiceOptions| {
+        let model = match declared {
+            Some(_) => ModelSource::include(concat!(env!("CARGO_MANIFEST_DIR"), "/p.lib")),
+            None => ModelSource::inline("p", format!("{header}\nR1 in GND 1k\n.ends")),
+        };
+        let mut element = SpiceElement::new('X', ["1", "2"], "p").with_model(model);
+        if let Some(ports) = declared {
+            element = element.with_declared_ports(ports);
+        }
+        let mut circuit = CircuitBuilder::new();
+        let part = circuit.instantiate_part(CustomPart {
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        });
+        let r = circuit.instantiate_part(Resistor("1k"));
+        circuit.label(part["2"], NetLabel::global("AGND"));
+        circuit.connect(part["1"], r["1"]);
+        circuit.label(r["2"], NetLabel::global("GND"));
+        let netlist = circuit.build(&()).to_netlist().unwrap();
+        match netlist.to_spice_with(options) {
+            Ok(_) => vec![],
+            Err(errors) => errors.errors.into_iter().map(|e| e.kind).collect(),
+        }
+    };
+    let error = |port: &str| CircuitErrorKind::GndPortNotGrounded {
+        ref_name: "X1".into(),
+        pin_id: "2".into(),
+        net: "AGND".into(),
+        subcircuit: "p".into(),
+        port: port.into(),
+    };
+    let default = SpiceOptions::new();
+    for (header, port) in [
+        (".subckt p in GND", "GND"),
+        (".subckt p in gnd", "gnd"),
+        (".SUBCKT P in Gnd PARAMS: x=1", "Gnd"),
+    ] {
+        assert_eq!(to_spice(header, None, &default), [error(port)], "{header}");
+        let grounded = SpiceOptions::new().ground_net("AGND");
+        assert_eq!(to_spice(header, None, &grounded), [], "{header}");
+    }
+    assert_eq!(to_spice(".subckt p in ref", None, &default), []);
+    assert_eq!(to_spice("", Some(["in", "GND"]), &default), [error("GND")]);
+    assert_eq!(to_spice("", Some(["in", "ref"]), &default), []);
+}

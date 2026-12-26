@@ -216,6 +216,15 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - whitespace, a leading `$` (after whitespace it starts a comment), and a leading `//`.
   - Non-ASCII characters are replaced (`/é` becomes `/__`), so different names can be merged.
 
+- Words that ngspice 44.2 misreads in a node name: with `B1 o 0 V=V(/x/limit)`, `limit` is read as the
+  function (`ERROR: Incomplete function limit`, and a syntax error if the expression has a function, as
+  `max(V(/x/limit), 0)`), as are `gauss`, `agauss`, `unif` and `aunif`; with `temper`, ngspice
+  crashes. It replaces them in the text of the expression (`inp.c`) where `search_identifier`
+  (`inpcom.c`) finds them, delimited by operators: `: ! & | \ ? * - + / ^` delimit, but `_ . # $ @` do not.
+  Other names of functions and variables (`time`, `hertz`, `max`, `pwl`, `v`, ...) are read correctly.
+  `spice_node_name` adds a `_`, the only difference from the names KiCad writes. The test
+  `simulate_misread_names` (`src/spice/tests/devices.rs`) runs all of them.
+
   A leading `*` or `+` only matters at the start of a line, so `+5V` and `*a` work as nodes.
   `#` `:` `@` `.` `!` `&` `|` `\` `?` and a `$` inside a name also work.
   Hierarchical names with `/` and `-` (`/amp/in`, `Net-_U1-+_`) work as element nodes.
@@ -370,7 +379,16 @@ Verified with ngspice 44.2:
 
 - A node named `gnd` is the ground (node 0) everywhere, also as a port of a subcircuit:
   in `.subckt sub gnd`, elements on `gnd` connect to the ground, not to the node the port is
-  connected to. Generated subcircuits name their reference port `ref` instead.
+  connected to. Generated subcircuits name their reference port `ref` instead, and `to_spice`
+  reports a port `GND` that is not on the ground (`GndPortNotGrounded`). `set no_auto_gnd` in `.spiceinit`
+  makes `gnd` a node like the others, but is not used: a `GND` that is not a port then floats, silently,
+  in the models relying on it, and `.global gnd` to connect them takes precedence over the port again.
+- ngspice replaces `gnd` in lowercase only, after changing the lines to lowercase except those
+  that start like some commands (`inp_read` in `inpcom.c`). In a line `CD in GND 4p`, or one of an
+  element whose name starts with `CODEMODEL`, `ECHO` or `LOAD`, `GND` becomes a node `gnd` without
+  another connection (`listing e` shows `c.x1.cd s gnd 4p`), and at most `singular matrix: check node gnd`
+  is printed. `gnd` in lowercase, a tab after `CD` and a `GND` on a continuation line are read correctly.
+  `to_spice` warns (`FloatingGnd`).
 - `dac_bridge` ignores a differential output (`[%vd(out ref)]`): its output is relative to the
   ground. cuprite_wire puts unity-gain `E` sources around the bridges instead.
 - `d_cosim` takes `NULL` for a missing port vector; an empty vector `[]` is an error

@@ -422,7 +422,8 @@ them next to the errors (`errors` and `warnings` fields), and its `Display` prin
 the warnings, since a warning may explain an error (a net with several names next to a duplicate
 net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
-`DnpSimulated`, `ToleranceNotInTransient`, `UnknownGroundNet`, `MisreadLimitFunction`;
+`DnpSimulated`, `ToleranceNotInTransient`, `UnknownGroundNet`, `MisreadLimitFunction`,
+`FloatingGnd`, `InnerGndPort`;
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2) are in
 `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report. Later
 steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,

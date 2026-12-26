@@ -368,6 +368,23 @@ pub enum CircuitErrorKind {
         /// The pin ID not used by the SPICE model.
         pin_id: String,
     },
+    /// A pin is on a port named `GND` (in any case) of its SPICE subcircuit, but its net is not the
+    /// ground of the SPICE netlist. ngspice reads `GND` as the ground even as a port, so the model
+    /// would be simulated as if the pin were grounded, without an error. Rename the port in the
+    /// model, or add the net with
+    /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net) if it is a ground.
+    GndPortNotGrounded {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// The pin ID.
+        pin_id: String,
+        /// The name of the net of the pin.
+        net: String,
+        /// The name of the subcircuit.
+        subcircuit: String,
+        /// The port, as written in the subcircuit.
+        port: String,
+    },
     /// The name of a net cannot be used as a SPICE node name.
     InvalidSpiceNodeName {
         /// The net name.
@@ -648,6 +665,18 @@ impl fmt::Display for CircuitErrorKind {
                     "SPICE element names {name:?} and {other:?} differ only in case"
                 )
             }
+            CircuitErrorKind::GndPortNotGrounded {
+                ref_name,
+                pin_id,
+                net,
+                subcircuit,
+                port,
+            } => {
+                write!(
+                    f,
+                    "{ref_name}: pin {pin_id:?} on the net {net:?} is the port {port:?} of the SPICE subcircuit {subcircuit}, which ngspice connects to the ground instead (rename the port in the model, e.g. to `REF`, or use `SpiceOptions::ground_net({net:?})` if the net is a ground)"
+                )
+            }
             CircuitErrorKind::SpiceModelConflict { name } => {
                 write!(
                     f,
@@ -814,6 +843,29 @@ pub enum CircuitWarningKind {
         /// The name of the model, or of the element.
         name: String,
     },
+    /// Elements of a model have a node `GND` that is not the ground: ngspice keeps the case of
+    /// lines that start like one of its commands (`CD `, `CODEMODEL`, `ECHO`, `LOAD`), and only reads
+    /// `gnd` in lowercase as the ground. The node floats, without an error. Rename the
+    /// elements in the model, or write `0` or `gnd`.
+    FloatingGnd {
+        /// The name of the model.
+        model: String,
+        /// The names of the elements.
+        elements: Vec<String>,
+    },
+    /// A model connects a port named `GND` (in any case) of a subcircuit it uses to a node that is
+    /// not the ground. ngspice reads `GND` as the ground even as a port, so the subcircuit
+    /// ignores the node, without an error. Rename the port in the model.
+    InnerGndPort {
+        /// The name of the subcircuit with the element.
+        model: String,
+        /// The name of the `X` element.
+        element: String,
+        /// The name of the subcircuit with the port.
+        subcircuit: String,
+        /// The node, as written in the model.
+        node: String,
+    },
 }
 
 impl fmt::Display for CircuitWarningKind {
@@ -859,6 +911,20 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::MisreadLimitFunction { name } => write!(
                 f,
                 "{name} uses `LIMIT(x, lo, hi)`, which is 0 or a random value outside ngspice's PSpice mode (mark a PSpice model with `ModelSource::pspice`, or write `min(max(x, lo), hi)`)"
+            ),
+            CircuitWarningKind::FloatingGnd { model, elements } => write!(
+                f,
+                "the node `GND` of {} in the SPICE model {model:?} floats: ngspice reads the line as a command and does not find the ground in it (rename the element, or write `0`)",
+                elements.join(", ")
+            ),
+            CircuitWarningKind::InnerGndPort {
+                model,
+                element,
+                subcircuit,
+                node,
+            } => write!(
+                f,
+                "{element} in the SPICE model {model:?} connects the port `GND` of {subcircuit:?} to {node:?}, but ngspice connects it to the ground (rename the port in the model, e.g. to `REF`)"
             ),
         }
     }

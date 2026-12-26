@@ -9,7 +9,9 @@ use std::{
     path::PathBuf,
 };
 
-use cuprite_wire_kicad_lib::spice_lib::misreads_limit;
+use cuprite_wire_kicad_lib::spice_lib::{
+    InnerGndPort, floating_gnd_elements, instance_args, misreads_limit,
+};
 
 use crate::{
     error::{
@@ -323,12 +325,26 @@ struct PendingLine<'a> {
     name: String,
     nets: Vec<usize>,
     args: String,
+    /// The pins on ports named `GND`.
+    gnd_ports: Vec<GndPort>,
+    /// The ports `GND` in its model that are not on the ground, or only if the net is.
+    inner_gnd: Vec<(InnerGndPort, Option<usize>)>,
     /// The pins of the nodes, if the currents of the terminals are measured.
     measured_pins: Option<Vec<String>>,
     /// The trace of the component.
     trace: &'a Trace,
     #[cfg(feature = "shared-ngspice")]
     cosim_device: Option<crate::spice::cosim::CosimDevice>,
+}
+
+/// A pin on a port named `GND` of a subcircuit, which ngspice reads as the ground.
+struct GndPort {
+    ref_name: String,
+    pin_id: String,
+    /// The index of the net of the pin.
+    net: usize,
+    subcircuit: String,
+    port: String,
 }
 
 /// The models used by the elements.
@@ -338,6 +354,8 @@ struct Models<'a> {
     dialects: BTreeSet<(SpiceDialect, bool)>,
     /// Lowercase name -> inline definition.
     inline: BTreeMap<String, InlineModel<'a>>,
+    /// Lowercase name of an included model -> its elements with a floating node `GND`.
+    floating_gnd: BTreeMap<String, CircuitWarning>,
 }
 
 struct InlineModel<'a> {
@@ -385,6 +403,28 @@ impl<'a> Models<'a> {
         }
     }
 
+    /// Adds the elements with a floating node `GND` of the included model of `element`, used by the
+    /// component at `trace`.
+    fn add_floating_gnd(&mut self, element: &SpiceElement, trace: &Trace) {
+        if element.floating_gnd.is_empty() {
+            return;
+        }
+        let model = instance_args(&element.args).map_or_else(String::new, |(name, _)| name);
+        let elements = element.floating_gnd.clone();
+        self.floating_gnd
+            .entry(model.to_ascii_lowercase())
+            .or_insert_with(|| floating_gnd(model, elements, trace));
+    }
+
+    /// The warnings about the nodes `GND` of the models that ngspice does not read as the ground.
+    fn floating_gnds(&self) -> Vec<CircuitWarning> {
+        let inline = self.inline.values().filter_map(|model| {
+            let elements = floating_gnd_elements(&model.text);
+            (!elements.is_empty()).then(|| floating_gnd(model.name.clone(), elements, model.trace))
+        });
+        self.floating_gnd.values().cloned().chain(inline).collect()
+    }
+
     /// The warnings about PSpice's `LIMIT` in the inline models and the arguments of `lines`, unless
     /// ngspice reads the whole deck in its PSpice mode or a model defines the function.
     fn misread_limits(&self, lines: &[PendingLine]) -> Vec<CircuitWarning> {
@@ -410,6 +450,42 @@ impl<'a> Models<'a> {
     }
 }
 
+/// The warnings about the ports `GND` in the models that are not on the ground with the node names
+/// `nodes`, once for each line of a model.
+fn inner_gnd_warnings(
+    lines: &[PendingLine],
+    nodes: &BTreeMap<usize, String>,
+) -> Vec<CircuitWarning> {
+    let mut reported = HashSet::new();
+    let mut warnings = Vec::new();
+    for line in lines {
+        for (inner, net) in &line.inner_gnd {
+            if net.is_some_and(|net| nodes[&net] == GROUND)
+                || !reported.insert((&inner.within, &inner.element))
+            {
+                continue;
+            }
+            warnings.push(CircuitWarning::new(
+                CircuitWarningKind::InnerGndPort {
+                    model: inner.within.clone(),
+                    element: inner.element.clone(),
+                    subcircuit: inner.subcircuit.clone(),
+                    node: inner.node.clone(),
+                },
+                line.trace.clone(),
+            ));
+        }
+    }
+    warnings
+}
+
+fn floating_gnd(model: String, elements: Vec<String>, trace: &Trace) -> CircuitWarning {
+    CircuitWarning::new(
+        CircuitWarningKind::FloatingGnd { model, elements },
+        trace.clone(),
+    )
+}
+
 /// Writes the line of an element: its name, its nodes and the arguments, if any.
 pub(crate) fn write_element_line(
     f: &mut impl fmt::Write,
@@ -433,6 +509,10 @@ pub(crate) fn write_element_line(
 /// `Net-(U1-~{CS})` -> `Net-_U1-_CS_`),
 /// a leading `//` (a comment in ngspice) becomes `/root/`, and the ground net (`GND` in any case, or `0`)
 /// becomes [`GROUND`].
+///
+/// Unlike KiCad, it adds a `_` to the words `limit`, `temper`, `gauss`, `agauss`, `unif` and `aunif` (in
+/// any case) in the name (`/x/LIMIT` -> `/x/LIMIT_`): ngspice reads them as its functions in the
+/// expression of a `B` source with the voltage of the node, and fails or crashes.
 pub fn spice_node_name(net_name: &str) -> String {
     let name: String = strip_markup(&unescape_name(net_name))
         .chars()
@@ -445,10 +525,35 @@ pub fn spice_node_name(net_name: &str) -> String {
     if name == GROUND || name.eq_ignore_ascii_case("GND") {
         GROUND.to_string()
     } else if let Some(rest) = name.strip_prefix("//") {
-        format!("/root/{rest}")
+        escape_functions(&format!("/root/{rest}"))
     } else {
-        name
+        escape_functions(&name)
     }
+}
+
+/// The words ngspice 44.2 looks for in the text of an expression without regard to the `V(...)`
+/// they are in (`inp_parse_temper` and `eval_agauss` in `inp.c`). Other names of functions and
+/// variables are safe.
+const MISREAD_WORDS: [&str; 6] = ["limit", "temper", "gauss", "agauss", "unif", "aunif"];
+
+/// `name` with a `_` after each of [`MISREAD_WORDS`] in it. They are delimited as ngspice does it
+/// (`search_identifier` in `inpcom.c`), by the characters of operators.
+fn escape_functions(name: &str) -> String {
+    let mut escaped = String::new();
+    for piece in name.split_inclusive(is_operator) {
+        let word = piece.trim_end_matches(is_operator);
+        escaped.push_str(word);
+        if MISREAD_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w)) {
+            escaped.push('_');
+        }
+        escaped.push_str(&piece[word.len()..]);
+    }
+    escaped
+}
+
+/// Whether ngspice reads `c` as an operator in an expression, as far as it can be in a node name.
+fn is_operator(c: char) -> bool {
+    "+-*/^:?!&|\\".contains(c)
 }
 
 /// The text of `name` without KiCad's markup: an overbar `~{..}` becomes `~` and its text, a
@@ -826,10 +931,19 @@ impl<'a> Conversion<'a> {
             for model in &element.models {
                 self.models.add(model, &component.trace, &mut self.errors);
             }
+            self.models.add_floating_gnd(element, &component.trace);
             self.lines.push(PendingLine {
                 name: name.clone(),
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
+                gnd_ports: gnd_ports(component, element, &net),
+                inner_gnd: (element.inner_gnd_ports().into_iter())
+                    .map(|inner| {
+                        let pin_id = inner.port.and_then(|port| element.nodes.get(port));
+                        let net = pin_id.map(|pin_id| net(pin_id));
+                        (inner, net)
+                    })
+                    .collect(),
                 measured_pins: (measured && terminals::DEVICES.contains(&element.device))
                     .then(|| element.nodes.clone()),
                 trace: &component.trace,
@@ -839,6 +953,30 @@ impl<'a> Conversion<'a> {
         }
         self.instances.insert(component.instance_path(), names);
     }
+}
+
+/// The pins of `component` on the ports named `GND` of the subcircuit of `element`.
+fn gnd_ports(
+    component: &Component,
+    element: &SpiceElement,
+    net: impl Fn(&str) -> usize,
+) -> Vec<GndPort> {
+    let Some((subcircuit, ports)) = element.gnd_ports() else {
+        return Vec::new();
+    };
+    ports
+        .into_iter()
+        .filter_map(|(index, port)| {
+            let pin_id = element.nodes.get(index)?;
+            Some(GndPort {
+                ref_name: component.ref_name.clone(),
+                pin_id: pin_id.clone(),
+                net: net(pin_id),
+                subcircuit: subcircuit.clone(),
+                port,
+            })
+        })
+        .collect()
 }
 
 impl Netlist {
@@ -905,6 +1043,7 @@ impl Netlist {
         } = self.convert_components(options);
 
         warnings.extend(models.misread_limits(&lines));
+        warnings.extend(models.floating_gnds());
 
         let nodes = self.resolve_nodes(
             lines.iter().flat_map(|line| line.nets.iter().copied()),
@@ -918,6 +1057,8 @@ impl Netlist {
                 Trace::default(),
             ));
         }
+        warnings.extend(inner_gnd_warnings(&lines, &nodes));
+        self.check_gnd_ports(&lines, &nodes, &mut errors);
         check_element_names(
             lines.iter().map(|line| (line.name.as_str(), line.trace)),
             &mut errors,
@@ -957,6 +1098,37 @@ impl Netlist {
                 cosim_devices: elements.cosim_devices,
             },
         )
+    }
+
+    /// Reports the pins on ports named `GND` whose net is not the ground in `nodes`, once each.
+    fn check_gnd_ports(
+        &self,
+        lines: &[PendingLine],
+        nodes: &BTreeMap<usize, String>,
+        errors: &mut Vec<CircuitError>,
+    ) {
+        let mut reported = HashSet::new();
+        for line in lines {
+            for port in &line.gnd_ports {
+                if nodes[&port.net] == GROUND || !reported.insert((&port.ref_name, &port.pin_id)) {
+                    continue;
+                }
+                let net = &self.nets[port.net];
+                errors.push(
+                    CircuitError::new(
+                        CircuitErrorKind::GndPortNotGrounded {
+                            ref_name: port.ref_name.clone(),
+                            pin_id: port.pin_id.clone(),
+                            net: net.name.clone(),
+                            subcircuit: port.subcircuit.clone(),
+                            port: port.port.clone(),
+                        },
+                        line.trace.clone(),
+                    )
+                    .with_note("the net is named here", net.trace.clone()),
+                );
+            }
+        }
     }
 
     /// Checks the components and collects what they add to the SPICE netlist.
@@ -1226,7 +1398,8 @@ impl SpiceNetlist {
 
     /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
-    /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`]), a
+    /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`],
+    /// [`CircuitWarningKind::FloatingGnd`], [`CircuitWarningKind::InnerGndPort`]), a
     /// tolerance has no effect in a transient analysis
     /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
@@ -1494,6 +1667,16 @@ mod tests {
             ("/~{open", "/_{open"),
             ("/a{b}", "/a{b}"),
             ("/~{}", "/_"),
+            // Words ngspice misreads, as it delimits them.
+            ("/x/limit", "/x/limit_"),
+            ("LIMIT", "LIMIT_"),
+            ("TEMPER/limit", "TEMPER_/limit_"),
+            ("Net-(U1-GAUSS-Pad1)", "Net-_U1-GAUSS_-Pad1_"),
+            ("Net-(U1-LIMIT)", "Net-_U1-LIMIT_"),
+            ("board:Unif", "board:Unif_"),
+            ("{slash}{slash}aunif", "/root/aunif_"),
+            ("/limit_", "/limit_"),
+            ("/x#1/i_limit.1", "/x#1/i_limit.1"),
         ];
         for (net, node) in cases {
             assert_eq!(spice_node_name(net), node, "{net}");
