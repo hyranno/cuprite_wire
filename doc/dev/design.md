@@ -57,11 +57,11 @@ kind go there, not into macro options, so that there is one place to look for th
   would be given for every correct part too.
 - A pin that is `unused` but connected (`UnusedPinsConnected`) is a warning, silenced by naming the pin
   (`ignored`): `unused` alone cannot tell a pin that is not connected from one known to be missing in the
-  model. The pins missing from `Sim.Pins` are treated alike; only 4 of the 356 symbols of KiCad 10
-  with `Sim.Pins` have one that is not `power_in` or `no_connect` (substrates and mounting pins).
-  `power_in` is left out because many models have no supply pins, and a warning for each of them would
-  hide the others. An element of the part itself on the net does not count: a pin tied to its
-  neighbour in the layout is common.
+  model. The pins missing from `Sim.Pins` are treated alike; only 4 of the 364 symbols of
+  KiCad 10.0.8 with `Sim.Pins` (derived ones included) have one that is not `power_in` or
+  `no_connect` (substrates and mounting pins). `power_in` is left out because many models have no
+  supply pins, and a warning for each of them would hide the others. An element of the part itself
+  on the net does not count: a pin tied to its neighbour in the layout is common.
 - A model library that may be missing (`deferred`, `external`) is in section 17.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
@@ -833,9 +833,9 @@ component, one reference, one model. The units are a view of its pins, not parts
   (`UnplacedUnitPinsFloating`): floating inputs make ngspice fail ("singular matrix"), and a
   SPICE test bench is often not checked by ERC. The check is connectivity, not pin types: a part
   from `spice_part!` has no types, and a floating input of any type stops ngspice. These violations
-  are per part, so `erc_allow` (per net) and `erc_allow_pin` do not apply; `ErcSettings` sets their severity. KiCad's
-  rules about units of one symbol that differ (`different_unit_net`, `different_unit_footprint`, ...)
-  cannot occur with one part and are not implemented.
+  are per part, so `erc_allow` (per net) and `erc_allow_pin` do not apply; `ErcSettings` sets their
+  severity. KiCad's rules about units of one symbol that differ (`different_unit_net`,
+  `different_unit_footprint`, ...) cannot occur with one part and are not implemented.
 - **Units and SPICE models are independent**: a part simulated with one model per unit uses
   `sim: [...]` with suffixes as before; the units do not choose the model.
 
@@ -1001,7 +1001,8 @@ Not checked:
   that a forgotten or a wrong signal is a compile error. Rejected: connecting two different types by the
   names of their values, with a function that renames them. It cannot tell a signal that is left out on
   purpose from a forgotten one, and `BoardPortNotConnected` reports those of boards only: between
-  subcircuits, ERC finds them only by the pins behind them. The signals that two blocks share can be a field of the same type instead.
+  subcircuits, ERC finds them only by the pins behind them. The signals that two blocks share can be
+  a field of the same type instead.
 - **The derive of `Interface` takes arrays apart itself**: a trait implementation for `[I; N]` with
   `I: Interface<T>` would overlap the one for `[T; N]`. So `[SpiPorts<T>; 2]` is a field of an interface, but
   no interface by itself; the error of the compiler has a note about it.
@@ -1056,9 +1057,9 @@ Not checked:
 - **`{` in a label is allowed only in closed text markup** (`check_markup`), so that the escaped names stay
   distinct: `~{slash}` is refused, as the label `~/` is escaped to it. Instance names have no markup: they
   become the names of sheets, and nobody has asked for it.
-- **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead of a panic or
-  a `Result` in the middle of a chain of calls. The part has no footprint meanwhile, so that a hand-written
-  part around it does not export the original one.
+- **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead
+  of a panic or a `Result` in the middle of a chain of calls. The part has no footprint meanwhile,
+  so that a hand-written part around it does not export the original one.
 - **References are kept by instance path** (`BuiltCircuit::with_references`,
   `src/circuit/references.rs`), as the snapshot already has both, and after `build`, as the paths are
   known only then. The numbering of a circuit and of each board alone is the same function
@@ -1218,11 +1219,12 @@ Not checked:
     that the part lacks, and nothing else tells. Pads without a number cannot be on a net and are left out.
   - If the directory of KiCad's libraries does not exist, that is one error naming the libraries needed,
     not one for each component.
-- **The reader of KiCad's files accepts `)filter_ratio 0.9)`**, without the `(`. The release candidates 2 and 3 of
-  KiCad 9.0.0 (January and February 2025) wrote the teardrops of pads so; 9.0.0-rc1, 9.0.0 and newer do not
-  (`formatTeardropParameters` in `pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp` at these tags, read for
-  reference only). KiCad reads such files, and a footprint of its demo `royalblue54L_feather` is one. Other
-  unbalanced parentheses stay errors.
+- **The reader of KiCad's files accepts `)filter_ratio 0.9)`**, without the `(`. The release
+  candidates 2 and 3 of KiCad 9.0.0 (January and February 2025) wrote the teardrops of pads so;
+  9.0.0-rc1, 9.0.0 and newer do not (`formatTeardropParameters` in
+  `pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.cpp` at these tags, read for reference only). KiCad
+  reads such files, and a footprint of its demo `royalblue54L_feather` is one. Other unbalanced
+  parentheses stay errors.
 - **`cargo cuprite check-board` compares a board with the netlist**, as an import forgotten after a change
   of the circuit shows nowhere else. `kicad-cli pcb drc --schematic-parity` compares with a KiCad
   schematic, which there is none of.

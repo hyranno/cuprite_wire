@@ -216,18 +216,19 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - whitespace, a leading `$` (after whitespace it starts a comment), and a leading `//`.
   - Non-ASCII characters are replaced (`/é` becomes `/__`), so different names can be merged.
 
-- Words that ngspice 44.2 misreads in a node name: with `B1 o 0 V=V(/x/limit)`, `limit` is read as the
-  function (`ERROR: Incomplete function limit`, and a syntax error if the expression has a function, as
-  `max(V(/x/limit), 0)`), as are `gauss`, `agauss`, `unif` and `aunif`; with `temper`, ngspice
-  crashes. It replaces them in the text of the expression (`inp.c`) where `search_identifier`
-  (`inpcom.c`) finds them, delimited by operators: `: ! & | \ ? * - + / ^` delimit, but `_ . # $ @` do not.
-  Other names of functions and variables (`time`, `hertz`, `max`, `pwl`, `v`, ...) are read correctly.
-  `spice_node_name` adds a `_`, the only difference from the names KiCad writes. The test
-  `simulate_misread_names` (`src/spice/tests/devices.rs`) runs all of them.
-
   A leading `*` or `+` only matters at the start of a line, so `+5V` and `*a` work as nodes.
   `#` `:` `@` `.` `!` `&` `|` `\` `?` and a `$` inside a name also work.
   Hierarchical names with `/` and `-` (`/amp/in`, `Net-_U1-+_`) work as element nodes.
+- Words that ngspice 44.2 misreads in a node name: with `B1 o 0 V=V(/x/limit)`, `limit` is read as the
+  function, as are `gauss`, `agauss`, `unif` and `aunif`. ngspice prints
+  `ERROR: Incomplete function limit` and goes on, or stops with a syntax error (or crashes) if more
+  parentheses follow, as in `V(/x/limit)*(1+2)`. With `temper`, as in `B1 o 0 V=V(/x/temper)`, it may
+  crash (seen in nearly all runs of this line, but not with `V(/x/temper)*2`). It replaces the words in the
+  text of the expression (`inp.c`) where `search_identifier` (`inpcom.c`) finds them, delimited by
+  operators: `: ! & | \ ? * - + / ^` delimit, but `_ . # $ @` do not. Other names of functions and
+  variables (`time`, `hertz`, `max`, `pwl`, `v`, ...) are read correctly. `spice_node_name` adds a `_`,
+  the only difference from the names KiCad writes. The test `simulate_misread_names`
+  (`src/spice/tests/devices.rs`) runs all of them.
 - Because ngspice is case-insensitive, two different net names that differ only in case
   are **silently merged** into one node. `to_spice` reports such a pair as an error
   (`SpiceNodeCollision`).
@@ -235,9 +236,10 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   depending on the power symbol's value. Every circuit needs a ground reference.
 - Floating nodes / no DC path to ground: ngspice 44 falls back to gmin/source stepping and
   "transient op", and may report a plausible-looking operating point instead of failing.
-  ERC finds unconnected pins and nets that connect only capacitors (`NoDcPath`), but not every missing DC
-  path, since the paths inside a model are not known from the netlist; ngspice prints a warning for it, which `Simulation::warnings` returns
-  (section 6.8, [`design.md`](design.md#12-errors-warnings-and-what-is-not-checked) section 12).
+  ERC finds unconnected pins and nets that connect only capacitors (`NoDcPath`), but not every
+  missing DC path, since the paths inside a model are not known from the netlist; ngspice prints a
+  warning for it, which `Simulation::warnings` returns (section 6.8,
+  [`design.md`](design.md#12-errors-warnings-and-what-is-not-checked) section 12).
 
 ## 5. Models and subcircuits
 
@@ -484,14 +486,15 @@ Verified with ngspice 44.2:
   per decade), but takes a cruder difference at the ends (it was negative at the last point of
   three RC stages).
 - `wrdata` after a `tran` with a `tstart` writes only the points from `tstart` on. With `uic` and no
-  initial conditions, the first point of an RC low-pass driven by 1 V DC through 10 kΩ is 1e-4 V at
-  the capacitor, not exactly 0.
+  initial conditions, the first point of an RC low-pass driven by 1 V DC (10 kΩ and 100 pF,
+  `tran 10n 1u uic`) is 1e-4 V at the capacitor, not exactly 0.
 - The first point of a `tran` with `uic` is one small time step after time 0, for the callbacks of the
-  shared library too: 1e-11 s for `tran 10n 1u uic` with an RC low-pass, 1e-10 s for
-  `tran 10n 1.1u uic` with the devices of `test_uic_starts_at_first_point`. No point at time 0 is
-  given, unlike without `uic`. With a `tstart`, the first point is at about the `tstart`, with or
-  without `uic` (`tran 10n 1u 0.5u uic`). So the time of the first point does not tell the two apart,
-  and the co-simulation reads them from the `tran` command.
+  shared library too: for `tran 10n 1u uic` with an RC low-pass, 1e-10 s with a DC or `SIN` source and
+  1e-11 s with a `PULSE` with edges of 1 ns. No point at time 0 is given
+  (`test_uic_starts_at_first_point` in `src/spice/cosim/tests.rs`), unlike without `uic`. With a
+  `tstart`, the first point is at about the `tstart`, with or without `uic`
+  (`tran 10n 1u 0.5u uic`). So the time of the first point does not tell the two apart, and the
+  co-simulation reads them from the `tran` command.
 
 ### 6.5 Temperature and the operating point
 
@@ -637,9 +640,9 @@ Verified with ngspice 44.2:
   `.ic v(nosuch)=1` prints `Warning : IC on non-existent node - nosuch, ignored` (with a space
   before the colon) and the line of the deck on the next line (`   Please check line .ic ...`).
 - Names of nodes in these messages, which `src/spice/location.rs` looks up, are in lowercase: the node of a net
-  (`/mid`), a node in a subcircuit (`xu1.mid`, `xu1.x2.q`), or the current of a voltage source (`v2#branch`, in a
-  subcircuit `v.xu1.v5#branch`). A device is named as `trouble with <model>-instance <device>` (from the
-  source, `CKTtrouble`; not seen in a run).
+  (`/mid`), a node in a subcircuit (`xu1.mid`, `xu1.x2.q`), or the current of a voltage source
+  (`v2#branch`, in a subcircuit `v.xu1.v5#branch`). A device is named as
+  `trouble with <model>-instance <device>` (from the source, `CKTtrouble`; not seen in a run).
 - `x^3`, `x**3` and `pow(x,3)` in a `B` source are `|x|^3` in the default mode: with `V1 a 0 -2`,
   `B1 b 0 V=V(a)^3` gives 8. `pwr(V(a),3)` and `V(a)*V(a)*V(a)` give -8.
 - Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an

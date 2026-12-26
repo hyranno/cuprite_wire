@@ -32,7 +32,7 @@ Only R, C, L and X (with an inline `.subckt`) elements are supported.
 
 With --library-symbols, the components use their library symbols (`libsource`, looked up in
 `libs/symbols` and the installed KiCad libraries) instead of synthesized ones, with one symbol
-instance per unit, and every pin is connected by a label with its net's name placed on the pin
+instance per unit (with the unique ids of the netlist), and every pin is connected by a label with its net's name placed on the pin
 (single-pin nets of automatic names get none, so KiCad names them). This checks the pin numbers,
 names and types of parts generated from the libraries by `kicad_part!`. With --spice as well,
 the symbols keep their own Sim.* fields, so the elements KiCad derives from them are compared
@@ -78,7 +78,7 @@ DROPPED_FIELDS = {'"Footprint"', '"Datasheet"', '"Description"'}
 # With --library-symbols: the simulation model is written to the SPICE deck, not to the .net.
 LIBRARY_KNOWN_DIFFERENCES = {
     "Sim.* fields and properties": "not written to the .net (except for the `sim` block of kicad_part!)",
-    "tstamps of units 2..": "derived from the component's UUID; the synthesized units have their own",
+    "order of the tstamps of several units": "the first unit first; KiCad writes the smallest one last",
     "ki_* fields": "not written",
 }
 SIM_PROPERTY = re.compile(r'"Sim[._][^"]*"')
@@ -372,10 +372,9 @@ def normalize(tree, ours, library_symbols=False):
                 if has_libsource.get(ref):
                     kept.append([i for i in item if not (isinstance(i, list) and i[0] == "description")])
             elif library_symbols and item[0] == "tstamps":
-                # The unit sharing the unique id of our component (KiCad sorts them).
-                ours_tstamps = children(our_comps[ref], "tstamps") if ref in our_comps else []
-                mine = ours_tstamps[0][1] if ours_tstamps else None
-                kept.append([item[0], mine if mine in item[1:] else item[1]])
+                # Those of the units, in another order.
+                mine = next(iter(children(our_comps.get(ref, []), "tstamps")), item)
+                kept.append(mine if sorted(mine) == sorted(item) else item)
             elif kicad10 and item[0] == "units":
                 pass
             elif item[0] == "property" and library_symbols and SIM_PROPERTY.fullmatch(value(item, "name") or ""):
@@ -656,8 +655,9 @@ def synthesize_library(path, project, sim_excluded=None):
             sim_flag = next((f[1] for f in children(symbol, "exclude_from_sim")), "no")
         units = symbol_units(symbol)
         shared = units.pop(0, [])
-        uid = netlist.components[ref].path.rsplit("/", 1)[1]
-        for unit in sorted(units) or [1]:
+        uids = children(comp, "tstamps")[0][1:]
+        for index, unit in enumerate(sorted(units) or [1]):
+            uid = uids[index] if index < len(uids) else new_uuid()
             out.append(f"(symbol (lib_id {quote(':'.join(lib_id))}) (at {mm(x)} {mm(y)} 0) (unit {unit}) "
                        f"(exclude_from_sim {sim_flag}) "
                        f"(in_bom {'no' if 'exclude_from_bom' in flags else 'yes'}) "
@@ -685,7 +685,6 @@ def synthesize_library(path, project, sim_excluded=None):
                 out.append(f"({kind} {quote(text)}{shape} (at {mm(x + px)} {mm(y - py)} 0) "
                            f"(effects (font (size 1.27 1.27)) (justify left bottom)) (uuid {quote(new_uuid())}))")
             x += COMPONENT_PITCH
-            uid = new_uuid()
     multi_pin_auto = sorted(n for n, nodes in nets.items()
                             if n.startswith(("Net-(", "unconnected-(")) and len(nodes) > 1)
     if multi_pin_auto:
