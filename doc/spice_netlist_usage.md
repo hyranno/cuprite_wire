@@ -501,7 +501,7 @@ section 5), converted as KiCad does, so that the deck can be compared with KiCad
 | `/OUT`, `/stage1/OUT`, `/RcStage#1/OUT` | unchanged |
 | `/amp/I{slash}O` | `/amp/I/O` (escapes undone) |
 | `Net-(R1-Pad2)`, `unconnected-(U1-NC-Pad7)`, `/a(b) c` | `Net-_R1-Pad2_`, `unconnected-_U1-NC-Pad7_`, `/a_b__c` (`% ( ) , [ ] < > ~` and whitespace -> `_`) |
-| `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
+| `Net-(U1-~{CS})`, `Net-(U1-V_{OUT})` | `Net-_U1-_CS_`, `Net-_U1-VOUT_` (KiCad's text markup in labels and pin names: `~{..}` -> `~..`, `_{..}` and `^{..}` -> their text) |
 | `GND` (any case), `0` | `0` (the ground) |
 | `/x/LIMIT`, `Net-(U1-TEMPER-Pad3)` | `/x/LIMIT_`, `Net-_U1-TEMPER_-Pad3_` (**not as KiCad**, below) |
 

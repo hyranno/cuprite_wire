@@ -12,6 +12,15 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// A hole for an M3 screw. The symbol has no pins: it is only placed on the board, and neither
+    /// simulated nor in the bill of materials.
+    pub struct MountingHole {
+        symbol: "Mechanical:MountingHole",
+        footprint: "MountingHole:MountingHole_3.2mm_M3",
+    }
+}
+
+kicad_part! {
     /// A 5 V linear regulator. The symbol has no model, so the example has one of its own.
     pub struct Regulator5V {
         symbol: "Regulator_Linear:AMS1117-5.0",

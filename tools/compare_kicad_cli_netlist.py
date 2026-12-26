@@ -428,7 +428,11 @@ def compare(path, work, env, library_symbols=False):
 
 def spice_node_name(net):
     """The SPICE node name of a net, by the rule of `spice_node_name` in src/spice/netlist.rs."""
-    name = re.sub(r"[%(),\[\]<>~\s]", "_", net.replace("{slash}", "/"))
+    name, markup = net.replace("{slash}", "/"), 1
+    while markup:
+        # The innermost markup first. `~` stands for the overbar until all of it is replaced.
+        name, markup = re.subn(r"([~_^])\{([^{}]*)\}", lambda m: "~" * (m[1] == "~") + m[2], name)
+    name = re.sub(r"[%(),\[\]<>~\s]", "_", name)
     if name == "0" or name.lower() == "gnd":
         return "0"
     name = "/root/" + name[2:] if name.startswith("//") else name

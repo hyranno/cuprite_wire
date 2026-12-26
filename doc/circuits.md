@@ -89,6 +89,7 @@ use cuprite_wire::parts::PartExt;
 
 c.instantiate_part(Resistor0603::new("10k").dnp());
 c.instantiate_part(Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL"));
+c.instantiate_part(Resistor0603::new("10k").with_footprint("Resistor_SMD:R_0805_2012Metric"));
 ```
 
 The methods return an `Overridden`, on which they can be chained. Its instance has the same pins as that of
@@ -97,7 +98,8 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 
 | Method | Overrides |
 |---|---|
-| `with_value`, `with_footprint` | the value, the footprint |
+| `with_value` | the value |
+| `with_footprint` | the footprint, as `"Library:Name"` or a `LibId`; another form is the error `InvalidFootprint` of `to_netlist`. Whether it exists is not checked here ([`kicad_part_macro.md`](kicad_part_macro.md#21-variants-of-a-part) section 2.1) |
 | `with_field` | a field: replaces that of the part or appends one; not the value or the footprint, which is the error `ReservedFieldName` |
 | `dnp`, `exclude_from_bom`, `exclude_from_board` | sets the flag |
 | `with_spice` | the SPICE description (below) |
@@ -413,7 +415,12 @@ or on each [board](boards.md#1-boards) (`supply/R1`).
 | (none) | - | `Net-(R1-Pad2)`, `Net-(U1-OUT)`, `unconnected-(U1-NC-Pad7)` |
 
 - Sheet paths are made from the instance names of the subcircuits (`/amp_left/stage#1/`).
-  `/` in names is written as `{slash}`, so `{` is not allowed in explicit names and labels.
+  `/` in names is written as `{slash}`, so `{` is not allowed in explicit names, nor in labels except
+  for text markup.
+- Labels can have KiCad's text markup: an overbar for a signal that is active low (`~{RESET}`), a subscript
+  (`V_{OUT}`) or a superscript (`x^{2}`). It is part of the name: `~{RESET}` and `RESET` are different nets.
+  In the simulation they are `_RESET` and `RESET`; two nets that would have the same node name there (`V_{OUT}`
+  and `VOUT`) are an error of `to_spice`.
 - A net with several names is not an error (as in KiCad). The name is chosen by:
   global over local (those outside the boards first), then the label in the shallower subcircuit
   instance, then the smallest name. A `MultipleNetNames` warning is reported, and the other names
@@ -454,7 +461,8 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 
 | Error | Cause |
 |---|---|
-| `InvalidName` | empty name or label, `#` in an explicit name, or `{` or a control character in an explicit name or label; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
+| `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
+| `InvalidFootprint` | a text given to `with_footprint` that is not `Library:Name` |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
 | `ForeignNode` | a node created by another builder (section 3) |
 | `AllowanceNotOnPin` / `RuleNotAboutPins` | `erc_allow_pin` with a node that is not a pin of a part in the (sub)circuit, or with a rule about nets or parts ([`erc.md`](erc.md#4-marks) section 4) |

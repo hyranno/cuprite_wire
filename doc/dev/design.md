@@ -1034,6 +1034,17 @@ Not checked:
     are not replaced (`IN+` as `in_p`): any rule would be a guess, and `pins` names such a pin.
   - The structs are named `<part>Nodes`, like `PartNodes`. `<part>Pins` was tried and collided with a type
     in the tests of this repository.
+- **`footprint_pads` lists the pads of a footprint that cannot be in the repository.** Reading another
+  footprint with the same pads and replacing its name with `with_footprint` was the way around, which put an
+  unrelated name into the code. A file that is there is compared with the list instead of being an error: the
+  author of the part has the file and the CI does not, and the code has to compile on both. A name that is
+  misspelled cannot be told from a file that is missing, so the file is not optional without the list.
+- **`{` in a label is allowed only in closed text markup** (`check_markup`), so that the escaped names stay
+  distinct: `~{slash}` is refused, as the label `~/` is escaped to it. Instance names have no markup: they
+  become the names of sheets, and nobody has asked for it.
+- **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead of a panic or
+  a `Result` in the middle of a chain of calls. The part has no footprint meanwhile, so that a hand-written
+  part around it does not export the original one.
 - **S-expressions are read and written by the project's own code.** Of the crates looked at,
   `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
   building a tree.

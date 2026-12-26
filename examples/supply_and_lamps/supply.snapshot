@@ -6,6 +6,34 @@ component /c_in C1
   symbol cuprite_basic:C
   description "Capacitor (cuprite_wire basic library)"
 
+component /hole1 H1
+  value MountingHole
+  footprint MountingHole:MountingHole_3.2mm_M3
+  symbol Mechanical:MountingHole
+  description "Mounting Hole without connection"
+  exclude_from_bom
+
+component /hole2 H2
+  value MountingHole
+  footprint MountingHole:MountingHole_3.2mm_M3
+  symbol Mechanical:MountingHole
+  description "Mounting Hole without connection"
+  exclude_from_bom
+
+component /hole3 H3
+  value MountingHole
+  footprint MountingHole:MountingHole_3.2mm_M3
+  symbol Mechanical:MountingHole
+  description "Mounting Hole without connection"
+  exclude_from_bom
+
+component /hole4 H4
+  value MountingHole
+  footprint MountingHole:MountingHole_3.2mm_M3
+  symbol Mechanical:MountingHole
+  description "Mounting Hole without connection"
+  exclude_from_bom
+
 component /j1 J1
   value Conn_01x04
   footprint Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical

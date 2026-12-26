@@ -3,3 +3,15 @@ error: footprint test:SOIC-8-EP has pads without a symbol pin: 9; list them in `
   |
 5 |         footprint: "test:SOIC-8-EP",
   |                    ^^^^^^^^^^^^^^^^
+
+error: the footprint test:R_0603 is in $DIR/crates/kicad_lib/tests/fixtures/footprints, and its pads are not those listed: 1, 2
+  --> tests/ui/footprint_pads.rs:14:25
+   |
+14 |         footprint_pads: ["1", "2", "3"],
+   |                         ^^^^^^^^^^^^^^^
+
+error: pad "1" is listed twice
+  --> tests/ui/footprint_pads.rs:23:36
+   |
+23 |         footprint_pads: ["1", "2", "1"],
+   |                                    ^^^

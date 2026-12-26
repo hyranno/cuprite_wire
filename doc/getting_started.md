@@ -377,8 +377,9 @@ from the board in it, or if a reference, value, field, footprint, flag (DNP, exc
 net of a pad differs. An automatic net name that changed counts too: the import updates it. Where only
 references or automatic net names differ, as after a part was added before the others, they are listed at the
 end. Of the path of a SPICE model (`Sim.Library`) only the name of the file is compared. A
-footprint linked to no component is a warning; for one you added by hand, such as a mounting hole, set
-"Not in schematic" in its properties. The placement and the tracks are not checked;
+footprint linked to no component is a warning; for one you added by hand, set
+"Not in schematic" in its properties, or make it a part of the circuit, as a mounting hole can be
+([`kicad_part_macro.md`](kicad_part_macro.md#3-pins-and-pads) section 3). The placement and the tracks are not checked;
 `kicad-cli pcb drc` does that. The board must be saved by KiCad 8 or newer.
 
 If an instance name changed, or that of a subcircuit, the footprints of the parts in it are no longer

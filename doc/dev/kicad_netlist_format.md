@@ -246,6 +246,10 @@ Net names are arbitrary strings to pcbnew, but using Eeschema's naming fits bett
   `tools/compare_kicad_cli_netlist.py`.)
 - Characters such as `/` in net names are escaped by Eeschema (e.g. `/` -> `{slash}`).
   When this project uses arbitrary strings as names, follow the same `{slash}`-style escaping.
+- Text markup in a label (`~{RESET}`, `V_{OUT}`, `x^{2}`) is written as it is, and a `/` in it is escaped
+  (`/~{RD{slash}WR}`). pcbnew imports these names unchanged. (KiCad 10.0, with
+  `tools/compare_kicad_cli_netlist.py`, with and without `--spice`, and `tools/check_netlist_import.py` on
+  `tests/golden/label_markup.net`, which also has a component without pins.)
 - Eeschema sorts nets by name in natural order (case-sensitive: `/B` < `/_x` < `/a9` < `/a10` < `/b`)
   and assigns `code` from 1.
   Nets containing only power-symbol (`#PWR`) pins are not emitted, so gaps in `code` may appear.

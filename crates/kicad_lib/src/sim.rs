@@ -160,6 +160,10 @@ pub fn spice_def(input: &SimInput, resolver: &mut Resolver) -> Result<SpiceDef, 
         return Ok(SpiceDef::Excluded);
     }
     let Some(device) = symbol.property("Sim.Device").filter(|d| !d.is_empty()) else {
+        if symbol.pins.is_empty() {
+            // A mounting hole or a logo is not in the circuit.
+            return Ok(SpiceDef::Excluded);
+        }
         return inferred(input);
     };
     let fields = SimFields {

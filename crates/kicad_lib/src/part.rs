@@ -1,12 +1,16 @@
 //! Turning a symbol (and a footprint), or a SPICE model, into the description of a part, as the
 //! macros generate it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::{
     Error,
     binding::{self, BindOptions, BindingField, ModelBinding, PartPin, PartPins},
-    naming::LibId,
+    footprint::Footprint,
+    naming::{LibId, check_markup, natural_cmp},
     resolve::Resolver,
     sim::{
         self, ElementDef, Elements, ModelMode, SimInput, SpiceDef, Value,
@@ -72,6 +76,8 @@ pub struct PartOptions {
     pub footprint: FootprintOption,
     /// Footprint pads without a symbol pin that become pins of the part.
     pub extra_pads: Vec<String>,
+    /// The pad numbers of a footprint whose file is not there, which the symbol is checked against.
+    pub footprint_pads: Option<Vec<String>>,
     pub spice: SpiceOption,
     pub fields: Vec<(String, String)>,
     /// Library models replacing the symbol's `Sim.*` fields (the `sim` block), with pin numbers.
@@ -107,6 +113,7 @@ pub enum OptionKey {
     Ports,
     InternalConnections,
     ExtraPads,
+    FootprintPads,
     UnitPins,
     PinTypes,
     Spice,
@@ -566,13 +573,22 @@ fn footprint(
             if !options.extra_pads.is_empty() {
                 return err(ExtraPads, "extra pads need a footprint");
             }
+            if options.footprint_pads.is_some() {
+                return err(
+                    OptionKey::FootprintPads,
+                    "the pads are those of a footprint, but the part has none (`footprint: none`)",
+                );
+            }
             return Ok(None);
         }
     };
     let id = text.parse::<LibId>().map_err(|e| at(Footprint)(e.into()))?;
-    let pads = resolver
-        .footprint(id.library(), id.name())
-        .map_err(at(Footprint))?;
+    let pads = match &options.footprint_pads {
+        Some(numbers) => given_pads(&id, numbers, resolver)?,
+        None => resolver
+            .footprint(id.library(), id.name())
+            .map_err(at(Footprint))?,
+    };
     let symbol_pads: BTreeSet<&str> = symbol
         .pins
         .iter()
@@ -620,6 +636,52 @@ fn footprint(
         );
     }
     Ok(Some(id))
+}
+
+/// The pads `numbers` given for the footprint `id`, whose file may be missing. Where it is there, it
+/// must have the same pads.
+fn given_pads(
+    id: &LibId,
+    numbers: &[String],
+    resolver: &mut Resolver,
+) -> Result<Arc<Footprint>, PartError> {
+    use OptionKey::FootprintPads;
+    let mut given = BTreeSet::new();
+    for (i, number) in numbers.iter().enumerate() {
+        if number.is_empty() {
+            return err_at(FootprintPads, i, "a pad without a number is not listed");
+        }
+        if !given.insert(number.as_str()) {
+            return err_at(FootprintPads, i, format!("pad {number:?} is listed twice"));
+        }
+    }
+    if let Some(footprint) = resolver
+        .footprint_if_present(id.library(), id.name())
+        .map_err(at(OptionKey::Footprint))?
+    {
+        let actual: BTreeSet<&str> = footprint.pad_numbers.iter().map(String::as_str).collect();
+        if actual != given {
+            return err(
+                FootprintPads,
+                format!(
+                    "the footprint {id} is in {}, and its pads are not those listed: {}",
+                    resolver.footprint_dir().display(),
+                    if actual.is_empty() {
+                        "it has none".to_string()
+                    } else {
+                        footprint.pad_numbers.join(", ")
+                    }
+                ),
+            );
+        }
+        return Ok(footprint);
+    }
+    let mut pad_numbers = numbers.to_vec();
+    pad_numbers.sort_by(|a, b| natural_cmp(a, b));
+    Ok(Arc::new(Footprint {
+        name: id.name().to_string(),
+        pad_numbers,
+    }))
 }
 
 /// Makes a part from a SPICE model: its pins are the ports of the `.subckt` (or the terminals of the
@@ -841,9 +903,6 @@ fn check_symbol(symbol: &Symbol) -> Result<(), Error> {
             "power symbols are not parts; use a global net label (NetLabel::global) instead",
         ));
     }
-    if symbol.pins.is_empty() {
-        return Err(Error::new("the symbol has no pins"));
-    }
     // KiCad connects a hidden power input pin to the global net named after the pin.
     for pin in &symbol.pins {
         if !pin.hidden || pin.electrical_type != ElectricalType::PowerIn {
@@ -856,13 +915,12 @@ fn check_symbol(symbol: &Symbol) -> Result<(), Error> {
                     "hidden power input pin {number} has no name to connect it to a global net"
                 )));
             }
-            Some(name) if name.contains('{') => {
-                return Err(Error::new(format!(
+            Some(name) => check_markup(name).map_err(|reason| {
+                Error::new(format!(
                     "hidden power input pin {number} is named {name:?}, which cannot be a net \
-                     label ('{{' is reserved)"
-                )));
-            }
-            Some(_) => {}
+                     label: {reason}"
+                ))
+            })?,
         }
     }
     Ok(())
@@ -1244,7 +1302,7 @@ mod tests {
         );
         let (key, message) = error(options("test:HIDDEN_PWR_MARKUP", "test:R_0603"));
         assert_eq!(key, OptionKey::Symbol);
-        assert!(message.contains("cannot be a net label"), "{message}");
+        assert!(message.contains("is not closed"), "{message}");
         let (key, message) = error(options("test:NOPE", "test:R_0603"));
         assert_eq!(key, OptionKey::Symbol);
         assert!(message.contains("\"NOPE\" not found"), "{message}");
@@ -1283,6 +1341,79 @@ mod tests {
                 OptionKey::RefPrefix,
                 "invalid reference prefix \"U1\"".into()
             )
+        );
+    }
+
+    #[test]
+    fn test_symbol_without_pins() {
+        let part = load_part(&options("test:HOLE", "test:HOLE"), &mut resolver()).unwrap();
+        assert_eq!(part.pins, []);
+        assert_eq!(part.ref_prefix, "H");
+        assert_eq!(part.spice, SpiceDef::Excluded);
+        assert!(part.kicad.unwrap().exclude_from_bom);
+        // The pads are checked as those of other symbols.
+        let mut opts = options("test:HOLE", "test:HOLE_PAD");
+        let error = load_part(&opts, &mut resolver()).unwrap_err();
+        assert_eq!(error.key, OptionKey::Footprint);
+        assert!(
+            error.error.message.contains("without a symbol pin: 1"),
+            "{}",
+            error.error.message
+        );
+        opts.extra_pads = strings(&["1"]);
+        let part = load_part(&opts, &mut resolver()).unwrap();
+        assert_eq!(part.pins.len(), 1);
+        assert_eq!(part.spice, SpiceDef::Excluded);
+    }
+
+    #[test]
+    fn test_footprint_pads() {
+        let load = |footprint: &str, pads: &[&str], extra: &[&str]| {
+            let mut opts = options("test:R", footprint);
+            opts.common.value = Some(Value::Param);
+            opts.footprint_pads = Some(strings(pads));
+            opts.extra_pads = strings(extra);
+            load_part(&opts, &mut resolver())
+        };
+        let error = |footprint: &str, pads: &[&str], extra: &[&str]| {
+            let e = load(footprint, pads, extra).unwrap_err();
+            (e.key, e.entry, e.error.message)
+        };
+        use OptionKey::{ExtraPads, Footprint, FootprintPads};
+        // Neither the footprint nor its library is there.
+        let part = load("vendor:SECRET", &["2", "1", "3"], &["3"]).unwrap();
+        assert_eq!(
+            part.kicad.unwrap().footprint.unwrap().to_string(),
+            "vendor:SECRET"
+        );
+        let (key, _, message) = error("vendor:SECRET", &["1"], &[]);
+        assert_eq!(key, Footprint);
+        assert!(
+            message.contains("no pads for the symbol pins 2"),
+            "{message}"
+        );
+        let (key, _, message) = error("vendor:SECRET", &["1", "2", "3"], &[]);
+        assert_eq!(key, Footprint);
+        assert!(message.contains("without a symbol pin: 3"), "{message}");
+        let (key, _, message) = error("vendor:SECRET", &["1", "2"], &["3"]);
+        assert_eq!(key, ExtraPads);
+        assert!(message.contains("has no pad \"3\""), "{message}");
+        let (key, entry, message) = error("vendor:SECRET", &["1", "2", "1"], &[]);
+        assert_eq!((key, entry), (FootprintPads, Some(2)));
+        assert_eq!(message, "pad \"1\" is listed twice");
+        assert_eq!(error("vendor:SECRET", &["1", ""], &[]).1, Some(1));
+        // A footprint that is there has to have these pads.
+        assert!(load("test:R_0603", &["1", "2"], &[]).is_ok());
+        let (key, _, message) = error("test:R_0603", &["1", "2", "3"], &["3"]);
+        assert_eq!(key, FootprintPads);
+        assert!(message.ends_with("not those listed: 1, 2"), "{message}");
+
+        let mut opts = options("test:R", "");
+        opts.footprint = FootprintOption::None;
+        opts.footprint_pads = Some(strings(&["1"]));
+        assert_eq!(
+            load_part(&opts, &mut resolver()).unwrap_err().key,
+            FootprintPads
         );
     }
 

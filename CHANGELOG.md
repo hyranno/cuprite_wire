@@ -53,8 +53,19 @@ break the API).
   signal out, or connecting it to another one, is no longer possible there, and different types are a
   compile error.
 
+- `kicad_part!` accepts symbols without pins, such as `Mechanical:MountingHole`, fiducials and logos. They are
+  in the netlist and excluded from the simulation.
+- `footprint_pads` of `kicad_part!` lists the pads of a footprint whose file cannot be in the repository. The
+  symbol is checked against the list, and the list against the file where it is there.
+- `PartExt::with_footprint` also takes the text `"Library:Name"`. One of another form is the error
+  `CircuitErrorKind::InvalidFootprint` of `to_netlist`.
+- Net labels, and the names of hidden `power_in` pins, can have KiCad's text markup (`~{RESET}`, `V_{OUT}`,
+  `x^{2}`), which was the error `InvalidName`.
+
 ### Changed
 
+- `PartExt::with_footprint` is generic over its argument. Code that gives it a `LibId` still compiles, except
+  where the type was inferred: write `"Library:Name"` instead of `"Library:Name".parse().unwrap()`.
 - **Breaking**: `CircuitBuilder::instantiate_part` returns a type chosen by the part (`Part::Pins`), a struct
   with a field for each pin for the parts of `kicad_part!` and `spice_part!`, instead of `PartNodes` (see Added). Code that
   indexes the result (`u["out"]`) or uses its methods still compiles. To migrate:

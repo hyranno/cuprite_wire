@@ -1,7 +1,7 @@
 //! Names and identifiers shared with `cuprite_wire`: library identifiers, natural ordering,
 //! symbol unit letters and SPICE element suffixes.
 
-use std::{cmp::Ordering, fmt, str::FromStr};
+use std::{cmp::Ordering, convert::Infallible, fmt, str::FromStr};
 
 /// A KiCad library identifier, `Library:Name` (e.g. `Resistor_SMD:R_0603_1608Metric`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -92,9 +92,82 @@ impl FromStr for LibId {
     }
 }
 
+impl TryFrom<&str> for LibId {
+    type Error = LibIdError;
+
+    /// Parses `Library:Name`.
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl TryFrom<String> for LibId {
+    type Error = LibIdError;
+
+    /// Parses `Library:Name`.
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+/// For functions taking an `impl TryInto<LibId>`, which a [`LibId`] is without an error.
+impl From<Infallible> for LibIdError {
+    fn from(error: Infallible) -> Self {
+        match error {}
+    }
+}
+
 impl fmt::Display for LibId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.library, self.name)
+    }
+}
+
+/// Checks the braces of the name of a net: a `{` must start KiCad's text markup, an overbar `~{..}`,
+/// a subscript `_{..}` or a superscript `^{..}`, with a `}` and a text in it. Markup nests.
+///
+/// The other uses of `{` are escape sequences, such as the `{slash}` KiCad writes for a `/`, and
+/// text variables (`${..}`). `~{slash}`, an overbar over the word, is rejected too: it is what
+/// the name `~/` is escaped to.
+///
+/// # Errors
+/// Why the name is not allowed.
+pub fn check_markup(name: &str) -> Result<(), &'static str> {
+    if name.contains("{slash}") {
+        return Err("'{slash}' is reserved for the escaped '/'; write '/'");
+    }
+    // Whether each open markup has a text.
+    let mut open: Vec<bool> = Vec::new();
+    let mut previous = None;
+    for c in name.chars() {
+        match c {
+            '{' if matches!(previous, Some('~' | '_' | '^')) => {
+                open.push(false);
+            }
+            '{' => {
+                return Err(
+                    "'{' is reserved for escape sequences such as {slash}, except in the \
+                     text markup ~{..}, _{..} and ^{..}",
+                );
+            }
+            '}' if open.pop() == Some(false) => {
+                return Err("the text markup ~{..}, _{..} or ^{..} has no text");
+            }
+            _ => {}
+        }
+        // The control character of a nested markup (`~{_{A}}`) counts as a text: the nested markup
+        // is an error if it has none.
+        if c != '{'
+            && let Some(has_text) = open.last_mut()
+        {
+            *has_text = true;
+        }
+        previous = Some(c);
+    }
+    if open.is_empty() {
+        Ok(())
+    } else {
+        Err("the text markup ~{..}, _{..} or ^{..} is not closed")
     }
 }
 
@@ -185,6 +258,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn test_check_markup() {
+        for name in [
+            "OUT",
+            "I/O",
+            "a}b",
+            "SWD.~{RESET}",
+            "V_{OUT}",
+            "x^{2}",
+            "~{A_{1}}",
+            "~{_{A}}",
+            "~{A}~{B}",
+            "~{I/O}",
+            "a~b",
+        ] {
+            assert_eq!(check_markup(name), Ok(()), "{name}");
+        }
+        for (name, reason) in [
+            ("I{slash}O", "write '/'"),
+            ("~{slash}", "write '/'"),
+            ("{tab}", "reserved"),
+            ("${VAR}", "reserved"),
+            ("~{a{b}}", "reserved"),
+            ("~{RESET", "not closed"),
+            ("~{A_{1}", "not closed"),
+            ("~{}", "has no text"),
+            ("~{_{}}", "has no text"),
+        ] {
+            let error = check_markup(name).unwrap_err();
+            assert!(error.contains(reason), "{name}: {error}");
+        }
+    }
 
     #[test]
     fn test_parse_lib_id() {

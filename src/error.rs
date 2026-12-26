@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::{
     erc::ErcRule,
+    kicad::LibIdError,
     trace::{Loc, Trace},
 };
 
@@ -89,6 +90,14 @@ pub enum CircuitErrorKind {
         name: String,
         /// Why the name is not allowed.
         reason: &'static str,
+    },
+    /// The footprint given to [`PartExt::with_footprint`](crate::parts::PartExt::with_footprint) is
+    /// not of the form `Library:Name`.
+    InvalidFootprint {
+        /// The instance name of the part.
+        name: String,
+        /// Why the footprint is invalid.
+        error: LibIdError,
     },
     /// The same explicit instance name is used twice in one (sub)circuit.
     DuplicateInstanceName {
@@ -449,6 +458,9 @@ impl fmt::Display for CircuitErrorKind {
         match self {
             CircuitErrorKind::InvalidName { name, reason } => {
                 write!(f, "invalid name {name:?}: {reason}")
+            }
+            CircuitErrorKind::InvalidFootprint { name, error } => {
+                write!(f, "part {name:?}: {error}")
             }
             CircuitErrorKind::DuplicateInstanceName { name } => {
                 write!(

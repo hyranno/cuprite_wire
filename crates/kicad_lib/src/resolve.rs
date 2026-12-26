@@ -127,15 +127,35 @@ impl Resolver {
     ///
     /// If the file is not found, cannot be read or is not a footprint.
     pub fn footprint(&mut self, library: &str, name: &str) -> Result<Arc<Footprint>, Error> {
-        let path = self
-            .footprint_dir()
-            .join(format!("{library}.pretty"))
-            .join(format!("{name}.kicad_mod"));
+        let path = self.footprint_path(library, name);
         self.load(
             &path,
             || format!("footprint {library}:{name}"),
             |bytes| Footprint::parse(&utf8(bytes)?),
         )
+    }
+
+    /// As [`Self::footprint`], or `None` if there is no such file.
+    ///
+    /// # Errors
+    ///
+    /// If the file cannot be read or is not a footprint.
+    pub fn footprint_if_present(
+        &mut self,
+        library: &str,
+        name: &str,
+    ) -> Result<Option<Arc<Footprint>>, Error> {
+        let path = self.footprint_path(library, name);
+        if !self.track(&path).is_file() {
+            return Ok(None);
+        }
+        self.footprint(library, name).map(Some)
+    }
+
+    fn footprint_path(&mut self, library: &str, name: &str) -> PathBuf {
+        self.footprint_dir()
+            .join(format!("{library}.pretty"))
+            .join(format!("{name}.kicad_mod"))
     }
 
     /// Reads a SPICE library.

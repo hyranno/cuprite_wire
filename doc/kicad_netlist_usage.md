@@ -58,7 +58,8 @@ fn kicad(&self) -> Option<KicadPartInfo> {
   For a part whose units are placed one by one (`CircuitBuilder::shared_part`), the units that are
   not placed are left out as in KiCad: their pins are on no net and name none, and their UUIDs are not in
   `tstamps` (ERC reports them, [`erc.md`](erc.md#31-units-that-are-not-placed) section 3.1).
-- `LibId` (`Library:Name`) is checked when it is parsed or created with `LibId::new`.
+- `LibId` (`Library:Name`) is checked when it is parsed or created with `LibId::new`. `with_footprint` also
+  takes the text, and `to_netlist` reports a wrong one.
 - An instance can override the value, footprint, fields and flags of its part with the methods of
   `PartExt`, without writing a new part
   ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1).

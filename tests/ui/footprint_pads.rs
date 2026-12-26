@@ -6,4 +6,22 @@ cuprite_wire::kicad_part! {
     }
 }
 
+// The footprint is there, with other pads than those listed.
+cuprite_wire::kicad_part! {
+    struct OtherPads {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        footprint_pads: ["1", "2", "3"],
+        extra_pads: ["3"],
+    }
+}
+
+cuprite_wire::kicad_part! {
+    struct RepeatedPad {
+        symbol: "test:R",
+        footprint: "vendor:R_SPECIAL",
+        footprint_pads: ["1", "2", "1"],
+    }
+}
+
 fn main() {}
