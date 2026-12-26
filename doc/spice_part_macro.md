@@ -60,6 +60,10 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 | `sim_model` | `include` or `inline` (as for `kicad_part!`) | `include` |
 | `ratings` | maximum ratings, as for `kicad_part!` | none |
 
+The instantiated part has a field for each port whose pin ID can be one (`u.reset_n`, `u.VDD`, `u.p1` for
+`1`; [`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3). Rename ports such as `IN+` with
+`pins` to give them one, or index with the name (`u["IN+"]`).
+
 Port names such as `IN+` or `1` are not identifiers, so constants (`Tps3899Model::RESET_N`) are
 made only for the pins renamed with `pins` (whose IDs must differ in more than case, and must not be
 `pins`); `PINS` lists all of them. `kicad()` returns `None`, and `spice()` returns one element: `X`

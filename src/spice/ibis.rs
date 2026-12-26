@@ -62,6 +62,7 @@ use cuprite_wire_ibis::{
 use cuprite_wire_kicad_lib::deferred::Unavailable;
 
 use crate::{
+    __pin_nodes,
     parts::Part,
     spice::{
         ModelLibrary, ModelSource, SpiceElement, SpicePartInfo, Waveform,
@@ -554,7 +555,19 @@ impl IbisSeries {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IbisSeries`].
+    pub struct IbisSeriesNodes {
+        /// The first pin.
+        a: IbisSeries::A,
+        /// The second pin.
+        b: IbisSeries::B,
+    }
+}
+
 impl Part for IbisSeries {
+    type Pins = IbisSeriesNodes;
+
     fn ref_prefix(&self) -> String {
         "SER".into()
     }
@@ -803,7 +816,19 @@ impl IbisDriver {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IbisDriver`].
+    pub struct IbisDriverNodes {
+        /// The output pin.
+        out: IbisDriver::OUT,
+        /// The ground of the model, which its voltages are relative to.
+        gnd: IbisDriver::GND,
+    }
+}
+
 impl Part for IbisDriver {
+    type Pins = IbisDriverNodes;
+
     fn ref_prefix(&self) -> String {
         "DRV".into()
     }
@@ -851,7 +876,19 @@ impl IbisReceiver {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IbisReceiver`].
+    pub struct IbisReceiverNodes {
+        /// The input pin.
+        r#in: IbisReceiver::IN,
+        /// The ground of the model, which its voltages are relative to.
+        gnd: IbisReceiver::GND,
+    }
+}
+
 impl Part for IbisReceiver {
+    type Pins = IbisReceiverNodes;
+
     fn ref_prefix(&self) -> String {
         "RX".into()
     }
@@ -955,7 +992,21 @@ fn pad_level(buffer: &IbisBuffer, level: Level, invert: bool) -> Level {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IbisDiffDriver`].
+    pub struct IbisDiffDriverNodes {
+        /// The non-inverting pin.
+        p: IbisDiffDriver::P,
+        /// The inverting pin.
+        n: IbisDiffDriver::N,
+        /// The ground of the models, which their voltages are relative to.
+        gnd: IbisDiffDriver::GND,
+    }
+}
+
 impl Part for IbisDiffDriver {
+    type Pins = IbisDiffDriverNodes;
+
     fn ref_prefix(&self) -> String {
         "DRV".into()
     }
@@ -999,7 +1050,21 @@ impl IbisDiffReceiver {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`IbisDiffReceiver`].
+    pub struct IbisDiffReceiverNodes {
+        /// The non-inverting pin.
+        p: IbisDiffReceiver::P,
+        /// The inverting pin.
+        n: IbisDiffReceiver::N,
+        /// The ground of the models, which their voltages are relative to.
+        gnd: IbisDiffReceiver::GND,
+    }
+}
+
 impl Part for IbisDiffReceiver {
+    type Pins = IbisDiffReceiverNodes;
+
     fn ref_prefix(&self) -> String {
         "RX".into()
     }

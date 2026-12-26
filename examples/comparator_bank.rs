@@ -79,13 +79,13 @@ impl SubcircuitGenerator for Channel {
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: ChannelPorts) {
         let r = c.instantiate_part(Named("r_filter", Resistor0603::new("10k")));
         let cap = c.instantiate_part(Named("c_filter", Capacitor0603::new("100n")));
-        c.connect(ports.sense, r["1"]);
-        c.connect(r["2"], cap["1"]);
-        c.connect(cap["2"], ports.gnd);
+        c.connect(ports.sense, r.p1);
+        c.connect(r.p2, cap.p1);
+        c.connect(cap.p2, ports.gnd);
 
         // The nodes of this unit's pins, by role, and of the common pins (none for the LM339).
         let u = c.place_unit(&self.comparator, self.unit);
-        c.connect(u["in_n"], r["2"]);
+        c.connect(u["in_n"], r.p2);
         c.connect(u["in_p"], ports.threshold);
         c.connect(u["out"], ports.fault);
     }
@@ -97,15 +97,15 @@ fn board(channels: u32) -> CircuitBuilder {
 
     // J1: 1 = +5V, 2 = GND, 3 to 6 = SENSE1 to SENSE4, 7 = FAULT_N.
     let j1 = board.instantiate_part(Named("j1", Header1x07::new()));
-    let vcc = j1["1"];
-    let gnd = j1["2"];
+    let vcc = j1.p1;
+    let gnd = j1.p2;
     board.label(vcc, NetLabel::global("+5V"));
     board.label(gnd, NetLabel::global("GND"));
     // The supply comes in through the connector's passive pins: flag it for ERC, as with
     // KiCad's PWR_FLAG.
     board.power_flag(vcc);
     board.power_flag(gnd);
-    let fault = j1["7"];
+    let fault = j1.p7;
     board.label(fault, NetLabel::local("FAULT_N"));
 
     // The comparator belongs to the board; its units are placed by the channels.
@@ -114,20 +114,20 @@ fn board(channels: u32) -> CircuitBuilder {
     board.connect(power["vcc"], vcc);
     board.connect(power["gnd"], gnd);
     let decoupling = board.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
-    board.connect(decoupling["1"], vcc);
-    board.connect(decoupling["2"], gnd);
+    board.connect(decoupling.p1, vcc);
+    board.connect(decoupling.p2, gnd);
 
     // The threshold, +5V / 2, and the pull-up of the wired-OR fault output.
     let upper = board.instantiate_part(Named("r_upper", Resistor0603::new("100k")));
     let lower = board.instantiate_part(Named("r_lower", Resistor0603::new("100k")));
-    let threshold = upper["2"];
-    board.connect(upper["1"], vcc);
-    board.connect(lower["1"], threshold);
-    board.connect(lower["2"], gnd);
+    let threshold = upper.p2;
+    board.connect(upper.p1, vcc);
+    board.connect(lower.p1, threshold);
+    board.connect(lower.p2, gnd);
     board.label(threshold, NetLabel::local("THRESHOLD"));
     let pull_up = board.instantiate_part(Named("r_pull_up", Resistor0603::new("10k")));
-    board.connect(pull_up["1"], vcc);
-    board.connect(pull_up["2"], fault);
+    board.connect(pull_up.p1, vcc);
+    board.connect(pull_up.p2, fault);
 
     for unit in 1..=channels {
         let channel = board.instantiate_subcircuit(Named(

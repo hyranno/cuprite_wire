@@ -317,11 +317,11 @@ use cuprite_wire::{basic::OpAmpSot23, spice::{IndependentSource, analysis::Ac}};
 
 // A follower whose feedback goes through an RC low-pass.
 let inject = c.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
-c.connect(inject[IndependentSource::N], amp[OpAmpSot23::OUT]);
-c.label(amp[OpAmpSot23::OUT], NetLabel::local("OUT"));
-c.connect(inject[IndependentSource::P], r["1"]);
-c.label(inject[IndependentSource::P], NetLabel::local("X"));
-c.connect(r["2"], amp[OpAmpSot23::IN_N]);
+c.connect(inject.n, amp.out);
+c.label(amp.out, NetLabel::local("OUT"));
+c.connect(inject.p, r.p1);
+c.label(inject.p, NetLabel::local("X"));
+c.connect(r.p2, amp.in_n);
 // ...
 
 let (out, x) = (deck.voltage("/OUT")?, deck.voltage("/X")?);

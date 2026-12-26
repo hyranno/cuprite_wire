@@ -396,7 +396,7 @@ let tx = DigitalSequence::new(Level::High).uart(10e-6, 115_200.0, b"Hi");
 let driver = bench.instantiate_part(DigitalDriver::new(OutputCharacteristics::cmos(3.3), tx));
 let input = InputCharacteristics::cmos(3.3).with_pull(Pull::up(3.3, 10e3));
 let load = bench.instantiate_part(DigitalLoad::new(input.clone()));
-// ... connect `driver[DigitalDriver::OUT]` / `load[DigitalLoad::IN]`, label the net `RX`,
+// ... connect `driver.out` / `load.r#in`, label the net `RX`,
 //     build the deck ...
 let rx = deck.voltage("/RX")?;
 let tran = Tran::new(1e-7, 200e-6).probe(&rx);
@@ -536,7 +536,7 @@ capacitor for `initial_condition`, the input of an ADC for a probe), give it a s
 the subcircuit:
 
 ```rust
-circuit.sim_alias(c_int["1"], "INN_A");     // in the subcircuit instance `cc`
+circuit.sim_alias(c_int.p1, "INN_A");       // in the subcircuit instance `cc`
 // ... in the test:
 let inn = deck.voltage("/cc/INN_A")?;       // the node of the net, whatever its name
 let deck = deck.initial_condition("/cc/INN_A", 0.005)?;

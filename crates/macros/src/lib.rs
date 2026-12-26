@@ -12,6 +12,7 @@ mod ibis;
 mod input;
 mod interface;
 mod kicad_ibis;
+mod pins;
 
 use std::path::PathBuf;
 
@@ -28,6 +29,9 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
 /// Generates a part type (a struct implementing `Part`) from a KiCad symbol and footprint.
+///
+/// `instantiate_part` returns a struct with a field for each pin of the part, `<name>Nodes`
+/// (`amp.out_a`, `r.p1` for the pin `1`), and for each unit (`amp.unit2.out`).
 ///
 /// The libraries are read at compile time; the generated code does not read them at run time,
 /// except an IBIS file (`Sim.Device IBIS` or the `ibis` block), which `new` reads again, and libraries
@@ -62,7 +66,7 @@ use quote::{format_ident, quote};
 /// | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin number | the pin numbers |
 /// | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs | stacked pins |
 /// | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins | none (such pads are an error) |
-/// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`unit(n)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
+/// | `unit_pins` | `{ "1" => "out", ... }`: role names of the pins in their unit (`u.unit2.out`, `u.unit(2)["out"]`), by pin number; units drawn like an earlier one take its roles | the pin IDs |
 /// | `pin_types` | `{ "8" => power_out, ... }`: electrical types for ERC and the netlist, by pin number, where those of the symbol are wrong | the symbol's |
 /// | `spice` | `auto`, `none` (not simulated) or `excluded` (`exclude_from_sim`) | `auto` (from `Sim.*`) |
 /// | `sim` | a library model replacing the symbol's `Sim.*` fields: `{ library, name, device, pins: { "1" => "PORT" }, unused, ignored, params, dialect }`, or a list of them with `suffix` | the `Sim.*` fields |
@@ -341,6 +345,10 @@ fn generate(
     });
     let kicad_fn = kicad_fn(part, &krate);
     let unit_pins_fn = unit_pins_fn(part, &krate);
+    let pins::PinStructs {
+        name: pins_name,
+        items: pins_items,
+    } = pins::structs(part, header, &krate);
     let mut spice_fn = spice_fn(part, ratings, &krate);
     let mut eq = Some(quote!(::core::cmp::Eq,));
     if let SpiceDef::Ibis(def) = &part.spice {
@@ -373,7 +381,11 @@ fn generate(
 
         #default_impl
 
+        #pins_items
+
         impl #krate::parts::Part for #name {
+            type Pins = #pins_name;
+
             fn ref_prefix(&self) -> ::std::string::String {
                 ::std::string::String::from(#ref_prefix)
             }
@@ -929,9 +941,10 @@ impl PartDoc<'_> {
                 ));
             }
         }
-        let mut text = "The roles index the nodes of a unit (`PartNodes::unit`); the pins without \
+        let mut text =
+            "The roles name the nodes of a unit (`unit1`, `PartNodes::unit`); the pins without \
                         a unit are in every unit, under their pin IDs."
-            .to_string();
+                .to_string();
         for sentence in sentences {
             text.push(' ');
             text.push_str(&sentence);
@@ -1060,6 +1073,8 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            pin_fields: Vec::new(),
+            unit_fields: Vec::new(),
             units: Vec::new(),
         };
         let lines = doc_lines(&part);
@@ -1116,6 +1131,8 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            pin_fields: Vec::new(),
+            unit_fields: Vec::new(),
             units: vec![
                 unit(&[("x", "1")], 1),
                 unit(&[("x", "2")], 1),
@@ -1136,7 +1153,7 @@ mod tests {
                 "| `4` | 4 |  | passive | 4 | `4` |",
                 "| `5` | 5 |  | passive | - |  |",
                 "",
-                "The roles index the nodes of a unit (`PartNodes::unit`); the pins without a unit \
+                "The roles name the nodes of a unit (`unit1`, `PartNodes::unit`); the pins without a unit \
                  are in every unit, under their pin IDs. Units 2 and 3 have the roles of unit 1, \
                  by the positions of the pins.",
             ]

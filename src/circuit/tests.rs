@@ -72,6 +72,8 @@ struct TestPartPins {
     pub pin2: Node,
 }
 impl Part for TestPart {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".to_string()
     }
@@ -465,6 +467,8 @@ fn test_traces_follow_subcircuit_instantiations() {
 #[derive(Debug, Clone)]
 struct MultiGndPart;
 impl Part for MultiGndPart {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".to_string()
     }

@@ -42,12 +42,12 @@ fn board() -> CircuitBuilder {
 
     // J1: 1 = +5V, 2 = GND, 3 = sensor signal, 4 = filtered output to the ADC.
     let j1 = board.instantiate_part(Named("j1", Header1x04::new()));
-    let vcc = j1["1"];
-    let gnd = j1["2"];
+    let vcc = j1.p1;
+    let gnd = j1.p2;
     board.label(vcc, NetLabel::global("+5V"));
     board.label(gnd, NetLabel::global("GND"));
-    board.label(j1["3"], NetLabel::local("IN"));
-    board.label(j1["4"], NetLabel::local("OUT"));
+    board.label(j1.p3, NetLabel::local("IN"));
+    board.label(j1.p4, NetLabel::local("OUT"));
     // The supply comes in through the connector's passive pins: flag it for ERC, as with
     // KiCad's PWR_FLAG.
     board.power_flag(vcc);
@@ -68,10 +68,10 @@ fn board() -> CircuitBuilder {
     board.connect(preamp.vref, bias.vref);
     board.connect(filter.vref, bias.vref);
 
-    board.connect(j1["3"], preamp.input);
+    board.connect(j1.p3, preamp.input);
     board.connect(preamp.output, filter.input);
     board.label(preamp.output, NetLabel::local("AMP"));
-    board.connect(filter.output, j1["4"]);
+    board.connect(filter.output, j1.p4);
     board
 }
 

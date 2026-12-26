@@ -39,8 +39,8 @@ impl Bench {
     /// Adds a source between a new node (returned) and the ground.
     pub fn source(&mut self, name: &str, source: IndependentSource) -> Node {
         let pins = self.circuit.instantiate_part(Named(name, source));
-        self.circuit.connect(pins[IndependentSource::N], self.gnd);
-        pins[IndependentSource::P]
+        self.circuit.connect(pins.n, self.gnd);
+        pins.p
     }
 
     /// A signal stage on a 5 V supply with an ideal 2.5 V reference, driven by `input`, with its

@@ -337,8 +337,8 @@ impl BuiltCircuit {
     /// #     type Interface = [Node; 2];
     /// #     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [a, b]: [Node; 2]) {
     /// #         let r = c.instantiate_part(Resistor0603::new("1k"));
-    /// #         c.connect(r["1"], a);
-    /// #         c.connect(r["2"], b);
+    /// #         c.connect(r.p1, a);
+    /// #         c.connect(r.p2, b);
     /// #     }
     /// # }
     /// let mut c = CircuitBuilder::new();

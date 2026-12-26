@@ -24,11 +24,11 @@ impl SubcircuitGenerator for RcStage {
         let [input, output] = interface;
         let r = circuit.instantiate_part(Named("r", Resistor0603::new("10k")));
         let c = circuit.instantiate_part(Named("c", Capacitor0603::new("100n")));
-        circuit.connect(input, r["1"]);
-        circuit.connect(r["2"], output);
-        circuit.connect(output, c["1"]);
+        circuit.connect(input, r.p1);
+        circuit.connect(r.p2, output);
+        circuit.connect(output, c.p1);
         circuit.label(output, NetLabel::local("OUT"));
-        circuit.label(c["2"], NetLabel::global("GND"));
+        circuit.label(c.p2, NetLabel::global("GND"));
     }
 }
 

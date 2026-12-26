@@ -33,22 +33,22 @@ impl SubcircuitGenerator for Lamp {
         c.label(monitor, NetLabel::local("MONITOR"));
 
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("10u")));
-        c.connect(decoupling["1"], vcc);
-        c.connect(decoupling["2"], gnd);
+        c.connect(decoupling.p1, vcc);
+        c.connect(decoupling.p2, gnd);
 
         for i in 1..=LEDS {
             let r = c.instantiate_part(Named(&format!("r_led{i}"), Resistor0603::new("220")));
             let led = c.instantiate_part(Named(&format!("led{i}"), Led0603::new("red")));
-            c.connect(vcc, r["1"]);
-            c.connect(r["2"], led["a"]);
-            c.connect(led["k"], gnd);
+            c.connect(vcc, r.p1);
+            c.connect(r.p2, led.a);
+            c.connect(led.k, gnd);
         }
 
         let upper = c.instantiate_part(Named("r_upper", Resistor0603::new("10k")));
         let lower = c.instantiate_part(Named("r_lower", Resistor0603::new("10k")));
-        c.connect(vcc, upper["1"]);
-        c.connect(upper["2"], monitor);
-        c.connect(monitor, lower["1"]);
-        c.connect(lower["2"], gnd);
+        c.connect(vcc, upper.p1);
+        c.connect(upper.p2, monitor);
+        c.connect(monitor, lower.p1);
+        c.connect(lower.p2, gnd);
     }
 }

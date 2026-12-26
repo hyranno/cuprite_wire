@@ -1,6 +1,7 @@
 //! The part standing for a co-simulated device.
 
 use crate::{
+    circuit::PartNodes,
     parts::Part,
     spice::{
         SpicePartInfo,
@@ -282,6 +283,8 @@ impl CosimDevice {
 }
 
 impl Part for CosimDevice {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "U".into()
     }

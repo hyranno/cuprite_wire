@@ -22,6 +22,8 @@
 //! ```
 
 use crate::{
+    __pin_nodes,
+    circuit::PartNodes,
     parts::Part,
     spice::{
         ModelSource, SpiceElement, SpicePartInfo,
@@ -156,7 +158,23 @@ impl ControlledSource {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`ControlledSource`].
+    pub struct ControlledSourceNodes {
+        /// The positive output pin.
+        p: ControlledSource::P,
+        /// The negative output pin.
+        n: ControlledSource::N,
+        /// The positive control pin.
+        cp: ControlledSource::CP,
+        /// The negative control pin.
+        cn: ControlledSource::CN,
+    }
+}
+
 impl Part for ControlledSource {
+    type Pins = ControlledSourceNodes;
+
     fn ref_prefix(&self) -> String {
         self.device().to_string()
     }
@@ -315,7 +333,23 @@ impl VoltageSwitch {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`VoltageSwitch`].
+    pub struct VoltageSwitchNodes {
+        /// One side of the switch.
+        p: VoltageSwitch::P,
+        /// The other side of the switch.
+        n: VoltageSwitch::N,
+        /// The positive control pin.
+        cp: VoltageSwitch::CP,
+        /// The negative control pin.
+        cn: VoltageSwitch::CN,
+    }
+}
+
 impl Part for VoltageSwitch {
+    type Pins = VoltageSwitchNodes;
+
     fn ref_prefix(&self) -> String {
         "S".into()
     }
@@ -365,7 +399,25 @@ impl VoltageSwitchSpdt {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`VoltageSwitchSpdt`].
+    pub struct VoltageSwitchSpdtNodes {
+        /// The common pin.
+        com: VoltageSwitchSpdt::COM,
+        /// The pin connected to `com` when the control voltage is high.
+        no: VoltageSwitchSpdt::NO,
+        /// The pin connected to `com` when the control voltage is low.
+        nc: VoltageSwitchSpdt::NC,
+        /// The positive control pin.
+        cp: VoltageSwitchSpdt::CP,
+        /// The negative control pin.
+        cn: VoltageSwitchSpdt::CN,
+    }
+}
+
 impl Part for VoltageSwitchSpdt {
+    type Pins = VoltageSwitchSpdtNodes;
+
     fn ref_prefix(&self) -> String {
         "S".into()
     }
@@ -536,7 +588,19 @@ impl Diode {
     }
 }
 
+__pin_nodes! {
+    /// The nodes of the pins of a [`Diode`].
+    pub struct DiodeNodes {
+        /// The anode.
+        a: Diode::A,
+        /// The cathode.
+        k: Diode::K,
+    }
+}
+
 impl Part for Diode {
+    type Pins = DiodeNodes;
+
     fn ref_prefix(&self) -> String {
         "D".into()
     }
@@ -670,6 +734,8 @@ impl Behavioral {
 }
 
 impl Part for Behavioral {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "B".into()
     }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     basic::{Capacitor0603, DiodeSod123, Resistor0603},
-    circuit::{CircuitBuilder, Named, Node},
+    circuit::{CircuitBuilder, Named, Node, PartNodes},
     error::CircuitErrorKind,
     naming::NetLabel,
     parts::{Part, PartExt},
@@ -88,6 +88,8 @@ fn test_ratings_of_parts() {
 struct Array;
 
 impl Part for Array {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         "RN".into()
     }

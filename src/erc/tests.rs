@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     basic::{OpAmpSot23, Resistor0603},
-    circuit::{CircuitBuilder, Named, Node, SharedPart},
+    circuit::{CircuitBuilder, Named, Node, PartNodes, SharedPart},
     error::CircuitErrorKind,
     kicad::{KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
@@ -629,6 +629,8 @@ fn test_display() {
 struct WithExtraTypes(CustomPart, Vec<(&'static str, PinType)>);
 
 impl Part for WithExtraTypes {
+    type Pins = PartNodes;
+
     fn ref_prefix(&self) -> String {
         self.0.ref_prefix()
     }

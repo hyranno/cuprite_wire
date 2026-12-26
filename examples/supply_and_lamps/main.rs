@@ -207,13 +207,13 @@ mod tests {
         let (mut c, supply) = boards(|c, supply, lamp| {
             for (&from, &to) in supply.iter().zip(lamp) {
                 let wire = c.instantiate_part(Resistor0603::new(resistance.to_string()));
-                c.connect(from, wire["1"]);
-                c.connect(wire["2"], to);
+                c.connect(from, wire.p1);
+                c.connect(wire.p2, to);
             }
         });
         let adapter = c.instantiate_part(Named("adapter", IndependentSource::voltage(9.0)));
-        c.connect(adapter[IndependentSource::P], supply.input.vin);
-        c.connect(adapter[IndependentSource::N], supply.input.gnd);
+        c.connect(adapter.p, supply.input.vin);
+        c.connect(adapter.n, supply.input.gnd);
         // The voltages are relative to the ground of the supply board.
         c.label(supply.input.gnd, NetLabel::global("GND"));
 

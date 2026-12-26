@@ -55,11 +55,11 @@ pub fn bench(stop: f64) -> Result<Bench, Box<dyn std::error::Error>> {
     let mcu = bench.instantiate_part(Named("mcu", mcu));
     let r = bench.instantiate_part(Named("r", Resistor0603::new("1k")));
     let c = bench.instantiate_part(Named("c", Capacitor0603::new("100n")));
-    bench.connect(mcu["pwm"], r["1"]);
-    bench.connect(r["2"], c["1"]);
-    bench.connect(c["1"], mcu["adc"]);
-    bench.label(c["1"], NetLabel::local("OUT"));
-    bench.label(c["2"], NetLabel::global("GND"));
+    bench.connect(mcu["pwm"], r.p1);
+    bench.connect(r.p2, c.p1);
+    bench.connect(c.p1, mcu["adc"]);
+    bench.label(c.p1, NetLabel::local("OUT"));
+    bench.label(c.p2, NetLabel::global("GND"));
     bench.label(mcu[CosimDevice::GND], NetLabel::global("GND"));
     let netlist = bench.build(&()).to_netlist()?.to_spice()?;
     let deck = netlist.deck();

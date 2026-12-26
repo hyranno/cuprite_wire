@@ -787,6 +787,9 @@ component, one reference, one model. The units are a view of its pins, not parts
   place for the units. `PartNodes` keeps the pins in the order of `Part::pin_ids`, indexes them by
   `&str` and `&String` (a `String` key no longer needs `.as_str()`), names the part's pin IDs when
   an unknown one panics, and gives `unit(n)`.
+- **The units are fields too** (`u.unit2.out`, section 14), with one struct for the units that have the same
+  roles, so that they can be in an array. `place_unit` returns a `UnitNodes`: the number of the unit is
+  a value, usually a field of the generator, and cannot choose a type.
 - **Roles by position, not by pin name**: in the KiCad 10 libraries the pins of a gate often have
   no name (the outputs of `Comparator:LM339`, every pin of `74xx:74LS00`), so names cannot tell
   which pin of unit 2 is the output. The units of one kind are drawn alike, so a pin at the same
@@ -1013,6 +1016,24 @@ Not checked:
   concrete part type is not accepted: an implementation for `Box<P>` overlaps with the one for every
   `Part`, since another crate may implement `Part` for a `Box` of its own type. So constructors of
   parts return `Self`, not `Box<Self>`.
+- **The pins are in the type of the instantiated part** (`Part::Pins`, `src/circuit/nodes.rs`), mainly so
+  that the editor completes them while a circuit is written: string keys give no list, and the constants of
+  the part type are on another type than the instance. rust-analyzer completes the fields of a struct made by
+  a function-like macro with their documentation, also through `Named(..)` and `.with_value(..).dnp()`
+  (checked with rustc 1.100 by asking the language server for the completions after `amp.`).
+  - `Pins` has `where Self: Sized`, so that `dyn Part` needs no type for it. A `Box<dyn Part>` gives
+    `PartNodes`. The associated type of `IntoPart` carries it through `Named`.
+  - The structs `Deref` to `PartNodes`, so that they have its methods and pass for a `&PartNodes`. The
+    error for a misspelled field (E0609) suggests the similar one, and does not list the private fields of
+    `PartNodes` in another crate. `Index` is implemented directly as well, because `PinNodes` requires it: a
+    function generic over a part can index the pins without another bound.
+  - `Overridden<N>` has the type of the pins as its parameter, not the part: the part is boxed, as it may
+    be a `Box<dyn Part>` already. Its type is thus unknown to a reader of `Component::part`, and it cannot be
+    found by a downcast; `Part::overridden` (hidden) gives the part and the overrides instead.
+  - A field is the pin ID as it is, so that there is one name to know. Only numbers get a `p`. Other characters
+    are not replaced (`IN+` as `in_p`): any rule would be a guess, and `pins` names such a pin.
+  - The structs are named `<part>Nodes`, like `PartNodes`. `<part>Pins` was tried and collided with a type
+    in the tests of this repository.
 - **S-expressions are read and written by the project's own code.** Of the crates looked at,
   `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
   building a tree.

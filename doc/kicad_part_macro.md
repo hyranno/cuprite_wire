@@ -25,7 +25,7 @@ kicad_part! {
 
 let amp = circuit.instantiate_part(Lm358Soic::new());
 let r = circuit.instantiate_part(Resistor0603::new("10k"));
-circuit.connect(amp["1"], r["1"]);
+circuit.connect(amp.p1, r.p1);
 ```
 
 Ready-made parts generated from the MIT-licensed library in `libs/` are in `cuprite_wire::basic`
@@ -102,10 +102,13 @@ often:
 
 ```rust
 /// The 10k resistor of the board, with its order number.
-fn r_10k() -> impl Part {
+fn r_10k() -> impl Part<Pins = Resistor0603Nodes> {
     Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL")
 }
 ```
+
+`Resistor0603Nodes` is the struct with the fields of the pins (section 3). With `impl Part` alone, the pins of the
+instance are only indexed by their IDs.
 
 **`with_footprint` is not checked against the footprint when compiling.** The macro reads the
 footprint given in the declaration, and a pin without a pad, or a pad without a pin, is a compile
@@ -122,6 +125,12 @@ declaration too; change them with `with_ratings`.
 - **Pin IDs are the pin numbers** (`"1"`, `"A3"`), so one pin ID is one pad, as for hand-written
   parts. Pin names are not used as IDs: they are often `~`, `+`, `-`, or shared by several pins.
   Use `pins` to give readable IDs.
+- **The instantiated part has a field for each pin** ([`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits)
+  section 3): `u.out_a`, `u.p1` for the pin ID `1`. The macro generates the struct `<name>Nodes` for them, and
+  `<name>Unit<n>Nodes` for the units, with the visibility of the part. The documentation of a field has the
+  pad, the name of the pin in the symbol and its type. A pin ID that cannot be a field (`IN+`) has none, and
+  two pins with the same one (`2` and another pin given the ID `p2`) are a compile error: give
+  one of them another ID with `pins`.
 - Every unit of the symbol is part of the one generated part (the netlist has one component).
   The part lists the units (`KicadPartInfo::units`: the letters `A`, `B`, ..., or the unit's
   `unit_name`) and the unit of each pin, which give the automatic net names KiCad's references
@@ -129,13 +138,13 @@ declaration too; change them with `with_ratings`.
   ([`kicad_netlist_usage.md`](kicad_netlist_usage.md)). Pins of unit 0 are shared by all units. A
   pin number defined in several units with the same name and type is one pin (e.g. a supply pin
   repeated in each unit). Only body style 1 is read (De Morgan styles repeat the pins).
-- **Roles in units** (`Part::unit_pins`, used by `PartNodes::unit`): the pins of a unit are
-  indexed by their role, so that `u.unit(2)["out"]` is the output of the second comparator. A unit
+- **Roles in units** (`Part::unit_pins`): the pins of a unit are named by their role, so that
+  `u.unit2.out`, or `u.unit(2)["out"]`, is the output of the second comparator. A unit
   whose pins are all at positions of pins of an earlier unit (the gates of `74xx:74LS00`, whose
   pins have no names; the amplifiers of `Amplifier_Operational:ADA4084-4xCP`, whose unit 1 also has
   no-connect pins) takes the roles of those pins; any other unit (the power unit, or the first unit
   of another kind) has roles of its own. A role is the name given by `unit_pins`, keyed by pin
-  number as `pins` is, else the pin ID (`pins` included, so `u.unit(2)["out_a"]` would be unit 2's
+  number as `pins` is, else the pin ID (`pins` included, so `u.unit2.out_a` would be unit 2's
   output: name the roles to avoid that). Name only pins of units with their own roles; a role must
   be unique in its unit and differ from the pin IDs of the pins in no unit, which every unit has
   under their pin IDs.
@@ -150,7 +159,7 @@ declaration too; change them with `with_ratings`.
       }
   }
   let u = circuit.instantiate_part(Lm339);
-  circuit.connect(u.unit(3)["out"], pull_up["1"]); // pin 13
+  circuit.connect(u.unit3.out, pull_up.p1); // pin 13
   ```
 
   To place the units in different subcircuits, as on the sheets of a KiCad schematic, use

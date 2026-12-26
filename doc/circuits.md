@@ -37,6 +37,7 @@ Parts can also be written by hand.
 
 ```rust
 impl Part for Passive {
+    type Pins = PartNodes;                             // the pins are indexed by ID (section 3)
     fn ref_prefix(&self) -> String { "R".into() }      // reference prefix
     fn pin_ids(&self) -> Vec<String> { vec!["1".into(), "2".into()] }
     fn value(&self) -> String { "10k".into() }
@@ -90,7 +91,9 @@ c.instantiate_part(Resistor0603::new("10k").dnp());
 c.instantiate_part(Resistor0603::new("10k").with_field("MPN", "RC0603FR-0710KL"));
 ```
 
-The methods return an `Overridden`, on which they can be chained:
+The methods return an `Overridden`, on which they can be chained. Its instance has the same pins as that of
+the part. Its type depends on the part (`Overridden<Resistor0603Nodes>`), so write the parameter of a
+function that takes any part, with overrides or not, as `part: impl IntoPart` (`circuit::IntoPart`):
 
 | Method | Overrides |
 |---|---|
@@ -137,16 +140,39 @@ let mut circuit = CircuitBuilder::new();
 let node = circuit.add_node();
 let r = circuit.instantiate_part(resistor);          // automatic name
 let c = circuit.instantiate_part(Named("c_bypass", capacitor));
-circuit.connect(node, r["1"]);
-circuit.label(c["2"], NetLabel::global("GND"));
+circuit.connect(node, r.p1);
+circuit.label(c.p2, NetLabel::global("GND"));
 let amp = circuit.instantiate_subcircuit(Named("amp_left", Follower));
 circuit.connect(amp.output, node);
 ```
 
-`instantiate_part` returns the nodes of the part's pins as a `circuit::PartNodes`, indexed by pin
-ID as `&str` or `&String` (`r["1"]`, `u[&format!("in_{ch}")]`). An unknown pin ID panics with the
-part's pin IDs; `get` returns an `Option` instead, and `iter` / `ids` list the pins in the order of
-`Part::pin_ids`.
+`instantiate_part` returns the nodes of the part's pins, in a type chosen by the part (`Part::Pins`).
+For the parts of `kicad_part!` and `spice_part!`, those of `cuprite_wire::basic` and the simulation parts
+with fixed pins (`IndependentSource`, `Diode`, ...), it is a struct with a field for each pin, named
+after the part (`OpAmpSot23Nodes`). The editor lists the pins, each with its pad, its name in the symbol
+and its type, and a misspelled pin is a compile error:
+
+```rust
+let amp = circuit.instantiate_part(Named("amp", OpAmpSot23::new("LMV321")));
+circuit.connect(amp.out, amp.in_n);
+```
+
+| Pin ID | Field |
+|---|---|
+| `out`, `RESET_B`: an identifier | the same: `u.out`, `u.RESET_B` |
+| `in`, `type`: a keyword of Rust | `u.r#in` |
+| `1`: a number | `u.p1` |
+| `IN+`, `6#2`: anything else | none; `u["IN+"]`, or give the pin an ID with `pins` |
+
+Every type can also be indexed with the pin IDs, as `&str` or `&String` (`amp["out"]`,
+`u[&format!("in_{ch}")]`), and has the methods of `circuit::PartNodes`: `get` returns an `Option`, and
+`iter` / `ids` list the pins in the order of `Part::pin_ids`. An unknown pin ID panics with the part's
+pin IDs. Parts whose pins are known only at run time (`Behavioral`, `CosimDevice`, a `Box<dyn Part>`) and
+hand-written parts (`type Pins = PartNodes;`) have a `PartNodes` itself, without fields.
+
+Different parts have different types: for an array of them, take the `PartNodes` in each
+(`[&*sine, &*pulse]`). A function that takes any part (`part: impl IntoPart`) indexes the result with
+the pin IDs.
 
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as
@@ -266,26 +292,29 @@ subcircuit changes their paths, and with them the names of their nets and their 
 
 ### 3.2 Parts with several units
 
-For a part with units (`Part::unit_pins`), `unit(n)` gives the nodes of unit `n` (from 1) as a
-`circuit::UnitNodes`, indexed by role, with the pins common to every unit under their pin IDs:
+A part with units (`Part::unit_pins`) made by `kicad_part!` has a field for each unit (`unit1`,
+`unit2`, ...), whose fields are the roles of its pins and the pins common to every unit. Units with the same
+roles have the same type:
 
 ```rust
 let u = circuit.instantiate_part(DualComparator);
-for (unit, channel) in (1..).zip(&channels) {
-    circuit.connect(u.unit(unit)["in_p"], channel.sense);
-    circuit.connect(u.unit(unit)["out"], channel.fault);
+for (unit, channel) in [&u.unit1, &u.unit2].into_iter().zip(&channels) {
+    circuit.connect(unit.in_p, channel.sense);
+    circuit.connect(unit.out, channel.fault);
 }
-circuit.connect(u.unit(1)["vcc"], vcc); // a common pin, by its pin ID
+circuit.connect(u.unit1.vcc, vcc); // a common pin, the same as `u.vcc`
 ```
 
-A unit the part does not have panics (`get_unit` returns an `Option`), and so does a role the unit
-does not have (`get`).
+For a unit number known only at run time, and for hand-written parts, `unit(n)` gives the nodes of
+unit `n` (from 1) as a `circuit::UnitNodes`, indexed by role (`u.unit(n)["out"]`), with the common pins
+under their pin IDs. A unit the part does not have panics (`get_unit` returns an `Option`), and so does a
+role the unit does not have (`get`).
 
 The units of a part can also be placed in different subcircuits, like the units of a KiCad symbol
 placed on the sheet of each channel. `shared_part` instantiates the part in a circuit and returns
 a `circuit::SharedPart`, which is passed to the generators of the subcircuits (a field of the
 generator); `place_unit` places one of its units there and returns the unit's nodes, as
-`unit(n)` does:
+`unit(n)` does (indexed by role, as the number of the unit is a value):
 
 ```rust
 #[derive(Debug, Clone)]

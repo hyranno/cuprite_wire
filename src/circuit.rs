@@ -37,7 +37,7 @@ mod wiring;
 
 pub(crate) use built::ExpandedCircuit;
 pub use built::{Board, BuiltCircuit};
-pub use nodes::{PartNodes, UnitNodes};
+pub use nodes::{PartNodes, PinNodes, UnitNodes};
 pub use shared::SharedPart;
 pub(crate) use shared::SharedUnits;
 use shared::{SharedPartId, UnitPlacement};
@@ -450,8 +450,8 @@ impl<B> CircuitBuilder<B> {
     /// # let mut c = CircuitBuilder::<()>::new();
     /// # let gnd = c.add_node();
     /// let unused = c.instantiate_part(OpAmpSot23::new("OPA"));
-    /// c.connect(unused["out"], gnd);
-    /// c.erc_allow_pin(unused["out"], ErcRule::PinToPin);
+    /// c.connect(unused.out, gnd);
+    /// c.erc_allow_pin(unused.out, ErcRule::PinToPin);
     /// ```
     ///
     /// Reported by the netlist conversion: a node that is not a pin of a part instantiated, or of a
@@ -562,8 +562,8 @@ impl<B> CircuitBuilder<B> {
     ///         [vin, gnd]: Self::Interface,
     ///     ) {
     ///         let r = c.instantiate_part(Resistor0603::new("1k"));
-    ///         c.connect(r["1"], vin);
-    ///         c.connect(r["2"], gnd);
+    ///         c.connect(r.p1, vin);
+    ///         c.connect(r.p2, gnd);
     ///         c.label(gnd, NetLabel::global("GND"));
     ///     }
     /// }
@@ -615,7 +615,18 @@ impl<B> CircuitBuilder<B> {
         interface
     }
 
-    /// Instantiates a part and returns the nodes of its pins, keyed by pin ID ([`PartNodes`]).
+    /// Instantiates a part and returns the nodes of its pins, in the type of the part
+    /// ([`Part::Pins`]): for the parts of `kicad_part!`, `spice_part!` and
+    /// [`basic`](crate::basic), a struct with a field for each pin. Every type is also indexed with
+    /// the pin IDs.
+    ///
+    /// ```
+    /// # use cuprite_wire::{circuit::CircuitBuilder, basic::OpAmpSot23};
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// let amp = c.instantiate_part(OpAmpSot23::new("LMV321"));
+    /// c.connect(amp.out, amp.in_n);
+    /// assert_eq!(amp.out, amp["out"]);
+    /// ```
     ///
     /// `part` is an `impl Part` or a `Box<dyn Part>`. Its instance name, the key of the
     /// deterministic UUID of the part, is automatic (`<reference prefix>#<n>`), or explicit with
@@ -623,8 +634,8 @@ impl<B> CircuitBuilder<B> {
     /// is added or removed before this one in the same (sub)circuit; name the part to keep the
     /// UUID stable.
     #[track_caller]
-    pub fn instantiate_part(&mut self, part: impl IntoPart) -> PartNodes {
-        self.add_part(part, Location::caller()).0
+    pub fn instantiate_part<P: IntoPart>(&mut self, part: P) -> P::Pins {
+        P::Pins::from_nodes(self.add_part(part, Location::caller()).0)
     }
 
     /// Instantiates `part` at `location`. Returns the nodes of its pins and its instance name.
@@ -703,24 +714,33 @@ pub struct Named<'a, T>(pub &'a str, pub T);
 /// What [`CircuitBuilder::instantiate_part`] takes: an `impl Part` or a `Box<dyn Part>`,
 /// optionally [`Named`].
 pub trait IntoPart {
+    /// The nodes of the pins ([`Part::Pins`]); [`PartNodes`] for a `Box<dyn Part>`.
+    type Pins: PinNodes;
+
     /// The explicit instance name, if any, and the part.
     #[doc(hidden)]
     fn into_named_part(self) -> (Option<String>, Box<dyn Part>);
 }
 
-impl<P: Part + 'static> IntoPart for P {
+impl<P: Part> IntoPart for P {
+    type Pins = <P as Part>::Pins;
+
     fn into_named_part(self) -> (Option<String>, Box<dyn Part>) {
         (None, Box::new(self))
     }
 }
 
 impl IntoPart for Box<dyn Part> {
+    type Pins = PartNodes;
+
     fn into_named_part(self) -> (Option<String>, Box<dyn Part>) {
         (None, self)
     }
 }
 
 impl<P: IntoPart> IntoPart for Named<'_, P> {
+    type Pins = P::Pins;
+
     fn into_named_part(self) -> (Option<String>, Box<dyn Part>) {
         (Some(self.0.to_string()), self.1.into_named_part().1)
     }

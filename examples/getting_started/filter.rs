@@ -32,18 +32,18 @@ impl SubcircuitGenerator for BufferedLowPass {
         let amp = c.instantiate_part(Named("amp", OpAmpSot23::new("LMV321")));
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         // The filter.
-        c.connect(ports.input, r["1"]);
-        c.connect(r["2"], cap["1"]);
-        c.connect(cap["2"], ports.gnd);
+        c.connect(ports.input, r.p1);
+        c.connect(r.p2, cap.p1);
+        c.connect(cap.p2, ports.gnd);
         // The follower.
-        c.connect(r["2"], amp[OpAmpSot23::IN_P]);
-        c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
-        c.connect(amp[OpAmpSot23::OUT], ports.output);
+        c.connect(r.p2, amp.in_p);
+        c.connect(amp.out, amp.in_n);
+        c.connect(amp.out, ports.output);
         // The supply.
-        c.connect(ports.vcc, amp[OpAmpSot23::VCC]);
-        c.connect(ports.gnd, amp[OpAmpSot23::VEE]);
-        c.connect(ports.vcc, decoupling["1"]);
-        c.connect(ports.gnd, decoupling["2"]);
+        c.connect(ports.vcc, amp.vcc);
+        c.connect(ports.gnd, amp.vee);
+        c.connect(ports.vcc, decoupling.p1);
+        c.connect(ports.gnd, decoupling.p2);
     }
 }
 
@@ -87,13 +87,9 @@ mod tests {
         let supply = bench.instantiate_part(Named("supply", IndependentSource::voltage(5.0)));
         let input =
             bench.instantiate_part(Named("input", IndependentSource::voltage(0.0).with_ac(1.0)));
-        bench.connect(supply[IndependentSource::P], filter.vcc);
-        bench.connect(input[IndependentSource::P], filter.input);
-        for gnd in [
-            filter.gnd,
-            supply[IndependentSource::N],
-            input[IndependentSource::N],
-        ] {
+        bench.connect(supply.p, filter.vcc);
+        bench.connect(input.p, filter.input);
+        for gnd in [filter.gnd, supply.n, input.n] {
             bench.label(gnd, NetLabel::global("GND"));
         }
         bench.label(filter.output, NetLabel::local("OUT"));

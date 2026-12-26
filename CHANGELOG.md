@@ -12,6 +12,10 @@ break the API).
 
 ### Added
 
+- The pins of an instantiated part are fields (`amp.out`, `r.p1` for the pin `1`, `u.unit2.out` for a unit), so
+  that the editor lists them with their pads, names and types, and a misspelled pin is a compile error. The parts
+  of `kicad_part!`, `spice_part!` and `basic` have them, and the simulation parts with fixed pins
+  (`IndependentSource`, `Diode`, ...). `circuit::PinNodes` is the trait of these types.
 - `Netlist::to_spice` reports a pin on a port named `GND` of its `.subckt` whose net is not the ground
   (`CircuitErrorKind::GndPortNotGrounded`): ngspice connects the port to the ground whatever the
   circuit says, which gave plausible but wrong results. Rename the port in the model, or use
@@ -51,6 +55,17 @@ break the API).
 
 ### Changed
 
+- **Breaking**: `CircuitBuilder::instantiate_part` returns a type chosen by the part (`Part::Pins`), a struct
+  with a field for each pin for the parts of `kicad_part!` and `spice_part!`, instead of `PartNodes` (see Added). Code that
+  indexes the result (`u["out"]`) or uses its methods still compiles. To migrate:
+  - Add `type Pins = PartNodes;` (`circuit::PartNodes`) to each hand-written `impl Part`.
+  - Where a `PartNodes` is needed, such as in an array of different parts, write `&*u`.
+  - `Overridden` has a type parameter. Write `impl IntoPart` for the parameter of a function that takes
+    one, and `impl Part<Pins = Resistor0603Nodes>` for its result. It can no longer be made with a
+    literal: use the methods of `PartExt`, or change the `overrides` of `PartExt::into_overridden`.
+  - The macros generate the types `<part>Nodes` and `<part>Unit<n>Nodes`: rename a type of yours with the
+    same name. Two pins that would have the same field, such as `2` and another pin with the ID `p2`, are
+    a compile error: change the ID in `pins`.
 - `cargo cuprite check-board` lists the components of which only the reference differs, and the nets of which
   only the automatic name does, at the end, so that they do not hide the other differences.
 - `cargo cuprite check-board` compares only the name of the file in the field `Sim.Library`. The directory,

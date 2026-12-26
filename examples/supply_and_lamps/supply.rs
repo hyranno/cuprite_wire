@@ -44,17 +44,17 @@ impl SubcircuitGenerator for Supply {
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: SupplyPins) {
         let j1 = c.instantiate_part(Named("j1", Header1x04::new()));
         c.connect_pins(pins.input.values(), ["1", "2", "3", "4"].map(|pin| j1[pin]));
-        let (vin, gnd) = (j1["1"], j1["2"]);
+        let (vin, gnd) = (j1.p1, j1.p2);
         c.label(vin, NetLabel::global("VIN"));
         c.label(gnd, NetLabel::global("GND"));
 
         let regulator = c.instantiate_part(Named("regulator", Regulator5V::new()));
         let c_in = c.instantiate_part(Named("c_in", Capacitor0603::new("10u")));
-        c.connect(regulator["in"], vin);
-        c.connect(regulator["gnd"], gnd);
-        c.label(regulator["out"], NetLabel::global("+5V"));
-        c.connect(c_in["1"], vin);
-        c.connect(c_in["2"], gnd);
+        c.connect(regulator.r#in, vin);
+        c.connect(regulator.gnd, gnd);
+        c.label(regulator.out, NetLabel::global("+5V"));
+        c.connect(c_in.p1, vin);
+        c.connect(c_in.p2, gnd);
 
         for (n, (connector, monitor)) in (1..).zip(pins.outputs.iter().zip(pins.input.monitors)) {
             let output = c.instantiate_subcircuit(Named(&format!("output{n}"), LampOutput));
@@ -94,7 +94,7 @@ impl SubcircuitGenerator for LampOutput {
         c.label(ports.monitor, NetLabel::local("MONITOR"));
 
         let c_out = c.instantiate_part(Named("c_out", Capacitor0603::new("10u")));
-        c.connect(c_out["1"], ports.vcc);
-        c.connect(c_out["2"], ports.gnd);
+        c.connect(c_out.p1, ports.vcc);
+        c.connect(c_out.p2, ports.gnd);
     }
 }

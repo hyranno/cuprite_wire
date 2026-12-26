@@ -116,21 +116,16 @@ fn clock_link(corner: Corner, series: Option<&str>) -> Result<Link, Error> {
     match series {
         Some(value) => {
             let resistor = bench.instantiate_part(Resistor0603::new(value));
-            bench.connect(driver[IbisDriver::OUT], resistor["1"]);
-            bench.connect(resistor["2"], trace[TransmissionLine::P1]);
+            bench.connect(driver.out, resistor.p1);
+            bench.connect(resistor.p2, trace.p1);
         }
-        None => bench.connect(driver[IbisDriver::OUT], trace[TransmissionLine::P1]),
+        None => bench.connect(driver.out, trace.p1),
     }
-    bench.connect(trace[TransmissionLine::P2], receiver[IbisReceiver::IN]);
-    for pin in [
-        driver[IbisDriver::GND],
-        trace[TransmissionLine::N1],
-        trace[TransmissionLine::N2],
-        receiver[IbisReceiver::GND],
-    ] {
+    bench.connect(trace.p2, receiver.r#in);
+    for pin in [driver.gnd, trace.n1, trace.n2, receiver.gnd] {
         bench.connect(pin, gnd);
     }
-    bench.label(receiver[IbisReceiver::IN], NetLabel::local("RX"));
+    bench.label(receiver.r#in, NetLabel::local("RX"));
     let title = format!("clock link, series {}", series.unwrap_or("none"));
     let netlist = bench.build(&()).to_netlist()?.to_spice()?.with_title(title);
     Link::new(netlist, 90e-9, |deck| deck.voltage("/RX"))
@@ -150,14 +145,14 @@ fn differential_link(corner: Corner) -> Result<Link, Error> {
         (IbisDiffDriver::N, IbisDiffReceiver::N, "RX_N"),
     ] {
         let trace = bench.instantiate_part(TransmissionLine::new(Z0, TRACE_DELAY));
-        bench.connect(driver[from], trace[TransmissionLine::P1]);
-        bench.connect(trace[TransmissionLine::P2], receiver[to]);
-        bench.connect(trace[TransmissionLine::N1], gnd);
-        bench.connect(trace[TransmissionLine::N2], gnd);
+        bench.connect(driver[from], trace.p1);
+        bench.connect(trace.p2, receiver[to]);
+        bench.connect(trace.n1, gnd);
+        bench.connect(trace.n2, gnd);
         bench.label(receiver[to], NetLabel::local(probe));
     }
-    bench.connect(driver[IbisDiffDriver::GND], gnd);
-    bench.connect(receiver[IbisDiffReceiver::GND], gnd);
+    bench.connect(driver.gnd, gnd);
+    bench.connect(receiver.gnd, gnd);
     let netlist = bench
         .build(&())
         .to_netlist()?

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use common::{check_golden, strings};
 use cuprite_wire::{
-    circuit::{CircuitBuilder, Named},
+    circuit::{CircuitBuilder, IntoPart, Named, Node, PinNodes},
     erc::{ErcSettings, ErcViolationKind},
     kicad::{KicadPartInfo, KicadPinInfo, LibId, PartFlags},
     kicad_part,
@@ -64,6 +64,70 @@ kicad_part! {
         symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
         footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
     }
+}
+
+kicad_part! {
+    /// Pin IDs that are a keyword, and that cannot be a field.
+    struct OddIds {
+        symbol: "test:DUAL_AMP",
+        footprint: "test:SOIC-8-EP",
+        pins: { "1" => "out", "2" => "in", "3" => "IN+" },
+        extra_pads: ["9"],
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+/// The instantiated part has a field for each pin, also when it is named and overridden.
+#[test]
+fn test_pin_fields() {
+    let mut circuit: CircuitBuilder = CircuitBuilder::new();
+    let part = OddIds.with_value("X").dnp().with_field("MPN", "Y");
+    let u = circuit.instantiate_part(Named("u", part));
+    assert_eq!(
+        [u.out, u.r#in, u.p4, u.p9],
+        ["out", "in", "4", "9"].map(|id| u[id])
+    );
+    // The ID that cannot be a field, and the methods of `PartNodes`.
+    assert_eq!(u.get("IN+"), Some(u["IN+"]));
+    assert_eq!(u.len(), 9);
+    assert_eq!(u[&"IN+".to_string()], u["IN+"]);
+    let ids: Vec<_> = (&u).into_iter().map(|(id, _)| id.to_string()).collect();
+    assert_eq!(ids, OddIds::PINS);
+}
+
+/// The units have their roles and the common pins as fields. Units with the same roles have the same
+/// type.
+#[test]
+fn test_unit_fields() {
+    let mut circuit: CircuitBuilder = CircuitBuilder::new();
+    let u = circuit.instantiate_part(DualAmpRoles);
+    for (unit, number) in [&u.unit1, &u.unit2].into_iter().zip(1..) {
+        let by_role = u.unit(number);
+        assert_eq!(unit.unit(), number);
+        assert_eq!(
+            [unit.out, unit.in_n, unit.in_p, unit.ep],
+            ["out", "in_n", "in_p", "ep"].map(|role| by_role[role])
+        );
+        assert_eq!(unit["out"], unit.out);
+    }
+    assert_eq!([u.unit1.out, u.unit2.out], [u.p1, u.p7]);
+    assert_eq!([u.unit3.vee, u.unit3.vcc], [u.p4, u.p8]);
+    assert_eq!(u.unit3.ep, u.ep);
+}
+
+/// A boxed part has the same pins, by their IDs only; a generic function can use both.
+#[test]
+fn test_pins_of_any_part() {
+    fn first_pin(circuit: &mut CircuitBuilder, part: impl IntoPart) -> (Node, usize) {
+        let nodes = circuit.instantiate_part(part);
+        (nodes["1"], nodes.nodes().len())
+    }
+    let mut circuit = CircuitBuilder::new();
+    let boxed: Box<dyn Part> = Box::new(Resistor::new("1k"));
+    assert_eq!(first_pin(&mut circuit, boxed.clone()).1, 2);
+    assert_eq!(first_pin(&mut circuit, boxed.dnp()).1, 2);
+    assert_eq!(first_pin(&mut circuit, Resistor::new("1k").dnp()).1, 2);
 }
 
 #[test]

@@ -42,19 +42,19 @@ fn board() -> CircuitBuilder {
         },
     ));
 
-    board.label(j1["1"], NetLabel::global("+5V"));
-    board.label(j1["2"], NetLabel::global("GND"));
+    board.label(j1.p1, NetLabel::global("+5V"));
+    board.label(j1.p2, NetLabel::global("GND"));
     // The supply comes in through the connector's passive pins: flag it for ERC, as with
     // KiCad's PWR_FLAG.
-    board.power_flag(j1["1"]);
-    board.power_flag(j1["2"]);
+    board.power_flag(j1.p1);
+    board.power_flag(j1.p2);
 
-    board.connect(j1["1"], filter.vcc);
-    board.connect(j1["2"], filter.gnd);
-    board.connect(j1["3"], filter.input);
-    board.connect(filter.output, j1["4"]);
-    board.label(j1["3"], NetLabel::local("IN"));
-    board.label(j1["4"], NetLabel::local("OUT"));
+    board.connect(j1.p1, filter.vcc);
+    board.connect(j1.p2, filter.gnd);
+    board.connect(j1.p3, filter.input);
+    board.connect(filter.output, j1.p4);
+    board.label(j1.p3, NetLabel::local("IN"));
+    board.label(j1.p4, NetLabel::local("OUT"));
     board
 }
 

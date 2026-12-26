@@ -45,20 +45,20 @@ impl SubcircuitGenerator for MidSupply {
             .with_param_tolerance("vos", Tolerance::absolute(-5e-3, 5e-3));
         let amp = c.instantiate_part(Named("buffer", buffer));
         // Divider, filtered (corner 3.2 Hz with 50k and 1u).
-        c.connect(vcc, upper["1"]);
-        c.connect(upper["2"], lower["1"]);
-        c.connect(lower["2"], gnd);
-        c.connect(upper["2"], filter["1"]);
-        c.connect(filter["2"], gnd);
+        c.connect(vcc, upper.p1);
+        c.connect(upper.p2, lower.p1);
+        c.connect(lower.p2, gnd);
+        c.connect(upper.p2, filter.p1);
+        c.connect(filter.p2, gnd);
         // Follower.
-        c.connect(upper["2"], amp[RrioOpAmp::IN_P]);
-        c.connect(amp[RrioOpAmp::OUT], amp[RrioOpAmp::IN_N]);
-        c.connect(amp[RrioOpAmp::OUT], vref);
+        c.connect(upper.p2, amp.in_p);
+        c.connect(amp.out, amp.in_n);
+        c.connect(amp.out, vref);
         // Supply.
-        c.connect(vcc, amp[RrioOpAmp::VCC]);
-        c.connect(gnd, amp[RrioOpAmp::VEE]);
-        c.connect(vcc, decoupling["1"]);
-        c.connect(gnd, decoupling["2"]);
+        c.connect(vcc, amp.vcc);
+        c.connect(gnd, amp.vee);
+        c.connect(vcc, decoupling.p1);
+        c.connect(gnd, decoupling.p2);
     }
 }
 
@@ -102,8 +102,8 @@ mod tests {
         let load = bench
             .circuit
             .instantiate_part(Named("load", Resistor0603::new("2.5k")));
-        bench.circuit.connect(load["1"], ports.vref);
-        bench.circuit.connect(load["2"], bench.gnd);
+        bench.circuit.connect(load.p1, ports.vref);
+        bench.circuit.connect(load.p2, bench.gnd);
         bench
     }
 

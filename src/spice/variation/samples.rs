@@ -158,9 +158,9 @@ impl fmt::Display for Sample {
 /// let mut c: CircuitBuilder = CircuitBuilder::new();
 /// let r = c.instantiate_part(Named("r1", Resistor0603::new("10k").with_tolerance(Tolerance::percent(1.0))));
 /// let cap = c.instantiate_part(Named("c1", Capacitor0603::new("10n").with_tolerance(Tolerance::percent(10.0))));
-/// c.connect(r["2"], cap["1"]);
-/// c.label(r["1"], NetLabel::global("IN"));
-/// c.label(cap["2"], NetLabel::global("GND"));
+/// c.connect(r.p2, cap.p1);
+/// c.label(r.p1, NetLabel::global("IN"));
+/// c.label(cap.p2, NetLabel::global("GND"));
 /// let netlist = c.build(&()).to_netlist().unwrap().to_spice().unwrap();
 ///
 /// // Both ends of both values, at three temperatures.

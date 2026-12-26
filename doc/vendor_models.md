@@ -283,7 +283,7 @@ subcircuits that contain the part take it as a parameter:
 ```rust
 impl Opa189 {
     /// With an ideal op-amp instead of TI's model: the gain only, without limits of the output.
-    pub fn ideal() -> impl Part + Clone {
+    pub fn ideal() -> impl Part<Pins = Opa189Nodes> + Clone {
         let element = SpiceElement::new('E', ["6", "4", "3", "2"], "1e5");
         Opa189::new().with_spice(SpicePartInfo::element(element).with_unused_pins(["1", "5", "7", "8"]))
     }
@@ -294,11 +294,11 @@ pub struct Follower<P> {
     pub op_amp: P,
 }
 
-impl<P: Part + Clone + 'static> SubcircuitGenerator for Follower<P> {
+impl<P: Part<Pins = Opa189Nodes> + Clone> SubcircuitGenerator for Follower<P> {
     type Options = ();
     type Interface = FollowerPorts;
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: FollowerPorts) {
-        let u = c.instantiate_part(self.op_amp.clone());
+        let u = c.instantiate_part(self.op_amp.clone()); // with the fields of an `Opa189`
         // ...
     }
 }

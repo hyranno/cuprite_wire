@@ -29,11 +29,11 @@ fn deck(stop: f64) -> SpiceDeck {
     let panel = circuit.instantiate_part(panel());
     let resistor = circuit.instantiate_part(Resistor0603::new("10k"));
     let capacitor = circuit.instantiate_part(Capacitor0603::new("100n"));
-    circuit.connect(panel["vin"], resistor["1"]);
-    circuit.connect(resistor["2"], capacitor["1"]);
-    circuit.connect(resistor["2"], panel["out"]);
-    circuit.label(resistor["2"], NetLabel::local("OUT"));
-    for gnd in [panel[CosimDevice::GND], capacitor["2"]] {
+    circuit.connect(panel["vin"], resistor.p1);
+    circuit.connect(resistor.p2, capacitor.p1);
+    circuit.connect(resistor.p2, panel["out"]);
+    circuit.label(resistor.p2, NetLabel::local("OUT"));
+    for gnd in [panel[CosimDevice::GND], capacitor.p2] {
         circuit.label(gnd, NetLabel::global("GND"));
     }
     circuit

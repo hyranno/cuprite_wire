@@ -89,64 +89,64 @@ fn deck(stop: f64) -> SpiceDeck {
     gnd.push(panel[CosimDevice::GND]);
 
     let supply = circuit.instantiate_part(BenchSupply);
-    circuit.connect(panel["supply_v"], supply["vset"]);
-    circuit.connect(panel["supply_r"], supply["rset"]);
-    circuit.connect(supply["out"], panel["supply"]);
-    circuit.label(supply["out"], NetLabel::local("SUPPLY"));
-    gnd.push(supply["gnd"]);
+    circuit.connect(panel["supply_v"], supply.vset);
+    circuit.connect(panel["supply_r"], supply.rset);
+    circuit.connect(supply.out, panel["supply"]);
+    circuit.label(supply.out, NetLabel::local("SUPPLY"));
+    gnd.push(supply.gnd);
 
     // The cable: 8 sections of 10 mohm, 0.5 uH and 1 uF.
-    let mut end = supply["out"];
+    let mut end = supply.out;
     for _ in 0..8 {
         let r = circuit.instantiate_part(Resistor0603::new("10m"));
         let l = circuit.instantiate_part(Inductor0603::new("0.5u"));
         let c = circuit.instantiate_part(Capacitor0603::new("1u"));
-        circuit.connect(end, r["1"]);
-        circuit.connect(r["2"], l["1"]);
-        circuit.connect(l["2"], c["1"]);
-        gnd.push(c["2"]);
-        end = l["2"];
+        circuit.connect(end, r.p1);
+        circuit.connect(r.p2, l.p1);
+        circuit.connect(l.p2, c.p1);
+        gnd.push(c.p2);
+        end = l.p2;
     }
 
     // The diode OR of the cable and the battery.
     let from_cable = circuit.instantiate_part(DiodeSod123::new("D_CABLE"));
-    circuit.connect(end, from_cable["a"]);
-    circuit.label(from_cable["k"], NetLabel::local("VIN"));
+    circuit.connect(end, from_cable.a);
+    circuit.label(from_cable.k, NetLabel::local("VIN"));
     let battery = circuit.instantiate_part(Battery);
-    circuit.connect(panel["battery_r"], battery["rset"]);
-    circuit.connect(battery["pos"], panel["battery"]);
-    circuit.connect(battery["soc"], panel["soc"]);
-    circuit.label(battery["pos"], NetLabel::local("BATTERY"));
-    circuit.label(battery["soc"], NetLabel::local("SOC"));
-    gnd.push(battery["neg"]);
+    circuit.connect(panel["battery_r"], battery.rset);
+    circuit.connect(battery.pos, panel["battery"]);
+    circuit.connect(battery.soc, panel["soc"]);
+    circuit.label(battery.pos, NetLabel::local("BATTERY"));
+    circuit.label(battery.soc, NetLabel::local("SOC"));
+    gnd.push(battery.neg);
     let from_battery = circuit.instantiate_part(DiodeSod123::new("D_BATTERY"));
-    circuit.connect(battery["pos"], from_battery["a"]);
-    circuit.label(from_battery["k"], NetLabel::local("VIN"));
+    circuit.connect(battery.pos, from_battery.a);
+    circuit.label(from_battery.k, NetLabel::local("VIN"));
     let c_in = circuit.instantiate_part(Capacitor0603::new("10u"));
-    circuit.label(c_in["1"], NetLabel::local("VIN"));
-    gnd.push(c_in["2"]);
-    circuit.connect(from_battery["k"], panel["vin"]);
+    circuit.label(c_in.p1, NetLabel::local("VIN"));
+    gnd.push(c_in.p2);
+    circuit.connect(from_battery.k, panel["vin"]);
 
     // The regulator, its output capacitor (22 uF with 50 mohm ESR) and the loads.
     let regulator = circuit.instantiate_part(Regulator);
-    circuit.label(regulator["in"], NetLabel::local("VIN"));
-    circuit.connect(panel["jumper"], regulator["on"]);
-    gnd.push(regulator["gnd"]);
-    let out = regulator["out"];
+    circuit.label(regulator.r#in, NetLabel::local("VIN"));
+    circuit.connect(panel["jumper"], regulator.on);
+    gnd.push(regulator.gnd);
+    let out = regulator.out;
     circuit.label(out, NetLabel::local("VOUT"));
     circuit.connect(out, panel["vout"]);
     let c_out = circuit.instantiate_part(Capacitor0603::new("22u"));
     let esr = circuit.instantiate_part(Resistor0603::new("50m"));
-    circuit.connect(out, c_out["1"]);
-    circuit.connect(c_out["2"], esr["1"]);
-    gnd.push(esr["2"]);
+    circuit.connect(out, c_out.p1);
+    circuit.connect(c_out.p2, esr.p1);
+    gnd.push(esr.p2);
     let load = circuit.instantiate_part(CurrentLoad);
-    circuit.connect(out, load["a"]);
-    circuit.connect(panel["load"], load["iset"]);
-    gnd.push(load["gnd"]);
+    circuit.connect(out, load.a);
+    circuit.connect(panel["load"], load.iset);
+    gnd.push(load.gnd);
     let bleeder = circuit.instantiate_part(Resistor0603::new("330"));
-    circuit.connect(out, bleeder["1"]);
-    gnd.push(bleeder["2"]);
+    circuit.connect(out, bleeder.p1);
+    gnd.push(bleeder.p2);
 
     for node in gnd {
         circuit.label(node, NetLabel::global("GND"));
