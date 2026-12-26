@@ -427,7 +427,7 @@ def compare(path, work, env, library_symbols=False):
 
 
 def spice_node_name(net):
-    """The SPICE node name of a net, by the rule of `spice_node_name` in src/spice/netlist.rs."""
+    """The SPICE node name of a net, by the rule of `spice_node_name` in src/spice/netlist/node_name.rs."""
     name, markup = net.replace("{slash}", "/"), 1
     while markup:
         # The innermost markup first. `~` stands for the overbar until all of it is replaced.
