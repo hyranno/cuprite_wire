@@ -362,7 +362,8 @@ After a change of the circuit, export the netlist again and import it into the s
 links each footprint to its component by UUID, so the footprints already placed keep their places,
 new ones are added and the nets are updated (removing footprints is an option of the import
 dialog). The UUIDs come from the instance names (section 4), not from the reference designators,
-which may be numbered differently after parts are added.
+which may be numbered differently after parts are added. To keep those too, e.g. for a board that is
+already made, see [`circuits.md`](circuits.md#41-references) section 4.1.
 
 To find a board that was not imported again, e.g. in CI, compare it with the netlist:
 

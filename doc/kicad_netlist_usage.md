@@ -116,7 +116,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `UnknownPinId` | a `KicadPinInfo` for a pin ID the part does not have |
 | `UnknownPinUnit` | a `KicadPinInfo` in a unit that `KicadPartInfo::units` does not have |
 | `DuplicatePad` | two pins on the same pad that are not connected inside the part (connected ones are duplicate pins: the pad is written once, with the first of them in `Part::pin_ids`) |
-| `ReservedFieldName` | a field named `Reference`, `Value` or `Footprint` (exactly), which pcbnew ignores: use `with_value` and `with_footprint` |
+| `ReservedFieldName` | a field named `Reference`, `Value` or `Footprint` (exactly), which pcbnew ignores: use `with_ref`, `with_value` and `with_footprint` |
 | `KicadNulCharacter` | a NUL character, where KiCad would end the text, in the value, a field name or value, the datasheet, the description, a unit name, or a pin's pad or name |
 
 The output is checked against pcbnew and Eeschema by the tools described in

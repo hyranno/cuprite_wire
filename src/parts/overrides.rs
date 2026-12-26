@@ -1,4 +1,4 @@
-//! Overriding the value, footprint, fields, flags, SPICE description and schematic symbols of a
+//! Overriding the reference, value, footprint, fields, flags, SPICE description and schematic symbols of a
 //! part instance, e.g. marking it DNP.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData};
@@ -27,6 +27,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct PartOverrides {
+    /// The reference ([`PartExt::with_ref`]).
+    pub ref_name: Option<String>,
     /// The value ([`Part::value`]).
     pub value: Option<String>,
     /// The footprint ([`KicadPartInfo::footprint`]).
@@ -226,6 +228,33 @@ pub trait PartExt: IntoPart + Sized {
         }
     }
 
+    /// The part with the reference `ref_name` (`R4`), e.g. the one printed on a board that is already
+    /// made. The automatic references skip it.
+    ///
+    /// ```
+    /// use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, parts::PartExt};
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(Resistor0603::new("10k").with_ref("R4"));
+    /// c.instantiate_part(Resistor0603::new("1k")); // R1
+    /// ```
+    ///
+    /// It is the reference prefix of the part ([`Part::ref_prefix`]) followed by a number; anything else
+    /// is the error [`InvalidReference`](crate::error::CircuitErrorKind::InvalidReference) of
+    /// [`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist). On a board
+    /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)), it
+    /// is the reference on that board, without the name of the board.
+    ///
+    /// Two parts with the same reference are the error
+    /// [`DuplicateRef`](crate::error::CircuitErrorKind::DuplicateRef), so the parts of a subcircuit that is
+    /// instantiated more than once on a board cannot have one. Give their references, or those
+    /// of a whole circuit, by instance path:
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references).
+    fn with_ref(self, ref_name: impl Into<String>) -> Overridden<Self::Pins> {
+        let mut part = self.into_overridden();
+        part.overrides.ref_name = Some(ref_name.into());
+        part
+    }
     /// The part with the value `value`. It does not change what is simulated (see
     /// [`PartExt::with_spice`]): [`Netlist::to_spice`](crate::netlist::Netlist::to_spice) warns if
     /// the `R`, `C` or `L` element of the part has another value
@@ -266,7 +295,7 @@ pub trait PartExt: IntoPart + Sized {
     /// `Footprint` or `Reference` is the error
     /// [`ReservedFieldName`](crate::error::CircuitErrorKind::ReservedFieldName) of
     /// [`Netlist::to_kicad`](crate::netlist::Netlist::to_kicad), as pcbnew ignores it. Use
-    /// [`PartExt::with_value`] and [`PartExt::with_footprint`].
+    /// [`PartExt::with_value`], [`PartExt::with_footprint`] and [`PartExt::with_ref`].
     fn with_field(
         self,
         name: impl Into<String>,

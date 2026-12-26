@@ -30,6 +30,7 @@ use crate::{
 mod board_tests;
 mod built;
 mod nodes;
+mod references;
 mod shared;
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,8 @@ mod wiring;
 pub(crate) use built::ExpandedCircuit;
 pub use built::{Board, BuiltCircuit};
 pub use nodes::{PartNodes, PinNodes, UnitNodes};
+pub use references::References;
+use references::reference_number;
 pub use shared::SharedPart;
 pub(crate) use shared::SharedUnits;
 use shared::{SharedPartId, UnitPlacement};
@@ -647,16 +650,23 @@ impl<B> CircuitBuilder<B> {
         let name = self
             .part_names
             .assign(name.as_deref(), &prefix, &trace, &mut self.errors);
-        if let Some((_, overrides)) = part.overridden()
-            && let Some(error) = &overrides.footprint_error
-        {
-            self.errors.push(CircuitError::new(
+        if let Some((_, overrides)) = part.overridden() {
+            let footprint = (overrides.footprint_error.iter()).map(|error| {
                 CircuitErrorKind::InvalidFootprint {
                     name: name.clone(),
                     error: error.clone(),
-                },
-                trace.clone(),
-            ));
+                }
+            });
+            let reference = (overrides.ref_name.iter())
+                .filter(|ref_name| reference_number(ref_name, &prefix).is_none())
+                .map(|ref_name| CircuitErrorKind::InvalidReference {
+                    name: name.clone(),
+                    ref_name: ref_name.clone(),
+                    prefix: prefix.clone(),
+                });
+            self.errors.extend(
+                (footprint.chain(reference)).map(|kind| CircuitError::new(kind, trace.clone())),
+            );
         }
         let pin_mapping = add_pin_nodes(&mut self.nets, part.as_ref(), &trace, &mut self.errors);
         let pins = part

@@ -80,8 +80,8 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
 
 ### 2.1 Overriding an instance
 
-An instance can override the value, footprint, fields, flags and SPICE description of its part
-with the methods of `PartExt` (implemented for every part and `Box<dyn Part>`), without writing
+An instance can override the reference, value, footprint, fields, flags and SPICE description of its
+part with the methods of `PartExt` (implemented for every part and `Box<dyn Part>`), without writing
 a new part:
 
 ```rust
@@ -98,6 +98,7 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 
 | Method | Overrides |
 |---|---|
+| `with_ref` | the reference (`R4`), otherwise automatic (section 4.1) |
 | `with_value` | the value |
 | `with_footprint` | the footprint, as `"Library:Name"` or a `LibId`; another form is the error `InvalidFootprint` of `to_netlist`. Whether it exists is not checked here ([`kicad_part_macro.md`](kicad_part_macro.md#21-variants-of-a-part) section 2.1) |
 | `with_field` | a field: replaces that of the part or appends one; not the value or the footprint, which is the error `ReservedFieldName` |
@@ -400,8 +401,51 @@ section 3).
 > Either changes the UUID, so pcbnew no longer links the footprint to the component.
 > Give explicit names to parts whose placement you want to keep.
 
+### 4.1 References
+
 Reference designators (`R1`, `R2`, ...) are numbered in instantiation order over the whole circuit,
-or on each [board](boards.md#1-boards) (`supply/R1`).
+or on each [board](boards.md#1-boards) (`supply/R1`). A part added in the middle therefore shifts the
+references of those after it. There are two ways to keep the references of a board that is already made,
+which are printed on it and in its documents.
+
+`with_ref` gives one part its reference, and the automatic ones skip it:
+
+```rust
+c.instantiate_part(Named("r_load", Resistor0603::new("10k").with_ref("R4")));
+```
+
+It must be the reference prefix of the part followed by a number (`InvalidReference`). On a board it is
+written without the name of the board. In a subcircuit with several instances on one board, two parts
+would get the same reference (`DuplicateRef`): use the second way there.
+
+`BuiltCircuit::with_references` gives the references of the whole circuit by instance path, from the
+[snapshot](verification.md#8-netlist-snapshots) of the earlier version or from a table:
+
+```rust
+let made = NetlistSnapshot::parse(include_str!("../board.snapshot"))?;
+let built = board().build(&()).with_references(&made);
+
+let built = board().build(&()).with_references([("/r_load", "R4"), ("/amp/r_feedback", "R12")]);
+```
+
+- A part at a path in the references keeps its reference. The others get numbers that are not in the
+  references, so the number of a removed part is not used again as long as the references have it.
+  After the snapshot is updated, it is free.
+- If the snapshot is also the one that a test compares (`assert_matches`), build the circuit the same
+  way in the test and in the program that writes the netlist: a new part keeps the number it first got.
+  Start with a file that has only the first line of a snapshot, `# cuprite_wire netlist snapshot 1`.
+- `with_ref` comes before the references given here.
+- The circuits of the [boards](boards.md) get the same references. `References::with_board` adds the
+  snapshot of one board, for each board of its design:
+  `References::new().with_board("lamp1", &lamp).with_board("lamp2", &lamp)`.
+- Parts are found by their names, so name the parts and the subcircuits. An automatic name (`R#2`) is
+  that of another part after one is added before it.
+
+`Netlist::warnings` tells what was not kept: paths without a part, after a part was removed or renamed
+(`ReferencesWithoutPart`); parts or subcircuits with automatic names of which there are more or fewer
+than before (`AutomaticNamesChanged`; one added and another removed is not noticed); and references a
+part cannot have, such as that of a part with another prefix (`ReferenceNotKept`). They are gone when
+the snapshot is updated.
 
 ## 5. Net names
 
@@ -463,6 +507,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 |---|---|
 | `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `InvalidFootprint` | a text given to `with_footprint` that is not `Library:Name` |
+| `InvalidReference` | a reference given to `with_ref` that is not the reference prefix of the part followed by a number, without leading zeros (section 4.1) |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
 | `ForeignNode` | a node created by another builder (section 3) |
 | `AllowanceNotOnPin` / `RuleNotAboutPins` | `erc_allow_pin` with a node that is not a pin of a part in the (sub)circuit, or with a rule about nets or parts ([`erc.md`](erc.md#4-marks) section 4) |
@@ -477,15 +522,15 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `NestedBoard` | a board inside another board ([`boards.md`](boards.md#1-boards) section 1) |
 | `PinCountMismatch` | `connect_pins` with different numbers of nodes ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
 | `UnknownPinNumber` / `DuplicatePinNumber` | a pin number in the table of `connect_pin_map` that the nodes do not have, or that is twice on one side ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
-| `DuplicateRef` | two parts with the same reference designator |
+| `DuplicateRef` | two parts with the same reference designator, given with `with_ref` (section 4.1) |
 | `DuplicateNetName` | two nets with the same name |
 
 Errors specific to a format are listed in
 [`kicad_netlist_usage.md`](kicad_netlist_usage.md#5-errors) section 5 and
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2.
 
-Warnings (`MultipleNetNames`, `LabelOnlyNet`) are kept in `Netlist::warnings` and in the ERC report,
-and are also emitted with `log::warn!` (target `cuprite_wire::error`); nothing is printed unless
+Warnings (`MultipleNetNames`, `LabelOnlyNet`, and those of section 4.1) are kept in
+`Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!` (target `cuprite_wire::error`); nothing is printed unless
 the program installs a logger such as `env_logger`. When a conversion fails, `CircuitErrors` keeps
 them next to the errors (`errors` and `warnings` fields), and its `Display` prints the errors, then
 the warnings, since a warning may explain an error (a net with several names next to a duplicate

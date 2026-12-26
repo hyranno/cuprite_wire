@@ -1045,6 +1045,20 @@ Not checked:
 - **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead of a panic or
   a `Result` in the middle of a chain of calls. The part has no footprint meanwhile, so that a hand-written
   part around it does not export the original one.
+- **References are kept by instance path** (`BuiltCircuit::with_references`,
+  `src/circuit/references.rs`), as the snapshot already has both, and after `build`, as the paths are
+  known only then. The numbering of a circuit and of each board alone is the same function
+  (`number_parts`), so that they agree.
+  - What cannot be kept is a warning, not an error, even a reference that is malformed: the references
+    are usually a snapshot, which is updated from the netlist, and an error would prevent the update. A
+    wrong `with_ref` is in the code and is an error.
+  - The number of a part that is gone is not used again while the references have it. There is no option
+    for it: a new part with the number of an old one is confusing with the old board at hand, and
+    updating the snapshot is the decision that the old one no longer matters.
+  - Parts with automatic names are matched like the others, since most changes do not touch them, but a
+    change of how many there are is reported: which of them is the new one cannot be known.
+  - `with_ref` in a subcircuit with several instances is found as `DuplicateRef`. The unnamed nets of
+    the two parts then have equal names as well, which are not reported besides.
 - **S-expressions are read and written by the project's own code.** Of the crates looked at,
   `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
   building a tree.

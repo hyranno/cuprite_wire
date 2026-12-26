@@ -99,6 +99,16 @@ pub enum CircuitErrorKind {
         /// Why the footprint is invalid.
         error: LibIdError,
     },
+    /// The reference given to [`PartExt::with_ref`](crate::parts::PartExt::with_ref) is not the
+    /// reference prefix of the part followed by a number.
+    InvalidReference {
+        /// The instance name of the part.
+        name: String,
+        /// The rejected reference.
+        ref_name: String,
+        /// The reference prefix of the part.
+        prefix: String,
+    },
     /// The same explicit instance name is used twice in one (sub)circuit.
     DuplicateInstanceName {
         /// The duplicated instance name.
@@ -253,7 +263,10 @@ pub enum CircuitErrorKind {
         /// The unit of the pin in the KiCad pin information; 0 for every unit.
         kicad_unit: u32,
     },
-    /// Two parts get the same reference designator.
+    /// Two parts get the same reference designator
+    /// ([`PartExt::with_ref`](crate::parts::PartExt::with_ref)), e.g. in two instances of a
+    /// subcircuit. Give the references of such parts with
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references).
     DuplicateRef {
         /// The duplicated reference designator.
         ref_name: String,
@@ -306,8 +319,9 @@ pub enum CircuitErrorKind {
     },
     /// A field of the part is named `Reference`, `Value` or `Footprint`, which pcbnew ignores: it
     /// takes them from the component itself. Set them with
-    /// [`PartExt::with_value`](crate::parts::PartExt::with_value) and
-    /// [`PartExt::with_footprint`](crate::parts::PartExt::with_footprint).
+    /// [`PartExt::with_value`](crate::parts::PartExt::with_value),
+    /// [`PartExt::with_footprint`](crate::parts::PartExt::with_footprint) and
+    /// [`PartExt::with_ref`](crate::parts::PartExt::with_ref).
     ReservedFieldName {
         /// Reference designator of the part.
         ref_name: String,
@@ -462,6 +476,17 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::InvalidFootprint { name, error } => {
                 write!(f, "part {name:?}: {error}")
             }
+            CircuitErrorKind::InvalidReference {
+                name,
+                ref_name,
+                prefix,
+            } => {
+                let example = format!("{prefix}4");
+                write!(
+                    f,
+                    "part {name:?}: the reference {ref_name:?} is not {prefix:?} followed by a number, such as {example:?}"
+                )
+            }
             CircuitErrorKind::DuplicateInstanceName { name } => {
                 write!(
                     f,
@@ -580,7 +605,10 @@ impl fmt::Display for CircuitErrorKind {
                 )
             }
             CircuitErrorKind::DuplicateRef { ref_name } => {
-                write!(f, "reference {ref_name:?} is used by more than one part")
+                write!(
+                    f,
+                    "reference {ref_name:?} is used by more than one part; for the parts of a subcircuit with several instances, use `BuiltCircuit::with_references` instead of `with_ref`"
+                )
             }
             CircuitErrorKind::DuplicateNetName { name } => {
                 write!(f, "net name {name:?} is used by more than one net")
@@ -623,7 +651,7 @@ impl fmt::Display for CircuitErrorKind {
                 let instead = match name.as_str() {
                     "Value" => "set the value with `with_value`",
                     "Footprint" => "set the footprint with `with_footprint`",
-                    _ => "references are numbered by the circuit",
+                    _ => "set the reference with `with_ref`",
                 };
                 write!(
                     f,
@@ -816,6 +844,40 @@ pub enum CircuitWarningKind {
         /// Names of the net.
         names: Vec<String>,
     },
+    /// The references given to
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references) have instance
+    /// paths without a part: it was removed, or it or a subcircuit around it was renamed. New parts do not
+    /// get these references.
+    ReferencesWithoutPart {
+        /// The instance paths, each with its reference.
+        references: Vec<(String, String)>,
+    },
+    /// The references given to
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references) are for parts
+    /// or subcircuits with automatic names (`R#1`, `R#2`), of which the circuit has more or fewer. The
+    /// names shift when one is added or removed before the others, so the parts may have got the
+    /// references of each other. Name them ([`Named`](crate::circuit::Named)).
+    AutomaticNamesChanged {
+        /// The path of the names without their numbers (`/amp/R#`).
+        names: String,
+        /// How many of them the references have.
+        before: usize,
+        /// How many of them the circuit has.
+        now: usize,
+    },
+    /// A part cannot have the reference given to
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references) and gets
+    /// another one, e.g. as it has another reference prefix than before.
+    ReferenceNotKept {
+        /// The instance path of the part.
+        path: String,
+        /// The reference it cannot have, without the name of the board.
+        ref_name: String,
+        /// The reference it gets.
+        new_ref: String,
+        /// Why it cannot have the reference.
+        reason: String,
+    },
     /// Units of a shared part are not placed, and some of their pins are connected to nothing in
     /// the SPICE netlist, which keeps every pin of the model
     /// ([`Netlist::to_spice`](crate::netlist::Netlist::to_spice)). ngspice may fail to find the
@@ -932,6 +994,29 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::LabelOnlyNet { names } => {
                 write!(f, "net {} has no part pins", quoted_list(names))
             }
+            CircuitWarningKind::ReferencesWithoutPart { references } => {
+                let references: Vec<_> = (references.iter())
+                    .map(|(path, ref_name)| format!("{path} ({ref_name})"))
+                    .collect();
+                write!(
+                    f,
+                    "references are given for instance paths without a part, which was removed or renamed: {}",
+                    references.join(", ")
+                )
+            }
+            CircuitWarningKind::AutomaticNamesChanged { names, before, now } => write!(
+                f,
+                "references are given for {before} instances with the automatic names {names}1, ..., but the circuit has {now}: they may have got the references of each other (name them with `Named`)"
+            ),
+            CircuitWarningKind::ReferenceNotKept {
+                path,
+                ref_name,
+                new_ref,
+                reason,
+            } => write!(
+                f,
+                "part {path} gets the reference {new_ref} instead of {ref_name}: {reason}"
+            ),
             CircuitWarningKind::UnplacedUnitPinsFloating { ref_name, units } => write!(
                 f,
                 "part {ref_name} has units that are not placed, whose pins float in the SPICE netlist: {}",
