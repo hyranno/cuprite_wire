@@ -636,6 +636,12 @@ Verified with ngspice 44.2:
   second `op` in the same deck may print nothing and give another voltage (0.5 V, then 0 V).
   `.ic v(nosuch)=1` prints `Warning : IC on non-existent node - nosuch, ignored` (with a space
   before the colon) and the line of the deck on the next line (`   Please check line .ic ...`).
+- Names of nodes in these messages, which `src/spice/location.rs` looks up, are in lowercase: the node of a net
+  (`/mid`), a node in a subcircuit (`xu1.mid`, `xu1.x2.q`), or the current of a voltage source (`v2#branch`, in a
+  subcircuit `v.xu1.v5#branch`). A device is named as `trouble with <model>-instance <device>` (from the
+  source, `CKTtrouble`; not seen in a run).
+- `x^3`, `x**3` and `pow(x,3)` in a `B` source are `|x|^3` in the default mode: with `V1 a 0 -2`,
+  `B1 b 0 V=V(a)^3` gives 8. `pwr(V(a),3)` and `V(a)*V(a)*V(a)` give -8.
 - Silent in ngspice 44.2: an `ac` without a source with an AC value (every vector is 0), and an
   unknown name in `.options`.
 

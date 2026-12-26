@@ -253,6 +253,56 @@ impl SpiceDeck {
     ) -> Result<Simulation, SimulationError> {
         retry::run_retrying(run, self, options)
     }
+
+    /// [`SpiceDeck::run_retrying_by`] with the choice of what to retry: the deck runs with each of
+    /// `options` in turn while `retry` is true for the result, which may also be a success with
+    /// warnings. The first result for which it is false is returned.
+    ///
+    /// ngspice may find an operating point only after some of its methods failed, with a warning
+    /// for each. The result is right, but a test that allows no warnings fails; options that skip
+    /// these methods avoid the warnings:
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::spice::{SpiceDeck, options::SimOptions};
+    /// # fn example(deck: SpiceDeck) -> Result<(), cuprite_wire::spice::SimulationError> {
+    /// let sim = deck.run_retrying_if(
+    ///     &[SimOptions::new().other("gminsteps", "0")],
+    ///     |result| match result {
+    ///         // Only the warnings of the methods: another one is not for other options to solve.
+    ///         Ok(sim) => {
+    ///             let mut warnings = sim.warnings().iter();
+    ///             !sim.warnings().is_empty() && warnings.all(|w| w.ends_with("stepping failed"))
+    ///         }
+    ///         Err(error) => error.is_convergence(),
+    ///     },
+    ///     |deck| deck.run(),
+    /// )?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// **Do not retry on every warning.** Options may remove the warning and leave the mistake: for
+    /// a net between two capacitors, whose DC voltage nothing sets, `rshunt=1e12` removes `singular
+    /// matrix`, and the operating point is still not that of the circuit.
+    ///
+    /// If `retry` is true for every result, the one of the deck as it is is returned: its
+    /// success with the warnings, or its error with the options tried (`retries` of
+    /// [`SimulationError::Ngspice`]).
+    ///
+    /// # Errors
+    /// Those of `run`: the first one for which `retry` is false, or that of the deck as it is.
+    ///
+    /// # Panics
+    /// If one of `options` is empty.
+    #[track_caller]
+    pub fn run_retrying_if(
+        &self,
+        options: &[SimOptions],
+        retry: impl FnMut(&Result<Simulation, SimulationError>) -> bool,
+        run: impl FnMut(&SpiceDeck) -> Result<Simulation, SimulationError>,
+    ) -> Result<Simulation, SimulationError> {
+        retry::run_retrying_if(run, self, options, retry)
+    }
 }
 
 /// What a `tran` command says about the time points of its analysis.

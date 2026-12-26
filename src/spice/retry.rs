@@ -1,4 +1,5 @@
-//! Running a deck again with other simulator options when it does not converge.
+//! Running a deck again with other simulator options when it does not converge, or its result is
+//! not accepted.
 
 use crate::spice::{
     SimOptions, Simulation, SimulationError, SpiceDeck, simulation::keep_runs,
@@ -10,52 +11,84 @@ use crate::spice::{
 /// [`SpiceDeck::run_retrying_by`].
 #[track_caller]
 pub(crate) fn run_retrying(
+    run: impl FnMut(&SpiceDeck) -> Result<Simulation, SimulationError>,
+    deck: &SpiceDeck,
+    options: &[SimOptions],
+) -> Result<Simulation, SimulationError> {
+    let not_converged = |result: &Result<Simulation, SimulationError>| {
+        (result.as_ref()).is_err_and(SimulationError::is_convergence)
+    };
+    run_retrying_if(run, deck, options, not_converged)
+}
+
+/// Runs `deck` with `run`, and then with each of `options` until `retry` is false for the result: see
+/// [`SpiceDeck::run_retrying_if`].
+#[track_caller]
+pub(crate) fn run_retrying_if(
     mut run: impl FnMut(&SpiceDeck) -> Result<Simulation, SimulationError>,
     deck: &SpiceDeck,
     options: &[SimOptions],
+    mut retry: impl FnMut(&Result<Simulation, SimulationError>) -> bool,
 ) -> Result<Simulation, SimulationError> {
     assert!(
         options.iter().all(|options| !options.is_empty()),
         "a retry without options would run the deck that did not converge again"
     );
-    let mut first = match run(deck) {
-        Err(error) if error.is_convergence() => error,
-        result => return result,
-    };
+    let mut first = run(deck);
+    if !retry(&first) {
+        return first;
+    }
     for (i, options) in options.iter().enumerate() {
-        match run(&deck.clone().options(options.clone())) {
-            Ok(mut simulation) => {
-                log::warn!(
-                    "ngspice converged only with `{options}` (retry {}): check that the results \
-                     are still accurate enough",
-                    i + 1
-                );
-                discard(&first);
-                simulation.set_retry_options(options.clone());
-                return Ok(simulation);
-            }
-            Err(error) if error.is_convergence() => discard(&error),
-            // Other options do not help, and this mistake is the one to correct.
-            Err(error) => {
-                discard(&first);
-                return Err(error);
-            }
+        let mut result = run(&deck.clone().options(options.clone()));
+        if retry(&result) {
+            discard(result);
+            continue;
         }
+        // An error that is not to be retried is the mistake to correct: other options do not help.
+        if let Ok(simulation) = &mut result {
+            let number = i + 1;
+            if first.is_err() {
+                log::warn!(
+                    "ngspice converged only with `{options}` (retry {number}): check that the \
+                     results are still accurate enough"
+                );
+            } else {
+                log::warn!(
+                    "the results are those with `{options}` (retry {number}), as the ones without \
+                     were not accepted: check that the options solve the problem, and do not only \
+                     hide its warning"
+                );
+            }
+            simulation.set_retry_options(options.clone());
+        }
+        discard(first);
+        return result;
     }
-    if let SimulationError::Ngspice { retries, .. } = &mut first {
-        *retries = options.to_vec();
+    match &mut first {
+        Err(SimulationError::Ngspice { retries, .. }) => *retries = options.to_vec(),
+        Ok(_) if !options.is_empty() => {
+            log::warn!(
+                "no retry gave an accepted result: the results are those without its options"
+            );
+        }
+        _ => {}
     }
-    Err(first)
+    first
 }
 
-/// Removes the run directory of a failed run that is not returned, unless the runs are kept.
-fn discard(error: &SimulationError) {
-    if let SimulationError::Ngspice { dir, .. } = error {
-        if keep_runs() {
-            log::info!("kept the run directory {}", dir.display());
-        } else {
-            remove_kept(dir);
-        }
+/// Removes the run directory of a run that is not returned, unless the runs are kept.
+fn discard(result: Result<Simulation, SimulationError>) {
+    let dir = match result {
+        Err(SimulationError::Ngspice { dir, .. }) => dir,
+        #[cfg(feature = "shared-ngspice")]
+        Err(SimulationError::Cosimulation { dir: Some(dir), .. }) => dir,
+        // A `Simulation` removes its directory itself.
+        _ => return,
+    };
+    if keep_runs() {
+        log::info!("kept the run directory {}", dir.display());
+    } else {
+        remove_kept(&dir);
     }
 }
 
@@ -90,6 +123,7 @@ mod tests {
                 log,
                 dir,
                 retries: Vec::new(),
+                nodes: Vec::new(),
             })
         };
         let error = run_retrying(run, &deck(), options).unwrap_err();
@@ -121,7 +155,7 @@ mod tests {
         let message = error.to_string();
         assert!(
             message.contains(
-                "\n  did not converge either with:\n    .options itl4=50\n    .options reltol=0.01\n"
+                "\n  retried without success with:\n    .options itl4=50\n    .options reltol=0.01\n"
             ),
             "{message}"
         );
@@ -145,7 +179,10 @@ mod tests {
         for logs in [&[NO_VECTOR][..], &[TOO_SMALL, NO_VECTOR]] {
             let (error, decks, dirs) = failing(logs, &options());
             assert_eq!(decks.len(), logs.len());
-            let SimulationError::Ngspice { log, dir, retries } = error else {
+            let SimulationError::Ngspice {
+                log, dir, retries, ..
+            } = error
+            else {
                 panic!("{error}");
             };
             assert_eq!(log, NO_VECTOR);
@@ -155,6 +192,36 @@ mod tests {
             for dir in dirs {
                 let _ = std::fs::remove_dir(dir);
             }
+        }
+    }
+
+    /// The first result that is not to be retried is returned, also an error; the directories of the
+    /// others are removed.
+    #[test]
+    fn test_retry_of_any_error() {
+        let mut dirs = Vec::new();
+        let run = |_: &SpiceDeck| {
+            let dir = TempDir::new("sim").unwrap().keep();
+            dirs.push(dir.clone());
+            Err(SimulationError::Ngspice {
+                log: [NO_VECTOR, TOO_SMALL][dirs.len() - 1].into(),
+                dir,
+                retries: Vec::new(),
+                nodes: Vec::new(),
+            })
+        };
+        let retry = |result: &Result<Simulation, SimulationError>| {
+            result.as_ref().is_err_and(|e| !e.is_convergence())
+        };
+        let error = run_retrying_if(run, &deck(), &options(), retry).unwrap_err();
+        assert!(error.is_convergence());
+        assert_eq!(dirs.len(), 2);
+        assert!(dirs[1].is_dir());
+        if !keep_runs() {
+            assert!(!dirs[0].exists());
+        }
+        for dir in dirs {
+            let _ = std::fs::remove_dir(dir);
         }
     }
 

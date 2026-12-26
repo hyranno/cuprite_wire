@@ -29,6 +29,7 @@ on_each_simulator!(
     short_edge_late_in_an_analysis,
     noise_input_without_ac,
     ac_without_source,
+    transfer_of_zero,
     ground_wire_between_boards,
     elements_on_boards,
 );
@@ -162,6 +163,32 @@ fn ac_without_source(simulator: &dyn Simulator) {
         let error = response.unwrap_err().to_string();
         assert!(error.contains("with_ac"), "{error}");
     }
+    let error = result.max_transfer(&out, &input).unwrap_err().to_string();
+    assert!(error.contains("with_ac"), "{error}");
+}
+
+/// An output that an ideal model keeps at 0 has a highest transfer of 0, but no response in decibels.
+fn transfer_of_zero(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Ac;
+    let mut circuit = rc_filter_bench(IndependentSource::voltage(0.0).with_ac(2.0));
+    let quiet = circuit.instantiate_part(IndependentSource::voltage(1.0));
+    circuit.label(quiet[IndependentSource::P], NetLabel::local("QUIET"));
+    circuit.label(quiet[IndependentSource::N], NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let [input, out, quiet] = ["/IN", "/OUT", "/QUIET"].map(|net| deck.voltage(net).unwrap());
+    let ac = Ac::decade(5, 10.0, 1e3).probes([input.clone(), out.clone(), quiet.clone()]);
+    let sim = simulator.run(&deck.analysis(&ac)).unwrap();
+    let result = sim.result(&ac).unwrap();
+
+    assert!(result.transfer(&quiet, &input).is_err());
+    assert_eq!(result.max_transfer(&quiet, &input).unwrap().value, 0.0);
+    // Nothing drives the input of this one.
+    assert!(result.max_transfer(&out, &quiet).is_err());
+    // A low-pass filter of 1 ms: the highest at the lowest frequency.
+    let max = result.max_transfer(&out, &input).unwrap();
+    let expected = 1.0 / (std::f64::consts::TAU * 10.0 * 1e-3).hypot(1.0);
+    assert!((max.at - 10.0).abs() < 1e-9, "{max:?}");
+    assert!((max.value - expected).abs() < 1e-6, "{max:?}");
 }
 
 /// The measurements of [`crate::spice::measure`] on the RC filter (tau = 1 ms) driven by a pulse

@@ -2,15 +2,15 @@
 
 use super::{PSPICE_WINDOW, chattering_circuit, rc_filter_bench};
 use crate::{
-    circuit::CircuitBuilder,
+    circuit::{CircuitBuilder, Named},
     naming::NetLabel,
     spice::{
-        Ammeter, IndependentSource, ModelSource, SimOptions, Simulator, SpiceElement,
-        SpicePartInfo, Waveform,
+        Ammeter, IndependentSource, ModelSource, SimOptions, Simulation, SimulationError,
+        Simulator, SpiceElement, SpiceOptions, SpicePartInfo, Waveform,
         analysis::{Ac, Dc, Noise, Op, Tran},
-        devices::{SwitchModel, VoltageSwitch},
+        devices::{Behavioral, SwitchModel, VoltageSwitch},
     },
-    test_parts::{CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
+    test_parts::{Capacitor, CustomPart, OpAmp, Resistor, deck_of, simulation_error_message},
 };
 
 on_each_simulator!(
@@ -22,7 +22,10 @@ on_each_simulator!(
     simulation_error,
     aborted_transient_error,
     retry_until_convergence,
+    retry_on_warnings,
     warnings_of_floating_nodes,
+    locations_of_warnings,
+    location_of_error,
     warnings_of_unknown_initial_condition,
     warnings_of_switches_in_small_signal_analyses,
     warnings_of_switches_in_models,
@@ -245,6 +248,111 @@ fn retry_until_convergence(simulator: &dyn Simulator) {
     assert_eq!(sim.retry_options(), None);
 }
 
+/// Two capacitors in series, with `/MID` between them, which nothing gives a DC voltage.
+fn floating_middle() -> CircuitBuilder {
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(Named("vin", IndependentSource::voltage(1.0)));
+    let c1 = circuit.instantiate_part(Named("c1", Capacitor("1n")));
+    let c2 = circuit.instantiate_part(Named("c2", Capacitor("1n")));
+    circuit.connect(v[IndependentSource::P], c1["1"]);
+    circuit.connect(c1["2"], c2["1"]);
+    circuit.label(c2["1"], NetLabel::local("MID"));
+    circuit.label(c2["2"], NetLabel::global("GND"));
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    circuit
+}
+
+/// A run with warnings is repeated if the caller asks for it.
+fn retry_on_warnings(simulator: &dyn Simulator) {
+    let deck = deck_of(&floating_middle()).control(["op"]);
+    let has_warnings = |result: &Result<Simulation, SimulationError>| {
+        result.as_ref().is_ok_and(|sim| !sim.warnings().is_empty())
+    };
+    let no_gmin = SimOptions::new().other("gminsteps", "0");
+    let shunt = SimOptions::new().rshunt(1e12);
+    let sim = deck
+        .run_retrying_if(&[no_gmin.clone(), shunt.clone()], has_warnings, |deck| {
+            simulator.run(deck)
+        })
+        .unwrap();
+    assert_eq!(sim.retry_options(), Some(&shunt));
+    assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+
+    // Without a better result, that of the deck as it is.
+    let mut runs = 0;
+    let sim = deck
+        .run_retrying_if(&[no_gmin], has_warnings, |deck| {
+            runs += 1;
+            simulator.run(deck)
+        })
+        .unwrap();
+    assert_eq!(runs, 2);
+    assert_eq!(sim.retry_options(), None);
+    let gmin = |w: &String| w.contains("gmin stepping failed");
+    assert!(sim.warnings().iter().any(gmin), "{:?}", sim.warnings());
+}
+
+/// The nodes in the warnings are found in the circuit: a net with its parts, also those left out of
+/// the simulation, and a node inside a model.
+fn locations_of_warnings(simulator: &dyn Simulator) {
+    let locations = |circuit: &CircuitBuilder| -> Vec<String> {
+        let netlist = circuit.build(&()).to_netlist().unwrap();
+        let options = SpiceOptions::new().exclude_unsupported();
+        let deck = netlist.to_spice_with(&options).unwrap().deck();
+        let sim = simulator.run(&deck.control(["op"])).unwrap();
+        sim.warning_nodes().iter().map(|n| n.to_string()).collect()
+    };
+    let mut circuit = floating_middle();
+    let part = CustomPart {
+        spice: None,
+        ..CustomPart::valid()
+    };
+    let module = circuit.instantiate_part(Named("module", part));
+    circuit.label(module["1"], NetLabel::local("MID"));
+    circuit.label(module["2"], NetLabel::global("GND"));
+    assert_eq!(
+        locations(&circuit),
+        [
+            "the node \"/mid\" is the net \"/MID\": pin 2 of C1 (/c1), pin 1 of C2 (/c2), \
+             pin 1 of X1 (/module, not simulated)"
+        ]
+    );
+
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(IndependentSource::voltage(1.0));
+    let lines = ["C1 a mid 1n", "C2 mid b 1n"];
+    let u = circuit.instantiate_part(Named("model", Behavioral::new(["a", "b"], lines)));
+    circuit.connect(v[IndependentSource::P], u["a"]);
+    circuit.label(u["b"], NetLabel::global("GND"));
+    circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    let [location] = locations(&circuit).try_into().unwrap();
+    assert!(
+        location.ends_with(".mid\" belongs to B1 (/model)"),
+        "{location}"
+    );
+}
+
+/// The message of an error tells the parts that did not converge: two sources in parallel.
+fn location_of_error(simulator: &dyn Simulator) {
+    let mut circuit = CircuitBuilder::new();
+    for (name, volts) in [("first", 1.0), ("second", 2.0)] {
+        let v = circuit.instantiate_part(Named(name, IndependentSource::voltage(volts)));
+        circuit.label(v[IndependentSource::P], NetLabel::local("OUT"));
+        circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
+    }
+    let error = simulator
+        .run(&deck_of(&circuit).control(["op"]))
+        .unwrap_err();
+    let error = simulation_error_message(error);
+    let summary = error.split_once("\nlog:").unwrap().0;
+    // Which of the two ngspice names is its choice.
+    let named = [
+        "the node \"v1#branch\" belongs to V1 (/first)",
+        "the node \"v2#branch\" belongs to V2 (/second)",
+    ];
+    assert!(named.iter().any(|n| summary.contains(n)), "{summary}");
+}
+
 /// A file no command wrote is reported with its name.
 #[test]
 fn test_missing_table() {
@@ -262,18 +370,7 @@ fn test_missing_table() {
 
 /// A run without an error of ngspice, but with the warnings of nodes without a DC path to ground.
 fn warnings_of_floating_nodes(simulator: &dyn Simulator) {
-    use crate::{spice::analysis::Op, test_parts::Capacitor};
-    // Two capacitors in series, and a current source into a capacitor.
-    let mut series = CircuitBuilder::new();
-    let v = series.instantiate_part(IndependentSource::voltage(1.0));
-    let c1 = series.instantiate_part(Capacitor("1n"));
-    let c2 = series.instantiate_part(Capacitor("1n"));
-    series.connect(v[IndependentSource::P], c1["1"]);
-    series.connect(c1["2"], c2["1"]);
-    series.label(c2["1"], NetLabel::local("MID"));
-    series.label(c2["2"], NetLabel::global("GND"));
-    series.label(v[IndependentSource::N], NetLabel::global("GND"));
-
+    // A current source into a capacitor.
     let mut charged = CircuitBuilder::new();
     let i = charged.instantiate_part(IndependentSource::current(1e-3));
     let c = charged.instantiate_part(Capacitor("1u"));
@@ -282,7 +379,7 @@ fn warnings_of_floating_nodes(simulator: &dyn Simulator) {
     charged.label(c["2"], NetLabel::global("GND"));
     charged.label(i[IndependentSource::P], NetLabel::global("GND"));
 
-    for circuit in [series, charged] {
+    for circuit in [floating_middle(), charged] {
         let deck = deck_of(&circuit);
         let op = Op::new().probe(&deck.voltage("/MID").unwrap());
         let sim = simulator.run(&deck.analysis(&op)).unwrap();

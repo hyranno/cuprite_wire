@@ -65,6 +65,15 @@ break the API).
 - `BuiltCircuit::with_references` keeps the references of an earlier version of the circuit, from its
   `NetlistSnapshot` or a table by instance path (`circuit::References`): a part added in the middle
   no longer renumbers those after it. Warnings tell which references were not kept.
+- `SpiceOptions::exclude_unsupported` leaves the parts without SPICE information out of a simulation, for a test
+  bench that needs only a few parts of a circuit. `SpiceNetlist::excluded` lists them.
+- `SpiceDeck::run_retrying_if` takes what to retry with other simulator options, also a run that succeeded with
+  warnings.
+- `AcResult::max_transfer` gives the highest ratio of an output to an input, for the limit of a crosstalk or
+  a leakage. An output of exactly 0, which `transfer` rejects, is allowed.
+- `Simulation::warning_nodes`, the log and the message of `SimulationError::Ngspice` tell where the nodes that
+  ngspice names are in the circuit: the net with the parts on it, by their instance paths, or the part
+  whose model has the node.
 
 ### Changed
 

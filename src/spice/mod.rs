@@ -11,6 +11,7 @@ pub mod digital;
 #[cfg(feature = "ibis")]
 pub mod ibis;
 mod library;
+pub mod location;
 pub mod measure;
 pub mod netlist;
 pub mod options;
@@ -32,7 +33,8 @@ pub mod xspice;
 pub use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
 pub use deck::SpiceDeck;
 pub use library::{LibraryModel, ModelDevice, ModelLibrary};
-pub use netlist::{GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
+pub use location::NodeLocation;
+pub use netlist::{ExcludedPart, GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
 pub use options::SimOptions;
 pub use part::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem};
 #[cfg(feature = "shared-ngspice")]
