@@ -329,6 +329,8 @@ pub struct NetNode {
     /// The ERC rules allowed for the pin
     /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)).
     pub(crate) allowances: Vec<PinAllowance>,
+    /// Where the pin was connected or labeled, for the notes of ERC.
+    pub(crate) connections: Vec<Trace>,
 }
 
 impl BuiltCircuit {
@@ -556,6 +558,7 @@ impl BuiltCircuit {
                             component,
                             pin_id: pin_id.clone(),
                             allowances: self.nets[node].allowances.clone(),
+                            connections: self.nets[node].connections.clone(),
                         },
                     )
                 })

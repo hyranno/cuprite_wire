@@ -18,6 +18,8 @@
 //! [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin
 
 mod boards;
+mod dc_path;
+mod notes;
 mod rules;
 mod subcircuit;
 #[cfg(test)]
@@ -38,6 +40,7 @@ use crate::{
     parts::PinType,
     trace::Trace,
 };
+use notes::Place;
 use rules::{NetFinding, NetFlags, NetPin, Stack, check_net};
 
 /// A mark attached to a node for ERC.
@@ -201,6 +204,9 @@ pub enum ErcRule {
     /// is connected to nothing outside the board: no pin or virtual pin, also not through the
     /// interface of another board. Not a rule of KiCad.
     BoardPortNotConnected,
+    /// A net connects only pins of capacitors, so nothing sets its DC voltage, e.g. between two
+    /// capacitors in series. Not a rule of KiCad.
+    NoDcPath,
     /// Boards connected by a net have no name for it in common: a wire between different signals.
     /// Not a rule of KiCad.
     BoardNetNamesDiffer,
@@ -226,6 +232,7 @@ impl ErcRule {
             | ErcRule::MissingPowerPin
             | ErcRule::MissingInputPin
             | ErcRule::MissingBidiPin
+            | ErcRule::NoDcPath
             | ErcRule::BoardPortNotConnected
             | ErcRule::BoardNetNamesDiffer => false,
         }
@@ -251,6 +258,7 @@ impl ErcRule {
             | ErcRule::MissingUnit
             | ErcRule::MissingInputPin
             | ErcRule::MissingBidiPin
+            | ErcRule::NoDcPath
             | ErcRule::BoardPortNotConnected
             | ErcRule::BoardNetNamesDiffer => Severity::Warning,
         }
@@ -441,6 +449,14 @@ pub enum ErcViolationKind {
         /// with `J`) first. The message lists them by part, the first few parts and pins of each.
         pins: Vec<ErcPin>,
     },
+    /// [`ErcRule::NoDcPath`]. Traced to the part of the first pin, with a note at the next few others.
+    NoDcPath {
+        /// The name of the net.
+        net: String,
+        /// The pins on the net. If they are all of one capacitor, its pins are connected to each
+        /// other and to nothing else.
+        pins: Vec<ErcPin>,
+    },
     /// [`ErcRule::BoardNetNamesDiffer`]. Traced to the label giving the first of `names`, with a
     /// note at each other.
     BoardNetNamesDiffer {
@@ -532,6 +548,19 @@ impl fmt::Display for ErcViolationKind {
                 )?;
                 write_pins_by_part(f, pins)
             }
+            ErcViolationKind::NoDcPath { net, pins } => {
+                if let Some(ref_name) = only_part(pins) {
+                    return write!(
+                        f,
+                        "net {net:?} only connects the pins of the capacitor {ref_name} to each other"
+                    );
+                }
+                write!(
+                    f,
+                    "net {net:?} connects only capacitors, so nothing sets its DC voltage: "
+                )?;
+                write_pins_by_part(f, pins)
+            }
             ErcViolationKind::BoardNetNamesDiffer { net, names } => {
                 let names: Vec<_> = names.iter().map(|name| format!("{name:?}")).collect();
                 write!(
@@ -555,6 +584,16 @@ fn port_names(names: &[String]) -> String {
     } else {
         names.join(", ")
     }
+}
+
+/// The reference of the part that all of `pins` are on, if they are on one.
+fn only_part(pins: &[ErcPin]) -> Option<&str> {
+    let mut parts = pins.iter().map(|pin| match pin {
+        ErcPin::Part { ref_name, .. } => Some(ref_name.as_str()),
+        ErcPin::Virtual { .. } => None,
+    });
+    let first = parts.next()??;
+    parts.all(|part| part == Some(first)).then_some(first)
 }
 
 /// Writes `pins` by part (`J1: 1, 2; C1: 2`), in the order the parts come first, and how many more
@@ -601,7 +640,9 @@ fn write_pins_by_part(f: &mut fmt::Formatter<'_>, pins: &[ErcPin]) -> fmt::Resul
 pub struct ErcViolation {
     /// [`Severity::Warning`] or [`Severity::Error`]; ignored violations are not reported.
     pub severity: Severity,
-    /// What the violation is, with its trace and notes.
+    /// What the violation is. It is traced to where a part was instantiated (or a mark or label
+    /// attached), and has notes at the other pins, at the connections of the pins, and with the
+    /// ports of the subcircuit that the net is ([`check_subcircuit`]).
     pub diagnostic: Diagnostic<ErcViolationKind>,
 }
 
@@ -736,6 +777,7 @@ impl Netlist {
             used_allowances: HashSet::new(),
         };
         self.check_nets(&mut report);
+        self.check_dc_paths(&mut report);
         self.check_ground_pins(&mut report);
         self.check_unplaced_units(&mut report);
         self.check_pinless_nets(&mut report);
@@ -802,7 +844,7 @@ impl Netlist {
                 // KiCad has no such net: its pins are not in the schematic.
                 continue;
             }
-            let (pins, net_pins, traces) = self.net_pins(net);
+            let (pins, net_pins, places) = self.net_pins(net);
             let no_connect = net
                 .marks
                 .iter()
@@ -822,16 +864,16 @@ impl Netlist {
                     report.use_allowances(net_pins[pin].allowances, rule);
                     continue;
                 }
-                report.net_finding(net, finding, &pins, &traces, no_connect);
+                report.net_finding(net, finding, &pins, &places, no_connect);
             }
         }
     }
 
-    /// The pins on `net` (part pins, then virtual pins) for ERC, with the trace of each.
-    fn net_pins<'a>(&self, net: &'a Net) -> (Vec<ErcPin>, Vec<NetPin<'a>>, Vec<Trace>) {
+    /// The pins on `net` (part pins, then virtual pins) for ERC, with the place of each.
+    fn net_pins<'a>(&'a self, net: &'a Net) -> (Vec<ErcPin>, Vec<NetPin<'a>>, Vec<Place<'a>>) {
         let mut pins = Vec::new();
         let mut net_pins = Vec::new();
-        let mut traces = Vec::new();
+        let mut places = Vec::new();
         for node in net.nodes.iter().filter(|node| self.is_placed(node)) {
             let component = &self.components[node.component];
             let pin_type = component.pin_type(&node.pin_id);
@@ -848,7 +890,10 @@ impl Netlist {
                 stack,
                 allowances: &node.allowances,
             });
-            traces.push(component.trace.clone());
+            places.push(Place {
+                trace: &component.trace,
+                connections: &node.connections,
+            });
         }
         for mark in &net.marks {
             if let ErcMark::VirtualPin { pin_type, name } = &mark.mark {
@@ -861,10 +906,13 @@ impl Netlist {
                     stack: Stack::Virtual,
                     allowances: &[],
                 });
-                traces.push(mark.trace.clone());
+                places.push(Place {
+                    trace: &mark.trace,
+                    connections: &[],
+                });
             }
         }
-        (pins, net_pins, traces)
+        (pins, net_pins, places)
     }
 
     /// Reports the power pins named like a ground that are not on a ground net, on parts with
@@ -912,14 +960,17 @@ impl Netlist {
                 {
                     continue;
                 }
+                let pin = self.erc_pin(node);
                 let kind = ErcViolationKind::GroundPinNotGround {
                     net: net.name.clone(),
-                    pin: self.erc_pin(node),
+                    pin: pin.clone(),
                     pin_name: pin_name.to_string(),
                 };
                 report.push(
                     report.settings.severity(rule),
-                    Diagnostic::new(kind, component.trace.clone()),
+                    Diagnostic::new(kind, component.trace.clone())
+                        .with_connections(&pin, &node.connections)
+                        .with_ports(net),
                 );
             }
         }
@@ -1161,7 +1212,7 @@ impl Reporter<'_> {
         net: &Net,
         finding: NetFinding,
         pins: &[ErcPin],
-        traces: &[Trace],
+        places: &[Place],
         no_connect: Option<&NodeMark>,
     ) {
         let name = net.name.clone();
@@ -1171,8 +1222,9 @@ impl Reporter<'_> {
         let at_pin = |pin: usize, kind: fn(String, ErcPin) -> ErcViolationKind| {
             Diagnostic::new(
                 kind(net.name.clone(), pins[pin].clone()),
-                traces[pin].clone(),
+                places[pin].trace.clone(),
             )
+            .with_connections(&pins[pin], places[pin].connections)
         };
         let (rule, diagnostic) = match finding {
             NetFinding::PinToPin {
@@ -1189,8 +1241,10 @@ impl Reporter<'_> {
                 let note = format!("{} is here", pins[other]);
                 (
                     ErcRule::PinToPin,
-                    Diagnostic::new(kind, traces[pin].clone())
-                        .with_note(note, traces[other].clone()),
+                    Diagnostic::new(kind, places[pin].trace.clone())
+                        .with_connections(&pins[pin], places[pin].connections)
+                        .with_note(note, places[other].trace.clone())
+                        .with_connections(&pins[other], places[other].connections),
                 )
             }
             NetFinding::PinNotConnected { pin } => (
@@ -1219,7 +1273,9 @@ impl Reporter<'_> {
                 let note = format!("{} is here", pins[pin]);
                 (
                     ErcRule::LabelSinglePin,
-                    Diagnostic::new(kind, net.trace.clone()).with_note(note, traces[pin].clone()),
+                    Diagnostic::new(kind, net.trace.clone())
+                        .with_note(note, places[pin].trace.clone())
+                        .with_connections(&pins[pin], places[pin].connections),
                 )
             }
             NetFinding::NoConnectConnected { pins: connected } => {
@@ -1232,8 +1288,9 @@ impl Reporter<'_> {
                     .unwrap_or_default();
                 let mut diagnostic = Diagnostic::new(kind, trace);
                 for &pin in &connected {
-                    diagnostic =
-                        diagnostic.with_note(format!("{} is here", pins[pin]), traces[pin].clone());
+                    diagnostic = diagnostic
+                        .with_note(format!("{} is here", pins[pin]), places[pin].trace.clone())
+                        .with_connections(&pins[pin], places[pin].connections);
                 }
                 (ErcRule::NoConnectConnected, diagnostic)
             }
@@ -1246,7 +1303,7 @@ impl Reporter<'_> {
         let severity = self.settings.severity(rule);
         self.push(
             map_severity.map_or(severity, |s| s.min(severity)),
-            diagnostic,
+            diagnostic.with_ports(net),
         );
     }
 }

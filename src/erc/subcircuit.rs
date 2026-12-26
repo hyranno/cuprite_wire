@@ -26,6 +26,9 @@ use crate::{
 /// (without reporting them as not placed) and the pins common to every unit that no placement
 /// connects to anything.
 ///
+/// A violation on a net without a label has a note with the ports the net is, as the automatic name of
+/// the net (`Net-(D1-A)`) does not tell.
+///
 /// # Errors
 /// The errors of the netlist conversion
 /// ([`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist)) if the subcircuit
@@ -39,6 +42,7 @@ pub fn check_subcircuit<G: SubcircuitGenerator>(
 ) -> Result<ErcReport, CircuitErrors> {
     let (mut circuit, interface) = construct(generator, options, Location::caller());
     let names = <G::Interface as Interface>::names();
+    circuit.name_ports(&interface, &names);
     for ((node, name), pin_type) in interface.into_iter().zip(names).zip(ports.values()) {
         if let Some(pin_type) = pin_type {
             circuit.virtual_pin(node, *pin_type, &format!("port {name}"));

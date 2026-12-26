@@ -35,6 +35,13 @@ break the API).
   excluded nothing.
 - `pin_types` of `kicad_part!` corrects the electrical types of pins, for symbols with wrong or
   `unspecified` ones.
+- The ERC rule `ErcRule::NoDcPath` (a warning) reports a net that connects only capacitors, such as the
+  middle of two in series: nothing sets its DC voltage, and ngspice failed with a singular matrix.
+  Circuits that were clean may get this warning; `erc_allow` excludes it where it is intended.
+- The violations of ERC have notes at the lines that connected or labeled their pins. They pointed only
+  to the line of the part, which does not tell the connection of a part with many pins.
+- The violations of `check_subcircuit` on a net without a label have a note with the ports it is
+  (`net "Net-(D1-A)" is the port vsys`).
 
 ### Changed
 

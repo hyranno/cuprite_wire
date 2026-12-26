@@ -55,6 +55,9 @@ pub(crate) struct NodeInfo {
     /// The ERC rules allowed for the pin of the node ([`CircuitBuilder::erc_allow_pin`]). Only on
     /// the node of a pin of a part, or of a placed unit until it is connected to its part.
     pub(crate) allowances: Vec<PinAllowance>,
+    /// Where the node was connected or labeled, in the circuit it was created in. Used for the
+    /// nodes of pins; those of a placed unit move to its part like the allowances.
+    pub(crate) connections: Vec<Trace>,
     /// Simulation aliases attached to the node (including those attached inside subcircuits),
     /// as local labels.
     pub(crate) sim_aliases: Vec<NodeLabel>,
@@ -70,6 +73,7 @@ impl NodeInfo {
             labels: Vec::new(),
             marks: Vec::new(),
             allowances: Vec::new(),
+            connections: Vec::new(),
             sim_aliases: Vec::new(),
             interface_ports: Vec::new(),
         }
@@ -335,6 +339,9 @@ impl<B> CircuitBuilder<B> {
     fn connect_at(&mut self, a: Node, b: Node, location: Loc) {
         if let (Some(a), Some(b)) = (self.index_of(a, location), self.index_of(b, location)) {
             self.nets.add_edge(a, b, location);
+            for node in [a, b] {
+                self.nets[node].connections.push(Trace::new(location));
+            }
         }
     }
 
@@ -354,6 +361,7 @@ impl<B> CircuitBuilder<B> {
         let Some(node) = self.index_of(node, location) else {
             return;
         };
+        self.nets[node].connections.push(trace.clone());
         self.nets[node].labels.push(NodeLabel::new(label, trace));
     }
 
@@ -470,6 +478,18 @@ impl<B> CircuitBuilder<B> {
             return;
         };
         self.errors.push(CircuitError::new(problem, trace));
+    }
+
+    /// Records that `nodes` are the interface of this circuit, a subcircuit checked alone, with the
+    /// names `names`: ports of an instance without a path.
+    pub(crate) fn name_ports(&mut self, nodes: &[Node], names: &[String]) {
+        for (node, name) in nodes.iter().zip(names) {
+            self.nets[node.index].interface_ports.push(InterfacePort {
+                instance: HierPath::default(),
+                name: name.clone(),
+                board_net: None,
+            });
+        }
     }
 
     #[track_caller]

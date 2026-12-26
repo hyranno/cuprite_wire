@@ -150,7 +150,8 @@ The tests go in `filter.rs`, next to the subcircuit, and run with `cargo test`.
 
 **ERC on the subcircuit alone.** `check_subcircuit` runs KiCad's electrical rules check on the
 subcircuit, with its ports given the pin types of what drives and reads them on a board
-([`erc.md`](erc.md)). A violation points to the line of the Rust source that made the connection.
+([`erc.md`](erc.md)). A violation points to the lines of the Rust source that placed the parts
+and connected their pins.
 
 ```rust
 const FILTER: BufferedLowPass = BufferedLowPass {

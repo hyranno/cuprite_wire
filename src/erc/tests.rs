@@ -7,7 +7,7 @@ use crate::{
     naming::NetLabel,
     parts::Part,
     subcircuit::{Interface, SubcircuitGenerator},
-    test_parts::{CustomPart, rc_filter},
+    test_parts::{Capacitor, CustomPart, RcStage, Resistor, rc_filter},
 };
 
 fn erc_with<B>(circuit: &CircuitBuilder<B>, options: &B, settings: &ErcSettings) -> ErcReport {
@@ -338,7 +338,11 @@ fn test_conflicting_outputs() {
         )]
     );
     let notes = &report.violations[0].diagnostic.notes;
-    assert_eq!(notes[0].message, "U2.out (output) is here");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.message == "U2.out (output) is here")
+    );
 
     // The pin map can allow it.
     let mut settings = ErcSettings::default();
@@ -1135,4 +1139,244 @@ fn test_wrong_pin_allowances() {
             },
         ]
     );
+}
+
+/// A capacitor with the symbol `symbol` and the pins 1 to `pins`, without a SPICE description.
+fn capacitor_symbol(symbol: &str, pins: &[&'static str]) -> CustomPart {
+    let mut info = crate::test_parts::two_pin_kicad_info("Custom:Footprint", symbol);
+    info.pins = (pins.iter())
+        .map(|&pin| {
+            let info = KicadPinInfo::new(pin, None, PinType::Passive);
+            (pin.to_string(), info)
+        })
+        .collect();
+    CustomPart {
+        ref_prefix: "X",
+        pin_ids: pins.to_vec(),
+        kicad: Some(info),
+        spice: None,
+        ..CustomPart::valid()
+    }
+}
+
+/// Two parts in series between pins outside, and the node between them.
+fn in_series(a: impl Part + 'static, b: impl Part + 'static) -> (CircuitBuilder, Node) {
+    let mut c = CircuitBuilder::new();
+    let a = c.instantiate_part(a);
+    let b = c.instantiate_part(b);
+    c.virtual_pin(a["1"], PinType::Passive, "a");
+    c.virtual_pin(b["1"], PinType::Passive, "b");
+    c.connect(a["2"], b["2"]);
+    (c, a["2"])
+}
+
+#[test]
+fn test_no_dc_path() {
+    let (mut c, middle) = in_series(Capacitor("1u"), Capacitor("2u"));
+    let report = erc(&c);
+    assert_eq!(
+        summary(&report),
+        [warning(
+            "net \"Net-(C1-Pad2)\" connects only capacitors, so nothing sets its DC voltage: C1: 2; C2: 2"
+        )]
+    );
+    let notes: Vec<_> = (report.violations[0].diagnostic.notes.iter())
+        .map(|note| note.message.as_str())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "C1.2 (passive) is connected here",
+            "C2.2 (passive) is here",
+            "C2.2 (passive) is connected here",
+        ]
+    );
+
+    // The net allows it, or has something that sets the voltage or a mark.
+    let mut allowed = c.clone();
+    allowed.erc_allow(middle, ErcRule::NoDcPath);
+    let report = erc(&allowed);
+    report.assert_clean();
+    assert_eq!(unused(&report), [""; 0]);
+    let mut outside = c.clone();
+    outside.virtual_pin(middle, PinType::Passive, "bias");
+    erc(&outside).assert_clean();
+    let r = c.instantiate_part(Resistor0603::new("1M"));
+    c.connect(r["1"], middle);
+    c.virtual_pin(r["2"], PinType::Passive, "bias");
+    erc(&c).assert_clean();
+}
+
+#[test]
+fn test_no_dc_path_tells_capacitors_from_other_parts() {
+    let count = |(c, _): (CircuitBuilder, Node)| erc(&c).violations.len();
+    let symbol = |symbol| capacitor_symbol(symbol, &["1", "2"]);
+    assert_eq!(
+        count(in_series(symbol("Device:C"), symbol("Device:C_Polarized"))),
+        1
+    );
+    assert_eq!(
+        count(in_series(symbol("Device:C"), symbol("Device:Crystal"))),
+        0
+    );
+    // A feedthrough capacitor has a conductor between two pins.
+    let mut feedthrough = capacitor_symbol("Device:C_Feedthrough", &["1", "2", "3"]);
+    feedthrough.internal_connections = vec![vec!["2", "3"]];
+    assert_eq!(count(in_series(symbol("Device:C"), feedthrough)), 0);
+    // The SPICE description comes before the symbol.
+    let mut resistor = symbol("Device:C");
+    resistor.spice = Resistor("1k").spice();
+    assert_eq!(count(in_series(symbol("Device:C"), resistor)), 0);
+}
+
+/// A capacitor with both pins on a net of its own is another mistake.
+#[test]
+fn test_shorted_capacitor() {
+    let mut c = CircuitBuilder::new();
+    let a = c.instantiate_part(Capacitor("1u"));
+    c.connect(a["1"], a["2"]);
+    assert_eq!(
+        summary(&erc(&c)),
+        [warning(
+            "net \"Net-(C1-Pad1)\" only connects the pins of the capacitor C1 to each other"
+        )]
+    );
+}
+
+fn note_lines(violation: &ErcViolation) -> Vec<(String, Vec<u32>)> {
+    (violation.diagnostic.notes.iter())
+        .map(|note| {
+            let lines = note.trace.0.iter().map(|loc| loc.line()).collect();
+            (note.message.clone(), lines)
+        })
+        .collect()
+}
+
+#[test]
+fn test_connections_of_pins() {
+    let mut c = CircuitBuilder::new();
+    let (a, b) = (
+        c.instantiate_part(two_outputs()),
+        c.instantiate_part(two_outputs()),
+    );
+    for u in [&a, &b] {
+        c.no_connect(u["2"]);
+    }
+    let line = line!() + 1;
+    c.connect(a["1"], b["1"]);
+    let report = erc(&c);
+    assert_eq!(report.violations.len(), 1, "{report}");
+    let part_of_b = report.violations[0].diagnostic.notes[1].trace.0[0].line();
+    assert_eq!(
+        note_lines(&report.violations[0]),
+        [
+            ("X1.1 (output) is connected here".to_string(), vec![line]),
+            ("X2.1 (output) is here".to_string(), vec![part_of_b]),
+            ("X2.1 (output) is connected here".to_string(), vec![line]),
+        ]
+    );
+}
+
+/// The first places are shown with the number of the others, and a line in a loop once.
+#[test]
+fn test_many_connections_of_a_pin() {
+    let mut c = CircuitBuilder::new();
+    let u = c.instantiate_part(OpAmpSot23::new("OPA"));
+    let node = c.add_node();
+    for _ in 0..10 {
+        c.connect(u["in_p"], node);
+    }
+    let first = line!() - 2;
+    let messages = |c: &CircuitBuilder| -> Vec<String> {
+        let report = erc(c);
+        let violation = (report.violations.iter())
+            .find(|v| matches!(v.kind(), ErcViolationKind::PinNotDriven { pin, .. } if pin.to_string().starts_with("U1.3") || pin.to_string().starts_with("U1.in_p")))
+            .unwrap();
+        assert_eq!(note_lines(violation)[0].1, [first]);
+        note_lines(violation)
+            .into_iter()
+            .map(|note| note.0)
+            .collect()
+    };
+    let [note] = &messages(&c)[..] else {
+        panic!("not one note");
+    };
+    assert!(note.ends_with(" is connected here"), "{note}");
+    c.connect(u["in_p"], node);
+    c.connect(u["in_p"], node);
+    c.connect(u["in_p"], node);
+    let notes = messages(&c);
+    assert_eq!(notes.len(), 3);
+    assert!(!notes[1].contains("other place"));
+    assert!(notes[2].ends_with(" is connected here (and at 1 other place)"));
+}
+
+/// The place of a connection has the chain of the subcircuits, also for a unit placed in one.
+#[test]
+fn test_connections_in_subcircuits() {
+    let mut c = CircuitBuilder::new();
+    let part = typed_dual_comparator(PinType::Output, PinType::Input, PinType::Passive);
+    let shared = c.shared_part(part);
+    let line = line!() + 1;
+    let ports = c.instantiate_subcircuit(TwoChannels(shared));
+    c.virtual_pin(ports[0], PinType::Output, "a");
+    let report = erc(&c);
+    let conflict = (report.violations.iter())
+        .find(|v| matches!(v.kind(), ErcViolationKind::PinToPin { .. }))
+        .unwrap();
+    let connections: Vec<_> = (note_lines(conflict).into_iter())
+        .filter(|(message, _)| message.contains("is connected here"))
+        .collect();
+    assert_eq!(connections.len(), 2, "{report}");
+    for (_, lines) in connections {
+        assert_eq!((lines.len(), lines[0]), (3, line), "{report}");
+    }
+}
+
+/// A net without a label is told by the ports of the subcircuit; the name in the violation stays.
+#[test]
+fn test_ports_of_nets() {
+    let settings = ErcSettings::default();
+    let ports_note = |report: &ErcReport| -> Vec<String> {
+        (report.violations.iter())
+            .flat_map(|v| &v.diagnostic.notes)
+            .filter(|note| note.message.contains(" the port"))
+            .map(|note| note.message.clone())
+            .collect()
+    };
+    let mut ports = FollowerPorts {
+        input: None,
+        output: Some(PinType::Input),
+        vcc: Some(PinType::PowerOut),
+        gnd: Some(PinType::PowerOut),
+    };
+    let report = check_subcircuit(&Follower, &(), &ports, &settings).unwrap();
+    let name = "unconnected-(U1-+-Pad3)";
+    assert!(
+        summary(&report)[0].1.contains(name),
+        "{:?}",
+        summary(&report)
+    );
+    let note = format!("net {name:?} is the port input");
+    assert_eq!(ports_note(&report), [note.clone(), note]);
+    ports.input = Some(PinType::Output);
+    check_subcircuit(&Follower, &(), &ports, &settings)
+        .unwrap()
+        .assert_clean();
+
+    // Several ports of an array on a net.
+    let ports = [Some(PinType::PowerOut); 3];
+    let report =
+        check_subcircuit(&TwoGroundPins { shorted: false }, &(), &ports, &settings).unwrap();
+    assert_eq!(
+        ports_note(&report),
+        ["net \"unconnected-(R1-Pad2)\" connects the ports [1], [2]"]
+    );
+
+    // A labeled net has its name. The ports of the subcircuits inside are not those of this one.
+    let report = check_subcircuit(&RcStage, &(), &[None, None], &settings).unwrap();
+    assert_eq!(ports_note(&report).len(), 1, "{report}");
+    let mut c = CircuitBuilder::new();
+    c.instantiate_subcircuit(Follower);
+    assert_eq!(ports_note(&erc(&c)), [""; 0]);
 }

@@ -1026,6 +1026,15 @@ Not checked:
   allowed pin.
 - **`erc_allow_pin` keeps the allowance on the node, apart from the marks**, which are about the net.
   That of a placed unit moves to the node of the part's pin when the unit is connected to its part.
+- **The places where a pin is connected are kept on its node** (`NodeInfo::connections`), and not read from
+  the edges of the graph when they are needed. An edge has only its own line, without the subcircuits
+  around it, and the edges of internal connections and placed units are not connections the user made. On
+  the node, the places get the chain of subcircuits and move from a placed unit to its part as the
+  allowances do.
+- **The ports of a net are in a note, not in the message**, and `net` of the violation keeps the automatic
+  name: tests compare it, and it is the name in the netlist.
+- **`NoDcPath` looks at one net at a time.** Finding a group of nets that only capacitors connect to the
+  rest needs to know which pins of every part conduct, which the pin types do not tell.
 - **Corrected pin types are an option of `kicad_part!`** (`pin_types`), not of `Part::extra_pin_types`: a pin
   has one source of its type, and the macro can compare with the symbol.
 

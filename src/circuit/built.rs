@@ -125,6 +125,9 @@ impl Outward<'_> {
                     trace: allowance.trace.prepended(self.location),
                 })
                 .collect(),
+            connections: (node.connections.iter())
+                .map(|trace| trace.prepended(self.location))
+                .collect(),
             sim_aliases: node.sim_aliases.iter().map(|l| self.label(l)).collect(),
             interface_ports: (node.interface_ports.iter())
                 .map(|port| self.interface_port(port))

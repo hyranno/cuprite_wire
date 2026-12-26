@@ -30,8 +30,8 @@ c.connect(amp[OpAmpSot23::OUT], amp[OpAmpSot23::IN_N]);
   at compile time and checks the pins against the pads; `spice_part!` and the `sim` block attach
   vendor SPICE models. `cuprite_wire::basic` has ready-made resistors, capacitors and so on.
 - **ERC.** The electrical rules of KiCad 10 that depend only on the netlist are checked, on a whole
-  board or on a subcircuit alone with its ports given pin types. Violations point to the line of the
-  Rust source that made the connection.
+  board or on a subcircuit alone with its ports given pin types. Violations point to the lines of
+  the Rust source that placed the parts and connected their pins.
 - **SPICE simulation.** A subcircuit is placed in a test bench with simulation-only sources and
   simulated with ngspice from `cargo test`. Digital stimuli (UART, PWM, open-drain lines) drive it
   through the electrical models of the pins, or through the IBIS models of the I/O buffers

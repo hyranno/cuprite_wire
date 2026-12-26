@@ -320,9 +320,11 @@ impl ExpandedCircuit {
                     shared.placed.insert(placement.unit);
                     for (part_node, node) in placement.pins {
                         self.nets.add_edge(part_node, node, placement.location);
-                        // The allowances are about the pin of the part.
+                        // The allowances and connections are about the pin of the part.
                         let allowances = std::mem::take(&mut self.nets[node].allowances);
                         self.nets[part_node].allowances.extend(allowances);
+                        let connections = std::mem::take(&mut self.nets[node].connections);
+                        self.nets[part_node].connections.extend(connections);
                     }
                 }
             }
