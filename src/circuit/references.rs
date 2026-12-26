@@ -579,7 +579,8 @@ mod tests {
         c.instantiate_board(Named("x", Pair));
         c.instantiate_board(Named("y", Pair));
         // From the snapshot of the whole circuit, with the name of the board, or without it.
-        let table = References::from([("/x/a", "x/R4"), ("/m", "R2")])
+        let table = References::from([("/x/a", "x/R4"), ("/m", "R3")])
+            .with("/m", "R2")
             .with_board("y", [("/a", "R5"), ("/gone", "R1")]);
         assert_eq!(table.get("/y/a"), Some("R5"));
         let built = c.build(&()).with_references(&table);

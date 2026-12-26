@@ -864,12 +864,14 @@ mod tests {
                 }
             })
         );
-        assert!(
-            (errors.to_string()).contains(
-                "R1: pcbnew ignores a field named \"Value\": set the value with `with_value`"
-            ),
-            "{errors}"
-        );
+        for (name, instead) in [
+            ("Value", "set the value with `with_value`"),
+            ("Footprint", "set the footprint with `with_footprint`"),
+            ("Reference", "set the reference with `with_ref`"),
+        ] {
+            let expected = format!("R1: pcbnew ignores a field named {name:?}: {instead}");
+            assert!(errors.to_string().contains(&expected), "{errors}");
+        }
     }
 
     #[test]

@@ -189,6 +189,11 @@ fn transfer_of_zero(simulator: &dyn Simulator) {
     let expected = 1.0 / (std::f64::consts::TAU * 10.0 * 1e-3).hypot(1.0);
     assert!((max.at - 10.0).abs() < 1e-9, "{max:?}");
     assert!((max.value - expected).abs() < 1e-6, "{max:?}");
+    // The other way round, at the last one.
+    let max = result.max_transfer(&input, &out).unwrap();
+    let expected = (std::f64::consts::TAU * 1e3 * 1e-3).hypot(1.0);
+    assert!((max.at - 1e3).abs() < 1e-6, "{max:?}");
+    assert!((max.value - expected).abs() < 1e-5, "{max:?}");
 }
 
 /// The measurements of [`crate::spice::measure`] on the RC filter (tau = 1 ms) driven by a pulse

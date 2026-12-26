@@ -38,3 +38,73 @@ fn test_footprint_dir_of_cargo_config() {
     assert!(output.status.success(), "{error}");
     assert_eq!(error, "");
 }
+
+/// `check-board` compares the board, and warns about the net classes of the project beside it, also when
+/// the board differs.
+#[test]
+fn test_check_board() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("check_board");
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = |value: &str| {
+        format!(
+            "(kicad_pcb (version 20260206) (footprint \"Std:R\" (property \"Reference\" \"R1\") \
+             (property \"Value\" \"{value}\") (path \"/a\") (attr smd) (pad \"1\" smd rect (net \"A\"))))"
+        )
+    };
+    let project = r#"{"net_settings": {"netclass_patterns": [
+        {"netclass": "Used", "pattern": "A"}, {"netclass": "HV", "pattern": "/supply/*"}]}}"#;
+    for (name, content) in [
+        ("a.net", NETLIST),
+        ("same.kicad_pcb", &board("1k")),
+        ("other.kicad_pcb", &board("2k")),
+        ("other.kicad_pro", project),
+        ("classes.kicad_pcb", &board("1k")),
+        ("classes.kicad_pro", project),
+        ("broken.kicad_pcb", &board("1k")),
+        ("broken.kicad_pro", "("),
+    ] {
+        std::fs::write(dir.join(name), content).unwrap();
+    }
+    let run = |board: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cuprite"))
+            .args(["cuprite", "check-board", "a.net", board])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        (
+            output.status.success(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let same = |board: &str| format!("{board}: the board is that of the netlist\n");
+    let unused = |project: &str| {
+        format!(
+            "warning: {project}: the pattern \"/supply/*\" of the net class \"HV\" is for no net of the \
+             netlist: its rules have no effect\n"
+        )
+    };
+    assert_eq!(
+        run("same.kicad_pcb"),
+        (true, same("same.kicad_pcb"), String::new())
+    );
+    assert_eq!(
+        run("classes.kicad_pcb"),
+        (true, same("classes.kicad_pcb"), unused("classes.kicad_pro"))
+    );
+    let (success, out, error) = run("other.kicad_pcb");
+    assert!(!success);
+    assert_eq!(out, "");
+    let difference = "R1: the value is \"2k\" on the board, \"1k\" in the netlist\n";
+    assert!(
+        error.starts_with(&unused("other.kicad_pro")) && error.ends_with(difference),
+        "{error}"
+    );
+    let (success, _, error) = run("broken.kicad_pcb");
+    assert!(success);
+    assert!(
+        error.starts_with("warning: ") && error.contains("not a KiCad project"),
+        "{error}"
+    );
+}

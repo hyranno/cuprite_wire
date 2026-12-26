@@ -1080,6 +1080,54 @@ fn test_allowed_ground_pin() {
     assert_eq!(unused(&report), [""; 0]);
 }
 
+/// The allowance of a ground pin is also for the pins stacked with it, but not for the others of the part,
+/// nor for another part.
+#[test]
+fn test_allowed_stacked_ground_pin() {
+    let part = || {
+        let mut part = CustomPart {
+            pin_ids: vec!["1", "2", "3", "4"],
+            internal_connections: vec![vec!["2", "3"]],
+            ..CustomPart::valid()
+        };
+        part.kicad.as_mut().unwrap().pins = (part.pin_ids.iter())
+            .map(|&pin| {
+                let info = KicadPinInfo::new(pin, Some("GND"), PinType::PowerIn);
+                (pin.to_string(), info)
+            })
+            .collect();
+        part
+    };
+    let mut c = CircuitBuilder::new();
+    let (a, b) = (c.instantiate_part(part()), c.instantiate_part(part()));
+    for u in [&a, &b] {
+        c.label(u["1"], NetLabel::global("GND"));
+        for pin in ["2", "3", "4"] {
+            c.label(u[pin], NetLabel::global("SENSE"));
+        }
+    }
+    c.power_flag(a["1"]);
+    c.power_flag(a["2"]);
+    let reported = |c: &CircuitBuilder| -> Vec<String> {
+        (erc(c).violations.iter())
+            .map(|v| match v.kind() {
+                ErcViolationKind::GroundPinNotGround { pin, .. } => pin.to_string(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let all = ["X1.2", "X1.3", "X1.4", "X2.2", "X2.3", "X2.4"];
+    let expected = |pins: &[&str]| -> Vec<String> {
+        (pins.iter())
+            .map(|pin| format!("{pin} (power_in)"))
+            .collect()
+    };
+    assert_eq!(reported(&c), expected(&all));
+    c.erc_allow_pin(a["2"], ErcRule::GroundPinNotGround);
+    assert_eq!(reported(&c), expected(&all[2..]));
+    assert_eq!(unused(&erc(&c)), [""; 0]);
+}
+
 /// The allowance of a pin of a placed unit is one of the pin of the part, in the subcircuit alone
 /// and in the circuit around it.
 #[derive(Debug, Clone)]
@@ -1126,6 +1174,14 @@ fn test_wrong_pin_allowances() {
     let r = c.instantiate_part(Resistor0603::new("1k"));
     let node = c.add_node();
     c.connect(node, r["1"]);
+    // The nodes of a placed unit are pins, but do not make the others pins.
+    let shared = c.shared_part(typed_dual_comparator(
+        PinType::Output,
+        PinType::Input,
+        PinType::Passive,
+    ));
+    let unit = c.place_unit(&shared, 1);
+    c.erc_allow_pin(unit["out"], ErcRule::PinToPin);
     c.erc_allow_pin(node, ErcRule::PinToPin);
     c.erc_allow_pin(r["1"], ErcRule::SimilarNetNames);
     let built = c.build(&());
@@ -1466,4 +1522,25 @@ fn test_ports_of_nets() {
     let mut c = CircuitBuilder::new();
     c.instantiate_subcircuit(Follower);
     assert_eq!(ports_note(&erc(&c)), [""; 0]);
+}
+
+/// What the other tests rely on: `assert_clean` fails with a warning, `assert_no_errors` with an error only.
+#[test]
+fn test_assertions_of_reports() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let panics = |check: &dyn Fn()| catch_unwind(AssertUnwindSafe(check)).is_err();
+    let warning = erc(&in_series(Capacitor("1u"), Capacitor("2u")).0);
+    assert!(!warning.is_clean());
+    assert!(panics(&|| warning.assert_clean()));
+    assert!(!panics(&|| warning.assert_no_errors()));
+
+    let mut c = CircuitBuilder::new();
+    let (a, b) = (
+        c.instantiate_part(two_outputs()),
+        c.instantiate_part(two_outputs()),
+    );
+    c.connect(a["1"], b["1"]);
+    let error = erc(&c);
+    assert!(panics(&|| error.assert_clean()));
+    assert!(panics(&|| error.assert_no_errors()));
 }
