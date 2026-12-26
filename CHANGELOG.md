@@ -74,9 +74,17 @@ break the API).
 - `Simulation::warning_nodes`, the log and the message of `SimulationError::Ngspice` tell where the nodes that
   ngspice names are in the circuit: the net with the parts on it, by their instance paths, or the part
   whose model has the node.
+- Schematic drawings mark the parts that are not populated (`R2 DNP`) and the pins with a no-connect mark
+  (`(NC)` after the name on a box, a flag `NC` on a symbol).
+- Schematic drawings infer the symbol of a part with two pins from its KiCad symbol in the library `Device`
+  (`R`, `C`, `L`, `D`, `Crystal` and their variants) where its SPICE description does not tell it. A
+  resistor excluded from the simulation was drawn as a box.
 
 ### Changed
 
+- Schematic drawings have the bidirectional pins of a box on the right, and group the pins on each side by
+  type: supplies, inputs, other pins and grounds on the left. Names are written without the markup of KiCad
+  (`~{RESET}` as `~RESET`, `V_{CCA}` as `VCCA`).
 - `PartExt::with_footprint` is generic over its argument. Code that gives it a `LibId` still compiles, except
   where the type was inferred: write `"Library:Name"` instead of `"Library:Name".parse().unwrap()`.
 - **Breaking**: `CircuitBuilder::instantiate_part` returns a type chosen by the part (`Part::Pins`), a struct

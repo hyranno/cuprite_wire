@@ -85,11 +85,25 @@ Without symbols given by the part, they are inferred, in this order:
    source** (`R`, `C`, `L`, `D`, `V`, `I`) whose two nodes are all its pins: the symbol of the
    element, vertical, its first SPICE node on top (the anode of a diode, the positive terminal of a
    source).
+4. A part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library `Device`, or a
+   variant of one (`R_US`, `C_Polarized`, `D_Zener`): that symbol, pad 1 on top (left for a crystal), the
+   anode of a diode on top. This is for parts whose simulation does not tell what they are, such as those
+   excluded from it. The symbols have no polarity mark for capacitors and no Zener form.
 
-Any other part is a **box** labeled with its reference, its pins named `<pin ID>:<pin name>` (the
-pin ID alone if the name is missing, `~` or the ID); output, power output and tri-state pins on the
-right, the others on the left. The parts of
+Any other part, such as a crystal with four pins, is a **box** labeled with its reference, its pins named
+`<pin ID>:<pin name>` (the pin ID alone if the name is missing, `~` or the ID). The parts of
 `cuprite_wire::basic` get their symbols by these rules.
+
+The pins of a box are grouped by their electrical type, in the order of the part within a group:
+
+- on the right, from the top: power outputs, outputs and tri-state pins, bidirectional pins;
+- on the left: supplies, inputs, other pins, and grounds and negative supplies. A power input is a ground or
+  negative supply by its name (`GND`, `VSS`, `VEE`, `V-`); a passive pin counts as a supply if its name
+  looks like one (section 4), as KiCad's symbols make the further pins of a supply passive.
+
+What a pin is connected to does not matter, so a connector keeps the order of its pins. A pin
+with a wrong type is on the wrong side: `pin_types` of `kicad_part!` corrects it
+([`kicad_part_macro.md`](kicad_part_macro.md)).
 
 A part type gives its symbols with `Part::schematic_symbols` (`Some(vec![])` draws it as a box),
 an instance with `PartExt::with_schematic_symbols`:
@@ -107,6 +121,16 @@ voltage and current sources, NPN and PNP transistors and op-amps (`SchematicSymb
 a pin ID the part does not have (`UnknownPinId`). The terminals of a current source are those of
 SPICE: a positive current flows from the positive terminal (on top) through the source to the negative
 one, and the symbol has no arrow.
+
+### Marks
+
+- A part that is **not populated** (`PartExt::dnp`) has `DNP` after its reference (`R2 DNP`).
+- A pin **left open on purpose** (`CircuitBuilder::no_connect`) has `(NC)` after its name on a box
+  (`7:PB1 (NC)`), and a flag `NC` (`NC_2`, ...) on a symbol. The flags of different numbers are not connected.
+  A pin on a labeled net has the flag of the label instead, and a mark on a net with
+  several pins, which ERC reports, is not drawn.
+- The markup of KiCad in the names of pins and nets is written as plain text: `~{RESET}` as `~RESET`,
+  `V_{CCA}` as `VCCA`.
 
 ## 4. Supplies and net names
 

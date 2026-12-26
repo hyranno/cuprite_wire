@@ -15,7 +15,8 @@
 //! ```
 //!
 //! Each component is drawn with its [`SchematicSymbol`]s, one cell for each, and a box with the
-//! pins on none of them (outputs on the right, the other pins on the left). A part gives them with
+//! pins on none of them (outputs and bidirectional pins on the right, the other pins on the left).
+//! A part gives them with
 //! [`Part::schematic_symbols`](crate::parts::Part::schematic_symbols), an instance with
 //! [`PartExt::with_schematic_symbols`](crate::parts::PartExt::with_schematic_symbols); otherwise
 //! they are inferred:
@@ -25,7 +26,14 @@
 //!   contains `Schottky`, an NPN or PNP transistor with pins `B`, `C` and `E` whose symbol name
 //!   contains `NPN` or `PNP`;
 //! - a part simulated as a single resistor, capacitor, inductor, diode, voltage source or current
-//!   source, in the order of its SPICE nodes from the top.
+//!   source, in the order of its SPICE nodes from the top;
+//! - any other part with two pins whose KiCad symbol is a resistor, capacitor, inductor, crystal or diode of
+//!   the library `Device` (`R`, `C_Polarized`, `D_Zener`, ...), such as one excluded from the
+//!   simulation.
+//!
+//! A part that is not populated has `DNP` after its reference, and a pin with a
+//! [no-connect mark](crate::circuit::CircuitBuilder::no_connect) has `(NC)` after its name on a box, or
+//! a flag `NC` on a symbol. The markup of KiCad is written as plain text (`~{RESET}` as `~RESET`).
 //!
 //! The nets of power supplies (a global label with a power-like name, or a power pin or
 //! power flag on the net) get a supply or ground symbol at each pin instead of wires. The other
@@ -49,7 +57,7 @@ use std::{
 use crate::{
     erc::ErcMark,
     kicad::{part::non_empty, unit_letters},
-    naming::{NetLabel, natural_cmp},
+    naming::{NetLabel, natural_cmp, plain_text},
     netlist::{Component, Net, NetNode, Netlist, choose_label},
     parts::PinType,
 };
@@ -138,6 +146,13 @@ struct Cell {
     attributes: Vec<(&'static str, String)>,
 }
 
+impl Cell {
+    /// Whether the cell is a box, whose type is its name, rather than a symbol.
+    fn is_box(&self) -> bool {
+        self.cell_type == self.name
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CellPort {
     name: String,
@@ -222,21 +237,49 @@ fn supply_of(net: &Net, components: &[Component]) -> Option<(Supply, String)> {
         |mark| matches!(&mark.mark, ErcMark::VirtualPin { pin_type, .. } if is_power(*pin_type)),
     );
     (is_supply_name(name) || power_pin || power_flag)
-        .then(|| (Supply::of_name(name), net.name.clone()))
+        .then(|| (Supply::of_name(name), plain_text(&net.name)))
+}
+
+/// The KiCad name of a pin as plain text, `None` if it has none (it is empty or `~`).
+fn pin_name(component: &Component, pin_id: &str) -> Option<String> {
+    non_empty(&component.kicad.as_ref()?.pins.get(pin_id)?.name).map(plain_text)
 }
 
 /// The name of a pin of a box: `<pin ID>:<KiCad pin name>`, or the pin ID if the pin has no name
-/// (it is empty or `~`) or the name is the ID.
+/// or the name is the ID.
 fn box_pin_name(component: &Component, pin_id: &str) -> String {
-    let name = (component.kicad.as_ref()).and_then(|info| non_empty(&info.pins.get(pin_id)?.name));
-    match name {
+    match pin_name(component, pin_id) {
         Some(name) if name != pin_id => format!("{pin_id}:{name}"),
         _ => pin_id.to_string(),
     }
 }
 
-/// Whether `pin_type` drives a net: such pins are on the right of a box, and a subcircuit
-/// boundary with one inside is drawn as an output of the drawing.
+/// The side of a box a pin is on, and its group there from the top: on the right the power outputs, the
+/// other outputs and the bidirectional pins, on the left the supplies, the inputs, the other pins and
+/// the grounds. A group keeps the order of the part.
+///
+/// Only the type and the name of the pin count, not its net: a connector keeps the order of its pins.
+fn box_place(component: &Component, pin_id: &str) -> (Direction, u32) {
+    let name = pin_name(component, pin_id).unwrap_or_default();
+    let supply_group = || match Supply::of_name(&name) {
+        // `V-` and `VS-` are names of pins, not of nets.
+        Supply::Positive if !name.ends_with('-') => 0,
+        _ => 3,
+    };
+    match component.pin_type(pin_id) {
+        PinType::PowerOut => (Direction::Output, 0),
+        PinType::Output | PinType::TriState => (Direction::Output, 1),
+        PinType::Bidirectional => (Direction::Output, 2),
+        PinType::PowerIn => (Direction::Input, supply_group()),
+        PinType::Input => (Direction::Input, 1),
+        // KiCad's symbols make the further pins of a supply passive.
+        PinType::Passive if is_supply_name(&name) => (Direction::Input, supply_group()),
+        _ => (Direction::Input, 2),
+    }
+}
+
+/// Whether `pin_type` drives a net: a subcircuit boundary with such a pin inside is drawn as an
+/// output of the drawing.
 fn is_output(pin_type: PinType) -> bool {
     matches!(
         pin_type,
@@ -340,6 +383,8 @@ impl Netlist {
             .map(|component| component.path.to_string().starts_with(scope))
             .collect();
         let mut drawing = Drawing::default();
+        // The pins with a no-connect mark that are alone on their net, as in KiCad's netlist.
+        let mut no_connects = HashSet::new();
         for net in &self.nets {
             let (nodes, outside): (Vec<_>, Vec<_>) = net
                 .nodes
@@ -348,6 +393,12 @@ impl Netlist {
                 .partition(|node| inside[node.component]);
             if nodes.is_empty() {
                 continue;
+            }
+            let no_connect = outside.is_empty()
+                && nodes.len() == 1
+                && net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect);
+            if no_connect {
+                no_connects.insert((nodes[0].component, nodes[0].pin_id.as_str()));
             }
             if let Some((supply, name)) = supply_of(net, &self.components) {
                 drawing.add_supply_net(&nodes, supply, &name);
@@ -359,6 +410,7 @@ impl Netlist {
                             .iter()
                             .any(|port| port.instance.to_string() == scope));
                 let flag = flag_name(net, scope, crosses).map(|name| {
+                    let name = plain_text(&name);
                     let driven = nodes.iter().any(|node| {
                         is_output(self.components[node.component].pin_type(&node.pin_id))
                     });
@@ -368,14 +420,15 @@ impl Netlist {
                         driven,
                     }
                 });
-                drawing.add_net(&nodes, flag);
+                drawing.add_net(&nodes, flag, no_connect);
             }
         }
         let mut cells = Vec::new();
         for (index, component) in self.components.iter().enumerate() {
             if inside[index] {
                 let bit = |pin_id: &str| drawing.pin_bits.get(&(index, pin_id)).copied();
-                cells.extend(component_cells(component, bit));
+                let no_connect = |pin_id: &str| no_connects.contains(&(index, pin_id));
+                cells.extend(component_cells(component, bit, no_connect));
             }
         }
         drawing.finish(cells)
@@ -400,6 +453,8 @@ struct Drawing<'a> {
     pin_bits: HashMap<(usize, &'a str), u32>,
     /// Flags, with whether the net crosses the boundary of the drawing.
     flags: Vec<(bool, CellPort)>,
+    /// The nets without a flag whose only pin has a no-connect mark.
+    no_connects: Vec<u32>,
     /// The supply symbols, each with a bit of its own.
     supplies: Vec<SupplySymbol>,
 }
@@ -452,8 +507,9 @@ impl<'a> Drawing<'a> {
         }
     }
 
-    /// Adds a net wired between its pins `nodes`, with its flag.
-    fn add_net(&mut self, nodes: &[&'a NetNode], flag: Option<Flag>) {
+    /// Adds a net wired between its pins `nodes`, with its flag. `no_connect`: its only pin has a
+    /// no-connect mark.
+    fn add_net(&mut self, nodes: &[&'a NetNode], flag: Option<Flag>, no_connect: bool) {
         let bit = self.new_bit();
         for node in nodes {
             self.pin_bits.insert((node.component, &node.pin_id), bit);
@@ -471,6 +527,26 @@ impl<'a> Drawing<'a> {
                 CellPort {
                     name: flag.name,
                     direction,
+                    bit,
+                },
+            ));
+        } else if no_connect {
+            self.no_connects.push(bit);
+        }
+    }
+
+    /// Gives the pins with a no-connect mark on a symbol of `cells` a flag `NC`: the skin has no cross, and
+    /// a symbol does not show the names of its pins. On a box, the mark is in the name of the pin.
+    fn flag_no_connects(&mut self, cells: &[Cell]) {
+        let on_symbols: HashSet<u32> = (cells.iter().filter(|cell| !cell.is_box()))
+            .flat_map(|cell| cell.ports.iter().map(|port| port.bit))
+            .collect();
+        for &bit in self.no_connects.iter().filter(|b| on_symbols.contains(b)) {
+            self.flags.push((
+                false,
+                CellPort {
+                    name: "NC".to_string(),
+                    direction: Direction::Output,
                     bit,
                 },
             ));
@@ -504,6 +580,7 @@ impl<'a> Drawing<'a> {
     /// The drawing with the `cells` of the components.
     fn finish(mut self, mut cells: Vec<Cell>) -> Schematic {
         self.separate_supplies(&mut cells);
+        self.flag_no_connects(&cells);
         cells.extend((self.supplies.into_iter().zip(1..)).map(|(symbol, n)| symbol.cell(n)));
         // Flags must have unique names; those of the boundary keep theirs.
         let mut names = HashSet::new();
@@ -518,8 +595,13 @@ impl<'a> Drawing<'a> {
 }
 
 /// The cells of `component`: its symbols, and a box with the pins on none of them. `bit` is the
-/// net of a pin: every placed pin is on one; the others have none, and are left out.
-fn component_cells(component: &Component, bit: impl Fn(&str) -> Option<u32>) -> Vec<Cell> {
+/// net of a pin: every placed pin is on one; the others have none, and are left out. `no_connect`
+/// tells the pins that are left open on purpose.
+fn component_cells(
+    component: &Component,
+    bit: impl Fn(&str) -> Option<u32>,
+    no_connect: impl Fn(&str) -> bool,
+) -> Vec<Cell> {
     let pin_ids = component.pins.ids();
     let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
     if !pin_ids.is_empty() && !pin_ids.iter().any(|pin_id| is_placed(pin_id)) {
@@ -535,17 +617,27 @@ fn component_cells(component: &Component, bit: impl Fn(&str) -> Option<u32>) -> 
         .collect();
     let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
     let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
-    let box_pins: Vec<&String> = pin_ids
+    let mut box_pins: Vec<&String> = pin_ids
         .iter()
         .filter(|pin_id| is_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
         .collect();
+    box_pins.sort_by_key(|pin_id| {
+        let (side, group) = box_place(component, pin_id);
+        (side == Direction::Input, group)
+    });
     let has_box = symbols.is_empty() || !box_pins.is_empty();
     // Whether the part has a box with every unit placed.
     let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
     let count = symbols.len() + usize::from(has_box || has_full_box);
+    // The name is what every symbol shows; only some show the value.
+    let dnp = (component.kicad.as_ref()).is_some_and(|info| info.flags.dnp);
+    let suffix = if dnp { " DNP" } else { "" };
     let name = |unit: usize| match count {
-        1 => component.ref_name.clone(),
-        _ => format!("{}{}", component.ref_name, unit_letters(unit as u32 + 1)),
+        1 => format!("{}{suffix}", component.ref_name),
+        _ => {
+            let letters = unit_letters(unit as u32 + 1);
+            format!("{}{letters}{suffix}", component.ref_name)
+        }
     };
     let attributes = vec![("value", component.part.value())];
     let port = |name: String, direction: Direction, pin_id: &str| {
@@ -577,12 +669,11 @@ fn component_cells(component: &Component, bit: impl Fn(&str) -> Option<u32>) -> 
             ports: box_pins
                 .into_iter()
                 .filter_map(|pin_id| {
-                    let direction = if is_output(component.pin_type(pin_id)) {
-                        Direction::Output
-                    } else {
-                        Direction::Input
-                    };
-                    port(box_pin_name(component, pin_id), direction, pin_id)
+                    let mut name = box_pin_name(component, pin_id);
+                    if no_connect(pin_id) {
+                        name.push_str(" (NC)");
+                    }
+                    port(name, box_place(component, pin_id).0, pin_id)
                 })
                 .collect(),
             attributes,

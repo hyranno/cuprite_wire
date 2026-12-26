@@ -30,6 +30,83 @@ pub(crate) fn unescape_name(name: &str) -> String {
     name.replace("{slash}", "/")
 }
 
+/// The text a name of KiCad shows, as far as plain text can: escapes are undone and markup is replaced
+/// by its text (`~{CS}` -> `~CS`, `V_{OUT}` -> `VOUT`).
+pub(crate) fn plain_text(name: &str) -> String {
+    strip_markup(&unescape_name(name))
+}
+
+/// The text of `name` without KiCad's markup: an overbar `~{..}` becomes `~` and its text, a
+/// subscript `_{..}` or a superscript `^{..}` its text. Markup nests; an unclosed one is plain
+/// text. Inside markup, `{identifier}` is text (KiCad's escape sequences).
+fn strip_markup(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut text = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some((inner, end)) = markup_at(&chars, i) {
+            text.push_str(&inner);
+            i = end;
+        } else {
+            text.push(chars[i]);
+            i += 1;
+        }
+    }
+    text
+}
+
+/// The text of the markup starting at `start` and the index after it, if a closed markup starts there.
+fn markup_at(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let (&control, &'{') = (chars.get(start)?, chars.get(start + 1)?) else {
+        return None;
+    };
+    let mut text = match control {
+        '~' => String::from('~'),
+        '_' | '^' => String::new(),
+        _ => return None,
+    };
+    let mut i = start + 2;
+    loop {
+        match chars.get(i)? {
+            '}' => return Some((text, i + 1)),
+            '{' => {
+                let end = identifier_end(chars, i + 1);
+                if end > i + 1 && chars.get(end) == Some(&'}') {
+                    text.extend(&chars[i..=end]);
+                    i = end + 1;
+                    continue;
+                }
+                text.push('{');
+                i += 1;
+            }
+            &c => {
+                if let Some((inner, end)) = markup_at(chars, i) {
+                    text.push_str(&inner);
+                    i = end;
+                } else {
+                    text.push(c);
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// The end of an identifier (`[A-Za-z_][A-Za-z0-9_]*`) starting at `start`, or `start` if none does.
+fn identifier_end(chars: &[char], start: usize) -> usize {
+    match chars.get(start) {
+        Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
+            start
+                + 1
+                + chars[start + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+                    .count()
+        }
+        _ => start,
+    }
+}
+
 /// Path of subcircuit instance names from the root, e.g. `["amp_left", "stage#1"]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct HierPath(Vec<String>);
