@@ -76,6 +76,7 @@ impl<'a> PinIds<'a> {
             element.nodes = self.of(&element.nodes);
         }
         elements.unused_pins = self.of(&elements.unused_pins);
+        elements.ignored_pins = self.of(&elements.ignored_pins);
         SpiceDef::Elements(elements)
     }
 }

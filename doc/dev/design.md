@@ -55,6 +55,13 @@ kind go there, not into macro options, so that there is one place to look for th
   file of an `ExternalLibrary` cannot be changed, and the element may not matter. A
   hand-written `ModelSource::include` without declared ports gets no warning that it is not checked: it
   would be given for every correct part too.
+- A pin that is `unused` but connected (`UnusedPinsConnected`) is a warning, silenced by naming the pin
+  (`ignored`): `unused` alone cannot tell a pin that is not connected from one known to be missing in the
+  model. The pins missing from `Sim.Pins` are treated alike; only 4 of the 356 symbols of KiCad 10
+  with `Sim.Pins` have one that is not `power_in` or `no_connect` (substrates and mounting pins).
+  `power_in` is left out because many models have no supply pins, and a warning for each of them would
+  hide the others. An element of the part itself on the net does not count: a pin tied to its
+  neighbour in the layout is common.
 - A model library that may be missing (`deferred`, `external`) is in section 17.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a

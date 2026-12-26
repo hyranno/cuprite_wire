@@ -25,7 +25,7 @@ error: port CTR is mapped twice (pins "1" and "2")
 36 |             pins: { "1" => "CTR", "2" => "CTR", "3" => "GND", "4" => "VDD", "5" => "SENSE", "6" => "RESET_B" },
    |                                   ^^^^^^^^^^^^
 
-error: pins not mapped to the model: 3 (GND), 4 (VDD); map them in `pins`, or declare them with `unused: ["3", "4"]`
+error: pins not mapped to the model: 3 (GND), 4 (VDD); map them in `pins`, or declare them with `unused: ["3", "4"]` (`ignored` if the circuit connects them)
        pins and ports:
          1 (CTR)          => -
          2 (CTS)          => -

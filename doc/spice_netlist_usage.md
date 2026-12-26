@@ -114,7 +114,9 @@ fn spice(&self) -> Option<SpicePartInfo> {
     models read must be named by an absolute path in the library.
 - **Every pin must be used**: by an element, or connected inside the part (`internal_connections()`)
   to a pin that is. Pins intentionally left out of the model are listed with `with_unused_pins`;
-  others are reported as `SpicePinUnmapped`, which catches mistakes in the pin mapping.
+  others are reported as `SpicePinUnmapped`, which catches mistakes in the pin mapping. If the circuit
+  connects such a pin to a simulated part, `to_spice` warns (`UnusedPinsConnected`, section 4.2), unless it
+  is listed with `with_ignored_pins` instead.
 - A part may have **several elements** (`SpicePartInfo::elements`), e.g. the units of a dual op-amp.
   Each gets a distinct suffix (`with_suffix("A")` -> `XU1A`). Use a `.subckt` for a model with
   internal nodes.
@@ -559,7 +561,7 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
 | `InvalidRating` | a rating of a quantity that an element of the part does not have: power needs `R`, `D`, `Q`, `M`, `J`, `Z`, `S` or `X` elements, and a current or RMS current these, `C` or `L` ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
 | `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression; or on one where it has no effect: 0 with a tolerance in percent, or a first value replaced by a parameter such as `r=2k`; or an absolute one makes the value of an `R`, `C` or `L` element 0 or changes its sign ([`verification.md`](verification.md#5-tolerances) section 5) |
-| `UnknownPinId` | an element or `unused_pins` refers to a pin the part does not have |
+| `UnknownPinId` | an element, `unused_pins` or `ignored_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |
 | `SpiceLibraryMissing` | the library of an element of `SpiceElement::from_library` does not exist, or a variable in its path is not set (section 2). For an `ExternalLibrary`, it says where to get it. Also for the IBIS file of a part of `kicad_part!`. Those of all the parts are reported at once |
@@ -581,7 +583,8 @@ pins of units that are not placed (`UnplacedUnitPinsFloating`,
 with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
 section 5), about a node `GND` in a model that floats (`FloatingGnd`), about a port `GND` of a
 subcircuit that a model connects to another node than the ground, which ngspice ignores
-(`InnerGndPort`), and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
+(`InnerGndPort`), about pins that are connected but not in the model (`UnusedPinsConnected`, below),
+and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
 `Behavioral` or the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode
 ngspice evaluates it to 0 (a random value in a parameter) without an error: write `min(max(x, lo),
 hi)`, or mark a PSpice model with `.pspice()`. `FloatingGnd` is about elements whose name starts
@@ -590,6 +593,16 @@ in uppercase in their line, and the node is connected to nothing. Rename the ele
 Libraries of `ModelSource::include` are not read by `to_spice`; the part macros check them
 ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section
 4).
+
+`UnusedPinsConnected` lists the pins of a part that its model does not have (`with_unused_pins`, `unused` in
+the macros, or missing from the `Sim.Pins` of the symbol) but that are on a net with an element of another
+part: what the part does there is missing, e.g. a signal ends at a switch that is not simulated. Map the
+pins to the model, or declare them with `with_ignored_pins` (`ignored` in the `sim` block of
+`kicad_part!`) if the simulation does not need them; for one instance, or a part whose macro has
+no `sim` block, change its own description:
+`let spice = part.spice().unwrap().with_ignored_pins(["3"]);` and `part.with_spice(spice)`. Not
+reported are pins on the ground, pins of the types `power_in` and `no_connect`, and pins connected inside
+the part to one of the model (stacked pins, an exposed pad in `internal_connections`).
 
 ## 5. Running ngspice
 

@@ -111,6 +111,38 @@ kicad_part! {
     }
 }
 
+kicad_part! {
+    /// The first amplifier of a dual one; the circuit may connect the output of the other.
+    struct FirstAmp {
+        symbol: "test:DUAL_AMP",
+        footprint: none,
+        sim: {
+            library: "models/amp.lib",
+            name: "amp",
+            pins: { "3" => "in+", "2" => "in-", "8" => "vcc", "4" => "vee", "1" => "out" },
+            unused: ["5", "6"],
+            ignored: ["7"],
+        },
+        pins: { "7" => "out2" },
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        sim_library_dir: "crates/kicad_lib/tests/fixtures",
+    }
+}
+
+#[test]
+fn test_ignored_pins() {
+    let Some(SpicePartInfo::Elements {
+        unused_pins,
+        ignored_pins,
+        ..
+    }) = FirstAmp.spice()
+    else {
+        panic!("{:?}", FirstAmp.spice())
+    };
+    assert_eq!(unused_pins, ["5", "6"]);
+    assert_eq!(ignored_pins, ["out2"]);
+}
+
 #[test]
 fn test_spice_part() {
     let part = Supervisor::new();

@@ -34,6 +34,9 @@ pub enum SpicePartInfo {
         /// Pins intentionally left out of the model (e.g. NC pins). Every other pin must be
         /// used by an element, or be connected inside the part to a pin that is.
         unused_pins: Vec<String>,
+        /// Pins left out of the model although the circuit may connect them (see
+        /// [`SpicePartInfo::with_ignored_pins`]).
+        ignored_pins: Vec<String>,
         /// Tolerances of the values of the elements, for corner and Monte Carlo analyses (see
         /// [`SpicePartInfo::with_tolerance`]).
         tolerances: Vec<(Parameter, Tolerance)>,
@@ -58,16 +61,32 @@ impl SpicePartInfo {
         SpicePartInfo::Elements {
             elements: elements.into_iter().collect(),
             unused_pins: Vec::new(),
+            ignored_pins: Vec::new(),
             tolerances: Vec::new(),
             ratings: Ratings::new(),
         }
     }
 
-    /// Declares pins that the model intentionally does not use.
+    /// Declares pins that the model intentionally does not use. If the circuit connects one to a net
+    /// that is simulated, `to_spice` warns
+    /// ([`CircuitWarningKind::UnusedPinsConnected`](crate::error::CircuitWarningKind::UnusedPinsConnected));
+    /// use [`SpicePartInfo::with_ignored_pins`] for the pins where that is intended.
     /// Has no effect on [`SpicePartInfo::Excluded`].
     pub fn with_unused_pins<S: Into<String>>(mut self, pins: impl IntoIterator<Item = S>) -> Self {
         if let SpicePartInfo::Elements { unused_pins, .. } = &mut self {
             unused_pins.extend(pins.into_iter().map(Into::into));
+        }
+        self
+    }
+
+    /// Declares pins that the circuit may connect although the model does not have them, such as an
+    /// enable input that the model takes as always on. Unlike those of
+    /// [`SpicePartInfo::with_unused_pins`], they get no warning; a pin given to both is ignored.
+    /// Has no effect on [`SpicePartInfo::Excluded`].
+    #[must_use]
+    pub fn with_ignored_pins<S: Into<String>>(mut self, pins: impl IntoIterator<Item = S>) -> Self {
+        if let SpicePartInfo::Elements { ignored_pins, .. } = &mut self {
+            ignored_pins.extend(pins.into_iter().map(Into::into));
         }
         self
     }
@@ -124,6 +143,7 @@ impl SpicePartInfo {
         let SpicePartInfo::Elements {
             elements,
             unused_pins,
+            ignored_pins,
             ..
         } = self
         else {
@@ -147,6 +167,7 @@ impl SpicePartInfo {
             .iter()
             .flat_map(|element| &element.nodes)
             .chain(unused_pins)
+            .chain(ignored_pins)
             .map(String::as_str)
             .collect();
         for pin_id in &used {
@@ -665,12 +686,12 @@ pub enum SpiceProblem {
         /// The parameters of the subcircuit.
         known: Vec<String>,
     },
-    /// An element or `unused_pins` refers to a pin the part does not have.
+    /// An element, `unused_pins` or `ignored_pins` refers to a pin the part does not have.
     UnknownPin {
         /// The pin ID the part does not have.
         pin_id: String,
     },
-    /// A pin of the part is used by no element and not declared unused.
+    /// A pin of the part is used by no element and not declared unused or ignored.
     UnmappedPin {
         /// The pin ID of the unmapped pin.
         pin_id: String,

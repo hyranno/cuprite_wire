@@ -3,8 +3,9 @@
 use crate::{
     circuit::CircuitBuilder,
     error::{CircuitErrorKind, CircuitWarningKind},
+    kicad::{KicadPartInfo, KicadPinInfo},
     naming::NetLabel,
-    parts::{Part, PartExt},
+    parts::{Part, PartExt, PinType},
     spice::{ModelSource, SpiceElement, SpiceOptions, SpicePartInfo, variation::Tolerance},
     test_parts::{self, Capacitor, CustomPart, Resistor},
 };
@@ -378,4 +379,113 @@ fn test_inner_gnd_port() {
     assert_eq!(warnings_of(part("ref", ["1", "2"])), []);
     assert_eq!(warnings_of(part("ref", ["2", "1"])), [warning("ref")]);
     assert_eq!(warnings_of(part("0", ["1", "2"])), []);
+}
+
+/// Two switches of which only the first (pins 1 and 2) is in the model.
+fn half_simulated_switch() -> SpicePartInfo {
+    SpicePartInfo::element(SpiceElement::new('R', ["1", "2"], "1"))
+        .with_unused_pins(["3", "4", "5"])
+}
+
+/// The warnings of the SPICE netlist of a part with the pins 1 to 5, whose pins 3 to 5 have `types`.
+/// The pin 1 is on `IN`, driven by a source, and each net of `nets` connects a pin to a resistor to
+/// the ground.
+fn warnings_of_switch(
+    spice: SpicePartInfo,
+    types: [PinType; 3],
+    internal_connections: Vec<Vec<&'static str>>,
+    nets: &[(&str, NetLabel)],
+) -> Vec<CircuitWarningKind> {
+    let pins = ["1", "2", "3", "4", "5"];
+    let types = [PinType::Passive; 2].into_iter().chain(types);
+    let kicad = KicadPartInfo {
+        pins: (pins.iter().zip(types))
+            .map(|(&pin, t)| (pin.to_string(), KicadPinInfo::new(pin, None, t)))
+            .collect(),
+        ..Default::default()
+    };
+    let mut circuit = CircuitBuilder::new();
+    let switch = circuit.instantiate_part(CustomPart {
+        pin_ids: pins.to_vec(),
+        internal_connections,
+        kicad: Some(kicad),
+        spice: Some(spice),
+        ..CustomPart::valid()
+    });
+    circuit.label(switch["1"], NetLabel::global("GND"));
+    for (pin, net) in nets {
+        let load = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(switch[*pin], load["1"]);
+        circuit.label(load["1"], net.clone());
+        circuit.label(load["2"], NetLabel::global("GND"));
+    }
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    spice.warnings().iter().map(|w| w.kind.clone()).collect()
+}
+
+#[test]
+fn test_unused_pins_connected() {
+    let passive = [PinType::Passive; 3];
+    let net = NetLabel::local;
+    let warning = |pins: &[(&str, &str)]| {
+        vec![CircuitWarningKind::UnusedPinsConnected {
+            ref_name: "X1".into(),
+            pins: (pins.iter())
+                .map(|(pin, net)| (pin.to_string(), net.to_string()))
+                .collect(),
+        }]
+    };
+    let nets = [("3", net("A")), ("4", net("B"))];
+    let warnings = warnings_of_switch(half_simulated_switch(), passive, vec![], &nets);
+    assert_eq!(warnings, warning(&[("3", "/A"), ("4", "/B")]));
+    assert!(
+        warnings[0]
+            .to_string()
+            .contains("connected to simulated parts: \"3\" (net \"/A\"), \"4\" (net \"/B\")"),
+        "{}",
+        warnings[0]
+    );
+
+    // Those known to be missing in the model.
+    let ignored = half_simulated_switch().with_ignored_pins(["4"]);
+    let warnings = warnings_of_switch(ignored, passive, vec![], &nets);
+    assert_eq!(warnings, warning(&[("3", "/A")]));
+    // `with_ignored_pins` alone declares them too.
+    let ignored = SpicePartInfo::element(SpiceElement::new('R', ["1", "2"], "1"))
+        .with_ignored_pins(["3", "4", "5"]);
+    assert_eq!(warnings_of_switch(ignored, passive, vec![], &nets), []);
+
+    // Not connected, on the ground, a supply, no connection, or a pin of the model inside the part.
+    let of = |types, internal, nets: &[_]| {
+        warnings_of_switch(half_simulated_switch(), types, internal, nets)
+    };
+    assert_eq!(of(passive, vec![], &[]), []);
+    assert_eq!(of(passive, vec![], &[("3", NetLabel::global("GND"))]), []);
+    let types = [PinType::PowerIn, PinType::NoConnect, PinType::Passive];
+    assert_eq!(of(types, vec![], &nets), []);
+    assert_eq!(of(passive, vec![vec!["2", "3"]], &nets[..1]), []);
+}
+
+/// Pins that only meet parts left out of the simulation, or other pins without a model.
+#[test]
+fn test_unused_pins_connected_to_nothing_simulated() {
+    let mut circuit = CircuitBuilder::new();
+    let part = || CustomPart {
+        pin_ids: vec!["1", "2", "3", "4", "5"],
+        kicad: None,
+        spice: Some(half_simulated_switch()),
+        ..CustomPart::valid()
+    };
+    let (a, b) = (
+        circuit.instantiate_part(part()),
+        circuit.instantiate_part(part()),
+    );
+    let connector = circuit.instantiate_part(Resistor("0").with_spice(SpicePartInfo::Excluded));
+    circuit.label(a["1"], NetLabel::global("GND"));
+    circuit.connect(a["3"], b["3"]);
+    circuit.connect(a["4"], connector["1"]);
+    // Back to its own model.
+    circuit.connect(a["5"], a["2"]);
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    assert_eq!(spice.warnings(), []);
 }

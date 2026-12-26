@@ -22,7 +22,7 @@ error: subcircuit VSUP01 has no port "RESET"; its ports are CTR CTS GND RESET_B 
 31 |         ports: ["CTR", "CTS", "GND", "RESET", "SENSE", "VDD"],
    |                                      ^^^^^^^
 
-error: pins not mapped to the model: 6 (~{RESET_N}); map them in `pins`, or declare them with `unused: ["6"]`
+error: pins not mapped to the model: 6 (~{RESET_N}); map them in `pins`, or declare them with `unused: ["6"]` (`ignored` if the circuit connects them)
        pins and ports:
          1 (CTR)          => CTR
          2 (CTS)          => CTS

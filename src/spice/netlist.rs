@@ -19,7 +19,7 @@ use crate::{
     },
     naming::{case_insensitive_duplicates, natural_cmp, unescape_name},
     netlist::{Component, Netlist},
-    parts::{Overridden, PartOverrides},
+    parts::{Overridden, PartOverrides, PinType},
     spice::{
         ModelSource, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem, library,
         spice_number, spice_path,
@@ -345,6 +345,15 @@ struct GndPort {
     net: usize,
     subcircuit: String,
     port: String,
+}
+
+/// The pins of a component that its model does not have ([`unused_pins`]), and the elements it has.
+struct UnusedPins<'a> {
+    component: &'a Component,
+    /// The IDs of the pins with the indices of their nets.
+    pins: Vec<(String, usize)>,
+    /// The indices of the lines of the component.
+    lines: std::ops::Range<usize>,
 }
 
 /// The models used by the elements.
@@ -733,6 +742,34 @@ fn overrides(component: &Component) -> Option<&PartOverrides> {
         .map(|part| &part.overrides)
 }
 
+/// The pins of `component` that its model does not have (`unused`, without those `ignored`), and
+/// whose connection may matter: not power inputs and pins without a connection, whose types say so,
+/// and not pins connected inside the part to one of `elements`.
+fn unused_pins(
+    component: &Component,
+    elements: &[SpiceElement],
+    unused: Vec<String>,
+    ignored: &[String],
+) -> Vec<String> {
+    let used: HashSet<&str> = (elements.iter())
+        .flat_map(|element| element.nodes.iter().map(String::as_str))
+        .collect();
+    let mut seen = HashSet::new();
+    unused
+        .into_iter()
+        .filter(|pin| {
+            !ignored.contains(pin)
+                && !used.contains(pin.as_str())
+                && !matches!(
+                    component.pin_type(pin),
+                    PinType::PowerIn | PinType::NoConnect
+                )
+                && !(component.pins).is_connected_to(pin, |other| used.contains(other))
+                && seen.insert(pin.clone())
+        })
+        .collect()
+}
+
 /// The warning about `component` marked DNP but simulated, unless its SPICE description is given
 /// for the instance.
 fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
@@ -811,6 +848,7 @@ struct Conversion<'a> {
     instances: BTreeMap<String, Vec<String>>,
     tolerances: Vec<TolerancedValue>,
     parts: Vec<SimulatedPart>,
+    unused_pins: Vec<UnusedPins<'a>>,
     models: Models<'a>,
     /// Whether the elements of a component are missing because of an error.
     incomplete: bool,
@@ -833,9 +871,10 @@ impl<'a> Conversion<'a> {
         };
         let SpicePartInfo::Elements {
             elements,
+            unused_pins: unused,
+            ignored_pins: ignored,
             tolerances,
             ratings,
-            ..
         } = info
         else {
             return;
@@ -852,6 +891,16 @@ impl<'a> Conversion<'a> {
         ));
         self.add_part(component, &elements, ratings);
         self.add_tolerances(component, &elements, tolerances);
+        self.unused_pins.push(UnusedPins {
+            component,
+            pins: (unused_pins(component, &elements, unused, &ignored).into_iter())
+                .map(|pin_id| {
+                    let net = net(&pin_id);
+                    (pin_id, net)
+                })
+                .collect(),
+            lines: self.lines.len()..self.lines.len() + elements.len(),
+        });
         self.add_lines(component, &elements, ratings.needs_current(), net);
     }
 
@@ -1036,6 +1085,7 @@ impl Netlist {
             instances,
             mut tolerances,
             mut parts,
+            unused_pins,
             models,
             incomplete,
             mut errors,
@@ -1058,6 +1108,7 @@ impl Netlist {
             ));
         }
         warnings.extend(inner_gnd_warnings(&lines, &nodes));
+        warnings.extend(self.unused_pin_warnings(unused_pins, &lines, &nodes));
         self.check_gnd_ports(&lines, &nodes, &mut errors);
         check_element_names(
             lines.iter().map(|line| (line.name.as_str(), line.trace)),
@@ -1098,6 +1149,43 @@ impl Netlist {
                 cosim_devices: elements.cosim_devices,
             },
         )
+    }
+
+    /// The warnings about the pins of `parts` that are connected to an element of another component
+    /// in `lines`, on a net other than the ground.
+    fn unused_pin_warnings(
+        &self,
+        parts: Vec<UnusedPins>,
+        lines: &[PendingLine],
+        nodes: &BTreeMap<usize, String>,
+    ) -> Vec<CircuitWarning> {
+        let mut lines_of_net: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (index, line) in lines.iter().enumerate() {
+            for &net in &line.nets {
+                lines_of_net.entry(net).or_default().push(index);
+            }
+        }
+        (parts.into_iter())
+            .filter_map(|part| {
+                let pins: Vec<(String, String)> = (part.pins.into_iter())
+                    .filter(|(_, net)| {
+                        let simulated = (lines_of_net.get(net).into_iter().flatten())
+                            .any(|line| !part.lines.contains(line));
+                        simulated && nodes[net] != GROUND
+                    })
+                    .map(|(pin_id, net)| (pin_id, self.nets[net].name.clone()))
+                    .collect();
+                (!pins.is_empty()).then(|| {
+                    CircuitWarning::new(
+                        CircuitWarningKind::UnusedPinsConnected {
+                            ref_name: part.component.ref_name.clone(),
+                            pins,
+                        },
+                        part.component.trace.clone(),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Reports the pins on ports named `GND` whose net is not the ground in `nodes`, once each.
@@ -1399,7 +1487,8 @@ impl SpiceNetlist {
     /// The warnings of the conversion to SPICE, also logged: what is simulated may not be what was
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
     /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`],
-    /// [`CircuitWarningKind::FloatingGnd`], [`CircuitWarningKind::InnerGndPort`]), a
+    /// [`CircuitWarningKind::FloatingGnd`], [`CircuitWarningKind::InnerGndPort`],
+    /// [`CircuitWarningKind::UnusedPinsConnected`]), a
     /// tolerance has no effect in a transient analysis
     /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).

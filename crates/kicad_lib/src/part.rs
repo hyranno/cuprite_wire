@@ -406,9 +406,11 @@ impl SymbolPart<'_> {
             SpiceDef::Elements(Elements {
                 elements,
                 unused_pins,
+                ignored_pins,
             }) => ids.elements(Elements {
                 elements: ids.with_first_pads(elements),
                 unused_pins: self.unused_pads(&unused_pins),
+                ignored_pins,
             }),
             SpiceDef::Ibis(def) => self.ibis_part(*def),
             other => other,
@@ -645,6 +647,7 @@ pub fn load_spice_part(
             .map(|port| (port.clone(), port.clone()))
             .collect(),
         unused: Vec::new(),
+        ignored: Vec::new(),
         suffix: String::new(),
         ..options.model.clone()
     };
@@ -700,6 +703,7 @@ pub fn load_spice_part(
     let spice = SpiceDef::Elements(Elements {
         elements,
         unused_pins: Vec::new(),
+        ignored_pins: Vec::new(),
     });
     let pin_constants = pin_constants(&common.pins, &spice)?;
     Ok(PartDef {
@@ -907,6 +911,7 @@ mod tests {
                     info: None,
                 }],
                 unused_pins: vec![],
+                ignored_pins: vec![],
             })
         );
         assert_eq!(r.files.len(), 2);
@@ -1193,6 +1198,7 @@ mod tests {
         let SpiceDef::Elements(Elements {
             elements,
             unused_pins,
+            ..
         }) = &part.spice
         else {
             panic!("{:?}", part.spice)
@@ -1225,6 +1231,7 @@ mod tests {
         let SpiceDef::Elements(Elements {
             elements,
             unused_pins,
+            ..
         }) = &part.spice
         else {
             panic!("{:?}", part.spice)
@@ -1301,6 +1308,7 @@ mod tests {
         let SpiceDef::Elements(Elements {
             elements,
             unused_pins,
+            ..
         }) = &part.spice
         else {
             panic!()

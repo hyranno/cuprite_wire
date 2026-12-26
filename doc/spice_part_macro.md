@@ -72,7 +72,8 @@ for a `.subckt`, `D` `Q` `M` `J` for a `.model` of type `D`, `NPN`/`PNP`, `NMOS`
 |---|---|---|
 | `library`, `name`, `device` | as for `spice_part!`; relative paths are relative to `sim_library_dir` | required |
 | `pins` | `{ "1" => "CTR", ... }`: symbol pin number (or extra pad) => port | none |
-| `unused` | `["7"]`: pins not connected to the model | none |
+| `unused` | `["7"]`: pins that the model does not have and the circuit does not connect | none |
+| `ignored` | `["7"]`: pins that the model does not have, although the circuit connects them | none |
 | `params`, `dialect` | as for `spice_part!` | |
 | `suffix` | element suffix (`XU1A`), when there are several models | none |
 
@@ -134,7 +135,7 @@ Mistakes are compile errors pointing at the option concerned:
             "6" => "RESET_B",
    ```
 
-4. (`sim` block) A pin of the part is neither mapped, nor in `unused`, nor connected inside the
+4. (`sim` block) A pin of the part is neither mapped, nor in `unused` or `ignored`, nor connected inside the
    part (stacked pins, `internal_connections`) to a mapped pin. Pins are not silently left out:
    that is where vendor mappings go wrong.
 5. A parameter is not on the `.subckt` line (`PARAMS:` or `name=value`); the error lists them
@@ -145,6 +146,17 @@ Mistakes are compile errors pointing at the option concerned:
 
 The symbol's own `Sim.*` fields go through the same checks, except 4: as in KiCad, pins missing
 from `Sim.Pins` are unused.
+
+**A pin that the circuit connects but the model does not have** is found only when the circuit is known:
+`to_spice` warns of it (`UnusedPinsConnected`). A model of two switches of a triple one, with the pins of
+the third in `unused`, is right until the circuit uses the third: its signal then ends there,
+which looks like a result. Map the pins, or move those the simulation does not need to `ignored`, such as
+the enable input of a model that is always on.
+
+Pins of the types `power_in` and `no_connect` are not reported, as many models have no supply pins. So
+nothing says that such a model ignores its supply: the part works at any voltage, also with
+its supply off, takes no current from it, and its output may exceed it. Choose another model where
+that matters.
 
 ## 4. Dialects and ngspice's compatibility modes
 

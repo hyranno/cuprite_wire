@@ -836,7 +836,7 @@ The parts of `cuprite_wire::basic` have **typical** ratings, which a real part m
 A rating of a quantity that an element of the part does not have, such as the power of a capacitor
 or the current of a source, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
 voltage works for any part, from the nodes of its elements; a pin the model leaves out
-(`with_unused_pins`) is not part of it.
+(`with_unused_pins`, `with_ignored_pins`) is not part of it.
 
 A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
 so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
