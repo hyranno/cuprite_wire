@@ -556,7 +556,7 @@ impl IbisSeries {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IbisSeries`].
+    /// The nodes of the pins of an [`IbisSeries`].
     pub struct IbisSeriesNodes {
         /// The first pin.
         a: IbisSeries::A,
@@ -817,7 +817,7 @@ impl IbisDriver {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IbisDriver`].
+    /// The nodes of the pins of an [`IbisDriver`].
     pub struct IbisDriverNodes {
         /// The output pin.
         out: IbisDriver::OUT,
@@ -877,7 +877,7 @@ impl IbisReceiver {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IbisReceiver`].
+    /// The nodes of the pins of an [`IbisReceiver`].
     pub struct IbisReceiverNodes {
         /// The input pin.
         r#in: IbisReceiver::IN,
@@ -993,7 +993,7 @@ fn pad_level(buffer: &IbisBuffer, level: Level, invert: bool) -> Level {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IbisDiffDriver`].
+    /// The nodes of the pins of an [`IbisDiffDriver`].
     pub struct IbisDiffDriverNodes {
         /// The non-inverting pin.
         p: IbisDiffDriver::P,
@@ -1051,7 +1051,7 @@ impl IbisDiffReceiver {
 }
 
 __pin_nodes! {
-    /// The nodes of the pins of a [`IbisDiffReceiver`].
+    /// The nodes of the pins of an [`IbisDiffReceiver`].
     pub struct IbisDiffReceiverNodes {
         /// The non-inverting pin.
         p: IbisDiffReceiver::P,

@@ -27,14 +27,16 @@ fn is_capacitor(component: &Component) -> bool {
 }
 
 impl Netlist {
-    /// Reports the nets with several pins, all of them of capacitors. A net with a virtual pin or a
-    /// no-connect mark is left out: something outside sets its voltage, or it is not used.
+    /// Reports the nets with several pins, all of them of capacitors. A ground net is left out, as it is
+    /// the reference of the voltages, and so is a net with a virtual pin or a no-connect mark: something
+    /// outside sets its voltage, or it is not used.
     pub(super) fn check_dc_paths(&self, report: &mut Reporter) {
         for net in &self.nets {
             let is_left_out =
                 |mark: &ErcMark| matches!(mark, ErcMark::NoConnect | ErcMark::VirtualPin { .. });
             let nodes: Vec<_> = net.nodes.iter().filter(|n| self.is_placed(n)).collect();
             if nodes.len() < 2
+                || net.is_ground()
                 || net.marks.iter().any(|mark| is_left_out(&mark.mark))
                 || !(nodes.iter()).all(|node| is_capacitor(&self.components[node.component]))
                 || report.is_allowed(&net.marks, ErcRule::NoDcPath)

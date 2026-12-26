@@ -348,7 +348,7 @@ fn try_copy_footprints(
         .map(|d| {
             format!(
                 "{} declares no footprint libraries in its Cargo.toml; those of `cuprite_wire::basic` are \
-                 declared from the version after 0.8.0 on",
+                 declared from version 0.9.0 on",
                 d.package
             )
         });

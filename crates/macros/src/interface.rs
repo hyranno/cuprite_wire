@@ -2,7 +2,9 @@
 
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
-use syn::{Data, DeriveInput, Expr, Fields, GenericParam, Ident, Type, spanned::Spanned};
+use syn::{
+    Data, DeriveInput, Expr, Fields, GenericParam, Ident, Type, ext::IdentExt, spanned::Spanned,
+};
 
 pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
@@ -21,7 +23,7 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     for field in fields {
         let ident = field.ident.as_ref().expect("named field");
         let shape = Shape::of(&field.ty, param)?;
-        let name = ident.to_string();
+        let name = ident.unraw().to_string();
         idents.push(ident);
         from_fn.push(shape.construct(param));
         values.push(shape.values(param, &quote!(&self.#ident)));

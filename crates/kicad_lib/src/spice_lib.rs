@@ -644,13 +644,12 @@ impl Body {
                     open.last_mut().expect("one is left").nested.push(body);
                 }
                 keyword if keyword.starts_with('x') => {
-                    let args = &statement.text[first.len()..];
-                    if let Some((subcircuit, _)) = instance_args(args)
-                        && let Some(end) = tokens.iter().skip(1).position(|t| *t == subcircuit)
+                    if let Some((subcircuit, nodes)) =
+                        tokens[1..1 + first_param(&tokens[1..])].split_last()
                     {
-                        let nodes = tokens[1..=end].to_vec();
                         let body = open.last_mut().expect("one is always open");
-                        body.instances.push((first.to_string(), nodes, subcircuit));
+                        let instance = (first.to_string(), nodes.to_vec(), subcircuit.clone());
+                        body.instances.push(instance);
                     }
                 }
                 _ => {}
@@ -736,24 +735,30 @@ fn is_ground(name: &str) -> bool {
 /// The name of the subcircuit and the names of the parameters in `args`, the arguments of an `X`
 /// element after its nodes (`NAME [PARAMS:] a=1 b={2 * k}`). `None` without a name.
 pub fn instance_args(args: &str) -> Option<(String, Vec<String>)> {
-    let tokens: Vec<String> = tokenize(args)
-        .into_iter()
-        .map(|token| match token.get(..7) {
-            Some(start) if start.eq_ignore_ascii_case("params:") => token[7..].to_string(),
-            _ => token,
-        })
-        .collect();
-    let first_param = tokens
+    let tokens = tokenize(args);
+    let (names, params) = tokens.split_at(first_param(&tokens));
+    let name = names.last()?.clone();
+    let params = params
         .iter()
-        .position(|token| token.is_empty() || token.contains('='))
-        .unwrap_or(tokens.len());
-    let name = tokens[..first_param].last()?.clone();
-    let params = tokens[first_param..]
-        .iter()
+        .map(|token| without_params_keyword(token).unwrap_or(token))
         .filter_map(|token| token.split_once('='))
         .map(|(name, _)| name.to_string())
         .collect();
     Some((name, params))
+}
+
+/// The number of `tokens`, the arguments of an `X` element, before `PARAMS:` or the first `a=1`: the
+/// nodes and, as the last one, the name of the subcircuit.
+fn first_param(tokens: &[String]) -> usize {
+    (tokens.iter())
+        .position(|token| token.contains('=') || without_params_keyword(token).is_some())
+        .unwrap_or(tokens.len())
+}
+
+/// What follows `PARAMS:` in `token`, if it starts with it (`PARAMS:a=1` without a space).
+fn without_params_keyword(token: &str) -> Option<&str> {
+    let (start, rest) = token.split_at_checked(7)?;
+    start.eq_ignore_ascii_case("params:").then_some(rest)
 }
 
 /// The parameters of XSPICE code models that name a file, by model type (lowercase). ngspice opens
@@ -1490,6 +1495,21 @@ R1 a b 1k
         );
         assert_eq!(inner_gnd_ports("INNER", &lib.definitions), []);
         assert_eq!(inner_gnd_ports("none", &lib.definitions), []);
+    }
+
+    /// A node with the name of the subcircuit is not taken for the subcircuit.
+    #[test]
+    fn test_inner_gnd_ports_with_a_node_named_like_the_subcircuit() {
+        for params in ["", " a=1", " PARAMS: a=1", " params:a=1"] {
+            let text = format!(
+                ".subckt TOP INNER\nX1 INNER mid INNER{params}\n.ends\n\
+                 .subckt INNER a GND params: a=0\nC1 a GND 1p\n.ends\n"
+            );
+            let lib = SpiceLib::parse(&text).unwrap();
+            let found = inner_gnd_ports("TOP", &lib.definitions);
+            let nodes: Vec<_> = found.iter().map(|port| port.node.as_str()).collect();
+            assert_eq!(nodes, ["mid"], "{params:?}");
+        }
     }
 
     #[test]

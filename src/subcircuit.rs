@@ -80,6 +80,7 @@ pub trait Interface<T = Node>: Sized {
 
     /// The names of the values in order: the field names, or the indices of an array. Those in a field
     /// that is an interface or an array follow the name of the field and a `.` (`spi.miso`, `leds.0`).
+    /// The name of a field `r#in` is `in`.
     fn names() -> Vec<String>;
 
     /// The value named `name` in [`names`](Interface::names), if any, e.g. `value("spi.miso")`.
@@ -150,8 +151,18 @@ pub struct InterfacePort {
     pub(crate) board_net: Option<usize>,
 }
 
+/// The keywords of Rust 2024 that can be the name of a field with `r#`.
+const KEYWORDS: [&str; 48] = [
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn",
+    "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let",
+    "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return",
+    "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized", "use",
+    "virtual", "where", "while", "yield",
+];
+
 /// The name of an interface value ([`Interface::names`]) as it is written in Rust after the interface,
-/// for messages: `leds[0]` for `leds.0`, and `[0]` for `0`, which would be taken for a pin number.
+/// for messages: `leds[0]` for `leds.0`, `r#in` for `in`, and `[0]` for `0`, which would be taken for a
+/// pin number.
 pub(crate) fn port_expression(name: &str) -> String {
     let mut expression = String::new();
     for segment in name.split('.') {
@@ -160,6 +171,9 @@ pub(crate) fn port_expression(name: &str) -> String {
         } else {
             if !expression.is_empty() {
                 expression.push('.');
+            }
+            if KEYWORDS.contains(&segment) {
+                expression.push_str("r#");
             }
             expression.push_str(segment);
         }
@@ -435,6 +449,21 @@ mod tests {
         assert_eq!(labels.values(), [&"a", &"b"]);
     }
 
+    /// A raw identifier is a way to write the name, not a part of it.
+    #[test]
+    fn test_raw_field_names() {
+        #[derive(Interface)]
+        struct Raw<T = Node> {
+            r#in: T,
+            r#type: [T; 1],
+        }
+        assert_eq!(<Raw as Interface>::names(), ["in", "type.0"]);
+        let ports = Raw::<usize>::from_fn(|index| index);
+        assert_eq!(ports.value("in"), Some(&0));
+        assert_eq!(ports.value("r#in"), None);
+        assert_eq!((ports.r#in, ports.r#type), (0, [1]));
+    }
+
     const LANES: usize = 2;
 
     #[derive(Interface, Debug, PartialEq)]
@@ -502,6 +531,8 @@ mod tests {
             ("spi.miso", "spi.miso"),
             ("lanes.0.input", "lanes[0].input"),
             ("table.1.0", "table[1][0]"),
+            ("in", "r#in"),
+            ("stage.in", "stage.r#in"),
         ] {
             assert_eq!(port_expression(name), expression);
         }

@@ -1151,11 +1151,11 @@ impl Netlist {
                 }
                 // A warning of the SPICE netlist, about the units that MissingUnit reports.
                 CircuitWarningKind::UnplacedUnitPinsFloating { .. } => continue,
-                // Warnings of the SPICE netlist, about the simulation only.
                 // About the references, not about the connections.
                 CircuitWarningKind::ReferencesWithoutPart { .. }
                 | CircuitWarningKind::AutomaticNamesChanged { .. }
                 | CircuitWarningKind::ReferenceNotKept { .. } => continue,
+                // Warnings of the SPICE netlist, about the simulation only.
                 CircuitWarningKind::SimulatedValueDiffers { .. }
                 | CircuitWarningKind::DnpSimulated { .. }
                 | CircuitWarningKind::ToleranceNotInTransient { .. }
@@ -1329,7 +1329,8 @@ fn is_ground_name(name: &str) -> bool {
 impl Net {
     /// Whether the net is a ground net: its name is a ground name, or a word of the name of a
     /// virtual pin on it is (as the port `gnd` of [`check_subcircuit`], named `port gnd`), or a part of
-    /// the path to a port in a nested interface (`port supply.vss`, `port vss.0`). A name given on a board counts without the name of the board, whichever board names the net.
+    /// the path to a port in a nested interface (`port supply.vss`, `port vss.0`). A name given on a
+    /// board counts without the name of the board, whichever board names the net.
     fn is_ground(&self) -> bool {
         let mut on_boards = self.labels.iter().filter(|label| label.board.is_some());
         let named_by_board = on_boards.clone().any(|label| label.net_name() == self.name);

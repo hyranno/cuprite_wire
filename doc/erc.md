@@ -98,8 +98,8 @@ Notes:
 - `NoDcPath`, which KiCad does not have, finds a node whose DC voltage nothing sets, such as the middle of
   two capacitors in series: leakage sets it on the real board, and ngspice reports a singular matrix.
   A part is a capacitor if its SPICE description is a single `C` element, or, without a SPICE description,
-  if its symbol is named `C` or `C_...` and has two pins. A net with a virtual pin or a no-connect mark is
-  left out. Nets that only capacitors connect to the rest of the circuit, but that have other parts on them
+  if its symbol is named `C` or `C_...` and has two pins. A ground net (as for
+  `GroundPinNotGround`) and a net with a virtual pin or a no-connect mark are left out. Nets that only capacitors connect to the rest of the circuit, but that have other parts on them
   (C, R, C in series), are not found. Where the node is meant to float, use `erc_allow`.
 - Pins of one part in the same group of `Part::internal_connections` and of the same type are
   treated like KiCad's stacked pins: they never conflict with each other and count as one pin.
