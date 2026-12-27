@@ -164,9 +164,7 @@ Examples:
 Demos, in a repository of their own:
 
 - [cuprite_wire_demos](https://github.com/hyranno/cuprite_wire_demos): existing open-hardware boards
-  (a microcontroller board and a phono preamplifier) rewritten with the published crate, unofficially. Their
-  netlists are compared with those of the original KiCad schematics, and each demo tells what was better in the
-  schematic and what in the code
+  rewritten with the published crate, unofficially, and compared with their KiCad schematics
 
 The changes in each release are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
