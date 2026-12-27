@@ -7,6 +7,7 @@ use cuprite_wire_kicad_lib::{
     deferred::{DeferredLibrary, ExternalLibrary, Unavailable},
     resolve::Resolver,
     sim::ElementDef,
+    spice_lib::DefinitionKind,
 };
 
 use crate::{
@@ -242,18 +243,41 @@ impl LibraryModel {
 }
 
 impl SpiceElement {
-    /// The nodes in the order of the terminals of a diode (`A K`) if they are given by name for a
-    /// library that has not been read, else as they are.
+    /// The nodes in the order of the terminals of a diode (`A K`) or a bipolar transistor (`C B E`) if
+    /// they are given by name or number for a library that has not been read, else as they are.
     pub(crate) fn nodes_by_terminal(&self) -> Vec<String> {
-        let mut nodes = self.nodes.clone();
-        if let Some(library) = &self.library
-            && self.device == 'D'
-            && (library.ports.first())
-                .is_some_and(|port| port.eq_ignore_ascii_case("K") || port == "2")
-        {
-            nodes.reverse();
-        }
+        let terminals: &[&str] = match self.device {
+            'D' => &["A", "K"],
+            'Q' => &["C", "B", "E"],
+            _ => &[],
+        };
+        let node_of = |(i, terminal): (usize, &&str)| {
+            let number = (i + 1).to_string();
+            let mut ports = self.library.as_ref()?.ports.iter();
+            let place =
+                ports.position(|port| port.eq_ignore_ascii_case(terminal) || *port == number)?;
+            self.nodes.get(place).cloned()
+        };
+        let nodes: Option<Vec<String>> = terminals.iter().enumerate().map(node_of).collect();
         nodes
+            .filter(|nodes| nodes.len() == self.nodes.len())
+            .unwrap_or_else(|| self.nodes.clone())
+    }
+
+    /// The device of the `.model` of the element, if the part has it: given for a library, or that of
+    /// a definition written into the deck.
+    pub(crate) fn model_device(&self) -> Option<ModelDevice> {
+        if let Some(library) = &self.library {
+            return library.device;
+        }
+        let model = self.args.split_whitespace().next()?;
+        self.inline_definition(model, |definition| {
+            let DefinitionKind::Model { model_type } = &definition.kind else {
+                return None;
+            };
+            let device = binding::model_device(model_type, &definition.text)?;
+            (ModelDevice::ALL.into_iter()).find(|given| given.name() == device.sim_device)
+        })
     }
 }
 

@@ -9,7 +9,7 @@
 //! # let circuit = CircuitBuilder::new();
 //! let schematic = circuit.build(&()).to_netlist()?.to_schematic();
 //! std::fs::write("circuit.json", schematic.to_string())?;
-//! // netlist2svg circuit.json --skin <netlist2svg>/skin/analog.svg -o circuit.svg
+//! // netlist2svg circuit.json --skin analog.svg -o circuit.svg
 //! # Ok(())
 //! # }
 //! ```
@@ -26,10 +26,15 @@
 //!   contains `Schottky`, an NPN or PNP transistor with pins `B`, `C` and `E` whose symbol name
 //!   contains `NPN` or `PNP`;
 //! - a part simulated as a single resistor, capacitor, inductor, diode, voltage source or current
-//!   source, in the order of its SPICE nodes from the top;
+//!   source, in the order of its SPICE nodes from the top, or as a single bipolar transistor that the
+//!   part tells to be an NPN or a PNP ([`SpiceElement::with_model_device`](crate::spice::SpiceElement::with_model_device),
+//!   or a `.model` written into the deck);
 //! - any other part with two pins whose KiCad symbol is a resistor, capacitor, inductor, crystal or diode of
 //!   the library `Device` (`R`, `C_Polarized`, `D_Zener`, ...), such as one excluded from the
 //!   simulation.
+//!
+//! `kicad_part!` gives the symbols of the transistors and diodes that only the library tells, such as `BC547`,
+//! which is derived from `Q_NPN_CBE`, and `1N4148`.
 //!
 //! A part that is not populated has `DNP` after its reference, and a pin with a
 //! [no-connect mark](crate::circuit::CircuitBuilder::no_connect) has `(NC)` after its name on a box, or

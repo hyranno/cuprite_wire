@@ -22,7 +22,10 @@ use cuprite_wire_kicad_lib::{
     binding::DialectOption,
     deferred::{DeferredLibrary, ExternalLibrary},
     ibis_part::IbisLibrary,
-    part::{KicadDef, OptionKey, ParamConstant, PartDef, PartError, load_part, load_spice_part},
+    part::{
+        KicadDef, OptionKey, ParamConstant, PartDef, PartError, SchematicSymbolDef, load_part,
+        load_spice_part,
+    },
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
     spice_lib::{Dialect, InnerGndPort},
@@ -366,6 +369,7 @@ fn generate(
     });
     let kicad_fn = kicad_fn(part, &krate);
     let unit_pins_fn = unit_pins_fn(part, &krate);
+    let schematic_symbols_fn = schematic_symbols_fn(part, &krate);
     let pins::PinStructs {
         name: pins_name,
         items: pins_items,
@@ -424,6 +428,7 @@ fn generate(
             #kicad_fn
             #spice_fn
             #unit_pins_fn
+            #schematic_symbols_fn
         }
     }
 }
@@ -574,6 +579,30 @@ fn kicad_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
                 description: #description,
                 units: ::std::vec![#(::std::string::String::from(#units)),*],
             })
+        }
+    })
+}
+
+/// `Part::schematic_symbols`, if the library tells what the netlist does not.
+fn schematic_symbols_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStream> {
+    let (constructor, pins) = match part.schematic_symbol.as_ref()? {
+        SchematicSymbolDef::Diode { anode, cathode } => ("diode", vec![anode, cathode]),
+        SchematicSymbolDef::Schottky { anode, cathode } => ("schottky", vec![anode, cathode]),
+        SchematicSymbolDef::Npn {
+            collector,
+            base,
+            emitter,
+        } => ("npn", vec![collector, base, emitter]),
+        SchematicSymbolDef::Pnp {
+            collector,
+            base,
+            emitter,
+        } => ("pnp", vec![collector, base, emitter]),
+    };
+    let constructor = format_ident!("{constructor}");
+    Some(quote! {
+        fn schematic_symbols(&self) -> ::core::option::Option<::std::vec::Vec<#krate::schematic::SchematicSymbol>> {
+            ::core::option::Option::Some(::std::vec![#krate::schematic::SchematicSymbol::#constructor(#(#pins),*)])
         }
     })
 }
@@ -1113,6 +1142,7 @@ mod tests {
             param_constants: Vec::new(),
             pin_fields: Vec::new(),
             unit_fields: Vec::new(),
+            schematic_symbol: None,
             units: Vec::new(),
         };
         let lines = doc_lines(&part);
@@ -1172,6 +1202,7 @@ mod tests {
             param_constants: Vec::new(),
             pin_fields: Vec::new(),
             unit_fields: Vec::new(),
+            schematic_symbol: None,
             units: vec![
                 unit(&[("x", "1")], 1),
                 unit(&[("x", "2")], 1),

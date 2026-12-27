@@ -12,6 +12,8 @@ use cuprite_wire::{
     circuit::{CircuitBuilder, Named},
     kicad_part,
     naming::NetLabel,
+    parts::Part,
+    schematic::SchematicSymbol,
     spice::{
         IndependentSource,
         analysis::{Op, Tran},
@@ -153,6 +155,73 @@ kicad_part! {
         symbol: "Simulation_SPICE:VDC",
         footprint: none,
         value: param,
+    }
+}
+
+/// Symbols derived from others, whose names do not tell what they are.
+mod derived {
+    use super::kicad_part;
+
+    kicad_part! { pub struct Bc547 { symbol: "Transistor_BJT:BC547", spice: excluded } }
+    kicad_part! { pub struct Bc557 { symbol: "Transistor_BJT:BC557", spice: excluded } }
+    kicad_part! { pub struct Bd139 { symbol: "Transistor_BJT:BD139", spice: excluded } }
+    kicad_part! { pub struct D1n4148 { symbol: "Diode:1N4148" } }
+    kicad_part! { pub struct D1n5408 { symbol: "Diode:1N5408", spice: excluded } }
+    kicad_part! { pub struct D1n5819 { symbol: "Diode:1N5819", spice: none } }
+    kicad_part! { pub struct DualNpn { symbol: "Transistor_BJT:BC847BS", spice: none } }
+    kicad_part! { pub struct Tvs { symbol: "Diode:SMAJ5.0CA", spice: none } }
+}
+
+/// Transistors and diodes are drawn as such by what their KiCad symbols are derived from, `Sim.Device`
+/// and the keywords; a dual transistor and a bidirectional TVS diode are boxes.
+#[test]
+fn test_schematic_symbols_of_derived_symbols() {
+    use derived::*;
+    assert_eq!(
+        Bc547.schematic_symbols(),
+        Some(vec![SchematicSymbol::npn("1", "2", "3")])
+    );
+    assert_eq!(
+        Bc557.schematic_symbols(),
+        Some(vec![SchematicSymbol::pnp("1", "2", "3")])
+    );
+    assert_eq!(
+        Bd139.schematic_symbols(),
+        Some(vec![SchematicSymbol::npn("2", "3", "1")])
+    );
+    for diode in [D1n4148.schematic_symbols(), D1n5408.schematic_symbols()] {
+        assert_eq!(diode, Some(vec![SchematicSymbol::diode("2", "1")]));
+    }
+    assert_eq!(
+        D1n5819.schematic_symbols(),
+        Some(vec![SchematicSymbol::schottky("2", "1")])
+    );
+    assert_eq!(DualNpn.schematic_symbols(), None);
+    assert_eq!(Tvs.schematic_symbols(), None);
+
+    let mut c = CircuitBuilder::new();
+    c.instantiate_part(Bc547);
+    c.instantiate_part(D1n5819);
+    c.instantiate_part(DualNpn);
+    c.instantiate_part(Tvs);
+    let drawing = c
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_schematic()
+        .to_string();
+    for (name, cell_type) in [
+        ("Q1", "q_npn"),
+        ("D1", "d_sk_v"),
+        ("Q2", "Q2"),
+        ("D2", "D2"),
+    ] {
+        let cell = drawing.split(&format!("{name:?}: {{")).nth(1).unwrap();
+        let shown = cell.split("\"type\": ").nth(1).unwrap();
+        assert!(
+            shown.starts_with(&format!("{cell_type:?}")),
+            "{name}: {drawing}"
+        );
     }
 }
 

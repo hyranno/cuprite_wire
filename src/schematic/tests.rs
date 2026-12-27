@@ -269,6 +269,84 @@ fn test_golden_marks() {
     test_parts::check_golden("marks_schematic.json", &schematic(&circuit).to_string());
 }
 
+/// A connector with two outputs on the right and two pins of one net on the left, each net with a flag: the
+/// smallest box found that both renderers fail to lay out with the skins as they are.
+#[test]
+fn test_golden_two_sided_box() {
+    use PinType::{Bidirectional, Passive};
+    let mut circuit = CircuitBuilder::new();
+    let usb = circuit.instantiate_part(kicad_part(
+        "Connector:X",
+        &[
+            ("B4", "VBUS", Passive),
+            ("B6", "D+", Bidirectional),
+            ("B7", "D-", Bidirectional),
+            ("B9", "VBUS", Passive),
+        ],
+    ));
+    circuit.connect(usb["B4"], usb["B9"]);
+    for (pin, net) in [("B4", "BUS"), ("B6", "DP"), ("B7", "DN")] {
+        circuit.label(usb[pin], NetLabel::global(net));
+    }
+    let schematic = schematic(&circuit);
+    test_parts::check_golden("two_sided_box_schematic.json", &schematic.to_string());
+}
+
+/// A part simulated as one bipolar transistor is drawn as it if the part tells whether it is an NPN or a
+/// PNP: by the device of a library, or a `.model` written into the deck.
+#[test]
+fn test_simulated_transistors() {
+    use crate::spice::{ModelDevice, ModelSource, SpiceElement, SpicePartInfo};
+    let drawn = |element: SpiceElement| {
+        let mut circuit = CircuitBuilder::new();
+        circuit.instantiate_part(CustomPart {
+            pin_ids: vec!["b", "e", "c"],
+            kicad: None,
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        });
+        cell(&schematic(&circuit), "X1").cell_type.clone()
+    };
+    let inline = |name: &str, text: &str| {
+        SpiceElement::new('Q', ["c", "b", "e"], "QX 2").with_model(ModelSource::inline(name, text))
+    };
+    let library = |device| {
+        let ports = [("b", "B"), ("e", "E"), ("c", "C")];
+        SpiceElement::from_library("/m.lib", "QX", ports).with_model_device(device)
+    };
+    assert_eq!(drawn(inline("qx", ".model qx npn(bf=100)\n")), "q_npn");
+    assert_eq!(drawn(inline("QX", ".model QX PNP\n+ (BF=100)")), "q_pnp");
+    assert_eq!(drawn(library(ModelDevice::Npn)), "q_npn");
+    assert_eq!(drawn(library(ModelDevice::Pnp)), "q_pnp");
+    // Not known, or not the model of the element.
+    let unknown = SpiceElement::new('Q', ["c", "b", "e"], "QX");
+    assert_eq!(drawn(unknown), "X1");
+    assert_eq!(drawn(inline("QY", ".model QY NPN")), "X1");
+}
+
+/// The terminals of a transistor of a library are told by the ports, in any order.
+#[test]
+fn test_transistor_terminals() {
+    use crate::spice::{ModelDevice, SpiceElement, SpicePartInfo};
+    for ports in [["B", "E", "C"], ["2", "3", "1"]] {
+        let ports = ["b", "e", "c"].into_iter().zip(ports);
+        let element =
+            SpiceElement::from_library("/m.lib", "QX", ports).with_model_device(ModelDevice::Npn);
+        let mut circuit = CircuitBuilder::new();
+        circuit.instantiate_part(CustomPart {
+            pin_ids: vec!["b", "e", "c"],
+            kicad: None,
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        });
+        let netlist = circuit.build(&()).to_netlist().unwrap();
+        assert_eq!(
+            symbol::symbols_of(&netlist.components[0]),
+            [SchematicSymbol::npn("c", "b", "e")]
+        );
+    }
+}
+
 /// `DNP` is after the reference, on symbols and boxes.
 #[test]
 fn test_dnp() {
@@ -461,7 +539,8 @@ fn test_kicad_symbols() {
         (
             three_pin("Device:Q_PNP_BEC"),
             "q_pnp",
-            vec![("C", "3"), ("B", "1"), ("E", "2")],
+            // The skins have the emitter at the port `C`.
+            vec![("C", "2"), ("B", "1"), ("E", "3")],
         ),
     ] {
         // Each pin is told by the flag of its net.
@@ -489,7 +568,7 @@ fn test_kicad_symbols() {
             .collect();
         assert_eq!(actual, expected, "{cell_type}");
     }
-    // A diode or transistor without a telling symbol name is not inferred from KiCad.
+    // A diode or transistor without a telling symbol name is not inferred from the KiCad information.
     let mut circuit = CircuitBuilder::new();
     circuit.instantiate_part(three_pin("Transistor_BJT:BC547"));
     assert_eq!(cell(&schematic(&circuit), "X1").cell_type, "X1");

@@ -24,9 +24,8 @@ is shaped as it is.
   same, and netlist2svg leaves room for the labels, which netlistsvg cuts at the edge.
 
 The output is kept readable by both, so that it does not depend on either. The documentation
-([`doc/schematic.md`](../schematic.md)) recommends netlist2svg, and netlistsvg for the layouts
-netlist2svg 1.2.1 fails on (section 4): netlistsvg has drawn every netlist tried so far. The
-devcontainer installs both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and
+([`doc/schematic.md`](../schematic.md)) recommends netlist2svg with a changed skin; both fail on some
+layouts, netlistsvg on more of them (section 4). The devcontainer installs both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and
 CI installs the same versions from there. The input is JSON that cuprite_wire writes and a skin from
 the package, so the advisories of the parsers do not apply to untrusted input.
 
@@ -49,6 +48,9 @@ the package, so the advisories of the parsers do not apply to untrusted input.
   | `vcc` / `vee` / `gnd` | `A` | name |
   | `$_inputExt_` / `$_outputExt_` (module ports) | `Y` / `A` | the port name |
 
+- **The PNP symbol** of both skins has the arrow, which marks the emitter, at the port on top, which it names
+  `C`. → `to_schematic` connects the emitter to the port `C` and the collector to `E`, so that the drawing
+  is right. Check it when updating a renderer: a skin with the names corrected would turn it around.
 - **Port directions.** The ports of a template take their direction from their position: top is an
   input, bottom an output, left and right are *lateral*. If a cell has a port that is not at the
   top or bottom (an op-amp, a transistor's base), the directions of *all* its ports are read from
@@ -86,8 +88,15 @@ written as cells, and the reasons.
 - **Inferred symbols.**
   - The supplies of an op-amp are looked for in the whole part: `OPAMP_DUAL` of the basic library
     and `LM2904` of KiCad have them in a separate unit, a single op-amp in its only unit.
-  - A symbol derived from another (`BC547` from `Q_NPN_CBE`) does not tell what it is by its name,
-    so it is not inferred: KiCad's netlist and `lib_source` carry the derived name.
+  - A symbol derived from another (`BC547` from `Q_NPN_CBE`) does not tell what it is by its name, and
+    KiCad's netlist and `lib_source` carry the derived name. Only `kicad_part!` sees the library, so it
+    generates `Part::schematic_symbols` (`crates/kicad_lib/src/part/schematic.rs`), rather than a new
+    field of `KicadPartInfo`, which would break the struct literals of hand-written parts. As the symbols of
+    a part come before the inferred ones, it generates none where the inference has an answer, or the same.
+  - The original symbol does not tell a diode (KiCad 10: `1N4148` from `1N4001`, `1N5819` from `SB120`).
+    `Sim.Device` is `D` for the plain ones only; the Schottky, Zener and TVS diodes of the library `Diode`
+    have none, hence the name of the library. Its DIACs have the pins `A` and `K` too, and are told by
+    their keywords. Some Schottky diodes (`PMEG…`, SiC) say so in the description only.
   - The two-terminal elements come from the SPICE information first, which says what such a part is and in
     which order its pins go. The KiCad symbol says it only by its name, so that is used last, for the
     parts the simulation does not describe (excluded ones), and only for the library `Device`, whose
@@ -137,7 +146,8 @@ written as cells, and the reasons.
 The tests compare the JSON with golden files (`tests/golden/*_schematic.json`); they do not need
 Node. `cargo xtask schematic` draws the goldens and the drawings of `examples/sensor_frontend/`
 (the board, and `bias`, `preamp` and `filter` alone) with both renderers into
-`target/schematic/<name>.<renderer>.svg`. The renderers validate the JSON against their schema
+`target/schematic/<name>.<renderer>.svg`, with the skins changed as below
+(`target/schematic/<renderer>_skin.svg`). The renderers validate the JSON against their schema
 (`lib/yosys.schema.json5`), so the task catches output they would reject; it cannot catch a
 dropped port (section 2), so look at the drawings after changing the output. It finds the skins
 from the programs on `PATH`, which are links into their npm packages. CI runs it in the
@@ -150,19 +160,39 @@ one by hand:
 npm install --prefix /tmp/nsvg @johnnycubides/netlist2svg@1.2.1 netlistsvg@1.0.2
 PATH=/tmp/nsvg/node_modules/.bin:$PATH cargo xtask schematic
 /tmp/nsvg/node_modules/.bin/netlist2svg tests/golden/basic_parts_schematic.json \
-    --skin /tmp/nsvg/node_modules/@johnnycubides/netlist2svg/skin/analog.svg -o basic_parts.svg
+    --skin target/schematic/netlist2svg_skin.svg -o basic_parts.svg
 ```
 
-netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal` (from
+**Failures of the layout.** The analog skins set `org.eclipse.elk.layered.compaction.postCompaction.strategy="4"`.
+With it, netlist2svg 1.2.1 fails on some boxes with pins on both sides with `java.lang.IllegalStateException:
+Invalid hitboxes for scanline constraint calculation` (elkjs). The smallest case found is
+`two_sided_box_schematic.json`: two outputs, two inputs on one net, and a flag on each net; with a single
+input on that net it is drawn. The strategies 1, 2, 3 and 5 fail as well, `"0"` (none) does not. netlistsvg 1.0.2
+fails on it with `java.lang.ClassCastException`, also with `"0"`. The directions of the flags do not matter.
+Of 150 random netlists of 3 to 9 symbols and boxes:
+
+| Renderer | Strategy | Drawn | Failed |
+|---|---|---|---|
+| netlist2svg 1.2.1 | `"4"` | 130 | 19 hitboxes, 1 orthogonal |
+| netlist2svg 1.2.1 | `"0"` | 150 | - |
+| netlistsvg 1.0.2 | `"4"` or `"0"` | 107 | 43 `ClassCastException` |
+
+The drawings without the compaction were as wide and 9 % higher (median; sensor_frontend 23 %). So
+the guide ([`doc/schematic.md`](../schematic.md#2-drawing-the-svg) section 2) changes the skin from the start, and `cargo xtask schematic` does the same. The pins of
+boxes stay on both sides, which removed most crossings (section 3).
+
+netlist2svg 1.2.1 also fails on some layouts with `Error: Points must be orthogonal` (from
 `removeDummyEdges` in `built/drawModule.js`, which moves the junction of a net with three or more
 ends to the bend point nearest to it, for every edge of the net, though the edges may come from
 other sides). It depends on the layout, not on a particular cell: `basic_parts_schematic.json` is
 drawn, but the same circuit fails with its op-amps as boxes (`with_schematic_symbols([])`) and its
-LED as a plain diode. netlistsvg 1.0.2 draws both.
-`cargo xtask schematic` reports this error of netlist2svg as a warning, not a failure, so
-that CI does not fail on the renderer's bug; netlistsvg must still draw the netlist. When it
-appears, look for a newer netlist2svg before working around it.
+LED as a plain diode (seen with the compaction). netlistsvg 1.0.2 draws both.
 
-For netlistsvg, install `netlistsvg@1.0.2` and use `node_modules/netlistsvg/lib/analog.svg`.
+`cargo xtask schematic` reports this error of netlist2svg and the `ClassCastException` of netlistsvg as
+warnings, not failures, so that CI does not fail on the bugs of the renderers; one of them must still draw
+the netlist, and the error of the hitboxes is a failure. When a warning appears, look for a newer
+renderer before working around it.
+
+For netlistsvg, install `netlistsvg@1.0.2` and use `target/schematic/netlistsvg_skin.svg`.
 To get a PNG, any SVG renderer does (for example `resvg`, with a monospace font given by
 `--monospace-family`, since the skin asks for Courier New).
