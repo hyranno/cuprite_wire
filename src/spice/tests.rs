@@ -34,6 +34,7 @@ macro_rules! on_each_simulator {
 pub(crate) use on_each_simulator;
 
 mod analysis;
+mod changed;
 mod devices;
 mod digital;
 mod export;

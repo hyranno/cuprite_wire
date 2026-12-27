@@ -607,6 +607,17 @@ the text of a `Value` field.
 - **An adjustment for a value without a tolerance panics** instead of returning an error: it is a
   mistake in the test (most often the instance path), and the message lists the values that
   have one. One outside the tolerance is allowed, to try a margin.
+- **Another value is set by `SpiceNetlist::with_changed`, not by an `Adjustment`.** A third kind of
+  `Adjustment`, an absolute value, was considered: the enum is public and exhaustive (section 10), a
+  `Variation` is a sample of tolerances, and an absolute value would replace the nominal value that the
+  samples start from. `with_changed` changes the nominal value itself, so tolerances apply to the new one.
+  It returns an error instead of panicking, as the lookups by a part do (`ProbeError`). It takes a
+  number and no text, so that a value that is not a number is a compile error, and `1M` (1 MΩ on a part,
+  1 mΩ in SPICE) cannot be misread.
+- **`SpiceNetlist` keeps the known parameters of the subcircuit of each element**, only for `with_changed`: one that
+  keeps its default is not in the element line, and adding a name that the subcircuit does not have would
+  simulate the default without a message. Parameters of other devices are only changed, not added, as no list of
+  them is kept.
 - **KiCad's `Tolerance` field is not read**: the official libraries' resistors and capacitors
   have none, and in other libraries its format varies (`1%`, `±1 %`, `-20%/+80%`).
 - `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]`, since features add fields

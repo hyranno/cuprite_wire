@@ -8,6 +8,9 @@
 //! values changed by the [`Adjustment`]s of a [`Variation`]: each sample of a corner or Monte Carlo
 //! analysis is a plain netlist, which can be run, and written and run again with `ngspice -b`.
 //!
+//! To simulate another value than the one of the circuit, which is no question of tolerances,
+//! [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) sets it.
+//!
 //! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
 //! find the worst sample and the [`Stats`] of a result. With too many tolerances for all the corners,
@@ -21,11 +24,13 @@ use std::fmt;
 
 use crate::spice::spice_number;
 
+mod change;
 mod limits;
 mod run;
 mod samples;
 mod worst;
 
+pub use change::ChangeError;
 pub use limits::{Draws, LimitCheck, LimitItem, LimitReport};
 pub use run::{SampleError, SampleResults, Stats};
 pub use samples::{MAX_CORNERS, Sample, Samples};
@@ -200,7 +205,8 @@ impl Distribution {
     }
 }
 
-/// Which value of a part a tolerance is on.
+/// Which value of a part a tolerance is on, or
+/// [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) sets.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Parameter {
     /// The value of the part: the first argument of an `R`, `C` or `L` element, or the DC value
@@ -589,7 +595,8 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "the value of /top has no tolerance; the values with one are: [/c value, /r value]"
+        expected = "the value of /top has no tolerance; the values with one are: [/c value, /r value] \
+                    (to simulate another value, use `SpiceNetlist::with_changed`)"
     )]
     fn test_vary_without_tolerance() {
         let mut circuit = CircuitBuilder::new();

@@ -545,7 +545,8 @@ give `r` the tolerance). An absolute tolerance must not make the value of an `R`
 element 0 or change its sign, also in `vary`, which panics. Every element of a part gets the same
 adjustment: a part is one sample. An adjustment outside the
 tolerance is allowed (to try a margin), but one for a value without a tolerance panics, listing the
-values with one, as it is most likely a wrong instance path. The instance path, not the reference,
+values with one, as it is most likely a wrong instance path (section 5.3 is for values without
+one). The instance path, not the reference,
 keys a value, so adding a part does not move the adjustments to another one.
 
 A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
@@ -592,6 +593,35 @@ tolerance is on its offset or its amplitude is not known. `to_spice` warns about
 The tolerance of a part is separate from its E series (section 4) and from its `Value` field:
 KiCad's `Tolerance` field is not read, as the official libraries have none and its format differs
 between libraries.
+
+### 5.3 Another value: "what if"
+
+"Does it still work with 56 kΩ in place of 2.2 kΩ?" is not a question of tolerances: the other value is
+not one the part may have. `SpiceNetlist::with_changed` sets a value or a parameter of a part for the
+simulation, in its unit, whether it has a tolerance or not:
+
+```rust
+// A part of the outermost circuit, and one inside a subcircuit by its instance path.
+let netlist = netlist
+    .with_changed(&r_load, Parameter::Value, 56e3)?
+    .with_changed("/voltage_loop/c_out", Parameter::Named("esr".into()), 0.5)?;
+let corners = Samples::corners(&netlist);
+```
+
+| To simulate | Use |
+|---|---|
+| any value a part may have, for the worst case or a yield | a `Tolerance`, with `vary` or `Samples` (section 6) |
+| a certain other value: an alternative part, a mistake in a document, a sweep of a parameter | `with_changed` |
+
+The value is found as for a tolerance, and every element of the part gets it. A parameter of a
+subcircuit that keeps its default is added to the element. A tolerance stays and applies to the
+new value: `Samples::corners` above takes ±1 % of 56 kΩ if the part has 1 %. The value is a number,
+not a text: `56e3`, not `"56k"`.
+
+A part that is not there, a value or parameter that the part does not have (the error lists those that
+can be changed), and 0 or a negative number for an `R`, `C` or `L` element are errors (`ChangeError`). For a
+source with a waveform, only the DC value changes (section 5.2), which is a warning
+(`ChangeNotInTransient`). The circuit, its netlist for KiCad and the ratings of the part stay as they were.
 
 ## 6. Corners and Monte Carlo
 

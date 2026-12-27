@@ -46,6 +46,10 @@ break the API).
   pins.
 - `Netlist::to_spice` warns about the ratings of a part that the elements given by `with_spice` cannot be
   checked for (`CircuitWarningKind::RatingsNotMeasured`).
+- `SpiceNetlist::with_changed` sets the value or a parameter of a part for a simulation to a number, without a
+  tolerance (`netlist.with_changed(&r_upper, Parameter::Value, 56e3)?`), which `vary` cannot do. A tolerance of the
+  part applies to the new value. `spice::variation::ChangeError` is its error, and
+  `CircuitWarningKind::ChangeNotInTransient` the warning for a source whose waveform stays.
 
 ### Changed
 

@@ -23,21 +23,22 @@ use crate::{
         analysis::{Given, GivenPart, ProbeError},
         library,
         location::{self, NodePart},
-        spice_number, spice_path,
+        spice_path,
         stress::{Ratings, check_ratings},
         terminals::{self, Names, Terminal},
-        value::parse_spice_number,
-        variation::{Adjustment, Parameter, Tolerance, Toleranced, Variation},
+        variation::{Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
     uncompared::Uncompared,
 };
 
 mod node_name;
+mod values;
 mod warnings;
 
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
+use values::{TolerancedValue, find_value};
 use warnings::{
     floating_unplaced_units, inner_gnd_warnings, ratings_not_measured, simulated_dnp,
     tolerance_not_in_transient, unsimulated_value, unused_pins,
@@ -225,171 +226,14 @@ pub(crate) struct SimulatedPart {
     pub(crate) trace: Trace,
 }
 
-/// A value with a tolerance and where it is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct TolerancedValue {
-    item: Toleranced,
-    places: Vec<ValuePlace>,
-}
-
-/// Where a value with a tolerance is written in the arguments of an element.
-#[derive(Debug, Clone, PartialEq)]
-struct ValuePlace {
-    /// The index of the element in [`SpiceNetlist::elements`].
-    element: usize,
-    /// The index of the token in the arguments split at whitespace.
-    token: usize,
-    /// Written before the number in the token: `name=` for a parameter, empty for the value.
-    prefix: String,
-    /// The nominal value.
-    nominal: f64,
-    /// Whether it is the value of an `R`, `C` or `L` element, whose sign must stay.
-    keeps_sign: bool,
-}
-
-impl ValuePlace {
-    /// The value changed by `adjustment`, or why it must not be: a factor has no effect on 0, and
-    /// the value of a passive element must not become 0 or change its sign.
-    fn adjusted(&self, adjustment: Adjustment) -> Result<f64, String> {
-        let nominal = self.nominal;
-        if nominal == 0.0 && matches!(adjustment, Adjustment::Factor(_)) {
-            return Err(
-                "0, which stays 0 when multiplied by a factor, so the tolerance has no effect \
-                 (give the range of the value with `Tolerance::absolute`)"
-                    .to_string(),
-            );
-        }
-        let value = adjustment.apply(nominal);
-        let sign_changes = if nominal == 0.0 {
-            value < 0.0
-        } else {
-            value == 0.0 || value.is_sign_negative() != nominal.is_sign_negative()
-        };
-        if self.keeps_sign && sign_changes {
-            return Err(format!(
-                "{} and would become {} with {adjustment}: the value of an R, C or L element \
-                 must not reach 0 or change its sign",
-                spice_number(nominal),
-                spice_number(value),
-            ));
-        }
-        Ok(value)
-    }
-}
-
-// The nominal value is a finite number read from the arguments.
-impl Eq for ValuePlace {}
-
-/// Finds `parameter` in the arguments `args` of the element `element` of `device`, and checks that
-/// `tolerance` can vary it.
-fn find_value(
-    element: usize,
-    device: char,
-    args: &str,
-    parameter: &Parameter,
-    tolerance: &Tolerance,
-) -> Result<ValuePlace, String> {
-    let tokens: Vec<&str> = args.split_whitespace().collect();
-    let (token, prefix, text) = match parameter {
-        Parameter::Value => {
-            if let Some(name) = value_parameter(device, &tokens) {
-                return Err(format!(
-                    "the parameter {name:?} gives the value that ngspice uses, so a tolerance on \
-                     the first value has no effect (use `with_param_tolerance({name:?}, ...)`)"
-                ));
-            }
-            let token = match device {
-                'R' | 'C' | 'L' => 0,
-                'V' | 'I' if tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("dc")) => 1,
-                'V' | 'I' => 0,
-                _ => {
-                    return Err(format!(
-                        "a tolerance on the value needs an R, C, L, V or I element, not {device} \
-                         (give the tolerance of a named parameter)"
-                    ));
-                }
-            };
-            let text = tokens
-                .get(token)
-                .ok_or_else(|| format!("the {device} element has no value"))?;
-            (token, String::new(), *text)
-        }
-        Parameter::Named(name) => tokens
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| {
-                let (key, value) = t.split_once('=')?;
-                key.eq_ignore_ascii_case(name)
-                    .then(|| (i, format!("{key}="), value))
-            })
-            .ok_or_else(|| {
-                format!(
-                    "the element has no parameter {name:?} to vary (set it with \
-                     `PartExt::with_spice_params`)"
-                )
-            })?,
-    };
-    let nominal = parse_spice_number(text)
-        .filter(|nominal| nominal.is_finite())
-        .ok_or_else(|| {
-            format!("the {parameter} {text:?} is not a number, so it cannot be varied")
-        })?;
-    let gives_value = match parameter {
-        Parameter::Value => true,
-        Parameter::Named(name) => {
-            value_parameter(device, &tokens).is_some_and(|n| n.eq_ignore_ascii_case(name))
-        }
-    };
-    let place = ValuePlace {
-        element,
-        token,
-        prefix,
-        nominal,
-        keeps_sign: gives_value && matches!(device, 'R' | 'C' | 'L'),
-    };
-    for end in [tolerance.low(), tolerance.high()] {
-        place
-            .adjusted(end)
-            .map_err(|reason| format!("the {parameter} is {reason}"))?;
-    }
-    Ok(place)
-}
-
-/// The name of the parameter in the arguments `tokens` of an element of `device` (`r=2k` or
-/// `r 2k` in `R1 a b 1k r=2k`) that gives its value in place of the first one, if any: ngspice
-/// prefers it.
-fn value_parameter<'a>(device: char, tokens: &[&'a str]) -> Option<&'a str> {
-    let (names, start): (&[&str], usize) = match device {
-        'R' => (&["r", "resistance"], 0),
-        'C' => (&["c", "capacitance"], 0),
-        'L' => (&["l", "inductance"], 0),
-        // `DC 5 dc=6` is 6, but `5 dc=6` is 5.
-        'V' | 'I' if tokens.first().is_some_and(|t| t.eq_ignore_ascii_case("dc")) => (&["dc"], 2),
-        _ => return None,
-    };
-    tokens
-        .iter()
-        .enumerate()
-        .skip(start)
-        .find_map(|(i, token)| {
-            let (name, assigned) = match token.split_once('=') {
-                Some((name, _)) => (name, true),
-                // `r 2k` and `r = 2k` too, but not a model of this name: `1k r` or `1k r tc1=0.1`.
-                None => {
-                    let next = tokens.get(i + 1);
-                    let value = next.is_some_and(|t| t.starts_with('=') || !t.contains('='));
-                    (*token, value)
-                }
-            };
-            (assigned && names.iter().any(|n| name.eq_ignore_ascii_case(n))).then_some(name)
-        })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpiceLine {
     name: String,
     nodes: Vec<String>,
     args: String,
+    /// The parameters that `args` may set, if it is an instance of a subcircuit whose parameters
+    /// are known.
+    known_params: Option<Vec<String>>,
     /// The terminals with a source that measures the current, for the stress check.
     terminals: Vec<Terminal>,
 }
@@ -414,6 +258,8 @@ struct PendingLine<'a> {
     name: String,
     nets: Vec<usize>,
     args: String,
+    /// [`SpiceLine::known_params`].
+    known_params: Option<Vec<String>>,
     /// The pins on ports named `GND`.
     gnd_ports: Vec<GndPort>,
     /// The ports `GND` in its model that are not on the ground, or only if the net is.
@@ -711,6 +557,7 @@ impl<'a> Conversion<'a> {
                 name: name.clone(),
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
+                known_params: element.known_params(),
                 gnd_ports: gnd_ports(component, element, &net),
                 inner_gnd: (element.inner_gnd_ports().into_iter())
                     .map(|inner| {
@@ -1043,6 +890,7 @@ impl Elements {
                 name: line.name,
                 nodes: line_nodes,
                 args: line.args,
+                known_params: line.known_params,
                 terminals,
             };
             #[cfg(feature = "shared-ngspice")]
@@ -1159,7 +1007,8 @@ impl SpiceNetlist {
     /// [`CircuitWarningKind::UnusedPinsConnected`]), ratings are not checked
     /// ([`CircuitWarningKind::RatingsNotMeasured`]), a
     /// tolerance has no effect in a transient analysis
-    /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
+    /// ([`CircuitWarningKind::ToleranceNotInTransient`]), nor has a changed value
+    /// ([`CircuitWarningKind::ChangeNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
     /// Those of the netlist are in [`Netlist::warnings`].
     ///
@@ -1172,6 +1021,7 @@ impl SpiceNetlist {
     /// [`CircuitWarningKind::UnusedPinsConnected`]: crate::error::CircuitWarningKind::UnusedPinsConnected
     /// [`CircuitWarningKind::RatingsNotMeasured`]: crate::error::CircuitWarningKind::RatingsNotMeasured
     /// [`CircuitWarningKind::ToleranceNotInTransient`]: crate::error::CircuitWarningKind::ToleranceNotInTransient
+    /// [`CircuitWarningKind::ChangeNotInTransient`]: crate::error::CircuitWarningKind::ChangeNotInTransient
     /// [`CircuitWarningKind::UnplacedUnitPinsFloating`]: crate::error::CircuitWarningKind::UnplacedUnitPinsFloating
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
@@ -1365,7 +1215,7 @@ impl SpiceNetlist {
     }
 
     /// The netlist with each value with a tolerance changed by its
-    /// [`Adjustment`] in `variation` (written as a number, e.g. `10.1k` becomes `10100`); the
+    /// [`Adjustment`](crate::spice::variation::Adjustment) in `variation` (written as a number, e.g. `10.1k` becomes `10100`); the
     /// values without one keep their text. Every element of the part gets the same adjustment.
     ///
     /// ```
@@ -1389,7 +1239,7 @@ impl SpiceNetlist {
     ///
     /// # Panics
     /// - If `variation` has an adjustment for a value without a tolerance (e.g. a wrong instance
-    ///   path), listing the values with one.
+    ///   path), listing the values with one. [`SpiceNetlist::with_changed`] sets any value.
     /// - If an adjustment is a factor on a value of 0, which has no effect, or would make the value
     ///   of an `R`, `C` or `L` element 0 or change its sign.
     #[track_caller]
@@ -1405,7 +1255,8 @@ impl SpiceNetlist {
                     .map(|t| format!("{} {}", t.instance, t.parameter))
                     .collect();
                 panic!(
-                    "the {parameter} of {instance} has no tolerance; the values with one are: [{}]",
+                    "the {parameter} of {instance} has no tolerance; the values with one are: [{}] \
+                     (to simulate another value, use `SpiceNetlist::with_changed`)",
                     known.join(", ")
                 );
             }
@@ -1425,11 +1276,7 @@ impl SpiceNetlist {
                 let varied = place
                     .adjusted(adjustment)
                     .unwrap_or_else(|reason| panic!("the {parameter} of {instance} is {reason}"));
-                let element = &mut netlist.elements[place.element];
-                let mut tokens: Vec<String> =
-                    element.args.split_whitespace().map(String::from).collect();
-                tokens[place.token] = format!("{}{}", place.prefix, spice_number(varied));
-                element.args = tokens.join(" ");
+                place.write(varied, &mut netlist.elements);
             }
         }
         netlist
