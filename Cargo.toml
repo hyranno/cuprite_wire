@@ -55,8 +55,9 @@ features = ["ibis", "shared-ngspice"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [package.metadata.cargo-shear]
-# Compile-fail cases for trybuild (tests/kicad_part_errors.rs, tests/ibis_part_errors.rs), not modules.
-ignored-paths = ["tests/ui/*.rs", "tests/ui/ibis/*.rs"]
+# Compile-fail cases for trybuild (tests/kicad_part_errors.rs, tests/ibis_part_errors.rs,
+# tests/cosim_pins_errors.rs), not modules.
+ignored-paths = ["tests/ui/*.rs", "tests/ui/cosim/*.rs", "tests/ui/ibis/*.rs"]
 
 [dependencies]
 cuprite_wire_ibis = { workspace = true, optional = true }
@@ -108,6 +109,14 @@ required-features = ["ibis"]
 [[test]]
 name = "ibis_part_errors"
 required-features = ["ibis"]
+
+[[test]]
+name = "cosim_pins_errors"
+required-features = ["shared-ngspice"]
+
+[[test]]
+name = "device_pins"
+required-features = ["shared-ngspice"]
 
 [[test]]
 name = "kicad_part_ibis"

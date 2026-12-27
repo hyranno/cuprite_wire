@@ -14,35 +14,41 @@ example is
 
 ```rust
 use cuprite_wire::spice::{
-    cosim::{CosimDevice, DeviceIo, DeviceModel, DeviceModels},
+    cosim::{DeviceIo, DeviceModel, DeviceModels, DevicePins},
     digital::{InputCharacteristics, Level, OutputCharacteristics},
 };
+
+#[derive(DevicePins)]
+struct Mcu {
+    button: InputCharacteristics,
+    led: OutputCharacteristics,
+}
 
 struct Firmware;
 
 impl DeviceModel for Firmware {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         // Mirror a button to an LED.
-        let pressed = !io.read("button");
-        io.set("led", Level::from(pressed));
+        let pressed = !io.read(Mcu::BUTTON);
+        io.set(Mcu::LED, Level::from(pressed));
     }
 }
 
-let mcu = CosimDevice::new("mcu")
-    .input("button", InputCharacteristics::cmos(3.3))
-    .output("led", OutputCharacteristics::cmos(3.3));
-let mcu = bench.instantiate_part(Named("mcu", mcu));
-// ... connect mcu["button"], mcu["led"] and mcu[CosimDevice::GND], add a transient analysis ...
+let mcu = Mcu {
+    button: InputCharacteristics::cmos(3.3),
+    led: OutputCharacteristics::cmos(3.3),
+};
+let mcu = bench.instantiate_part(Named("mcu", mcu.device("mcu")));
+// ... connect mcu.button, mcu.led and mcu.gnd, add a transient analysis ...
 let mut firmware = Firmware;
 let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 ```
 
-- `CosimDevice::new(name)` is a simulation-only part standing for the device. Its pins are added
-  with `.output(pin, OutputCharacteristics)`, `.input(pin, InputCharacteristics)`,
-  `.bidirectional(pin, output, input)` and `.control(pin, ControlCharacteristics)` (section 2.2),
-  plus `gnd` (`CosimDevice::GND`), the reference of the pin voltages. Names are ASCII letters, digits
-  and `_`; pin names are unique case-insensitively and cannot be `gnd`, `ref` or `0` (nodes of the
-  generated subcircuit).
+- `#[derive(DevicePins)]` declares the pins of the device, a simulation-only part, and
+  `.device(name)` makes it. The type of a field says what the pin is (section 1.1). The pins are then
+  fields in the circuit (`mcu.led`) and constants in the model (`Mcu::LED`), which the editor
+  completes; a misspelled pin, or driving an input, is a compile error. `gnd` is the reference of the pin
+  voltages.
 - A `DeviceModel` is the behavior: `step(&mut self, io)` is called at every accepted time point of
   the transient analysis, from its first point on: time 0, or one small time step after it with
   `uic` (section 2). The models need all the points ngspice computes: `tran` with a `tstart` and
@@ -55,6 +61,39 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 - `SimulationError::Cosimulation { reason, dir }` says what is wrong. Once the run has started,
   the run directory is kept (with `deck.cir` to reproduce the run) and `dir` names it. This error
   is reported even if ngspice failed too, since it usually explains the failure.
+
+### 1.1 The pins of a device
+
+| Type of the field | Pin |
+|---|---|
+| `InputCharacteristics` | an input, digital or analog |
+| `OutputCharacteristics` | an output |
+| `(OutputCharacteristics, InputCharacteristics)` | bidirectional: a GPIO, an open-drain line |
+| `ControlCharacteristics` | a control (section 2.2) |
+| an array, `[InputCharacteristics; 4]` | a bus: the field `address` has the pins `address0` to `address3` |
+
+- The characteristics are values, so they can depend on what is known at run time, such as the supply.
+- An array is an array in the circuit (`sram.address[2]`) and in the model (`Sram::ADDRESS`, for
+  `read_bus` and `set_bus`). Its length is a literal.
+- The names of the pins are those of the fields, without `r#`, and are used in the netlist and the messages.
+  They are ASCII letters, digits and `_`, unique case-insensitively, and not `gnd` or `ref` (nodes of the
+  generated subcircuit).
+- A constant is looked up by its name. That of another device panics in the run, unless the device has a pin
+  with this name too; the pin at the same position is never taken instead.
+
+**Pins known only at run time** are added to a `CosimDevice` by name, and given by name everywhere: as strings,
+or by `PinIndex` (section 2). A wrong name or direction is then a panic in the run.
+
+```rust
+let mut mcu = CosimDevice::new("mcu").output("led", OutputCharacteristics::cmos(3.3));
+for channel in 0..channels {
+    mcu = mcu.input(&format!("adc{channel}"), InputCharacteristics::cmos(3.3));
+}
+let mcu = bench.instantiate_part(Named("mcu", mcu)); // mcu["led"], mcu["adc0"], mcu[CosimDevice::GND]
+```
+
+`.input`, `.output`, `.bidirectional(pin, output, input)` and `.control` add the pins of the table. The names
+are taken for a declared device too (`io.set("led", ...)`, `mcu["led"]`).
 
 ## 2. Writing a model
 
@@ -75,30 +114,29 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | `levels_settle_at()` | when the edges of the levels set in this step end, from which the other models read them (`None` if no level changes) |
 | `warn(message)` | gives a warning, which a test reads in the result of the run |
 
-A pin is given by its name (case-insensitive) or by a `PinIndex`. A name is looked up among the
-pins at every call; a model with many pins can look them up once, with `CosimDevice::pin_index(name)`
-before the device is put in the circuit or `DeviceIo::pin_index(name)` in `step`:
+A pin is given by its constant (section 1.1), by its name (case-insensitive) or by a `PinIndex`:
 
 ```rust
-let device = CosimDevice::new("sram")
-    .input("cs", InputCharacteristics::cmos(3.3))
-    /* .input("a0", ...) ... .output("d7", ...) */;
-let model = Sram {
-    cs: device.pin_index("cs"),
-    address: ["a0", "a1", "a2", "a3"].map(|pin| device.pin_index(pin)),
-    data: ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"].map(|pin| device.pin_index(pin)),
-    memory: [0; 16],
-};
+#[derive(DevicePins)]
+struct Sram {
+    cs: InputCharacteristics,
+    address: [InputCharacteristics; 4],
+    data: [OutputCharacteristics; 8],
+}
 
-impl DeviceModel for Sram {
+impl DeviceModel for SramModel {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
-        if io.fell(self.cs) {
-            let address = io.read_bus(self.address) as usize;
-            io.set_bus(self.data, u32::from(self.memory[address]));
+        if io.fell(Sram::CS) {
+            let address = io.read_bus(Sram::ADDRESS) as usize;
+            io.set_bus(Sram::DATA, u32::from(self.memory[address]));
         }
     }
 }
 ```
+
+A name is looked up among the pins at every call; a model with many pins given by name can look them up
+once, with `CosimDevice::pin_index(name)` before the device is put in the circuit or
+`DeviceIo::pin_index(name)` in `step`.
 
 - **Change state only in `step`.** ngspice also evaluates the outputs at trial time points it may
   reject; the outputs follow what `step` set, so a rejected point cannot change the model.
@@ -172,8 +210,8 @@ impl DeviceModel for Board {
         if self.timer.due(io) {
             let mut adc = io.take_peer("adc");
             let mut dac = io.take_peer("dac");
-            let volts = adc.io().voltage("ain"); // the input at this point
-            dac.io().set_voltage("out", self.control(volts)); // from this point on
+            let volts = adc.io().voltage(Adc::AIN); // the input at this point
+            dac.io().set_voltage(Dac::OUT, self.control(volts)); // from this point on
             io.return_peer(adc);
             io.return_peer(dac);
         }
@@ -198,15 +236,22 @@ the circuit that changes while it runs, such as the voltage of a supply, a value
 of a behavioral source (`B` element) or the control of a switch (`S` element, e.g. a jumper).
 
 ```rust
-let panel = CosimDevice::new("panel")
-    .control("vbat", ControlCharacteristics::new(100e-6).with_initial(3.7))
-    .control("jumper", ControlCharacteristics::new(10e-6));
-// ... connect panel["vbat"] to the supply, panel["jumper"] to the control of a switch ...
+#[derive(DevicePins)]
+struct Panel {
+    vbat: ControlCharacteristics,
+    jumper: ControlCharacteristics,
+}
 
-impl DeviceModel for Panel {
+let panel = Panel {
+    vbat: ControlCharacteristics::new(100e-6).with_initial(3.7),
+    jumper: ControlCharacteristics::new(10e-6),
+};
+// ... connect the pin `vbat` to the supply, `jumper` to the control of a switch ...
+
+impl DeviceModel for PanelModel {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         if let Some(volts) = self.new_battery_voltage() {
-            io.set_voltage("vbat", volts);
+            io.set_voltage(Panel::VBAT, volts);
         }
     }
 }
@@ -220,7 +265,7 @@ impl DeviceModel for Panel {
   gentle as a large one, and does not make an LC circuit ring more. The transition time must be
   positive: an ideal step makes the simulation fail to converge.
 - A control has no output resistance and no high impedance, and is not an input: `set`, `read`,
-  `rose` and `fell` panic for it. `voltage(pin)` gives its voltage.
+  `rose` and `fell` do not compile for its constant, and panic for its name. `voltage(pin)` gives its voltage.
 - A long run whose values are changed while it runs (a simulation driven by a user) needs bounded
   memory: `.save none` ([`spice_netlist_usage.md`](spice_netlist_usage.md#54-shared-library)
   section 5.4) keeps the last point only, and the models still read every accepted point.
@@ -232,12 +277,13 @@ moment) often needs no circuit, but many cases. `DeviceBench` runs the same mode
 without ngspice, with the devices wired to each other and a closure giving the other voltages:
 
 ```rust
-let bench = DeviceBench::new([mcu, adc, dac])           // `CosimDevice`s, called in this order
-    .connect(("adc", "drdy"), ("mcu", "drdy"));         // (device, pin)
+// The devices, called in this order; `.into()` makes them `CosimDevice`s, which have one type.
+let bench = DeviceBench::new([mcu.into(), adc.into(), dac.into()])
+    .connect(("adc", Adc::DRDY), ("mcu", Mcu::DRDY));   // (device, pin)
 let result = bench.run(60e-6, models, |io| {            // the `DeviceModels` of `run_with`
-    io.set_voltage("adc", "ain", 2.0 * io.time() / 100e-6);
+    io.set_voltage("adc", Adc::AIN, 2.0 * io.time() / 100e-6);
 })?;
-let out = result.signal("dac", "out");                  // a `measure::Signal`
+let out = result.signal("dac", Dac::OUT);               // a `measure::Signal`
 ```
 
 - There are time points only where something happens: the ends of the edges of the outputs, the
@@ -326,7 +372,7 @@ ones):
 use cuprite_wire_embedded_hal::{Board, Firmware};
 
 let board = Board::new();
-let (pwm, adc) = (board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
+let (pwm, adc) = (board.pwm(Mcu::PWM, 10e-6, 1000), board.adc(Mcu::ADC, 12, 3.3));
 let mut mcu = Firmware::new(&board, 20e-6, move || Regulator::new(pwm, adc), Regulator::step);
 deck.run_with(DeviceModels::new().with("mcu", &mut mcu))?;
 let regulator = mcu.into_task().unwrap();   // check its state after the run
@@ -338,7 +384,8 @@ buses are models of the test (4.3). Section 4.4 runs all this without a circuit.
 
 ### 4.1 The board and its pins
 
-`Board` hands out the pins of the `CosimDevice` as `embedded-hal` objects:
+`Board` hands out the pins of the device as `embedded-hal` objects. A pin is given as in a model: by its
+constant (`Mcu::LED`), whose direction is checked at compile time, or by its name.
 
 | Method | Traits |
 |---|---|
@@ -363,7 +410,7 @@ buses are models of the test (4.3). Section 4.4 runs all this without a circuit.
   pin `Low` and `set_high()` releases it (`HiZ`), so a pull-up (e.g.
   `InputCharacteristics::with_pull(Pull::up(..))` of the pin, or a part in the circuit) or another
   device sets the level. `is_high()` reads the line whatever drives it, so the firmware sees
-  another device pulling it low. The pin must be `bidirectional` in the `CosimDevice`, and starts
+  another device pulling it low. The pin must be bidirectional in the device, and starts
   released (`is_set_high()` is true).
 - **PWM**: a new duty takes effect at the next period, also when the task sets it at the time a
   period starts.
@@ -434,8 +481,8 @@ A future cannot go back to time 0, so the closure is called once per
 transient analysis and hands the future clones of the pins:
 
 ```rust
-let (drdy, adc, dac) = (board.input_pin("drdy"), board.spi_device("adc", 8e6, Adc::new()),
-    board.spi_device("dac", 8e6, Dac));
+let (drdy, adc, dac) = (board.input_pin(Mcu::DRDY), board.spi_device("adc", 8e6, AdcModel::new()),
+    board.spi_device("dac", 8e6, DacModel));
 let mut mcu = AsyncFirmware::new(&board, || follow(adc.clone(), dac.clone(), drdy.clone()));
 deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut mcu))?;
 ```
@@ -480,21 +527,26 @@ deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut 
 its `DelayNs` operations; the transactions of different devices may overlap in time.
 
 ```rust
-struct Dac;
+#[derive(DevicePins)]
+struct Dac {
+    out: OutputCharacteristics,
+}
 
-impl SpiChip for Dac {
+struct DacModel;
+
+impl SpiChip for DacModel {
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
         full_duplex(operations, 0x00, |mosi, _miso| match *mosi {
             [high, low] => {
                 let code = u16::from_be_bytes([high, low]);
-                io.set_voltage("out", f64::from(code) / 65536.0 * 2.5);
+                io.set_voltage(Dac::OUT, f64::from(code) / 65536.0 * 2.5);
             }
             _ => io.warn("a transaction that is not of 2 bytes"),
         });
     }
 }
 
-let dac = board.spi_device("dac", 8e6, Dac);
+let dac = board.spi_device("dac", 8e6, DacModel);
 ```
 
 `full_duplex(operations, fill, closure)` gives the closure the bytes the chip receives while its chip
@@ -533,7 +585,7 @@ models of the chips, without ngspice: the transfers still take their time at the
 write cycle or a conversion its own.
 
 ```rust
-let bench = DeviceBench::new([mcu, eeprom]);            // the `CosimDevice`s of the test bench
+let bench = DeviceBench::new([mcu.into(), eeprom.into()]);  // the `CosimDevice`s of the test bench
 for lost_at in moments {
     // ... a new board, a new chip on `memory`, and `firmware`, an `AsyncFirmware` ...
     let peers = board.peer_devices();
@@ -700,7 +752,7 @@ let counter = bench.instantiate_part(Named("counter", counter));
 ```
 
 - The ports of the model are the inputs and the outputs in the order they are added; a model
-  without inputs gets `NULL`. Pin names follow the rules of `CosimDevice` (section 1). Bidirectional
+  without inputs gets `NULL`. Pin names follow the rules of `CosimDevice` (section 1.1). Bidirectional
   ports and high impedance are not supported.
 - Each input has the load of its `InputCharacteristics` and an `adc_bridge` at its thresholds
   (`in_low` = `threshold_low`, `in_high` = `threshold_high`; between them the model sees the unknown

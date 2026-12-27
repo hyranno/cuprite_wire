@@ -6,6 +6,8 @@
 //!   pin has the electrical model of an output ([`OutputCharacteristics`]), of an input
 //!   ([`InputCharacteristics`]) or both; outputs are driven by `EXTERNAL` sources that ngspice asks
 //!   the model for.
+//! - [`DevicePins`] is derived for a struct with a field for each pin of a device: the pins are then
+//!   fields in the circuit and constants in the model, and a wrong name or direction is a compile error.
 //! - [`DeviceModel`] is the model: [`DeviceModel::step`] is called at every accepted time point of
 //!   the transient analysis with a [`DeviceIo`], which reads the pins and changes the outputs.
 //! - [`SpiceDeck::run_with`] runs a deck with the models bound to the devices by name
@@ -24,13 +26,19 @@
 mod bench;
 mod device;
 pub mod peripherals;
+mod pins;
 mod session;
+mod typed;
 mod warnings;
 
 pub use bench::{BenchIo, BenchResult, DeviceBench};
 pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
+pub use pins::{
+    BidirectionalPinRef, DevicePin, DrivenPinRef, LevelPinRef, PinRef, ReadPinRef, direction,
+};
 pub(crate) use session::CosimSession;
 use session::OutputWaves;
+pub use typed::{DevicePins, PinCharacteristics, TypedDevice};
 use warnings::{DeviceWarnings, with_warnings};
 
 use crate::spice::{
@@ -106,57 +114,16 @@ impl PinState {
     }
 }
 
-/// A pin given to the methods of [`DeviceIo`]: its name (`&str`, `String`, anything
-/// `AsRef<str>`), case-insensitive, or its [`PinIndex`].
-pub trait PinRef: sealed::Sealed {}
-
-impl<T: sealed::Sealed> PinRef for T {}
-
-mod sealed {
-    use super::{DeviceIo, PinIndex};
-
-    pub trait Sealed {
-        /// The index of the pin in the pins of the device.
-        #[track_caller]
-        fn index_in(&self, io: &DeviceIo<'_>) -> usize;
-    }
-
-    impl<T: AsRef<str>> Sealed for T {
-        #[track_caller]
-        fn index_in(&self, io: &DeviceIo<'_>) -> usize {
-            io.index_of(self.as_ref())
-        }
-    }
-
-    impl Sealed for PinIndex {
-        #[track_caller]
-        fn index_in(&self, io: &DeviceIo<'_>) -> usize {
-            let count = io.pins.len();
-            assert!(
-                self.0 < count,
-                "the device has no pin {self:?} (it has {count} pins)"
-            );
-            self.0
-        }
-    }
-
-    impl Sealed for &PinIndex {
-        #[track_caller]
-        fn index_in(&self, io: &DeviceIo<'_>) -> usize {
-            (*self).index_in(io)
-        }
-    }
-}
-
 /// The pins of a device during [`DeviceModel::step`].
 ///
-/// Pins are given by name or by [`PinIndex`] ([`PinRef`]). A name is looked up among the pins at
-/// every call; a model with many pins can look them up once with [`CosimDevice::pin_index`] or
-/// [`DeviceIo::pin_index`].
+/// Pins are given by the constants of the device ([`DevicePins`]), by name or by [`PinIndex`]
+/// ([`PinRef`]). A name is looked up among the pins at every call; a model with many pins can look
+/// them up once with [`CosimDevice::pin_index`] or [`DeviceIo::pin_index`].
 ///
 /// The methods panic for a pin the device does not have, the input methods for a pin without
 /// [`InputCharacteristics`] and the output methods for a pin without [`OutputCharacteristics`]
-/// (a control is set with [`DeviceIo::set_voltage`] only).
+/// (a control is set with [`DeviceIo::set_voltage`] only). With a constant of the device the direction
+/// is checked at compile time.
 /// After a panic in a model, the analysis runs to its end without calling the models, with the
 /// outputs of all devices back at the levels they start with, and `run_with` resumes the panic when
 /// it ends.
@@ -267,16 +234,17 @@ impl DeviceIo<'_> {
     }
 
     #[track_caller]
-    fn index_of(&self, name: &str) -> usize {
-        device::find_pin(self.pins.iter().map(|state| &state.pin), name).unwrap_or_else(|| {
-            let names: Vec<&str> = self.pins.iter().map(|p| p.pin.name.as_str()).collect();
-            panic!("the device has no pin {name:?} (pins: {names:?})")
-        })
+    fn index_of(&self, pin: impl PinRef) -> usize {
+        pin.index_in(self.pins.iter().map(|state| &state.pin))
+            .unwrap_or_else(|pin| {
+                let names: Vec<&str> = self.pins.iter().map(|p| p.pin.name.as_str()).collect();
+                panic!("the device has no pin {pin} (pins: {names:?})")
+            })
     }
 
     #[track_caller]
     fn state(&self, pin: impl PinRef) -> &PinState {
-        &self.pins[pin.index_in(self)]
+        &self.pins[self.index_of(pin)]
     }
 
     #[track_caller]
@@ -302,7 +270,7 @@ impl DeviceIo<'_> {
     /// # Panics
     /// If the pin has no input characteristics.
     #[track_caller]
-    pub fn read(&self, pin: impl PinRef) -> bool {
+    pub fn read(&self, pin: impl ReadPinRef) -> bool {
         self.input(pin).read
     }
 
@@ -312,7 +280,7 @@ impl DeviceIo<'_> {
     /// # Panics
     /// As [`DeviceIo::read`].
     #[track_caller]
-    pub fn rose(&self, pin: impl PinRef) -> bool {
+    pub fn rose(&self, pin: impl ReadPinRef) -> bool {
         let state = self.input(pin);
         state.read && !state.previous
     }
@@ -323,7 +291,7 @@ impl DeviceIo<'_> {
     /// # Panics
     /// As [`DeviceIo::read`].
     #[track_caller]
-    pub fn fell(&self, pin: impl PinRef) -> bool {
+    pub fn fell(&self, pin: impl ReadPinRef) -> bool {
         let state = self.input(pin);
         !state.read && state.previous
     }
@@ -333,7 +301,7 @@ impl DeviceIo<'_> {
     /// # Panics
     /// If there are more than 32 pins, or as [`DeviceIo::read`].
     #[track_caller]
-    pub fn read_bus<P: PinRef>(&self, pins: impl IntoIterator<Item = P>) -> u32 {
+    pub fn read_bus<P: ReadPinRef>(&self, pins: impl IntoIterator<Item = P>) -> u32 {
         let mut value = 0;
         for (bit, pin) in pins.into_iter().enumerate() {
             assert!(bit < 32, "a bus has at most 32 pins");
@@ -348,8 +316,8 @@ impl DeviceIo<'_> {
     /// # Panics
     /// If there are more than 32 pins, `value` does not fit in them, or as [`DeviceIo::set`].
     #[track_caller]
-    pub fn set_bus<P: PinRef>(&mut self, pins: impl IntoIterator<Item = P>, value: u32) {
-        let indices: Vec<usize> = pins.into_iter().map(|pin| pin.index_in(self)).collect();
+    pub fn set_bus<P: LevelPinRef>(&mut self, pins: impl IntoIterator<Item = P>, value: u32) {
+        let indices: Vec<usize> = pins.into_iter().map(|pin| self.index_of(pin)).collect();
         let count = indices.len();
         assert!(count <= 32, "a bus has at most 32 pins: {count}");
         assert!(
@@ -364,7 +332,7 @@ impl DeviceIo<'_> {
     /// Drives the output to a level, with the edges of its
     /// [`OutputCharacteristics`](crate::spice::digital::OutputCharacteristics).
     #[track_caller]
-    pub fn set(&mut self, pin: impl PinRef, level: Level) {
+    pub fn set(&mut self, pin: impl LevelPinRef, level: Level) {
         self.request(pin, Drive::Level(level));
     }
 
@@ -376,8 +344,8 @@ impl DeviceIo<'_> {
     /// If `voltage` is not between the levels of an output or not finite, or the pin is neither
     /// an output nor a control.
     #[track_caller]
-    pub fn set_voltage(&mut self, pin: impl PinRef, voltage: f64) {
-        let index = pin.index_in(self);
+    pub fn set_voltage(&mut self, pin: impl DrivenPinRef, voltage: f64) {
+        let index = self.index_of(pin);
         let state = &mut self.pins[index];
         if state.pin.control.is_some() {
             assert!(
@@ -410,7 +378,7 @@ impl DeviceIo<'_> {
 
     #[track_caller]
     fn request(&mut self, pin: impl PinRef, drive: Drive) {
-        let index = pin.index_in(self);
+        let index = self.index_of(pin);
         let range = self.drive_range(PinIndex(index));
         let state = &mut self.pins[index];
         let Some((low, high)) = range else {

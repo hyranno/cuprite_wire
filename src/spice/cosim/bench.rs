@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CosimDevice, CosimInstance, CosimPin, CosimSession, DeviceModels, peripherals::reached,
+    CosimDevice, CosimInstance, CosimPin, CosimSession, DeviceModels, PinRef, peripherals::reached,
     session::near_stop, warnings::with_warnings,
 };
 use crate::spice::{
@@ -108,22 +108,23 @@ impl DeviceBench {
         }
     }
 
-    /// Connects two pins, each given by its device and its name, with a wire. Connect more pins to
+    /// Connects two pins, each given by its device and the pin ([`PinRef`]), with a wire. Connect more pins to
     /// one net by connecting each to a pin on it.
     ///
     /// # Panics
     /// If there is no such device or pin (`gnd` is not one: the devices have a common ground), or
     /// the wire connects two controls, which are ideal voltage sources.
     #[track_caller]
-    pub fn connect(mut self, a: (&str, &str), b: (&str, &str)) -> Self {
+    pub fn connect(mut self, a: (&str, impl PinRef), b: (&str, impl PinRef)) -> Self {
         let (net_a, net_b) = (self.net(a.0, a.1), self.net(b.0, b.1));
         if net_a == net_b {
             return self;
         }
-        assert!(
-            self.control(net_a).is_none() || self.control(net_b).is_none(),
-            "connecting {a:?} and {b:?} connects two controls, which are ideal voltage sources"
-        );
+        if let (Some(a), Some(b)) = (self.control(net_a), self.control(net_b)) {
+            panic!(
+                "the wire connects two controls, which are ideal voltage sources: {a:?} and {b:?}"
+            );
+        }
         let (kept, removed) = (net_a.min(net_b), net_a.max(net_b));
         for net in self.nets.iter_mut().flatten() {
             if *net == removed {
@@ -437,12 +438,19 @@ impl DeviceBench {
     }
 
     #[track_caller]
-    fn net(&self, device: &str, pin: &str) -> usize {
+    fn net(&self, device: &str, pin: impl PinRef) -> usize {
+        let (device, pin) = self.find(device, pin);
+        self.nets[device][pin]
+    }
+
+    /// The indices of the device named `device` and of its pin.
+    #[track_caller]
+    fn find(&self, device: &str, pin: impl PinRef) -> (usize, usize) {
         let Some(index) = self.devices.iter().position(|d| d.name() == device) else {
             let names: Vec<&str> = self.devices.iter().map(CosimDevice::name).collect();
             panic!("the bench has no device {device:?} (devices: {names:?})");
         };
-        self.nets[index][self.devices[index].pin_index(pin).0]
+        (index, self.devices[index].index_of(pin))
     }
 }
 
@@ -522,7 +530,7 @@ impl BenchIo<'_> {
     /// The voltage of the pin at this point, as the devices give it or as set before with
     /// [`BenchIo::set_voltage`]; `None` if nothing gives it yet.
     #[track_caller]
-    pub fn voltage(&self, device: &str, pin: &str) -> Option<f64> {
+    pub fn voltage(&self, device: &str, pin: impl PinRef) -> Option<f64> {
         self.nets[self.bench.net(device, pin)]
     }
 
@@ -536,12 +544,15 @@ impl BenchIo<'_> {
     /// # Panics
     /// If `volts` is not finite, or a control is on the net, which is an ideal voltage source too.
     #[track_caller]
-    pub fn set_voltage(&mut self, device: &str, pin: &str, volts: f64) {
+    pub fn set_voltage(&mut self, device: &str, pin: impl PinRef, volts: f64) {
+        let (device, pin) = self.bench.find(device, pin);
+        let net = self.bench.nets[device][pin];
+        let device = &self.bench.devices[device];
+        let (pin, device) = (&device.pins()[pin].name, device.name());
         assert!(
             volts.is_finite(),
             "the voltage of the pin {pin:?} of the device {device:?} must be finite: {volts}"
         );
-        let net = self.bench.net(device, pin);
         if let Some(control) = self.bench.control(net) {
             panic!(
                 "the voltage of the pin {pin:?} of the device {device:?} is that of the control \
@@ -591,7 +602,7 @@ impl BenchResult {
     /// If the bench has no such device or pin, or the run ended at its first point, time 0
     /// ([`DeviceBench::run_until`]).
     #[track_caller]
-    pub fn signal(&self, device: &str, pin: &str) -> Signal {
+    pub fn signal(&self, device: &str, pin: impl PinRef) -> Signal {
         let volts = self.volts[self.bench.net(device, pin)].clone();
         assert!(
             volts.len() > 1,

@@ -15,7 +15,8 @@ use std::{
 
 use cuprite_wire::spice::{
     cosim::{
-        DeviceIo, DeviceModel, PinIndex,
+        BidirectionalPinRef, DeviceIo, DeviceModel, DrivenPinRef, LevelPinRef, PinIndex, PinRef,
+        ReadPinRef,
         peripherals::{Adc, Dac, Periodic, Pwm},
     },
     digital::Level,
@@ -92,9 +93,9 @@ struct Pin {
 }
 
 impl Pin {
-    fn new(name: &str) -> Self {
+    fn new(name: impl Into<String>) -> Self {
         Pin {
-            name: name.to_string(),
+            name: name.into(),
             index: None,
         }
     }
@@ -145,6 +146,10 @@ struct AnalogOutput {
 /// with the feature `async`). The pins read the circuit and drive it only while the firmware runs
 /// (makes its task or runs it).
 ///
+/// A pin is given by its name, or by a constant of the device
+/// ([`DevicePins`](cuprite_wire::spice::cosim::DevicePins), `Mcu::LED`), which has to have the direction
+/// of the pin.
+///
 /// A handle to a pin can be cloned: the clone is the same pin. `AsyncFirmware` makes its future
 /// again in each transient analysis, so its closure hands clones to the future.
 #[derive(Debug, Clone, Default)]
@@ -163,7 +168,7 @@ impl Board {
     /// # Panics
     /// If a firmware has started running with the board.
     #[track_caller]
-    pub fn input_pin(&self, pin: &str) -> InputPinHandle {
+    pub fn input_pin(&self, pin: impl ReadPinRef + Into<String>) -> InputPinHandle {
         let mut state = self.new_pin();
         state.inputs.push(Input {
             pin: Pin::new(pin),
@@ -180,7 +185,7 @@ impl Board {
     /// # Panics
     /// If a firmware has started running with the board.
     #[track_caller]
-    pub fn output_pin(&self, pin: &str) -> OutputPinHandle {
+    pub fn output_pin(&self, pin: impl LevelPinRef + Into<String>) -> OutputPinHandle {
         let mut state = self.new_pin();
         state.outputs.push(Output {
             pin: Pin::new(pin),
@@ -199,10 +204,14 @@ impl Board {
     /// # Panics
     /// If a firmware has started running with the board.
     #[track_caller]
-    pub fn open_drain_pin(&self, pin: &str) -> OpenDrainPinHandle {
+    pub fn open_drain_pin(
+        &self,
+        pin: impl BidirectionalPinRef + Into<String>,
+    ) -> OpenDrainPinHandle {
+        let pin: String = pin.into();
         let mut state = self.new_pin();
         state.inputs.push(Input {
-            pin: Pin::new(pin),
+            pin: Pin::new(pin.as_str()),
             high: false,
             previous: false,
         });
@@ -227,7 +236,12 @@ impl Board {
     /// If `period` is not positive or `max_duty` is 0, or a firmware has started running with
     /// the board.
     #[track_caller]
-    pub fn pwm(&self, pin: &str, period: f64, max_duty: u16) -> PwmChannel {
+    pub fn pwm(
+        &self,
+        pin: impl LevelPinRef + Into<String>,
+        period: f64,
+        max_duty: u16,
+    ) -> PwmChannel {
         assert!(max_duty > 0, "the maximum duty cycle must be positive");
         let mut state = self.new_pin();
         state.pwms.push(Pwm::new(pin, period, 0.0));
@@ -244,7 +258,7 @@ impl Board {
     /// If `bits` is not in 1..=16 or `reference` is not positive, or a firmware has started
     /// running with the board.
     #[track_caller]
-    pub fn adc(&self, pin: &str, bits: u32, reference: f64) -> AdcPin {
+    pub fn adc(&self, pin: impl PinRef + Into<String>, bits: u32, reference: f64) -> AdcPin {
         check_bits(bits);
         let mut state = self.new_pin();
         state.adcs.push((Adc::new(pin, bits, reference), 0));
@@ -263,7 +277,7 @@ impl Board {
     /// If `bits` is not in 1..=16 or `reference` is not positive, or a firmware has started
     /// running with the board.
     #[track_caller]
-    pub fn dac(&self, pin: &str, bits: u32, reference: f64) -> DacPin {
+    pub fn dac(&self, pin: impl DrivenPinRef + Into<String>, bits: u32, reference: f64) -> DacPin {
         check_bits(bits);
         let mut state = self.new_pin();
         state.dacs.push(AnalogOutput {

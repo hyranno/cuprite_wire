@@ -171,7 +171,8 @@ circuit.connect(amp.out, amp.in_n);
 Every type can also be indexed with the pin IDs, as `&str` or `&String` (`amp["out"]`,
 `u[&format!("in_{ch}")]`), and has the methods of `circuit::PartNodes`: `get` returns an `Option`, and
 `iter` / `ids` list the pins in the order of `Part::pin_ids`. An unknown pin ID panics with the part's
-pin IDs. Parts whose pins are known only at run time (`Behavioral`, `CosimDevice`, a `Box<dyn Part>`) and
+pin IDs. Parts whose pins are known only at run time (`Behavioral`, a `CosimDevice` without
+[`DevicePins`](cosimulation.md#11-the-pins-of-a-device), a `Box<dyn Part>`) and
 hand-written parts (`type Pins = PartNodes;`) have a `PartNodes` itself, without fields.
 
 Different parts have different types: for an array of them, take the `PartNodes` in each

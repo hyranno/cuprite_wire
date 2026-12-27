@@ -17,7 +17,8 @@ use cuprite_wire::{
     naming::NetLabel,
     spice::{
         SpiceDeck,
-        cosim::{ControlCharacteristics, CosimDevice},
+        cosim::{ControlCharacteristics, DevicePins, TypedDevice},
+        digital::InputCharacteristics,
     },
     spice_part,
 };
@@ -64,21 +65,38 @@ spice_part! {
     }
 }
 
-/// The device standing for the page: its controls (the values the page sets, ramping in 1 ms)
-/// and the nodes it shows.
-fn panel() -> CosimDevice {
+/// The pins of the device standing for the page: its controls (the values the page sets) and the nodes
+/// it shows. The page has them by the names of the fields.
+#[derive(DevicePins)]
+struct Panel {
+    supply_v: ControlCharacteristics,
+    supply_r: ControlCharacteristics,
+    battery_r: ControlCharacteristics,
+    jumper: ControlCharacteristics,
+    load: ControlCharacteristics,
+    supply: InputCharacteristics,
+    vin: InputCharacteristics,
+    battery: InputCharacteristics,
+    vout: InputCharacteristics,
+    soc: InputCharacteristics,
+}
+
+/// The device standing for the page, whose controls ramp in 1 ms.
+fn panel() -> TypedDevice<PanelNodes> {
     let control = |initial| ControlCharacteristics::new(1e-3).with_initial(initial);
-    CosimDevice::new("panel")
-        .control("supply_v", control(12.0))
-        .control("supply_r", control(0.5))
-        .control("battery_r", control(0.05))
-        .control("jumper", control(1.0))
-        .control("load", control(0.1))
-        .input("supply", probe())
-        .input("vin", probe())
-        .input("battery", probe())
-        .input("vout", probe())
-        .input("soc", probe())
+    let panel = Panel {
+        supply_v: control(12.0),
+        supply_r: control(0.5),
+        battery_r: control(0.05),
+        jumper: control(1.0),
+        load: control(0.1),
+        supply: probe(),
+        vin: probe(),
+        battery: probe(),
+        vout: probe(),
+        soc: probe(),
+    };
+    panel.device("panel")
 }
 
 /// The circuit with the panel, as a deck running a transient analysis of `stop` seconds.
@@ -86,12 +104,12 @@ fn deck(stop: f64) -> SpiceDeck {
     let mut circuit = CircuitBuilder::new();
     let mut gnd = Vec::new();
     let panel = circuit.instantiate_part(panel());
-    gnd.push(panel[CosimDevice::GND]);
+    gnd.push(panel.gnd);
 
     let supply = circuit.instantiate_part(BenchSupply);
-    circuit.connect(panel["supply_v"], supply.vset);
-    circuit.connect(panel["supply_r"], supply.rset);
-    circuit.connect(supply.out, panel["supply"]);
+    circuit.connect(panel.supply_v, supply.vset);
+    circuit.connect(panel.supply_r, supply.rset);
+    circuit.connect(supply.out, panel.supply);
     circuit.label(supply.out, NetLabel::local("SUPPLY"));
     gnd.push(supply.gnd);
 
@@ -113,9 +131,9 @@ fn deck(stop: f64) -> SpiceDeck {
     circuit.connect(end, from_cable.a);
     circuit.label(from_cable.k, NetLabel::local("VIN"));
     let battery = circuit.instantiate_part(Battery);
-    circuit.connect(panel["battery_r"], battery.rset);
-    circuit.connect(battery.pos, panel["battery"]);
-    circuit.connect(battery.soc, panel["soc"]);
+    circuit.connect(panel.battery_r, battery.rset);
+    circuit.connect(battery.pos, panel.battery);
+    circuit.connect(battery.soc, panel.soc);
     circuit.label(battery.pos, NetLabel::local("BATTERY"));
     circuit.label(battery.soc, NetLabel::local("SOC"));
     gnd.push(battery.neg);
@@ -125,16 +143,16 @@ fn deck(stop: f64) -> SpiceDeck {
     let c_in = circuit.instantiate_part(Capacitor0603::new("10u"));
     circuit.label(c_in.p1, NetLabel::local("VIN"));
     gnd.push(c_in.p2);
-    circuit.connect(from_battery.k, panel["vin"]);
+    circuit.connect(from_battery.k, panel.vin);
 
     // The regulator, its output capacitor (22 uF with 50 mohm ESR) and the loads.
     let regulator = circuit.instantiate_part(Regulator);
     circuit.label(regulator.r#in, NetLabel::local("VIN"));
-    circuit.connect(panel["jumper"], regulator.on);
+    circuit.connect(panel.jumper, regulator.on);
     gnd.push(regulator.gnd);
     let out = regulator.out;
     circuit.label(out, NetLabel::local("VOUT"));
-    circuit.connect(out, panel["vout"]);
+    circuit.connect(out, panel.vout);
     let c_out = circuit.instantiate_part(Capacitor0603::new("22u"));
     let esr = circuit.instantiate_part(Resistor0603::new("50m"));
     circuit.connect(out, c_out.p1);
@@ -142,7 +160,7 @@ fn deck(stop: f64) -> SpiceDeck {
     gnd.push(esr.p2);
     let load = circuit.instantiate_part(CurrentLoad);
     circuit.connect(out, load.a);
-    circuit.connect(panel["load"], load.iset);
+    circuit.connect(panel.load, load.iset);
     gnd.push(load.gnd);
     let bleeder = circuit.instantiate_part(Resistor0603::new("330"));
     circuit.connect(out, bleeder.p1);
