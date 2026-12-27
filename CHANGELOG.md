@@ -10,6 +10,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
 ### Added
 
 - The pins of an instantiated part are fields (`amp.out`, `r.p1` for the pin `1`, `u.unit2.out` for a unit), so
@@ -1139,7 +1141,8 @@ Initial release: describing circuits in Rust, ERC, export to KiCad 9 (pcbnew) an
 simulation with ngspice, and parts generated from KiCad libraries and SPICE models
 (`kicad_part!`, `spice_part!`).
 
-[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/hyranno/cuprite_wire/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hyranno/cuprite_wire/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/hyranno/cuprite_wire/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/hyranno/cuprite_wire/compare/v0.6.0...v0.7.0
