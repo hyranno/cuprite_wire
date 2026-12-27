@@ -4,7 +4,9 @@
 //! Like the parts of [`sources`](super::sources), they have no KiCad information, so a circuit
 //! containing them cannot be exported to KiCad. [`SwitchModel`] and [`DiodeModel`] also make the
 //! SPICE description of a part that has KiCad information, for
-//! [`PartExt::with_spice`](crate::parts::PartExt::with_spice):
+//! [`PartExt::with_spice`](crate::parts::PartExt::with_spice), and
+//! [`PartExt::with_behavioral`](crate::parts::PartExt::with_behavioral) takes the lines of a
+//! [`BehavioralModel`]:
 //!
 //! ```
 //! use cuprite_wire::{
@@ -32,7 +34,8 @@ use crate::{
         subcircuit::{hashed_text, is_identifier},
     },
 };
-use std::fmt::Write;
+use cuprite_wire_kicad_lib::spice_lib::{is_comment_line, strip_comment};
+use std::{collections::HashSet, fmt::Write};
 
 /// What controls a [`ControlledSource`] and what it drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -615,15 +618,208 @@ impl Part for Diode {
     }
 }
 
-/// A part simulated by SPICE lines written in place, without a model library: the body of a
-/// subcircuit whose ports are the pins, so the lines name the nodes by the pin names.
+/// SPICE lines written in place that simulate a part, without a model library: the body of a
+/// subcircuit whose ports are the pins, so the lines name the nodes by the pin IDs. It is given to a
+/// part with [`PartExt::with_behavioral`](crate::parts::PartExt::with_behavioral), which also takes
+/// the lines alone, or is the model of a [`Behavioral`].
 ///
 /// The body may hold any elements (behavioral sources `B`, controlled sources, `R`, `C`, ...)
 /// and `.model` lines; its element and internal node names are local to the subcircuit. The
 /// subcircuit is named after its definition (`cuprite_behavioral_<hash>`), so instances with the
-/// same lines share it. Parameters declared by [`Behavioral::with_param`] can be used in the
-/// lines as `{name}`, and set for an instance with
-/// [`PartExt::with_spice_params`](crate::parts::PartExt::with_spice_params).
+/// same lines share it.
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::Inductor0603, circuit::CircuitBuilder, parts::PartExt, spice::devices::BehavioralModel,
+/// };
+///
+/// // An inductor with its series resistance, a parameter.
+/// let model = BehavioralModel::new(["L1 1 a 10u", "R1 a 2 {dcr}"]).with_param("dcr", "6.8m");
+/// let mut c: CircuitBuilder = CircuitBuilder::new();
+/// c.instantiate_part(Inductor0603::new("10u").with_behavioral(model));
+/// ```
+///
+/// A pin that no line names, also because its name is misspelled in the lines, is not in the
+/// model: if the circuit connects it to a simulated part, `to_spice` warns
+/// ([`CircuitWarningKind::UnusedPinsConnected`](crate::error::CircuitWarningKind::UnusedPinsConnected)),
+/// unless it is given to [`BehavioralModel::with_ignored_pins`]. A name counts wherever it is a word
+/// of a line, in any case, except as the name of an element or in a comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BehavioralModel {
+    lines: Vec<String>,
+    params: Vec<(String, String)>,
+    ignored_pins: Vec<String>,
+}
+
+impl BehavioralModel {
+    /// The model with the subcircuit body `lines`. They are checked when the model is given to a part.
+    pub fn new<L: Into<String>>(lines: impl IntoIterator<Item = L>) -> Self {
+        BehavioralModel {
+            lines: lines.into_iter().map(Into::into).collect(),
+            params: Vec::new(),
+            ignored_pins: Vec::new(),
+        }
+    }
+
+    /// The model with the parameter `name` of the subcircuit, used in the lines as `{name}`. It is
+    /// `default` unless an instance sets it with
+    /// [`PartExt::with_spice_params`](crate::parts::PartExt::with_spice_params). Setting a parameter
+    /// again replaces its default.
+    ///
+    /// # Panics
+    /// If `name` is not made of ASCII letters, digits and `_`, or `default` is not one token that
+    /// can be written in a deck.
+    #[must_use]
+    #[track_caller]
+    pub fn with_param(mut self, name: &str, default: impl Into<String>) -> Self {
+        let default = default.into();
+        if let Err(message) = check_param(name, &default) {
+            panic!("{message}");
+        }
+        set_named(&mut self.params, name, default);
+        self
+    }
+
+    /// Declares pins that the circuit may connect although no line names them (see
+    /// [`SpicePartInfo::with_ignored_pins`]). Their IDs may have characters that a line cannot name.
+    #[must_use]
+    pub fn with_ignored_pins<S: Into<String>>(mut self, pins: impl IntoIterator<Item = S>) -> Self {
+        self.ignored_pins.extend(pins.into_iter().map(Into::into));
+        self
+    }
+
+    /// Checks the lines, and that they can name each of `pins` that is not ignored.
+    #[track_caller]
+    pub(crate) fn assert_valid(&self, pins: &[String]) {
+        assert!(
+            !pins.is_empty() && !self.lines.is_empty(),
+            "a behavioral model needs a pin and a line"
+        );
+        let named: Vec<&String> = (pins.iter())
+            .filter(|pin| !self.ignored_pins.contains(pin))
+            .collect();
+        for (i, pin) in named.iter().enumerate() {
+            assert!(
+                is_identifier(pin),
+                "a pin of a behavioral model may only contain ASCII letters, digits and '_': \
+                 {pin:?} (give the pin another ID, with `pins` in `kicad_part!`, or declare it with \
+                 `with_ignored_pins`)"
+            );
+            assert!(
+                *pin != "0",
+                "the pin name \"0\" would be the ground in ngspice"
+            );
+            assert!(
+                !named[..i].iter().any(|p| p.eq_ignore_ascii_case(pin)),
+                "the pin {pin:?} is given twice"
+            );
+        }
+        for line in &self.lines {
+            assert!(
+                !line.chars().any(char::is_control),
+                "a line of a behavioral model contains a line break: {line:?}"
+            );
+            let first = line.split_whitespace().next().unwrap_or_default();
+            assert!(
+                !(first.eq_ignore_ascii_case(".ends") || first.eq_ignore_ascii_case(".end")),
+                "a line of a behavioral model ends the subcircuit: {line:?}"
+            );
+        }
+        assert!(
+            !self.ports(pins).is_empty(),
+            "no line of a behavioral model names a pin of the part (its pins are {})",
+            pins.join(", ")
+        );
+    }
+
+    /// The pins of `pins` that a line names, which are the ports of the subcircuit.
+    fn ports<'a>(&self, pins: &'a [String]) -> Vec<&'a String> {
+        let words: HashSet<String> = (self.lines.iter()).flat_map(|line| words(line)).collect();
+        pins.iter()
+            .filter(|pin| {
+                is_identifier(pin) && *pin != "0" && words.contains(&pin.to_ascii_lowercase())
+            })
+            .collect()
+    }
+
+    /// The name and the definition of the subcircuit with the ports `ports`.
+    fn subcircuit(&self, ports: &[&String]) -> (String, String) {
+        hashed_text("behavioral", |name| {
+            let mut text = format!(".subckt {name}");
+            for port in ports {
+                let _ = write!(text, " {port}");
+            }
+            if !self.params.is_empty() {
+                text.push_str(" params:");
+                for (param, value) in &self.params {
+                    let _ = write!(text, " {param}={value}");
+                }
+            }
+            text.push('\n');
+            for line in &self.lines {
+                text.push_str(line);
+                text.push('\n');
+            }
+            let _ = writeln!(text, ".ends {name}");
+            text
+        })
+    }
+
+    /// The SPICE description of a part with the pins `pins`. Those no line names are declared as
+    /// unused.
+    pub(crate) fn spice(&self, pins: &[String]) -> SpicePartInfo {
+        let ports = self.ports(pins);
+        let (name, text) = self.subcircuit(&ports);
+        let unused = pins.iter().filter(|pin| !ports.contains(pin)).cloned();
+        SpicePartInfo::element(
+            SpiceElement::new('X', ports.iter().copied(), name.clone())
+                .with_model(ModelSource::inline(name, text)),
+        )
+        .with_unused_pins(unused)
+        .with_ignored_pins(self.ignored_pins.iter().cloned())
+    }
+}
+
+/// The words of `line` that may be nodes, in lowercase: without comments and the name of the
+/// element. A `.` is part of a word, so that `1.5` is not the pin `1`.
+fn words(line: &str) -> Vec<String> {
+    if is_comment_line(line) {
+        return Vec::new();
+    }
+    let line = strip_comment(line).trim_start();
+    let nodes = if line.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        (line.split_once(char::is_whitespace)).map_or("", |(_, rest)| rest)
+    } else {
+        line
+    };
+    nodes
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+impl<L: Into<String>, const N: usize> From<[L; N]> for BehavioralModel {
+    fn from(lines: [L; N]) -> Self {
+        BehavioralModel::new(lines)
+    }
+}
+
+impl<L: Into<String>> From<Vec<L>> for BehavioralModel {
+    fn from(lines: Vec<L>) -> Self {
+        BehavioralModel::new(lines)
+    }
+}
+
+impl<L: Into<String> + Clone> From<&[L]> for BehavioralModel {
+    fn from(lines: &[L]) -> Self {
+        BehavioralModel::new(lines.iter().cloned())
+    }
+}
+
+/// A part for test benches that has only a [`BehavioralModel`]: the pins and the SPICE lines that
+/// simulate it. For a part that has KiCad information, give the lines to
+/// [`PartExt::with_behavioral`](crate::parts::PartExt::with_behavioral) instead.
 ///
 /// ```
 /// use cuprite_wire::{circuit::CircuitBuilder, spice::devices::Behavioral};
@@ -641,62 +837,30 @@ impl Part for Diode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Behavioral {
     pins: Vec<String>,
-    params: Vec<(String, String)>,
-    lines: Vec<String>,
+    model: BehavioralModel,
 }
 
 impl Behavioral {
-    /// A part with the pins `pins`, simulated by the subcircuit body `lines`.
+    /// A part with the pins `pins`, simulated by the subcircuit body `lines` (see
+    /// [`BehavioralModel`]).
     ///
     /// # Panics
-    /// If there is no pin or no line, a pin name is not made of ASCII letters, digits and `_`, is
-    /// `0` or `gnd` (which ngspice reads as the ground) or is given twice (case-insensitively),
-    /// or a line contains a line break or ends the subcircuit (`.ends`, `.end`).
+    /// If there is no pin or no line, no line names a pin, a pin name is not made of ASCII letters,
+    /// digits and `_`, is `0` (the ground) or is given twice (case-insensitively), or a line contains
+    /// a line break or ends the subcircuit (`.ends`, `.end`).
     #[track_caller]
     pub fn new<P: Into<String>, L: Into<String>>(
         pins: impl IntoIterator<Item = P>,
         lines: impl IntoIterator<Item = L>,
     ) -> Self {
         let pins: Vec<String> = pins.into_iter().map(Into::into).collect();
-        let lines: Vec<String> = lines.into_iter().map(Into::into).collect();
-        assert!(
-            !pins.is_empty() && !lines.is_empty(),
-            "a behavioral part needs a pin and a line"
-        );
-        for (i, pin) in pins.iter().enumerate() {
-            assert!(
-                is_identifier(pin),
-                "a pin name may only contain ASCII letters, digits and '_': {pin:?}"
-            );
-            assert!(
-                !(pin == "0" || pin.eq_ignore_ascii_case("gnd")),
-                "the pin name {pin:?} would be the ground in ngspice"
-            );
-            assert!(
-                !pins[..i].iter().any(|p| p.eq_ignore_ascii_case(pin)),
-                "the pin {pin:?} is given twice"
-            );
-        }
-        for line in &lines {
-            assert!(
-                !line.chars().any(char::is_control),
-                "a line of a behavioral part contains a line break: {line:?}"
-            );
-            let first = line.split_whitespace().next().unwrap_or_default();
-            assert!(
-                !(first.eq_ignore_ascii_case(".ends") || first.eq_ignore_ascii_case(".end")),
-                "a line of a behavioral part ends the subcircuit: {line:?}"
-            );
-        }
-        Behavioral {
-            pins,
-            params: Vec::new(),
-            lines,
-        }
+        let model = BehavioralModel::new(lines);
+        model.assert_valid(&pins);
+        Behavioral { pins, model }
     }
 
     /// The part with the parameter `name` of the subcircuit, `default` unless an instance sets
-    /// it. Setting a parameter again replaces its default.
+    /// it (see [`BehavioralModel::with_param`]).
     ///
     /// # Panics
     /// If `name` is not made of ASCII letters, digits and `_`, or `default` is not one token that
@@ -704,32 +868,21 @@ impl Behavioral {
     #[must_use]
     #[track_caller]
     pub fn with_param(mut self, name: &str, default: impl Into<String>) -> Self {
-        let default = default.into();
-        if let Err(message) = check_param(name, &default) {
-            panic!("{message}");
-        }
-        set_named(&mut self.params, name, default);
+        self.model = self.model.with_param(name, default);
+        self
+    }
+
+    /// Declares pins that the circuit may connect although no line names them (see
+    /// [`BehavioralModel::with_ignored_pins`]).
+    #[must_use]
+    pub fn with_ignored_pins<S: Into<String>>(mut self, pins: impl IntoIterator<Item = S>) -> Self {
+        self.model = self.model.with_ignored_pins(pins);
         self
     }
 
     /// The name and the definition of the subcircuit.
     fn subcircuit(&self) -> (String, String) {
-        hashed_text("behavioral", |name| {
-            let mut text = format!(".subckt {name} {}", self.pins.join(" "));
-            if !self.params.is_empty() {
-                text.push_str(" params:");
-                for (param, value) in &self.params {
-                    let _ = write!(text, " {param}={value}");
-                }
-            }
-            text.push('\n');
-            for line in &self.lines {
-                text.push_str(line);
-                text.push('\n');
-            }
-            let _ = writeln!(text, ".ends {name}");
-            text
-        })
+        self.model.subcircuit(&self.model.ports(&self.pins))
     }
 }
 
@@ -746,11 +899,7 @@ impl Part for Behavioral {
         self.subcircuit().0
     }
     fn spice(&self) -> Option<SpicePartInfo> {
-        let (name, text) = self.subcircuit();
-        Some(SpicePartInfo::element(
-            SpiceElement::new('X', &self.pins, name.clone())
-                .with_model(ModelSource::inline(name, text)),
-        ))
+        Some(self.model.spice(&self.pins))
     }
 }
 
@@ -869,7 +1018,44 @@ mod tests {
     #[test]
     #[should_panic(expected = "would be the ground in ngspice")]
     fn test_behavioral_ground_pin() {
-        Behavioral::new(["in", "GND"], ["R1 in GND 1k"]);
+        Behavioral::new(["in", "0"], ["R1 in 0 1k"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "no line of a behavioral model names a pin of the part")]
+    fn test_behavioral_without_a_pin() {
+        Behavioral::new(["in"], ["R1 inn 0 1k"]);
+    }
+
+    /// Only the pins that a line names are ports.
+    #[test]
+    fn test_behavioral_ports() {
+        let ports = |pins: &[&str], lines: &[&str]| {
+            let pins: Vec<String> = pins.iter().map(|pin| pin.to_string()).collect();
+            let model = BehavioralModel::from(lines);
+            let ports = model.ports(&pins).into_iter().cloned();
+            ports.collect::<Vec<_>>()
+        };
+        for (line, expected) in [
+            ("R1 1 0 1k", vec!["1"]),
+            ("R2 1 0 2.2", vec!["1"]),
+            ("B1 x 0 V={k}*V(INP,ref)", vec!["inp", "ref"]),
+            ("+ inp 0 1k", vec!["inp"]),
+            (".ic v(inp)=5", vec!["inp"]),
+            // A value that is the same word as a pin counts as the pin.
+            ("R1 inp 0 2", vec!["2", "inp"]),
+            ("inp 1 0 1k", vec!["1"]),
+            ("* inp", vec![]),
+            ("R1 1 0 1k ; inp", vec!["1"]),
+            ("R1 1 0 1k $ inp", vec!["1"]),
+            ("R1 inp_a 0 1k", vec![]),
+        ] {
+            assert_eq!(
+                ports(&["1", "2", "inp", "ref"], &[line]),
+                expected,
+                "{line}"
+            );
+        }
     }
 
     #[test]

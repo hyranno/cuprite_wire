@@ -153,6 +153,60 @@ fn test_invalid_ratings() {
     );
 }
 
+/// The ratings of a part stay when its SPICE description is replaced, as far as the new elements can be
+/// checked for them.
+#[test]
+fn test_ratings_kept_by_with_spice() {
+    use crate::error::CircuitWarningKind;
+
+    // The ratings of the part in the netlist, and the quantities of the warnings.
+    let ratings = |part: crate::parts::Overridden<_>| {
+        let mut c = CircuitBuilder::new();
+        let r: crate::basic::Resistor0603Nodes = c.instantiate_part(part);
+        c.label(r["1"], NetLabel::global("IN"));
+        c.label(r["2"], NetLabel::global("GND"));
+        let netlist = spice_netlist(&c);
+        let left_out: Vec<Quantity> = (netlist.warnings().iter())
+            .flat_map(|warning| match &warning.kind {
+                CircuitWarningKind::RatingsNotMeasured { quantities, .. } => quantities.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        (netlist.simulated_parts()[0].ratings, left_out)
+    };
+    let part = || Resistor0603::new("100");
+    let element =
+        |device, args: &str| SpicePartInfo::element(SpiceElement::new(device, ["1", "2"], args));
+    let own = Ratings::new().power(0.1).voltage(75.0);
+    assert_eq!(
+        ratings(part().dnp().with_spice(element('R', "90"))),
+        (own, vec![])
+    );
+    assert_eq!(
+        ratings(part().with_behavioral(["R1 1 2 90"])),
+        (own, vec![])
+    );
+    // Those of the new description and of the instance replace them.
+    let spice = element('R', "90").with_ratings(Ratings::new().power(0.5));
+    assert_eq!(
+        ratings(part().with_spice(spice.clone())),
+        (own.power(0.5), vec![])
+    );
+    let part_of_instance = part()
+        .with_ratings(Ratings::new().power(0.25))
+        .with_spice(spice);
+    assert_eq!(ratings(part_of_instance), (own.power(0.25), vec![]));
+    // The power of a `B` element cannot be checked.
+    assert_eq!(
+        ratings(part().with_spice(element('B', "I = V(IN)/90"))),
+        (Ratings::new().voltage(75.0), vec![Quantity::Power])
+    );
+    assert_eq!(
+        part().with_spice(SpicePartInfo::Excluded).spice(),
+        Some(SpicePartInfo::Excluded)
+    );
+}
+
 #[test]
 fn test_probes_are_saved() {
     let netlist = divider(IndependentSource::voltage(10.0));
@@ -586,4 +640,32 @@ fn test_subcircuit() {
     // The capacitor is charged to 2 V, over its rating of 1 V.
     let violations: Vec<&str> = report.violations().map(|i| i.instance.as_str()).collect();
     assert_eq!(violations, ["/stage/c"]);
+}
+
+/// A part with its model as lines is measured at its pins, also at one named `GND`: 10 V on 100 Ω.
+#[test]
+fn test_stress_of_behavioral() {
+    let mut c = CircuitBuilder::new();
+    let v = c.instantiate_part(Named("vin", IndependentSource::voltage(10.0)));
+    let r = Resistor0603::new("100").with_behavioral(["R1 1 mid 40", "R2 mid 2 60"]);
+    let r = c.instantiate_part(Named("r", r));
+    let fan = crate::spice::devices::Behavioral::new(["pwr", "GND"], ["R1 pwr GND 100"])
+        .with_ratings(Ratings::new().current(0.5));
+    let fan = c.instantiate_part(Named("fan", fan));
+    c.connect(v[IndependentSource::P], r.p1);
+    c.connect(r.p1, fan["pwr"]);
+    for pin in [v[IndependentSource::N], r.p2, fan["GND"]] {
+        c.label(pin, NetLabel::global("GND"));
+    }
+    let netlist = spice_netlist(&c);
+    let check = StressCheck::new(&netlist).unwrap();
+    let op = Op::new().probes(check.probes());
+    let sim = netlist.deck().analysis(&op).run().unwrap();
+    let report = check.report_op(&sim.result(&op).unwrap()).unwrap();
+    let value = |part, quantity| report.get(part, quantity).unwrap().value;
+    assert!(close(value("/r", Quantity::Power), 1.0, 1e-6), "{report}");
+    assert!(
+        close(value("/fan", Quantity::Current), 0.1, 1e-6),
+        "{report}"
+    );
 }

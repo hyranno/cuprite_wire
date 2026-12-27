@@ -22,6 +22,7 @@ use crate::{
 
 mod overrides;
 
+pub(crate) use overrides::kept_ratings;
 pub use overrides::{Overridden, PartExt, PartOverrides};
 
 /// A part (component) definition.

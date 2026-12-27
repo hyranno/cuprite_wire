@@ -309,7 +309,7 @@ the same elements):
 - Anything else (other `Sim.Device` / `Sim.Type`, `Sim.Params` with expressions, XSPICE
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or
   `spice: excluded` explicitly. To simulate such a part anyway, give its SPICE description by
-  hand to an instance with `PartExt::with_spice`
+  hand to an instance with `PartExt::with_spice`, or as SPICE lines with `PartExt::with_behavioral`
   ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1). A
   `.subckt` built from XSPICE code models is a `SUBCKT` like any other; files its code models read
   are handled as in [`spice_part_macro.md`](spice_part_macro.md#5-xspice-code-models) section 5.

@@ -207,6 +207,14 @@ impl Ratings {
         self
     }
 
+    /// These ratings without those of the quantities that `other` has a rating of.
+    pub(crate) fn without(mut self, other: &Ratings) -> Self {
+        for (quantity, _) in other.iter() {
+            *self.slot(quantity) = None;
+        }
+        self
+    }
+
     fn slot(&mut self, quantity: Quantity) -> &mut Option<f64> {
         match quantity {
             Quantity::Power => &mut self.power,
@@ -248,38 +256,63 @@ impl fmt::Display for Ratings {
     }
 }
 
+/// The devices whose elements have `quantity` themselves, besides those measured at their terminals
+/// ([`DEVICES`]). `None` if every element has it.
+fn measured_devices(quantity: Quantity) -> Option<&'static [char]> {
+    match quantity {
+        Quantity::Power => Some(&['R', 'D']),
+        Quantity::Current | Quantity::RmsCurrent => Some(&['R', 'C', 'L', 'D']),
+        Quantity::Voltage => None,
+    }
+}
+
+/// The first of `devices` whose elements do not have `quantity`.
+fn unmeasured(quantity: Quantity, mut devices: impl Iterator<Item = char>) -> Option<char> {
+    let accepted = measured_devices(quantity)?;
+    devices.find(|d| !accepted.contains(d) && !DEVICES.contains(d))
+}
+
+/// The ratings of `ratings` whose quantities the elements of the devices `devices` have, and the
+/// quantities of the others.
+pub(crate) fn split_measured(
+    ratings: &Ratings,
+    devices: impl Iterator<Item = char> + Clone,
+) -> (Ratings, Vec<Quantity>) {
+    let mut measured = Ratings::new();
+    let mut others = Vec::new();
+    for (quantity, value) in ratings.iter() {
+        if unmeasured(quantity, devices.clone()).is_none() {
+            measured = measured.with(quantity, value);
+        } else {
+            others.push(quantity);
+        }
+    }
+    (measured, others)
+}
+
 /// Checks that the elements of the devices `devices` have the quantities of `ratings`; the reason
 /// otherwise.
 pub(crate) fn check_ratings(
     ratings: &Ratings,
     devices: impl Iterator<Item = char> + Clone,
 ) -> Result<(), String> {
-    let check = |quantity: Quantity, accepted: &[char]| {
+    for (quantity, _) in ratings.iter() {
+        let Some(device) = unmeasured(quantity, devices.clone()) else {
+            continue;
+        };
         let article = match quantity {
             Quantity::RmsCurrent => "an",
             _ => "a",
         };
-        if ratings.get(quantity).is_none() {
-            return Ok(());
-        }
-        let accepts = |d: &char| accepted.contains(d) || DEVICES.contains(d);
-        match devices.clone().find(|d| !accepts(d)) {
-            Some(device) => {
-                let names: Vec<String> = (accepted.iter().chain(&DEVICES))
-                    .map(char::to_string)
-                    .collect();
-                let (last, others) = names.split_last().expect("there are devices");
-                Err(format!(
-                    "{article} {quantity} rating needs {} or {last} elements, not {device}",
-                    others.join(", ")
-                ))
-            }
-            None => Ok(()),
-        }
-    };
-    check(Quantity::Power, &['R', 'D'])?;
-    for quantity in [Quantity::Current, Quantity::RmsCurrent] {
-        check(quantity, &['R', 'C', 'L', 'D'])?;
+        let accepted = measured_devices(quantity).unwrap_or_default();
+        let names: Vec<String> = (accepted.iter().chain(&DEVICES))
+            .map(char::to_string)
+            .collect();
+        let (last, others) = names.split_last().expect("there are devices");
+        return Err(format!(
+            "{article} {quantity} rating needs {} or {last} elements, not {device}",
+            others.join(", ")
+        ));
     }
     Ok(())
 }

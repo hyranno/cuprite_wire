@@ -105,6 +105,7 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 | `with_field` | a field: replaces that of the part or appends one; not `Reference`, `Value` or `Footprint`, which is the error `ReservedFieldName` of `to_kicad` |
 | `dnp`, `exclude_from_bom`, `exclude_from_board` | sets the flag |
 | `with_spice` | the SPICE description (below) |
+| `with_behavioral` | the SPICE description, as lines that name the pins (below) |
 | `with_spice_params` | instance parameters of the SPICE elements (below) |
 | `with_tolerance`, `with_param_tolerance` | the tolerance of the value or of a parameter, for corners and Monte Carlo ([`verification.md`](verification.md#5-tolerances) section 5) |
 | `with_ratings` | the maximum ratings, for the stress check ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
@@ -113,7 +114,7 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 The KiCad overrides do not change what is simulated, and `to_spice`
 warns where that may be a mistake: about a DNP part, which is still simulated (`DnpSimulated`),
 and about a value given by `with_value` that the `R`, `C` or `L` element of the part does not have
-(`SimulatedValueDiffers`). Both are silent if the instance has a `with_spice`, such as
+(`SimulatedValueDiffers`). Both are silent if the instance has a `with_spice` or a `with_behavioral`, such as
 `.dnp().with_spice(SpicePartInfo::Excluded)` to leave the part out of the simulation too.
 
 `with_spice` replaces the SPICE description (`SpicePartInfo`, with pin IDs as in a hand-written part,
@@ -127,6 +128,16 @@ let amp = Lm358Soic::new().with_spice(
         .with_unused_pins(["5", "6", "7", "8"]),
 );
 ```
+
+`with_behavioral` takes SPICE lines instead, which may have several elements and nodes of their own
+([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3):
+
+```rust
+let inductor = Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"]);
+```
+
+Both keep the maximum ratings of the part, which are not those of its model
+([`verification.md`](verification.md#7-ratings-and-stress) section 7).
 
 `with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
 those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance. The parts of the
@@ -559,7 +570,7 @@ the warnings, since a warning may explain an error (a net with several names nex
 net name).
 The warnings of the conversion to SPICE (`UnplacedUnitPinsFloating`, `SimulatedValueDiffers`,
 `DnpSimulated`, `ToleranceNotInTransient`, `UnknownGroundNet`, `MisreadLimitFunction`,
-`FloatingGnd`, `InnerGndPort`, `UnusedPinsConnected`;
+`FloatingGnd`, `InnerGndPort`, `UnusedPinsConnected`, `RatingsNotMeasured`;
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2) are in
 `SpiceNetlist::warnings()` instead, logged in the same way, and are not in the ERC report. Later
 steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,

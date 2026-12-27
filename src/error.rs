@@ -5,6 +5,7 @@ use std::fmt;
 use crate::{
     erc::ErcRule,
     kicad::LibIdError,
+    spice::stress::Quantity,
     trace::{Loc, Trace},
 };
 
@@ -969,8 +970,8 @@ pub enum CircuitWarningKind {
     },
     /// Pins that the model of a part does not have are connected to simulated parts, so what the part
     /// does on their nets is missing. They are declared with
-    /// [`SpicePartInfo::with_unused_pins`] (`unused` in the macros), or are missing from the
-    /// `Sim.Pins` of the symbol. Map them to the model, or, if the simulation does not need
+    /// [`SpicePartInfo::with_unused_pins`] (`unused` in the macros), are missing from the `Sim.Pins` of the
+    /// symbol, or are named by no line of a [`BehavioralModel`](crate::spice::devices::BehavioralModel). Map them to the model, or, if the simulation does not need
     /// them, declare them with [`SpicePartInfo::with_ignored_pins`] (`ignored` in the macros).
     /// Pins on the ground, those of the types `power_in` and `no_connect`, and those connected inside
     /// the part to a pin of the model are not reported.
@@ -982,6 +983,19 @@ pub enum CircuitWarningKind {
         ref_name: String,
         /// The IDs of the pins, each with the name of its net.
         pins: Vec<(String, String)>,
+    },
+    /// The SPICE description given by [`PartExt::with_spice`] has elements that ratings of the part
+    /// cannot be checked for, such as the power of a `B` element, so the
+    /// [stress check](crate::spice::stress) leaves them out. Give the elements as lines with
+    /// [`PartExt::with_behavioral`], whose power and currents are measured at the pins.
+    ///
+    /// [`PartExt::with_spice`]: crate::parts::PartExt::with_spice
+    /// [`PartExt::with_behavioral`]: crate::parts::PartExt::with_behavioral
+    RatingsNotMeasured {
+        /// The reference of the part.
+        ref_name: String,
+        /// The quantities whose ratings are left out.
+        quantities: Vec<Quantity>,
     },
 }
 
@@ -1072,8 +1086,19 @@ impl fmt::Display for CircuitWarningKind {
                     .collect();
                 write!(
                     f,
-                    "{ref_name}: pins that the SPICE model does not have are connected to simulated parts: {} (map them to the model, or declare them with `SpicePartInfo::with_ignored_pins`, or `ignored` in the `sim` of `kicad_part!`)",
+                    "{ref_name}: pins that the SPICE model does not have are connected to simulated parts: {} (map them to the model, or declare them with `with_ignored_pins` of `SpicePartInfo` or `BehavioralModel`, or `ignored` in the `sim` of `kicad_part!`)",
                     pins.join(", ")
+                )
+            }
+            CircuitWarningKind::RatingsNotMeasured {
+                ref_name,
+                quantities,
+            } => {
+                let quantities: Vec<String> = quantities.iter().map(Quantity::to_string).collect();
+                write!(
+                    f,
+                    "{ref_name}: the stress check leaves out the ratings of the part that the elements given by `with_spice` cannot be checked for: {} (give the elements as lines with `with_behavioral`, which is measured at the pins)",
+                    quantities.join(", ")
                 )
             }
         }

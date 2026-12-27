@@ -843,6 +843,13 @@ or the current of a source, is reported by `to_spice` as `InvalidRating` with th
 voltage works for any part, from the nodes of its elements; a pin the model leaves out
 (`with_unused_pins`, `with_ignored_pins`) is not part of it.
 
+The ratings are those of the part, not of its model: they stay when `with_spice` or `with_behavioral`
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) replaces the SPICE description of an
+instance, except for the quantities that the new description has a rating of. A rating of the part that
+the new elements cannot be checked for, such as the power of a `B` element, is left out, with the warning
+`RatingsNotMeasured` of `to_spice`. Give such elements as lines with `with_behavioral`: the power and the
+currents are then measured at the pins (section 7.1).
+
 A part without ratings is not checked, and the report lists it (`not checked (no ratings): ...`),
 so a part is not passed by mistake; the sources and ideal parts of a test bench appear there too.
 

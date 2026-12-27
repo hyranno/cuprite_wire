@@ -10,8 +10,9 @@ use crate::{
     schematic::SchematicSymbol,
     spice::{
         SpicePartInfo,
+        devices::BehavioralModel,
         part::{check_param, set_named, set_param},
-        stress::Ratings,
+        stress::{Quantity, Ratings, split_measured},
         variation::{Parameter, Tolerance, set_tolerance},
     },
 };
@@ -47,7 +48,8 @@ pub struct PartOverrides {
     /// Not placed on the board
     /// ([`PartFlags::exclude_from_board`](crate::kicad::PartFlags::exclude_from_board)).
     pub exclude_from_board: Option<bool>,
-    /// The SPICE description ([`Part::spice`]).
+    /// The SPICE description ([`Part::spice`]). The ratings of the part's own description stay for the
+    /// quantities that this one has no rating of ([`PartExt::with_spice`]).
     pub spice: Option<SpicePartInfo>,
     /// Instance parameters set on every element of the SPICE description, after
     /// [`PartOverrides::spice`]: each replaces a parameter of that name in the arguments, or is
@@ -87,6 +89,26 @@ impl PartOverrides {
         flags.exclude_from_board = self.exclude_from_board.unwrap_or(flags.exclude_from_board);
         info
     }
+}
+
+/// The ratings that `part` keeps from its own SPICE description when `overrides` replace it: those of the
+/// quantities without a rating in the overrides that the new elements have. The second value is the
+/// quantities that they do not have, which cannot be checked.
+pub(crate) fn kept_ratings(part: &dyn Part, overrides: &PartOverrides) -> (Ratings, Vec<Quantity>) {
+    let Some(SpicePartInfo::Elements {
+        elements,
+        ratings: given,
+        ..
+    }) = &overrides.spice
+    else {
+        return Default::default();
+    };
+    let Some(SpicePartInfo::Elements { ratings: own, .. }) = part.spice() else {
+        return Default::default();
+    };
+    let given = given.merged(overrides.ratings);
+    let own = own.without(&given);
+    split_measured(&own, elements.iter().map(|element| element.device))
 }
 
 /// Sets the field `name` to `value`: replaces the value of the field with that name, or appends
@@ -161,7 +183,10 @@ impl<N: PinNodes + 'static> Part for Overridden<N> {
     }
     fn spice(&self) -> Option<SpicePartInfo> {
         let mut info = match &self.overrides.spice {
-            Some(spice) => Some(spice.clone()),
+            Some(spice) => {
+                let (kept, _) = kept_ratings(self.part.as_ref(), &self.overrides);
+                Some(spice.clone().with_ratings(kept))
+            }
             None => self.part.spice(),
         };
         if let Some(SpicePartInfo::Elements { elements, .. }) = &mut info {
@@ -323,9 +348,50 @@ pub trait PartExt: IntoPart + Sized {
     /// let mut c: CircuitBuilder = CircuitBuilder::new();
     /// c.instantiate_part(ptc);
     /// ```
+    ///
+    /// The maximum ratings of the part are not those of its model: a rating of its own description
+    /// ([`Ratings`], e.g. the `ratings` of `kicad_part!`) stays, unless `spice` has one of the same
+    /// quantity. One that the new elements cannot be checked for (the power of a `B` element) is
+    /// left out with a warning
+    /// ([`CircuitWarningKind::RatingsNotMeasured`](crate::error::CircuitWarningKind::RatingsNotMeasured)).
+    ///
+    /// For SPICE lines written in place, use [`PartExt::with_behavioral`].
     fn with_spice(self, spice: SpicePartInfo) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.spice = Some(spice);
+        part
+    }
+    /// The part simulated by SPICE lines written in place, which name its pins by their pin IDs, instead
+    /// of its own SPICE description: the lines (an array, a `Vec` or a slice), or a
+    /// [`BehavioralModel`] with parameters. It is a [`PartExt::with_spice`] with a subcircuit of the
+    /// lines, so what is said there about the ratings applies, all of which can be checked.
+    ///
+    /// ```
+    /// use cuprite_wire::{basic::Inductor0603, circuit::CircuitBuilder, parts::PartExt};
+    ///
+    /// // An inductor with its series resistance.
+    /// let inductor = Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"]);
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(inductor);
+    /// ```
+    ///
+    /// A pin that no line names, e.g. because a line misspells it, is a warning if the circuit connects it
+    /// to a simulated part
+    /// ([`CircuitWarningKind::UnusedPinsConnected`](crate::error::CircuitWarningKind::UnusedPinsConnected));
+    /// see [`BehavioralModel::with_ignored_pins`].
+    ///
+    /// # Panics
+    /// If there is no line, no line names a pin, a pin ID is not made of ASCII letters, digits and `_`
+    /// (`IN+`; give it another with `pins` in `kicad_part!`), is `0` or differs from another only in case,
+    /// unless the pin is ignored, or a line contains a line break or ends the subcircuit (`.ends`,
+    /// `.end`).
+    #[track_caller]
+    fn with_behavioral(self, model: impl Into<BehavioralModel>) -> Overridden<Self::Pins> {
+        let mut part = self.into_overridden();
+        let model = model.into();
+        let pins = part.part.pin_ids();
+        model.assert_valid(&pins);
+        part.overrides.spice = Some(model.spice(&pins));
         part
     }
     /// The part with the instance parameters `params` (`name`, `value`) set on its SPICE elements:
@@ -677,6 +743,16 @@ mod tests {
             .with_spice(SpicePartInfo::Excluded)
             .with_tolerance(Tolerance::percent(1.0));
         assert_eq!(excluded.spice(), Some(SpicePartInfo::Excluded));
+    }
+
+    #[test]
+    #[should_panic(expected = "\"IN+\" (give the pin another ID")]
+    fn test_behavioral_pin_that_a_line_cannot_name() {
+        let part = CustomPart {
+            pin_ids: vec!["1", "IN+"],
+            ..CustomPart::valid()
+        };
+        let _ = part.with_behavioral(["R1 1 0 1k"]);
     }
 
     #[test]

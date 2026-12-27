@@ -40,8 +40,25 @@ break the API).
   (`SpiceElement::with_model_device`, or a `.model` written into the deck). `with_schematic_symbols([])` draws
   a box as before.
 
+- `PartExt::with_behavioral` simulates a part by SPICE lines written in place
+  (`Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"])`), which needed a `Behavioral` made
+  only for its SPICE description. `spice::devices::BehavioralModel` is the model with parameters and ignored
+  pins.
+- `Netlist::to_spice` warns about the ratings of a part that the elements given by `with_spice` cannot be
+  checked for (`CircuitWarningKind::RatingsNotMeasured`).
+
 ### Changed
 
+- **Breaking:** `PartExt::with_spice` keeps the maximum ratings of the part (`ratings` of the macros, those of `basic`),
+  except for the quantities the new description has a rating of. They were lost, which took the part out of the
+  stress check without a message. A `StressCheck` may now report such a part, and its netlist may have the 0 V sources that measure
+  its currents.
+- A pin that no line of a `Behavioral` names, such as one misspelled in the lines, is no longer a port of its
+  subcircuit, and `to_spice` warns if the circuit connects it to a simulated part (`UnusedPinsConnected`).
+  `Behavioral::with_ignored_pins` declares those where that is intended. A `Behavioral` whose lines name none
+  of its pins panics.
+- A pin of a `Behavioral` can be named `GND`, which panicked. If it is not on the ground, it is the error
+  `GndPortNotGrounded` of `to_spice`.
 - **Breaking:** the parameters `net`, `p` and `n` of these methods are `impl NetRef` instead of `&str`. Names are
   given as before (`&str`, `&String`, `String`). An argument converted to an inferred type (`name.into()`,
   `name.as_ref()`), or a reference to a pointer to a `String` (`&Arc<String>`), needs `name.as_str()` or `&*name`;

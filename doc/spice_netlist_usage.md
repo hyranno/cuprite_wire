@@ -154,11 +154,12 @@ Analyses and stimuli belong to the test, not to the circuit:
     - `Behavioral::new(pins, lines)`: a part simulated by the given lines (behavioral sources `B`,
       or any element) as the body of a subcircuit whose ports are the pins, so the lines name the
       nodes by the pin names and no library file is needed. `.with_param(name, default)` declares
-      a parameter, used in the lines as `{name}`.
+      a parameter, used in the lines as `{name}`. A pin named `GND` has to be on the ground
+      (`GndPortNotGrounded`, section 4.2).
 
     The switch and diode models with the same values share one `.model` (named after it), as
     `Behavioral` parts with the same lines share one `.subckt`. To simulate a part that has KiCad
-    information with them, give its pins to `SwitchModel::element` / `DiodeModel::element` and
+    information with the switch and diode models, give its pins to `SwitchModel::element` / `DiodeModel::element` and
     pass the element to `PartExt::with_spice`:
 
     ```rust
@@ -167,6 +168,27 @@ Analyses and stimuli belong to the test, not to the circuit:
     let model = DiodeModel::new().saturation_current(1e-19).emission_coefficient(1.8);
     let led = Led0603::new("red").with_spice(SpicePartInfo::element(model.element("a", "k")));
     ```
+
+    To simulate it by lines, as a `Behavioral`, give them to `PartExt::with_behavioral`. They name the pins
+    by their pin IDs:
+
+    ```rust
+    use cuprite_wire::{basic::Inductor0603, parts::PartExt, spice::devices::BehavioralModel};
+
+    // An inductor with its series resistance.
+    let l1 = Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"]);
+    // The same with a parameter, for `with_spice_params` and `with_param_tolerance`.
+    let model = BehavioralModel::new(["L1 1 a 10u", "R1 a 2 {dcr}"]).with_param("dcr", "6.8m");
+    let l2 = Inductor0603::new("10u").with_behavioral(model);
+    ```
+
+    A pin that no line names, e.g. because a line misspells it, is not in the model. If the circuit connects it
+    to a simulated part, `to_spice` warns (`UnusedPinsConnected`, section 4.2); declare it with
+    `with_ignored_pins` of the `BehavioralModel` or the `Behavioral` where that is intended. A pin counts as
+    named if its ID is a word anywhere in the lines, in any case, except as the name of an element or in a
+    comment: a value `2` hides that the pin `2` is missing. A line cannot name a pin ID such as `IN+`,
+    which panics: give the pin another ID with `pins`
+    ([`kicad_part_macro.md`](kicad_part_macro.md#3-pins-and-pads) section 3).
   - Digital stimuli in `cuprite_wire::spice::digital` (section 3.4), and drivers and receivers of
     IBIS models in `cuprite_wire::spice::ibis` (feature `ibis`, [`ibis.md`](ibis.md)).
 
@@ -648,6 +670,8 @@ with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#
 section 5), about a node `GND` in a model that floats (`FloatingGnd`), about a port `GND` of a
 subcircuit that a model connects to another node than the ground, which ngspice ignores
 (`InnerGndPort`), about pins that are connected but not in the model (`UnusedPinsConnected`, below),
+about ratings of a part that the elements of a `with_spice` cannot be checked for (`RatingsNotMeasured`,
+[`verification.md`](verification.md#7-ratings-and-stress) section 7),
 and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
 `Behavioral` or the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode
 ngspice evaluates it to 0 (a random value in a parameter) without an error: write `min(max(x, lo),
@@ -659,10 +683,11 @@ Libraries of `ModelSource::include` are not read by `to_spice`; the part macros 
 4).
 
 `UnusedPinsConnected` lists the pins of a part that its model does not have (`with_unused_pins`, `unused` in
-the macros, or missing from the `Sim.Pins` of the symbol) but that are on a net with an element of another
+the macros, missing from the `Sim.Pins` of the symbol, or named by no line of a `with_behavioral` or a
+`Behavioral`) but that are on a net with an element of another
 part: what the part does there is missing, e.g. a signal ends at a switch that is not simulated. Map the
 pins to the model, or declare them with `with_ignored_pins` (`ignored` in the `sim` block of
-`kicad_part!`) if the simulation does not need them; for one instance, or a part whose macro has
+`kicad_part!`, or the method of `BehavioralModel`) if the simulation does not need them; for one instance, or a part whose macro has
 no `sim` block, change its own description:
 `let spice = part.spice().unwrap().with_ignored_pins(["3"]);` and `part.with_spice(spice)`. Not
 reported are pins on the ground, pins of the types `power_in` and `no_connect`, and pins connected inside
