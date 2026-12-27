@@ -168,6 +168,18 @@ mod derived {
     kicad_part! { pub struct D1n4148 { symbol: "Diode:1N4148" } }
     kicad_part! { pub struct D1n5408 { symbol: "Diode:1N5408", spice: excluded } }
     kicad_part! { pub struct D1n5819 { symbol: "Diode:1N5819", spice: none } }
+    kicad_part! {
+        /// A Schottky diode simulated as a `D` element, whose library is read later.
+        pub struct D1n5819Simulated {
+            symbol: "Diode:1N5819",
+            sim: {
+                library: deferred("/models/1n5819.lib"),
+                name: "D1N5819",
+                device: D,
+                pins: { "1" => "K", "2" => "A" },
+            },
+        }
+    }
     kicad_part! { pub struct DualNpn { symbol: "Transistor_BJT:BC847BS", spice: none } }
     kicad_part! { pub struct Tvs { symbol: "Diode:SMAJ5.0CA", spice: none } }
 }
@@ -192,10 +204,12 @@ fn test_schematic_symbols_of_derived_symbols() {
     for diode in [D1n4148.schematic_symbols(), D1n5408.schematic_symbols()] {
         assert_eq!(diode, Some(vec![SchematicSymbol::diode("2", "1")]));
     }
-    assert_eq!(
+    for schottky in [
         D1n5819.schematic_symbols(),
-        Some(vec![SchematicSymbol::schottky("2", "1")])
-    );
+        D1n5819Simulated.schematic_symbols(),
+    ] {
+        assert_eq!(schottky, Some(vec![SchematicSymbol::schottky("2", "1")]));
+    }
     assert_eq!(DualNpn.schematic_symbols(), None);
     assert_eq!(Tvs.schematic_symbols(), None);
 

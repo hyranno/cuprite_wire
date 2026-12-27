@@ -92,7 +92,8 @@ written as cells, and the reasons.
     KiCad's netlist and `lib_source` carry the derived name. Only `kicad_part!` sees the library, so it
     generates `Part::schematic_symbols` (`crates/kicad_lib/src/part/schematic.rs`), rather than a new
     field of `KicadPartInfo`, which would break the struct literals of hand-written parts. As the symbols of
-    a part come before the inferred ones, it generates none where the inference has an answer, or the same.
+    a part come before the inferred ones, it generates none where the inference has an answer, except for a Schottky
+    diode simulated as a `D` element, which the inference would draw as a plain diode.
   - The original symbol does not tell a diode (KiCad 10: `1N4148` from `1N4001`, `1N5819` from `SB120`).
     `Sim.Device` is `D` for the plain ones only; the Schottky, Zener and TVS diodes of the library `Diode`
     have none, hence the name of the library. Its DIACs have the pins `A` and `K` too, and are told by

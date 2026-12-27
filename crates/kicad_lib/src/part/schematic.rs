@@ -4,7 +4,7 @@
 use super::PinDef;
 use crate::{
     naming::LibId,
-    sim::{Elements, SpiceDef},
+    sim::{ElementDef, Elements, SpiceDef},
     symbol::Symbol,
 };
 
@@ -52,18 +52,23 @@ pub(super) fn schematic_symbol(
             if symbol.name.starts_with("LED") || symbol.name.contains("Schottky") {
                 return None;
             }
-            // Drawn as the element: a diode also for an instance taken out of the simulation.
-            if let SpiceDef::Elements(Elements { elements, .. }) = spice
-                && let [element] = elements.as_slice()
-                && "RCLDVI".contains(element.device)
-            {
-                return (element.device == 'D' && element.nodes == [&*anode, &*cathode])
-                    .then_some(SchematicSymbolDef::Diode { anode, cathode });
+            // Another element, or a diode the other way round, is drawn as it is simulated.
+            let element = match spice {
+                SpiceDef::Elements(Elements { elements, .. }) => match elements.as_slice() {
+                    [element] if "RCLDVI".contains(element.device) => Some(element),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if element.is_some_and(|element| !is_diode_from(element, &anode)) {
+                return None;
             }
+            let is_diode = element.is_some()
+                || sim_device == "D"
+                || (symbol_id.library() == "Diode" && !is_diac(symbol));
             let property = |name| symbol.property(name).unwrap_or_default();
             let (keywords, description) = (property("ki_keywords"), property("Description"));
-            // A DIAC has no anode and no cathode, but KiCad names its pins so.
-            if keywords.contains("DIAC") || (sim_device != "D" && symbol_id.library() != "Diode") {
+            if !is_diode {
                 None
             } else if [&*symbol.base_name, keywords, description]
                 .iter()
@@ -105,11 +110,28 @@ pub(super) fn schematic_symbol(
     }
 }
 
+/// Whether `element` is a diode with the pin `anode` on its anode. The nodes of a library read later are in
+/// the order given, with their ports.
+fn is_diode_from(element: &ElementDef, anode: &str) -> bool {
+    let anode_first = element.nodes.first().is_some_and(|node| node == anode);
+    let port = element.port_of(anode, str::to_string);
+    element.device == 'D'
+        && port.map_or(anode_first, |port| {
+            port.eq_ignore_ascii_case("A") || port == "1"
+        })
+}
+
+/// Whether `symbol` is a DIAC, which has no anode and no cathode, though KiCad names its pins so.
+fn is_diac(symbol: &Symbol) -> bool {
+    let keywords = symbol.property("ki_keywords").unwrap_or_default();
+    keywords.contains("DIAC")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        sim::{Args, ElementDef},
+        sim::Args,
         spice_lib::Dialect,
         symbol::{ElectricalType, SymbolLib},
         test_util::strings,
@@ -203,12 +225,16 @@ mod tests {
         }
     }
 
-    /// A part simulated as an element that has a symbol is drawn as the element.
+    /// A Schottky diode is drawn as one also if it is simulated as a diode; a part simulated as another
+    /// element that has a symbol, or as a diode the other way round, is drawn as the element.
     #[test]
     fn test_simulated_diodes() {
         let symbols = symbol("X1", &["K", "A"], &[("ki_keywords", "Schottky")]);
         let of = |spice| drawn("Diode", &symbols, "X1", &spice);
-        assert_eq!(of(element('D', &["2", "1"])), diode());
+        assert_eq!(of(element('D', &["2", "1"])), schottky());
+        let plain = symbol("X1", &["K", "A"], &[]);
+        let simulated = element('D', &["2", "1"]);
+        assert_eq!(drawn("Lib", &plain, "X1", &simulated), diode());
         assert_eq!(of(element('D', &["1", "2"])), None);
         assert_eq!(of(element('V', &["2", "1"])), None);
         assert_eq!(of(element('X', &["1", "2"])), schottky());

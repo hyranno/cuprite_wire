@@ -104,7 +104,7 @@ names tell nothing. `kicad_part!` reads what they are from the library, and the 
   symbol has one of these in its name;
 - a **diode** with the pins `A` and `K` whose `Sim.Device` is `D`, or which is in the library `Diode` (a Zener or
   a unidirectional TVS diode too; not a DIAC). It is a Schottky diode if the keywords, the description or
-  the name of the original symbol say `Schottky`, unless it is simulated as a `D` element (rule 3).
+  the name of the original symbol say `Schottky`, also if it is simulated as a `D` element.
 
 A transistor or diode with more pins (a second collector, a dual transistor) and a MOSFET, for which the
 skin has no symbol, are boxes.
