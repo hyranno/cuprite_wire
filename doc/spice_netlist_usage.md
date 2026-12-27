@@ -215,6 +215,23 @@ Analyses and stimuli belong to the test, not to the circuit:
   pin or a global net. The parts of the macros have constants for the names
   (`Fuse::PARAM_TOPEN`, [`spice_part_macro.md`](spice_part_macro.md#1-options) section 1). A parameter the subcircuit does not have is an error of `to_spice`
   (`UnknownSpiceParam`, section 4.2), since ngspice would simulate the default without one.
+- **Another value in a `.model`**: `part.with_model_params([("Vto", "2.5")])` (`PartExt`) sets
+  parameters of the `.model` that the elements of the part name, for this part alone: a transistor at the
+  end of its spread, a diode with more leakage.
+
+  ```rust
+  // `sim: { library: "models/mosfets.lib", name: "2N7002" }`, with `.model 2N7002 VDMOS(Vto=2.0 Kp=0.2)`
+  let worst = c.instantiate_part(Mosfet2N7002::new().with_model_params([("Vto", "2.5")]));
+  ```
+
+  `to_spice` reads the library, and writes a copy of the model with these values into the deck, as
+  `2N7002_` and a hash; parts with the same values share it. A parameter that the model does not have is added. A
+  part without a `.model`, one simulated by a subcircuit (use `with_spice_params`) and a model that cannot
+  be read are errors (`InvalidModelParams`, section 4.2). Whether the type of the model has a parameter of this name is
+  known only to ngspice, which ignores another one with a warning (`Simulation::warnings`: `unrecognized parameter
+  (vtoo) - ignored`).
+  A copy that uses PSpice's functions or `T_MEASURED` makes ngspice read the whole deck in its PSpice mode, as
+  an inline model does (section 2).
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
   The `.control` block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and
@@ -646,7 +663,8 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `SpiceUnsupported` | `spice()` returns `None` |
 | `InvalidSpiceElement` | invalid device letter, suffix or arguments, relative include path, empty model, no elements, duplicate suffixes |
 | `InvalidRating` | a rating of a quantity that an element of the part does not have: power needs `R`, `D`, `Q`, `M`, `J`, `Z`, `S` or `X` elements, and a current or RMS current these, `C` or `L` ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
-| `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a missing parameter, or an expression; or on one where it has no effect: 0 with a tolerance in percent, or a first value replaced by a parameter such as `r=2k`; or an absolute one makes the value of an `R`, `C` or `L` element 0 or changes its sign ([`verification.md`](verification.md#5-tolerances) section 5) |
+| `InvalidTolerance` | a tolerance (`with_tolerance`, `with_param_tolerance`) is on a value an element does not have as a number: the value of an element other than `R`, `C`, `L`, `V`, `I`, a parameter that neither the element nor its `.model` sets, or an expression; or on one where it has no effect: 0 with a tolerance in percent, or a first value replaced by a parameter such as `r=2k`; or an absolute one makes the value of an `R`, `C` or `L` element 0 or changes its sign ([`verification.md`](verification.md#5-tolerances) section 5) |
+| `InvalidModelParams` | parameters of the `.model` (`with_model_params`) of a part without one, of one simulated by a subcircuit, or whose model is not found or its library cannot be read (section 3) |
 | `UnknownPinId` | an element, `unused_pins` or `ignored_pins` refers to a pin the part does not have |
 | `SpicePinUnmapped` | a pin is not used by the model (section 2) |
 | `UnknownSpiceParam` | an `X` element sets a parameter (`name=value`, e.g. by `with_spice_params`) its subcircuit does not have. Known are the parameters of the `.subckt` line and of `.param` lines in its body, and `m` (instances in parallel). An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_params` |

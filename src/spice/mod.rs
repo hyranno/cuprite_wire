@@ -13,6 +13,7 @@ pub mod ibis;
 mod library;
 pub mod location;
 pub mod measure;
+mod model;
 pub mod netlist;
 pub mod options;
 pub mod part;

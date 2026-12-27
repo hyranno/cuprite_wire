@@ -392,6 +392,15 @@ pub enum CircuitErrorKind {
         /// Why the value cannot be varied.
         reason: String,
     },
+    /// The parameters set in the `.model` of the part cannot be: it has none, it is a subcircuit, or its
+    /// library cannot be read
+    /// ([`PartExt::with_model_params`](crate::parts::PartExt::with_model_params)).
+    InvalidModelParams {
+        /// Reference designator of the part.
+        ref_name: String,
+        /// Why they cannot be set.
+        reason: String,
+    },
     /// A rating of the part is of a quantity its SPICE elements do not give
     /// ([`PartExt::with_ratings`](crate::parts::PartExt::with_ratings)).
     InvalidRating {
@@ -700,6 +709,7 @@ impl fmt::Display for CircuitErrorKind {
                 "{ref_name}: the SPICE model {model} of {library:?} cannot be used: {reason}"
             ),
             CircuitErrorKind::InvalidTolerance { ref_name, reason }
+            | CircuitErrorKind::InvalidModelParams { ref_name, reason }
             | CircuitErrorKind::InvalidRating { ref_name, reason } => {
                 write!(f, "{ref_name}: {reason}")
             }

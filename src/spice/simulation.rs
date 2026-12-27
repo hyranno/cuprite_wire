@@ -250,7 +250,8 @@ fn log_summary(log: &str) -> Vec<&str> {
 
 /// The warnings of ngspice in `log`, each once, in order: the lines starting with the word
 /// `warning` (`Warning: ...`, and `Warning : IC on non-existent node - x, ignored`, with the line
-/// of the deck ngspice names after it).
+/// of the deck ngspice names after it; and `Warning: Model issue on line 3 :`, with the `.model` and the
+/// parameters that it does not know, each on a line).
 fn log_warnings(log: &str) -> Vec<String> {
     let mut warnings: Vec<String> = Vec::new();
     let mut lines = log.lines().map(str::trim).peekable();
@@ -265,6 +266,15 @@ fn log_warnings(log: &str) -> Vec<String> {
         if let Some(detail) = lines.next_if(|next| next.starts_with("Please check line")) {
             warning.push_str(". ");
             warning.push_str(detail);
+        }
+        if line.contains("Model issue on line") {
+            let detail = |next: &&str| {
+                next.starts_with(".model") || next.starts_with("unrecognized parameter")
+            };
+            while let Some(detail) = lines.next_if(detail) {
+                warning.push_str("\n    ");
+                warning.push_str(detail);
+            }
         }
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -849,6 +859,10 @@ mod tests {
             Warning: Dynamic gmin stepping failed\n\
             Warning : IC on non-existent node - outt, ignored\n   \
             Please check line .ic v(outt)=1\n\
+            Warning: Model issue on line 3 :\n  \
+            .model m d(a=1 b=2) ...\n\
+            unrecognized parameter (a) - ignored\n\
+            unrecognized parameter (b) - ignored\n\n\
             warning: lowercase\n\
             Note: a Warning: inside a line\n\
             warnings: none\n\
@@ -859,6 +873,8 @@ mod tests {
                 "Warning: singular matrix:  check node mid",
                 "Warning: Dynamic gmin stepping failed",
                 "Warning : IC on non-existent node - outt, ignored. Please check line .ic v(outt)=1",
+                "Warning: Model issue on line 3 :\n    .model m d(a=1 b=2) ...\n    \
+                 unrecognized parameter (a) - ignored\n    unrecognized parameter (b) - ignored",
                 "warning: lowercase",
             ]
         );

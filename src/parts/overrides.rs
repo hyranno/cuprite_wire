@@ -11,7 +11,7 @@ use crate::{
     spice::{
         SpicePartInfo,
         devices::BehavioralModel,
-        part::{check_param, set_named, set_param},
+        part::{set_named, set_param, set_params},
         stress::{Quantity, Ratings, split_measured},
         variation::{Parameter, Tolerance, set_tolerance},
     },
@@ -55,6 +55,9 @@ pub struct PartOverrides {
     /// [`PartOverrides::spice`]: each replaces a parameter of that name in the arguments, or is
     /// appended.
     pub spice_params: Vec<(String, String)>,
+    /// Parameters set in the `.model` of every element of the SPICE description, after
+    /// [`PartOverrides::spice`]. See [`PartExt::with_model_params`].
+    pub model_params: Vec<(String, String)>,
     /// Tolerances of the values of the SPICE description, after [`PartOverrides::spice`]: each
     /// replaces the tolerance of the same [`Parameter`] of the description, or is added. See
     /// [`PartExt::with_tolerance`].
@@ -193,6 +196,9 @@ impl<N: PinNodes + 'static> Part for Overridden<N> {
             for element in elements {
                 for (name, value) in &self.overrides.spice_params {
                     element.args = set_param(&element.args, name, value);
+                }
+                for (name, value) in &self.overrides.model_params {
+                    set_named(&mut element.model_params, name, value.clone());
                 }
             }
         }
@@ -427,13 +433,51 @@ pub trait PartExt: IntoPart + Sized {
         params: impl IntoIterator<Item = (N, V)>,
     ) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
-        for (name, value) in params {
-            let (name, value) = (name.into(), value.into());
-            if let Err(message) = check_param(&name, &value) {
-                panic!("{message}");
-            }
-            set_named(&mut part.overrides.spice_params, &name, value);
-        }
+        set_params(&mut part.overrides.spice_params, params);
+        part
+    }
+    /// The part with the parameters `params` (`name`, `value`) set in the `.model` of its SPICE elements,
+    /// e.g. a transistor at the end of its spread. [`PartExt::with_spice_params`] sets those on the
+    /// line of the element instead.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     circuit::CircuitBuilder,
+    ///     parts::PartExt,
+    ///     spice::{ModelSource, SpiceElement, SpicePartInfo},
+    /// };
+    /// # use cuprite_wire::basic::DiodeSod123;
+    ///
+    /// let model = ModelSource::inline("1N4148", ".model 1N4148 D(Is=2.5n Rs=0.57 N=1.75)");
+    /// let diode = DiodeSod123::new("1N4148").with_spice(SpicePartInfo::element(
+    ///     SpiceElement::new('D', [DiodeSod123::A, DiodeSod123::K], "1N4148").with_model(model),
+    /// ));
+    /// // One with more leakage. The others keep the model as it is.
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(diode.with_model_params([("Is", "10n")]));
+    /// ```
+    ///
+    /// When the SPICE netlist is made, the model is copied into the deck under another name
+    /// (`1N4148_` and a hash), which parts with the same parameters share. A parameter of the same name is
+    /// replaced (case-insensitively), the others are added. The model may be written in place
+    /// ([`ModelSource::inline`](crate::spice::ModelSource::inline)) or in a library, which is read
+    /// then. An element without a model (`R1 a b 1k`) stays as it is.
+    ///
+    /// It is the error [`InvalidModelParams`](crate::error::CircuitErrorKind::InvalidModelParams) if the
+    /// part has no `.model`, it cannot be read, or an element is a subcircuit, whose
+    /// parameters [`PartExt::with_spice_params`] sets. A name that the type of the model does not have is
+    /// only a warning of ngspice
+    /// ([`Simulation::warnings`](crate::spice::Simulation::warnings)).
+    ///
+    /// # Panics
+    /// As [`PartExt::with_spice_params`].
+    #[track_caller]
+    fn with_model_params<N: Into<String>, V: Into<String>>(
+        self,
+        params: impl IntoIterator<Item = (N, V)>,
+    ) -> Overridden<Self::Pins> {
+        let mut part = self.into_overridden();
+        set_params(&mut part.overrides.model_params, params);
         part
     }
     /// The part with the tolerance `tolerance` on its value (the first argument of an `R`, `C` or
@@ -468,8 +512,9 @@ pub trait PartExt: IntoPart + Sized {
     }
     /// The part with the tolerance `tolerance` on the parameter `name` (`name=value` in the
     /// arguments of its SPICE elements, case-insensitively), e.g. a parameter set with
-    /// [`PartExt::with_spice_params`] or a parameter of a subcircuit. Every element must have
-    /// the parameter, with a number as the value, which is checked when the SPICE netlist is made.
+    /// [`PartExt::with_spice_params`] or a parameter of a subcircuit. One that is not there is looked for in
+    /// the `.model` of the element, also in a library (`Vto=2.0`), and varied in a copy of it, as
+    /// [`PartExt::with_model_params`] makes one. Every element must have the parameter, with a number as the value, which is checked when the SPICE netlist is made.
     /// A parameter of 0, such as an offset voltage or a temperature coefficient, needs a
     /// [`Tolerance::absolute`].
     ///

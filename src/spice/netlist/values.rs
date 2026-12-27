@@ -5,12 +5,14 @@ use crate::{
     error::{CircuitWarning, CircuitWarningKind, warn},
     spice::{
         analysis::PartRef,
+        model::{copy_name, sets_param, with_word, written_model},
         spice_number,
         value::parse_spice_number,
         variation::{Adjustment, ChangeError, Parameter, Tolerance, Toleranced},
     },
 };
-use cuprite_wire_kicad_lib::spice_lib::instance_args;
+use cuprite_wire_kicad_lib::spice_lib::ModelStatement;
+use std::collections::BTreeMap;
 
 /// A value with a tolerance and where it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,20 +21,30 @@ pub(super) struct TolerancedValue {
     pub(super) places: Vec<ValuePlace>,
 }
 
-/// Where a value is written in the arguments of an element.
+/// Where a value is written: in the arguments of an element, or in its `.model`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ValuePlace {
     /// The index of the element in [`SpiceNetlist::elements`].
     element: usize,
-    /// The index of the token in the arguments split at whitespace; their number for a parameter
-    /// to be added.
-    token: usize,
-    /// Written before the number in the token: `name=` for a parameter, empty for the value.
-    prefix: String,
+    target: Target,
     /// The nominal value.
     nominal: f64,
     /// Whether it is the value of an `R`, `C` or `L` element, whose sign must stay.
     keeps_sign: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    /// A token of the arguments.
+    Argument {
+        /// The index of the token in the arguments split at whitespace; their number for a parameter
+        /// to be added.
+        token: usize,
+        /// Written before the number in the token: `name=` for a parameter, empty for the value.
+        prefix: String,
+    },
+    /// The parameter of this name of the `.model` that the arguments name.
+    Model(String),
 }
 
 impl ValuePlace {
@@ -72,16 +84,45 @@ impl ValuePlace {
         Ok(())
     }
 
-    /// Writes `value` at this place of `elements`.
-    pub(super) fn write(&self, value: f64, elements: &mut [SpiceLine]) {
-        let args = &mut elements[self.element].args;
-        let text = format!("{}{}", self.prefix, spice_number(value));
-        let mut tokens: Vec<&str> = args.split_whitespace().collect();
-        match tokens.get_mut(self.token) {
-            Some(token) => *token = &text,
-            None => tokens.push(&text),
+    /// Writes `value` at this place of `netlist`. Only this element gets it: in a `.model`, which other
+    /// elements may name too, it is written into a copy.
+    pub(super) fn write(&self, value: f64, netlist: &mut SpiceNetlist) {
+        let line = &mut netlist.elements[self.element];
+        match &self.target {
+            Target::Argument { token, prefix } => {
+                let text = format!("{prefix}{}", spice_number(value));
+                let mut tokens: Vec<&str> = line.args.split_whitespace().collect();
+                match tokens.get_mut(*token) {
+                    Some(token) => *token = &text,
+                    None => tokens.push(&text),
+                }
+                line.args = tokens.join(" ");
+            }
+            Target::Model(parameter) => {
+                let (word, model) = (line.model(&netlist.models))
+                    .expect("the place was found in the model, and its copies stay in the deck");
+                let model = model.with_param(parameter, &spice_number(value));
+                let original = (line.original_model.take()).unwrap_or_else(|| {
+                    let name = line.args.split_whitespace().nth(word);
+                    name.expect("the word names the model").to_string()
+                });
+                // Another name if a different model has it, as it is only a hash.
+                let (name, text) = (0..=u8::MAX)
+                    .map(|attempt| {
+                        let name = copy_name(&original, &model, attempt);
+                        let text = model.with_name(&name).text().to_string();
+                        (name, text)
+                    })
+                    .find(|(name, text)| {
+                        let used = netlist.models.get(&name.to_ascii_lowercase());
+                        used.is_none_or(|used| used == text)
+                    })
+                    .expect("one of the names is free");
+                netlist.models.insert(name.to_ascii_lowercase(), text);
+                line.args = with_word(&line.args, word, &name);
+                line.original_model = Some(original);
+            }
         }
-        *args = tokens.join(" ");
     }
 }
 
@@ -96,8 +137,8 @@ enum NoPlace {
     Device(char),
     /// The element of this device lacks its value.
     Missing(char),
-    /// The arguments do not set the parameter.
-    NoParameter(String),
+    /// Neither the arguments nor the `.model` set the parameter.
+    NoParameter(char, String),
     /// The text is not a number.
     NotANumber(Parameter, String),
 }
@@ -115,9 +156,10 @@ impl NoPlace {
                  (give the tolerance of a named parameter)"
             ),
             NoPlace::Missing(device) => format!("the {device} element has no value"),
-            NoPlace::NoParameter(name) => format!(
+            NoPlace::NoParameter(device, name) => format!(
                 "the element has no parameter {name:?} to vary (set it with \
-                 `PartExt::with_spice_params`)"
+                 `PartExt::with_spice_params`{})",
+                or_in_model(device)
             ),
             NoPlace::NotANumber(parameter, text) => {
                 format!("the {parameter} {text:?} is not a number, so it cannot be varied")
@@ -136,9 +178,10 @@ impl NoPlace {
                 "only an R, C, L, V or I element has a value, not {device} (change a named parameter)"
             ),
             NoPlace::Missing(device) => format!("the {device} element has no value"),
-            NoPlace::NoParameter(name) => format!(
+            NoPlace::NoParameter(device, name) => format!(
                 "its element sets no `{name}=...`, and no such parameter of its model is \
-                 known (set it with `PartExt::with_spice_params` if there is one)"
+                 known (set it with `PartExt::with_spice_params` if there is one{})",
+                or_in_model(device)
             ),
             NoPlace::NotANumber(_, text) => {
                 format!("{text:?} is not a number, so it cannot be changed")
@@ -147,29 +190,48 @@ impl NoPlace {
     }
 }
 
-/// Finds `parameter` in the arguments `args` of the element `element` of `device`, and checks that
-/// `tolerance` can vary it.
+/// The other way to set a parameter, for a message about an element of `device`, whose parameters are
+/// mostly those of a `.model`.
+fn or_in_model(device: char) -> &'static str {
+    match device {
+        'D' | 'Q' | 'M' | 'J' | 'Z' | 'S' | 'W' => {
+            ", or in its `.model`, also of a library, with `with_model_params`"
+        }
+        _ => "",
+    }
+}
+
+/// Finds `parameter` in the arguments `args` of the element `element` of `device`, or in its `model`, and
+/// checks that `tolerance` can vary it.
 pub(super) fn find_value(
     element: usize,
     device: char,
     args: &str,
+    model: Option<&ModelStatement>,
     parameter: &Parameter,
     tolerance: &Tolerance,
 ) -> Result<ValuePlace, String> {
-    let place = locate(element, device, args, parameter).map_err(NoPlace::for_tolerance)?;
+    let place = locate(element, device, args, model, parameter).map_err(NoPlace::for_tolerance)?;
     place
         .check_tolerance(tolerance)
         .map_err(|reason| format!("the {parameter} is {reason}"))?;
     Ok(place)
 }
 
-/// Finds `parameter` in the arguments `args` of the element `element` of `device`.
+/// Finds `parameter` in the arguments `args` of the element `element` of `device`, or else in its
+/// `model`.
 fn locate(
     element: usize,
     device: char,
     args: &str,
+    model: Option<&ModelStatement>,
     parameter: &Parameter,
 ) -> Result<ValuePlace, NoPlace> {
+    let number = |text: &str| {
+        parse_spice_number(text)
+            .filter(|nominal| nominal.is_finite())
+            .ok_or_else(|| NoPlace::NotANumber(parameter.clone(), text.to_string()))
+    };
     let tokens: Vec<&str> = args.split_whitespace().collect();
     let (token, prefix, text) = match parameter {
         Parameter::Value => {
@@ -185,19 +247,30 @@ fn locate(
             let text = tokens.get(token).ok_or(NoPlace::Missing(device))?;
             (token, String::new(), *text)
         }
-        Parameter::Named(name) => tokens
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| {
+        Parameter::Named(name) => {
+            let argument = tokens.iter().enumerate().find_map(|(i, t)| {
                 let (key, value) = t.split_once('=')?;
                 key.eq_ignore_ascii_case(name)
                     .then(|| (i, format!("{key}="), value))
-            })
-            .ok_or_else(|| NoPlace::NoParameter(name.clone()))?,
+            });
+            match argument {
+                Some(argument) => argument,
+                None => {
+                    let text = model
+                        .filter(|_| !sets_param(args, name))
+                        .and_then(|model| model.param(name))
+                        .ok_or_else(|| NoPlace::NoParameter(device, name.clone()))?;
+                    return Ok(ValuePlace {
+                        element,
+                        target: Target::Model(name.clone()),
+                        nominal: number(text)?,
+                        keeps_sign: false,
+                    });
+                }
+            }
+        }
     };
-    let nominal = parse_spice_number(text)
-        .filter(|nominal| nominal.is_finite())
-        .ok_or_else(|| NoPlace::NotANumber(parameter.clone(), text.to_string()))?;
+    let nominal = number(text)?;
     let gives_value = match parameter {
         Parameter::Value => true,
         Parameter::Named(name) => {
@@ -206,8 +279,7 @@ fn locate(
     };
     Ok(ValuePlace {
         element,
-        token,
-        prefix,
+        target: Target::Argument { token, prefix },
         nominal,
         keeps_sign: gives_value && matches!(device, 'R' | 'C' | 'L'),
     })
@@ -244,42 +316,62 @@ pub(super) fn value_parameter<'a>(device: char, tokens: &[&'a str]) -> Option<&'
 }
 
 impl SpiceLine {
+    /// The device letter.
+    fn device(&self) -> char {
+        self.name.chars().next().unwrap_or_default()
+    }
+
+    /// The `.model` that it names, if it is one of `models`, and the index of its name in the arguments.
+    fn model(&self, models: &BTreeMap<String, String>) -> Option<(usize, ModelStatement)> {
+        written_model(self.device(), &self.args, |name| {
+            models.get(&name.to_ascii_lowercase()).map(String::as_str)
+        })
+    }
+
     /// Where to write `parameter` of this element, which has the index `index`: its place in the
-    /// arguments, or after them for a parameter of the subcircuit that keeps its default.
-    fn place_to_change(&self, index: usize, parameter: &Parameter) -> Result<ValuePlace, NoPlace> {
-        let device = self.name.chars().next().unwrap_or_default();
-        let missing = match locate(index, device, &self.args, parameter) {
-            Err(NoPlace::NoParameter(name)) => name,
+    /// arguments, in its `model`, or after the arguments for a parameter of the subcircuit that keeps its
+    /// default.
+    fn place_to_change(
+        &self,
+        index: usize,
+        model: Option<&ModelStatement>,
+        parameter: &Parameter,
+    ) -> Result<ValuePlace, NoPlace> {
+        let missing = match locate(index, self.device(), &self.args, model, parameter) {
+            Err(NoPlace::NoParameter(_, name)) => name,
             found => return found,
         };
         let known =
             (self.known_params.iter().flatten()).find(|known| known.eq_ignore_ascii_case(&missing));
         // Set in a form that `locate` does not read (`a = 1`, `PARAMS:a=1`).
-        let is_set = instance_args(&self.args)
-            .is_some_and(|(_, set)| set.iter().any(|name| name.eq_ignore_ascii_case(&missing)));
+        let is_set = sets_param(&self.args, &missing);
         match known {
             Some(name) if !is_set => Ok(ValuePlace {
                 element: index,
-                token: self.args.split_whitespace().count(),
-                prefix: format!("{name}="),
+                target: Target::Argument {
+                    token: self.args.split_whitespace().count(),
+                    prefix: format!("{name}="),
+                },
                 // Only the new value is used.
                 nominal: 0.0,
                 keeps_sign: false,
             }),
-            _ => Err(NoPlace::NoParameter(missing)),
+            _ => Err(NoPlace::NoParameter(self.device(), missing)),
         }
     }
 
-    /// The parameters that may be in the arguments of this element, whether they can be changed or not.
-    fn parameters(&self) -> impl Iterator<Item = Parameter> {
+    /// The parameters that may be in the arguments of this element or in its `model`, whether they can be
+    /// changed or not.
+    fn parameters(&self, model: Option<&ModelStatement>) -> Vec<Parameter> {
         let set = (self.args.split_whitespace())
             .filter_map(|token| token.split_once('='))
             .map(|(name, _)| name);
         let known = self.known_params.iter().flatten().map(String::as_str);
-        std::iter::once(Parameter::Value).chain(
-            set.chain(known)
-                .map(|name| Parameter::Named(name.to_string())),
-        )
+        let in_model = (model.into_iter()).flat_map(|model| model.params().map(|(name, _)| name));
+        let named = set.chain(known).chain(in_model);
+        std::iter::once(Parameter::Value)
+            .chain(named.map(|name| Parameter::Named(name.to_string())))
+            .collect()
     }
 }
 
@@ -291,7 +383,9 @@ impl SpiceNetlist {
     /// `part` is an instantiated part (`&r`) or, for one inside a subcircuit, its instance path
     /// ([`PartRef`]). The value is found as for a tolerance
     /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)): every element of the
-    /// part gets it. A parameter of a subcircuit that keeps its default is added to the element.
+    /// part gets it. A parameter of a subcircuit that keeps its default is added to the element. One of a
+    /// `.model` written into the deck is changed in a copy of it; for that of a library, set the parameter with
+    /// [`PartExt::with_model_params`](crate::parts::PartExt::with_model_params), which copies it.
     ///
     /// ```
     /// use cuprite_wire::{
@@ -342,7 +436,9 @@ impl SpiceNetlist {
         };
         let mut places = Vec::new();
         for index in elements.clone() {
-            match self.elements[index].place_to_change(index, &parameter) {
+            let line = &self.elements[index];
+            let model = line.model(&self.models).map(|(_, model)| model);
+            match line.place_to_change(index, model.as_ref(), &parameter) {
                 Ok(place) => places.push(ValuePlace {
                     nominal: value,
                     ..place
@@ -368,7 +464,7 @@ impl SpiceNetlist {
 
         let mut netlist = self.clone();
         for place in &places {
-            place.write(value, &mut netlist.elements);
+            place.write(value, &mut netlist);
         }
         let toleranced = netlist.tolerances.iter_mut().find(|toleranced| {
             let item = &toleranced.item;
@@ -431,12 +527,20 @@ impl SpiceNetlist {
     /// The values that can be changed in all the elements at `elements`, those of one part.
     fn changeable(&self, elements: std::ops::Range<usize>) -> Vec<Parameter> {
         let mut changeable: Vec<Parameter> = Vec::new();
-        let first = self.elements[elements.clone()].first();
-        for parameter in first.into_iter().flat_map(SpiceLine::parameters) {
-            let in_all = (elements.clone()).all(|index| {
-                self.elements[index]
-                    .place_to_change(index, &parameter)
-                    .is_ok()
+        let lines: Vec<(usize, &SpiceLine, Option<ModelStatement>)> = elements
+            .map(|index| {
+                let line = &self.elements[index];
+                (
+                    index,
+                    line,
+                    line.model(&self.models).map(|(_, model)| model),
+                )
+            })
+            .collect();
+        let first = lines.first().into_iter();
+        for parameter in first.flat_map(|(_, line, model)| line.parameters(model.as_ref())) {
+            let in_all = lines.iter().all(|(index, line, model)| {
+                (line.place_to_change(*index, model.as_ref(), &parameter)).is_ok()
             });
             if in_all && !changeable.iter().any(|known| known.matches(&parameter)) {
                 changeable.push(parameter);

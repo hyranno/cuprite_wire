@@ -531,14 +531,14 @@ let deck = netlist.vary(&corner).deck();
 | `with_distribution(Distribution::gaussian(s))` | normally distributed, centred on the middle of the range, each half `s` standard deviations wide, cut at the ends; the default is uniform. Only Monte Carlo samples use the distribution: corners are the ends of the range |
 | `low()`, `high()` | the `Adjustment` to the ends: `Factor(1 + low / 100)`, or `Offset(low)` of an absolute tolerance |
 | `PartExt::with_tolerance(t)` | a tolerance on the value: the first argument of an `R`, `C` or `L` element, the DC value of a `V` or `I` element |
-| `PartExt::with_param_tolerance(name, t)` | a tolerance on the parameter `name=value` of the elements (case-insensitively), e.g. one set by `with_spice_params` |
+| `PartExt::with_param_tolerance(name, t)` | a tolerance on the parameter `name=value` of the elements (case-insensitively), e.g. one set by `with_spice_params`, or else of their `.model` |
 | `SpicePartInfo::with_tolerance(t)`, `with_param_tolerance` | a tolerance given by a part type to all its instances; `PartExt` replaces it per instance |
 | `SpiceNetlist::tolerances()` | the values with a tolerance (`Toleranced`: `instance`, `parameter`, `tolerance`), sorted by the instance path |
 | `SpiceNetlist::vary(&variation)` | the netlist with each value changed by its `Adjustment` in the `Variation` (keyed by instance path and `Parameter`), the others nominal. A number is a factor, `Adjustment::Offset(x)` adds `x` |
 
 The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
 trace of the part if a value is not a number in the elements (an expression such as `{2*k}`, a
-parameter the elements do not have, or the value of an element other than `R`, `C`, `L`, `V` and
+parameter that neither the elements nor their `.model` set, or the value of an element other than `R`, `C`, `L`, `V` and
 `I`), or if the tolerance could not change what is simulated: the value is 0 and the tolerance in
 percent, or a parameter gives it in place of the first argument (`1k r=2k`, where ngspice uses 2k;
 give `r` the tolerance). An absolute tolerance must not make the value of an `R`, `C` or `L`
@@ -583,6 +583,17 @@ The model of a vendor seldom has a parameter for its offset: put a source of 0 V
 in series with an input instead, as `vos` above. A temperature coefficient changes nothing at the
 nominal temperature of ngspice (27 °C), so run the samples `with_temperatures` (section 6).
 
+A parameter of the `.model` of a part takes a tolerance too, also if the model is in a library, whether it
+is 0 or not:
+
+```rust
+// The threshold of a 2N7002: 2.0 V in the model, 1.0 V to 2.5 V in the datasheet.
+let q1 = Mosfet2N7002::new().with_param_tolerance("Vto", Tolerance::absolute(-1.0, 0.5));
+```
+
+The model must set the parameter, as its default is not known; `with_model_params` adds it. Each part
+varies on its own, though they name the same model.
+
 ### 5.2 What a tolerance does not vary
 
 The tolerance of a source varies its DC value, which `Op`, `Dc` and `Ac` use. A transient analysis
@@ -614,7 +625,9 @@ let corners = Samples::corners(&netlist);
 | a certain other value: an alternative part, a mistake in a document, a sweep of a parameter | `with_changed` |
 
 The value is found as for a tolerance, and every element of the part gets it. A parameter of a
-subcircuit that keeps its default is added to the element. A tolerance stays and applies to the
+subcircuit that keeps its default is added to the element. One of a `.model` is changed for this part alone
+if the model is in the deck, which that of a library is only with a `with_model_params` or a tolerance on one of its
+parameters. A tolerance stays and applies to the
 new value: `Samples::corners` above takes ±1 % of 56 kΩ if the part has 1 %. The value is a number,
 not a text: `56e3`, not `"56k"`.
 

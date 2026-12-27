@@ -23,7 +23,7 @@ use crate::{
         analysis::{Given, GivenPart, ProbeError},
         library,
         location::{self, NodePart},
-        spice_path,
+        model, spice_path,
         stress::{Ratings, check_ratings},
         terminals::{self, Names, Terminal},
         variation::{Parameter, Tolerance, Toleranced, Variation},
@@ -116,8 +116,8 @@ pub struct SpiceNetlist {
     includes: BTreeSet<PathBuf>,
     /// Dialects of the models, with whether the model is inline (selecting ngspice's compatibility mode).
     dialects: BTreeSet<(SpiceDialect, bool)>,
-    /// Inline model definitions, sorted by name (case-insensitively).
-    models: Vec<String>,
+    /// Inline model definitions, by their names in lowercase.
+    models: BTreeMap<String, String>,
     elements: Vec<SpiceLine>,
     /// SPICE node name of each net used by an element, keyed by the net name.
     nodes: BTreeMap<String, String>,
@@ -231,6 +231,8 @@ struct SpiceLine {
     name: String,
     nodes: Vec<String>,
     args: String,
+    /// [`SpiceElement::original_model`].
+    original_model: Option<String>,
     /// The parameters that `args` may set, if it is an instance of a subcircuit whose parameters
     /// are known.
     known_params: Option<Vec<String>>,
@@ -258,6 +260,8 @@ struct PendingLine<'a> {
     name: String,
     nets: Vec<usize>,
     args: String,
+    /// [`SpiceLine::original_model`].
+    original_model: Option<String>,
     /// [`SpiceLine::known_params`].
     known_params: Option<Vec<String>>,
     /// The pins on ports named `GND`.
@@ -512,7 +516,15 @@ impl<'a> Conversion<'a> {
                 .zip(self.lines.len()..)
                 .map(|(element, index)| {
                     let args = element.args.trim();
-                    find_value(index, element.device, args, &parameter, &tolerance)
+                    let model = element.written_model();
+                    find_value(
+                        index,
+                        element.device,
+                        args,
+                        model.as_ref(),
+                        &parameter,
+                        &tolerance,
+                    )
                 })
                 .collect::<Result<Vec<_>, String>>();
             match places {
@@ -557,6 +569,7 @@ impl<'a> Conversion<'a> {
                 name: name.clone(),
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
+                original_model: element.original_model.clone(),
                 known_params: element.known_params(),
                 gnd_ports: gnd_ports(component, element, &net),
                 inner_gnd: (element.inner_gnd_ports().into_iter())
@@ -679,10 +692,8 @@ impl Netlist {
                 title: env!("CARGO_PKG_NAME").to_string(),
                 includes: models.includes,
                 dialects: models.dialects,
-                models: models
-                    .inline
-                    .into_values()
-                    .map(|model| model.text)
+                models: (models.inline.into_iter())
+                    .map(|(name, model)| (name, model.text))
                     .collect(),
                 elements: elements.lines,
                 nodes,
@@ -890,6 +901,7 @@ impl Elements {
                 name: line.name,
                 nodes: line_nodes,
                 args: line.args,
+                original_model: line.original_model,
                 known_params: line.known_params,
                 terminals,
             };
@@ -924,16 +936,18 @@ fn check_component(
             .collect()
     };
     let unsupported = |ref_name| CircuitErrorKind::SpiceUnsupported { ref_name };
-    let info = component.checked_info(info, unsupported, check, errors)?;
+    let mut info = component.checked_info(info, unsupported, check, errors)?;
     let SpicePartInfo::Elements { elements, .. } = &info else {
         return Some(info);
     };
-    if elements.iter().all(|element| element.library.is_none()) {
-        return Some(info);
+    if elements.iter().any(|element| element.library.is_some()) {
+        let (resolved, mut problems) = library::resolve(info, &component.ref_name, &component.pins);
+        if problems.is_empty() {
+            problems = check(&resolved);
+        }
+        info = component.checked_info(Some(resolved), unsupported, |_| problems, errors)?;
     }
-    let (info, problems) = library::resolve(info, &component.ref_name, &component.pins);
-    let resolved = problems.is_empty().then_some(&info);
-    let problems = resolved.map_or(problems, check);
+    let problems = model::resolve(&mut info, &component.ref_name);
     component.checked_info(Some(info), unsupported, |_| problems, errors)
 }
 
@@ -1276,7 +1290,7 @@ impl SpiceNetlist {
                 let varied = place
                     .adjusted(adjustment)
                     .unwrap_or_else(|reason| panic!("the {parameter} of {instance} is {reason}"));
-                place.write(varied, &mut netlist.elements);
+                place.write(varied, &mut netlist);
             }
         }
         netlist
@@ -1296,7 +1310,7 @@ impl SpiceNetlist {
         for path in &self.includes {
             writeln!(f, ".include \"{}\"", spice_path(path))?;
         }
-        for model in &self.models {
+        for model in self.models.values() {
             writeln!(f, "{model}")?;
         }
         for element in &self.elements {
