@@ -4,7 +4,7 @@
 //!
 //! [`DeviceModel::step`]: super::DeviceModel::step
 
-use super::DeviceIo;
+use super::{DeviceIo, DrivenPinRef, LevelPinRef, PinRef};
 use crate::spice::digital::Level;
 
 /// Whether `time` has reached `target`, allowing for the rounding of breakpoints by ngspice: the
@@ -133,7 +133,7 @@ impl Adc {
     /// # Panics
     /// If `bits` is not in 1..=31 or `reference` is not positive.
     #[track_caller]
-    pub fn new(pin: impl Into<String>, bits: u32, reference: f64) -> Self {
+    pub fn new(pin: impl PinRef + Into<String>, bits: u32, reference: f64) -> Self {
         check_converter(bits, reference);
         Adc {
             pin: pin.into(),
@@ -193,7 +193,7 @@ impl Dac {
     /// # Panics
     /// If `bits` is not in 1..=31 or `reference` is not positive.
     #[track_caller]
-    pub fn new(pin: impl Into<String>, bits: u32, reference: f64) -> Self {
+    pub fn new(pin: impl DrivenPinRef + Into<String>, bits: u32, reference: f64) -> Self {
         check_converter(bits, reference);
         Dac {
             pin: pin.into(),
@@ -309,7 +309,7 @@ impl Pwm {
     /// # Panics
     /// As [`Periodic::new`].
     #[track_caller]
-    pub fn new(pin: impl Into<String>, period: f64, start: f64) -> Self {
+    pub fn new(pin: impl LevelPinRef + Into<String>, period: f64, start: f64) -> Self {
         Pwm {
             pin: pin.into(),
             timer: Periodic::new(period, start),

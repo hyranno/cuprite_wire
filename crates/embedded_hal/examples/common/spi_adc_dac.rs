@@ -18,7 +18,8 @@ use cuprite_wire::{
         IndependentSource, Waveform,
         analysis::Tran,
         cosim::{
-            CosimDevice, DeviceBench, DeviceIo, DeviceModel, DeviceModels, peripherals::Periodic,
+            DeviceBench, DeviceIo, DeviceModel, DeviceModels, DevicePins, TypedDevice,
+            peripherals::Periodic,
         },
         digital::{InputCharacteristics, Level, OutputCharacteristics, Pull},
     },
@@ -38,10 +39,31 @@ pub mod protocol {
     pub const REFERENCE: f64 = 2.5;
 }
 
+/// The pins of the microcontroller.
+#[derive(DevicePins)]
+pub struct Mcu {
+    drdy: InputCharacteristics,
+    led: OutputCharacteristics,
+}
+
+/// The pins of the ADC.
+#[derive(DevicePins)]
+struct Adc {
+    ain: InputCharacteristics,
+    /// Open drain: low when the data is ready.
+    drdy: (OutputCharacteristics, InputCharacteristics),
+}
+
+/// The pins of the DAC.
+#[derive(DevicePins)]
+struct Dac {
+    out: OutputCharacteristics,
+}
+
 /// The clock of the SPI bus, in hertz.
 const CLOCK: f64 = 8e6;
 
-/// A 24-bit delta-sigma ADC (device `adc`: input `ain`, open-drain `drdy`). Once started, it
+/// A 24-bit delta-sigma ADC (device `adc`, [`Adc`]). Once started, it
 /// converts the average of `ain` over each `period`, drives DRDY low when the data is ready and
 /// releases it when the data is read (the MCU's pull-up holds it high, from power-on).
 struct DeltaSigmaAdc {
@@ -77,7 +99,7 @@ impl SpiChip for DeltaSigmaAdc {
             return;
         };
         // The trapezoid between the accepted points.
-        let (time, volts) = (io.time(), io.voltage("ain"));
+        let (time, volts) = (io.time(), io.voltage(Adc::AIN));
         self.integral += (self.last.1 + volts) / 2.0 * (time - self.last.0);
         self.last = (time, volts);
         if timer.due(io) {
@@ -86,7 +108,7 @@ impl SpiChip for DeltaSigmaAdc {
             let code = (average / protocol::REFERENCE * full_scale).floor();
             self.code = code.clamp(0.0, full_scale - 1.0) as u32;
             self.integral = 0.0;
-            io.set("drdy", Level::Low);
+            io.set(Adc::DRDY, Level::Low);
         }
     }
 
@@ -99,29 +121,29 @@ impl SpiChip for DeltaSigmaAdc {
                 timer.due(io);
                 self.timer = Some(timer);
                 self.integral = 0.0;
-                self.last = (now, io.voltage("ain"));
+                self.last = (now, io.voltage(Adc::AIN));
             }
             // The data follows the command.
             [protocol::READ_DATA, _, _, _] => {
                 miso[1..].copy_from_slice(&self.code.to_be_bytes()[1..]);
-                io.set("drdy", Level::HiZ);
+                io.set(Adc::DRDY, Level::HiZ);
             }
             _ => panic!("unknown ADC command: {mosi:02x?}"),
         });
     }
 }
 
-/// A 16-bit DAC (device `dac`: output `out`).
-struct Dac;
+/// A 16-bit DAC (device `dac`, [`Dac`]).
+struct VoltageDac;
 
-impl SpiChip for Dac {
+impl SpiChip for VoltageDac {
     fn transaction(&mut self, io: &mut DeviceIo<'_>, operations: &mut [Operation<'_, u8>]) {
         full_duplex(operations, 0x00, |mosi, _| {
             let [protocol::WRITE_UPDATE, high, low] = *mosi else {
                 panic!("unknown DAC command: {mosi:02x?}");
             };
             let code = u16::from_be_bytes([high, low]);
-            io.set_voltage("out", f64::from(code) / 65536.0 * protocol::REFERENCE);
+            io.set_voltage(Dac::OUT, f64::from(code) / 65536.0 * protocol::REFERENCE);
         });
     }
 }
@@ -140,30 +162,35 @@ impl Chips {
         let board = Board::new();
         Chips {
             adc: board.spi_device("adc", CLOCK, DeltaSigmaAdc::new(10e-6)),
-            dac: board.spi_device("dac", CLOCK, Dac),
-            drdy: board.input_pin("drdy"),
+            dac: board.spi_device("dac", CLOCK, VoltageDac),
+            drdy: board.input_pin(Mcu::DRDY),
             board,
         }
     }
 }
 
 /// The devices of the microcontroller, the ADC and the DAC.
-fn devices() -> [CosimDevice; 3] {
+fn devices() -> (
+    TypedDevice<McuNodes>,
+    TypedDevice<AdcNodes>,
+    TypedDevice<DacNodes>,
+) {
     let (input, output) = (
         InputCharacteristics::cmos(3.3),
         OutputCharacteristics::cmos(3.3),
     );
     // DRDY is open drain (a bidirectional pin starts released), pulled up by the MCU's pin.
     let pulled_up = input.clone().with_pull(Pull::up(3.3, 50e3));
-    [
-        CosimDevice::new("mcu")
-            .input("drdy", pulled_up)
-            .output("led", output.clone()),
-        CosimDevice::new("adc")
-            .input("ain", input.clone())
-            .bidirectional("drdy", output.clone(), input),
-        CosimDevice::new("dac").output("out", output),
-    ]
+    let mcu = Mcu {
+        drdy: pulled_up,
+        led: output.clone(),
+    };
+    let adc = Adc {
+        ain: input.clone(),
+        drdy: (output.clone(), input),
+    };
+    let dac = Dac { out: output };
+    (mcu.device("mcu"), adc.device("adc"), dac.device("dac"))
 }
 
 /// `ain` ramps from 0 V to `RAMP.1` volts over `RAMP.0` seconds.
@@ -183,12 +210,14 @@ pub fn run_without_circuit(
     board: &Board,
     mcu: &mut dyn DeviceModel,
 ) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
-    let bench = DeviceBench::new(devices()).connect(("adc", "drdy"), ("mcu", "drdy"));
+    let (mcu_device, adc, dac) = devices();
+    let bench = DeviceBench::new([mcu_device.into(), adc.into(), dac.into()])
+        .connect(("adc", Adc::DRDY), ("mcu", Mcu::DRDY));
     let models = DeviceModels::new().with_peers("mcu", &board.peer_devices(), mcu);
     let result = bench.run(stop, models, |io| {
-        io.set_voltage("adc", "ain", RAMP.1 * io.time() / RAMP.0);
+        io.set_voltage("adc", Adc::AIN, RAMP.1 * io.time() / RAMP.0);
     })?;
-    let out = result.signal("dac", "out");
+    let out = result.signal("dac", Dac::OUT);
     times
         .iter()
         .map(|&time| out.value_at(time).ok_or("out of the run".into()))
@@ -203,23 +232,20 @@ pub fn run(
     mcu: &mut dyn DeviceModel,
 ) -> Result<Vec<f64>, Box<dyn std::error::Error>> {
     let mut bench = CircuitBuilder::new();
-    let [mcu_device, adc, dac] = devices().map(|device| bench.instantiate_part(device));
+    let (mcu_device, adc, dac) = devices();
+    let mcu_device = bench.instantiate_part(mcu_device);
+    let (adc, dac) = (bench.instantiate_part(adc), bench.instantiate_part(dac));
     let ramp = bench.instantiate_part(
         IndependentSource::voltage(0.0).with_waveform(Waveform::Pwl(vec![(0.0, 0.0), RAMP])),
     );
-    bench.connect(ramp.p, adc["ain"]);
-    bench.connect(adc["drdy"], mcu_device["drdy"]);
-    bench.label(mcu_device["led"], NetLabel::local("LED"));
-    for gnd in [
-        mcu_device[CosimDevice::GND],
-        adc[CosimDevice::GND],
-        dac[CosimDevice::GND],
-        ramp.n,
-    ] {
+    bench.connect(ramp.p, adc.ain);
+    bench.connect(adc.drdy, mcu_device.drdy);
+    bench.label(mcu_device.led, NetLabel::local("LED"));
+    for gnd in [mcu_device.gnd, adc.gnd, dac.gnd, ramp.n] {
         bench.label(gnd, NetLabel::global("GND"));
     }
     let deck = bench.build(&()).to_netlist()?.to_spice()?.deck();
-    let out = deck.voltage(dac["out"])?;
+    let out = deck.voltage(dac.out)?;
     let tran = Tran::new(1e-6, stop).probe(&out);
     let deck = deck.analysis(&tran);
 

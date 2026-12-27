@@ -33,7 +33,10 @@ use cuprite_wire::{
     naming::NetLabel,
     spice::{
         analysis::Tran,
-        cosim::{CosimDevice, DeviceIo, DeviceModel, DeviceModels, peripherals::reached},
+        cosim::{
+            CosimDevice, DeviceIo, DeviceModel, DeviceModels, DevicePins, TypedDevice,
+            peripherals::reached,
+        },
         digital::{
             DigitalDriver, DigitalSequence, InputCharacteristics, Level, OutputCharacteristics,
         },
@@ -177,14 +180,20 @@ impl I2cChip for Eeprom {
     }
 }
 
+/// The pins of the microcontroller.
+#[derive(DevicePins)]
+struct Mcu {
+    button: InputCharacteristics,
+    pwm: OutputCharacteristics,
+}
+
 /// The devices of the microcontroller and the EEPROM.
-fn devices() -> [CosimDevice; 2] {
-    [
-        CosimDevice::new("mcu")
-            .input("button", InputCharacteristics::cmos(3.3))
-            .output("pwm", OutputCharacteristics::cmos(3.3)),
-        CosimDevice::new("eeprom"),
-    ]
+fn devices() -> (TypedDevice<McuNodes>, CosimDevice) {
+    let mcu = Mcu {
+        button: InputCharacteristics::cmos(3.3),
+        pwm: OutputCharacteristics::cmos(3.3),
+    };
+    (mcu.device("mcu"), CosimDevice::new("eeprom"))
 }
 
 /// Calls `run` with the firmware (the model of `mcu`) and its board, with `eeprom` on the bus (shared
@@ -200,8 +209,8 @@ fn with_firmware<R>(
         .i2c_bus(400e3)
         .with_chip("eeprom", firmware::EEPROM, eeprom.clone());
     let (pwm, button, delay) = (
-        board.pwm("pwm", 10e-6, 256),
-        board.input_pin("button"),
+        board.pwm(Mcu::PWM, 10e-6, 256),
+        board.input_pin(Mcu::BUTTON),
         board.delay(),
     );
     let polls = AtomicU32::new(0);
@@ -237,18 +246,14 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
         .at(1.2e-3, Level::High);
     let driver =
         bench.instantiate_part(DigitalDriver::new(OutputCharacteristics::cmos(3.3), button));
-    let [mcu, eeprom] = devices().map(|device| bench.instantiate_part(device));
+    let (mcu, eeprom) = devices();
+    let (mcu, eeprom) = (bench.instantiate_part(mcu), bench.instantiate_part(eeprom));
     let r = bench.instantiate_part(Resistor0603::new("1k"));
     let c = bench.instantiate_part(Capacitor0603::new("100n"));
-    bench.connect(driver.out, mcu["button"]);
-    bench.connect(mcu["pwm"], r.p1);
+    bench.connect(driver.out, mcu.button);
+    bench.connect(mcu.pwm, r.p1);
     bench.connect(r.p2, c.p1);
-    for gnd in [
-        driver.gnd,
-        mcu[CosimDevice::GND],
-        eeprom[CosimDevice::GND],
-        c.p2,
-    ] {
+    for gnd in [driver.gnd, mcu.gnd, eeprom[CosimDevice::GND], c.p2] {
         bench.label(gnd, NetLabel::global("GND"));
     }
     let deck = bench.build(&()).to_netlist()?.to_spice()?.deck();
@@ -334,7 +339,10 @@ mod tests {
     fn test_power_loss_while_saving() {
         const OLD: u8 = 128;
         const NEW: u8 = 192;
-        let bench = DeviceBench::new(devices());
+        let bench = {
+            let (mcu, eeprom) = devices();
+            DeviceBench::new([mcu.into(), eeprom])
+        };
         let mut seen = BTreeSet::new();
         for k in 0..160 {
             let lost_at = 0.9e-3 + f64::from(k) * 37e-6;
@@ -349,13 +357,13 @@ mod tests {
                         io.wake_at(1e-3);
                         io.wake_at(1.2e-3);
                         let pressed = (1e-3..1.2e-3).contains(&io.time());
-                        io.set_voltage("mcu", "button", if pressed { 0.0 } else { 3.3 });
+                        io.set_voltage("mcu", Mcu::BUTTON, if pressed { 0.0 } else { 3.3 });
                     })
                 });
                 restarted.unwrap()
             });
             // Whole periods of the PWM, after the firmware has read the setting.
-            let pwm = restarted.signal("mcu", "pwm");
+            let pwm = restarted.signal("mcu", Mcu::PWM);
             let duty = pwm.window(0.2e-3..0.4e-3).unwrap().average() / 3.3;
             let level = (duty * 256.0).round() as u8;
             assert!(

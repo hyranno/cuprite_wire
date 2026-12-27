@@ -12,7 +12,7 @@
 mod pwm_dac;
 
 use cuprite_wire_embedded_hal::{AdcChannel, AdcPin, Board, Firmware, PwmChannel};
-use pwm_dac::bench;
+use pwm_dac::{Mcu, bench};
 
 /// The firmware's control loop, as in the firmware crate (`#![no_std]` there).
 mod firmware {
@@ -72,7 +72,10 @@ type Regulated = Regulator<PwmChannel, AdcPin>;
 /// Runs the regulator for `stop` seconds; returns it with the voltage of `OUT` at the end.
 fn run(stop: f64) -> Result<(Regulated, f64), Box<dyn std::error::Error>> {
     let board = Board::new();
-    let (pwm, adc) = (board.pwm("pwm", 10e-6, 1000), board.adc("adc", 12, 3.3));
+    let (pwm, adc) = (
+        board.pwm(Mcu::PWM, 10e-6, 1000),
+        board.adc(Mcu::ADC, 12, 3.3),
+    );
     let mut mcu = Firmware::new(
         &board,
         20e-6,

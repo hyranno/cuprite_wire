@@ -13,7 +13,7 @@
 mod spi_adc_dac;
 
 use cuprite_wire_embedded_hal::AsyncFirmware;
-use spi_adc_dac::{Bench, Chips};
+use spi_adc_dac::{Bench, Chips, Mcu};
 
 /// The firmware, as in the firmware crate (`#![no_std]` there).
 mod firmware {
@@ -119,7 +119,7 @@ fn run(
         dac,
         drdy,
     } = Chips::new();
-    let led = board.output_pin("led");
+    let led = board.output_pin(Mcu::LED);
     let delay = board.delay();
     let counters = firmware::Counters::default();
     // The closure makes the future again in each transient analysis: it hands it clones of the

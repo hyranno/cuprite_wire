@@ -16,7 +16,7 @@ use cuprite_wire::spice::cosim::{
     DeviceIo, DeviceModel,
     peripherals::{Adc, Periodic, Pwm},
 };
-use pwm_dac::bench;
+use pwm_dac::{Mcu, bench};
 
 /// The voltage `OUT` is regulated to.
 const TARGET: f64 = 1.0;
@@ -33,8 +33,8 @@ struct Controller {
 impl Controller {
     fn new() -> Self {
         Controller {
-            pwm: Pwm::new("pwm", 10e-6, 0.0),
-            adc: Adc::new("adc", 12, 3.3),
+            pwm: Pwm::new(Mcu::PWM, 10e-6, 0.0),
+            adc: Adc::new(Mcu::ADC, 12, 3.3),
             control: Periodic::new(20e-6, 0.0),
             measured: Vec::new(),
         }

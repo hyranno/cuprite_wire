@@ -16,10 +16,19 @@ use cuprite_wire::{
     spice::{
         Simulation, SpiceDeck,
         analysis::{Probe, Tran},
-        cosim::{CosimDevice, DeviceModel, DeviceModels},
+        cosim::{DeviceModel, DeviceModels, DevicePins},
         digital::{InputCharacteristics, OutputCharacteristics},
     },
 };
+
+/// The microcontroller: the pins of its device in the circuit (`mcu.pwm`) and in its model (`Mcu::PWM`).
+#[derive(DevicePins)]
+pub struct Mcu {
+    /// The PWM output.
+    pwm: OutputCharacteristics,
+    /// The input of the ADC, at `OUT`.
+    adc: InputCharacteristics,
+}
 
 /// The deck of the bench with its transient analysis and the probe of `OUT`.
 pub struct Bench {
@@ -45,21 +54,22 @@ impl Bench {
     }
 }
 
-/// The microcontroller (`mcu`, a 3.3 V CMOS device with the pins `pwm` and `adc`), the RC filter,
+/// The microcontroller (`mcu`, a 3.3 V CMOS device), the RC filter,
 /// and a transient analysis of `stop` seconds recording `OUT`.
 pub fn bench(stop: f64) -> Result<Bench, Box<dyn std::error::Error>> {
-    let mcu = CosimDevice::new("mcu")
-        .output("pwm", OutputCharacteristics::cmos(3.3))
-        .input("adc", InputCharacteristics::cmos(3.3));
+    let mcu = Mcu {
+        pwm: OutputCharacteristics::cmos(3.3),
+        adc: InputCharacteristics::cmos(3.3),
+    };
     let mut bench = CircuitBuilder::new();
-    let mcu = bench.instantiate_part(Named("mcu", mcu));
+    let mcu = bench.instantiate_part(Named("mcu", mcu.device("mcu")));
     let r = bench.instantiate_part(Named("r", Resistor0603::new("1k")));
     let c = bench.instantiate_part(Named("c", Capacitor0603::new("100n")));
-    bench.connect(mcu["pwm"], r.p1);
+    bench.connect(mcu.pwm, r.p1);
     bench.connect(r.p2, c.p1);
-    bench.connect(c.p1, mcu["adc"]);
+    bench.connect(c.p1, mcu.adc);
     bench.label(c.p2, NetLabel::global("GND"));
-    bench.label(mcu[CosimDevice::GND], NetLabel::global("GND"));
+    bench.label(mcu.gnd, NetLabel::global("GND"));
     let netlist = bench.build(&()).to_netlist()?.to_spice()?;
     let deck = netlist.deck();
     let out = deck.voltage(c.p1)?;

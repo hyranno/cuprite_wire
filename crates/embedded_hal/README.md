@@ -7,7 +7,10 @@ simulated with ngspice.
 
 ```rust,no_run
 use cuprite_wire_embedded_hal::{Board, Firmware};
-use cuprite_wire::spice::cosim::DeviceModels;
+use cuprite_wire::spice::{
+    cosim::{DeviceModels, DevicePins},
+    digital::{InputCharacteristics, OutputCharacteristics},
+};
 use embedded_hal::digital::{InputPin, OutputPin};
 
 // The firmware's code: generic over the embedded-hal traits.
@@ -20,10 +23,13 @@ impl<I: InputPin, O: OutputPin> Mirror<I, O> {
     }
 }
 
-// The test: pins of the `CosimDevice` named "mcu" in the deck of the test bench.
+// The test: the pins of the device named "mcu" in the deck of the test bench.
+#[derive(DevicePins)]
+struct Mcu { button: InputCharacteristics, led: OutputCharacteristics }
+
 fn test(deck: &cuprite_wire::spice::SpiceDeck) {
     let board = Board::new();
-    let (button, led) = (board.input_pin("button"), board.output_pin("led"));
+    let (button, led) = (board.input_pin(Mcu::BUTTON), board.output_pin(Mcu::LED));
     let mut firmware = Firmware::new(&board, 10e-6, move || Mirror { button, led }, Mirror::step);
     deck.run_with(DeviceModels::new().with("mcu", &mut firmware)).unwrap();
 }

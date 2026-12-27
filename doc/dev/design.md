@@ -406,6 +406,22 @@ Testing a driver in hundreds of cases needs the time, the edges and the bus, not
 - **The pins of a `Board` hold no `DeviceIo`.** Values are copied between it and a shared
   `Rc<RefCell<State>>` at each step, for the same reason as the peers are moved (section 3.1): keeping
   the borrowed `DeviceIo` would need `unsafe` to erase its lifetime.
+- **The pins of a device are declared by a derive on a struct of characteristics** (`DevicePins`), as the types of
+  the fields: the wiring (`mcu.pwm`) and the model (`Mcu::PWM`) then have one declaration. Two other forms were
+  prototyped with the PWM DAC and an SRAM with buses:
+  - `#[derive(Interface)]` with `McuPins<Node>` and `McuPins<PinName>`: no new macro and nested buses, but the
+    direction stays a run-time error, the model has to carry the pins, and the nodes are a level deeper
+    (`mcu.pins.pwm`), as `PinNodes` needs the `PartNodes`.
+  - A macro `cosim_device! { struct Mcu { pwm: output = ... } }`: the same checks, but rust-analyzer completes
+    nothing inside the macro, and characteristics known at run time would need a syntax for parameters.
+- **A `DevicePin` has the direction in its type, but not the device.** `DeviceIo` is the same type for every device
+  (`take_peer` gives one by name), so there is nothing to compare a device with. Instead the constant has the name
+  besides the position, and the position is used only if the name there is the same, so that a constant of
+  another device cannot silently mean another pin.
+- **The direction is checked by a trait for each use** (`ReadPinRef`, `LevelPinRef`, `DrivenPinRef`,
+  `BidirectionalPinRef`), which names and `PinIndex`es implement too and are checked in the run. The messages of
+  the compile errors are on these traits: on those of the directions (`Readable`, ...) rustc does not show them, as
+  the implementation for every `AsRef<str>` is a second candidate.
 - **The characteristics are not called `OutputPin` and `InputPin`** but `OutputCharacteristics` and
   `InputCharacteristics`, since the first two are traits of `embedded-hal` used next to them.
 

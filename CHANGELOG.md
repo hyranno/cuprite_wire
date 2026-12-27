@@ -24,6 +24,11 @@ break the API).
   are compile errors. A part that is not of the circuit, is inside a subcircuit, or was added after `build` is an
   error (`ProbeError::ForeignPart`, `PartInSubcircuit`, `PartAddedLater`, `PartWithoutPins`; `None` from
   `StressReport::get`). `spice::analysis::VoltageSourceRef`, `SourceRef` and `PartRef` are the traits of what they take.
+- `#[derive(DevicePins)]` declares the pins of a co-simulated device as a struct, whose field types say what each pin is
+  (`pwm: OutputCharacteristics`). The pins are fields in the circuit (`mcu.pwm`, `sram.address[2]`) and constants
+  in the model (`Mcu::PWM`, `Sram::ADDRESS`), so that the editor completes them, and a misspelled pin, reading an
+  output or driving an input is a compile error. `DeviceIo`, `DeviceBench`, `Adc`, `Dac`, `Pwm` and the `Board` of
+  `cuprite_wire_embedded_hal` take the constants; names and `PinIndex`es are taken as before.
 
 ### Changed
 
@@ -35,6 +40,12 @@ break the API).
   `StressReport::get`, are `impl VoltageSourceRef`, `SourceRef` and `PartRef` instead of `&str`. `&str`, `String`,
   `Cow<str>`, `Box<str>`, `Rc<str>`, `Arc<str>` and references to them are taken as before; for another type that
   dereferences to `str`, give `&*name`.
+- **Breaking:** the pins given to `DeviceIo::read`, `rose`, `fell`, `read_bus`, `set`, `set_bus` and `set_voltage` are
+  `impl ReadPinRef`, `LevelPinRef` or `DrivenPinRef` instead of `impl PinRef`. All that was taken before is
+  still taken; a generic function of your own that passes on an `impl PinRef` needs the trait of the method.
+- **Breaking:** the pins given to `Adc::new`, `Dac::new` and `Pwm::new` have to be `AsRef<str>` or a constant besides
+  `Into<String>`, and those given to the methods of `DeviceBench`, `BenchIo`, `BenchResult` and `Board` are generic
+  instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
 
 ## [0.10.0] - 2026-12-27
 

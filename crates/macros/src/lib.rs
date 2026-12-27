@@ -3,10 +3,12 @@
 //!
 //! Use them through the `cuprite_wire` crate (`cuprite_wire::kicad_part!`,
 //! `cuprite_wire::spice_part!`, `cuprite_wire::ibis_part!` with the feature `ibis`,
-//! `#[derive(cuprite_wire::subcircuit::Interface)]`), which documents them.
+//! `#[derive(cuprite_wire::subcircuit::Interface)]`, `#[derive(cuprite_wire::spice::cosim::DevicePins)]`
+//! with the feature `shared-ngspice`), which documents them.
 
 #![warn(clippy::format_push_string)]
 
+mod device_pins;
 mod external;
 mod ibis;
 mod input;
@@ -214,6 +216,16 @@ pub fn ibis_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn derive_interface(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     interface::derive(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Derives the trait `DevicePins` for the pins of a co-simulated device: see
+/// `cuprite_wire::spice::cosim::DevicePins`.
+#[proc_macro_derive(DevicePins)]
+pub fn derive_device_pins(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    device_pins::derive(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

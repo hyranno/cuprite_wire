@@ -15,7 +15,7 @@ use crate::{
 };
 use std::fmt::Write;
 
-use super::OutputWaves;
+use super::{OutputWaves, PinRef};
 
 /// The arguments of a source the models set. A transient analysis adds what the model drives to the
 /// DC value `initial` ([`Session::source`]); the other analyses, and the ngspice program, which knows
@@ -103,7 +103,8 @@ pub(super) fn find_pin<'a>(
 /// A device whose behavior is a Rust [`DeviceModel`](super::DeviceModel), bound by `name` when
 /// the deck is run ([`SpiceDeck::run_with`](crate::spice::SpiceDeck::run_with)). Its pins are those
 /// added with [`CosimDevice::output`], [`CosimDevice::input`], [`CosimDevice::bidirectional`] and
-/// [`CosimDevice::control`], and `gnd`, the reference of their voltages.
+/// [`CosimDevice::control`], and `gnd`, the reference of their voltages. Where the pins are known at
+/// compile time, [`DevicePins`](super::DevicePins) declares them as the fields of a struct instead.
 ///
 /// It is written as a subcircuit `cuprite_cosim_<name>` (`XU1 <pins...> gnd cuprite_cosim_<name>`).
 /// An output pin `p` is an `EXTERNAL` source `VD_p` (at the node `p#d`) behind the switch `SO_p` of
@@ -241,10 +242,13 @@ impl CosimDevice {
     /// If the device has no such pin (`gnd` is not one).
     #[track_caller]
     pub fn pin_index(&self, name: &str) -> PinIndex {
-        PinIndex(
-            find_pin(&self.pins, name)
-                .unwrap_or_else(|| panic!("the device {:?} has no pin {name:?}", self.name)),
-        )
+        PinIndex(self.index_of(name))
+    }
+
+    #[track_caller]
+    pub(super) fn index_of(&self, pin: impl PinRef) -> usize {
+        pin.index_in(self.pins.iter())
+            .unwrap_or_else(|pin| panic!("the device {:?} has no pin {pin}", self.name))
     }
 
     fn subcircuit_name(&self) -> String {
