@@ -243,7 +243,6 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
     bench.connect(driver.out, mcu["button"]);
     bench.connect(mcu["pwm"], r.p1);
     bench.connect(r.p2, c.p1);
-    bench.label(c.p1, NetLabel::local("OUT"));
     for gnd in [
         driver.gnd,
         mcu[CosimDevice::GND],
@@ -253,7 +252,7 @@ fn run(stop: f64, times: &[f64]) -> Result<Run, Box<dyn std::error::Error>> {
         bench.label(gnd, NetLabel::global("GND"));
     }
     let deck = bench.build(&()).to_netlist()?.to_spice()?.deck();
-    let out = deck.voltage("/OUT")?;
+    let out = deck.voltage(c.p1)?;
     let [first, second] = [(); 2].map(|()| Tran::new(1e-6, stop).probe(&out));
     let deck = deck.analysis(&first).analysis(&second);
 

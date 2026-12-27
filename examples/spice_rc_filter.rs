@@ -15,7 +15,7 @@ use cuprite_wire::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut bench, input, _) = common::two_stage_filter();
+    let (mut bench, input, output) = common::two_stage_filter();
     let source = bench.instantiate_part(Named(
         "source",
         IndependentSource::voltage(0.0).with_ac(1.0),
@@ -29,8 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .to_spice()?
         .with_title("spice_rc_filter");
     let deck = netlist.deck();
-    // The output is labeled `OUT` inside the second stage.
-    let out = deck.voltage("/stage2/OUT")?;
+    let out = deck.voltage(output)?;
     let ac = Ac::decade(20, 1.0, 100e3).probe(&out);
     let deck = deck.analysis(&ac);
     print!("{deck}");

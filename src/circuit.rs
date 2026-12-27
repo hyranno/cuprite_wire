@@ -30,6 +30,7 @@ use crate::{
 mod board_tests;
 mod built;
 mod nodes;
+mod owners;
 mod references;
 mod shared;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod wiring;
 pub(crate) use built::ExpandedCircuit;
 pub use built::{Board, BuiltCircuit};
 pub use nodes::{PartNodes, PinNodes, UnitNodes};
+pub(crate) use owners::{NodeOwners, NotOwned};
 pub use references::References;
 use references::reference_number;
 pub use shared::SharedPart;
@@ -265,8 +267,8 @@ impl<B> CircuitBuilder<B> {
 
     pub(crate) fn expand(self, options: &B) -> ExpandedCircuit {
         let CircuitBuilder {
-            id: _,
-            ancestors: _,
+            id,
+            ancestors: mut own_builders,
             parts,
             subcircuits,
             nets,
@@ -276,7 +278,9 @@ impl<B> CircuitBuilder<B> {
             placements,
             errors,
         } = self;
+        own_builders.push((id, nets.node_count()));
         let mut expanded = ExpandedCircuit {
+            node_owners: NodeOwners::new(own_builders),
             parts,
             nets,
             placements,

@@ -18,7 +18,7 @@ let netlist = bench               // CircuitBuilder: the test bench (section 3)
     .to_spice()?                  // SpiceNetlist: SPICE information resolved and checked
     .with_title("rc_filter");     // optional title line (default: "cuprite_wire")
 let deck = netlist.deck();        // SpiceDeck: the netlist with analyses
-let out = deck.voltage("/OUT")?;  // Probe: the voltage of a net (section 3.1)
+let out = deck.voltage(filter.output)?;   // Probe: the voltage of a node, or of a net by its name (section 3.1)
 let ac = Ac::decade(20, 1.0, 100e3).probe(&out);
 let deck = deck
     .directive(".options reltol=1e-4")
@@ -209,7 +209,8 @@ reads their results without file or column names:
 use cuprite_wire::spice::analysis::{Ac, Dc, Op, Tran};
 
 let deck = netlist.deck();
-let out = deck.voltage("/OUT")?;                       // v("/OUT")
+let out = deck.voltage(filter.output)?;                // the net of a node of the bench
+let mid = deck.voltage("/filter/MID")?;                // v("/filter/MID"), a net by its name
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
 let supply = deck.current("V1")?;                      // i(V1), into the source's positive pin
 let load = deck.current("/bench/meter")?;              // by the instance path of the part
@@ -228,7 +229,13 @@ let ac = simulation.result(&ac)?;                      // AcResult
 let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 ```
 
-- **Probes** come from the deck, which checks the net names: `voltage`, `voltage_between` and
+- **Nets** are given to `voltage` and `voltage_between` as a node or by name. A node is a pin of a part
+  (`amp.out`), a node of `add_node`, or one of the interface of a subcircuit (`filter.output`), of the
+  `CircuitBuilder` the deck was built from: the net needs no label, and a misspelled pin is a compile
+  error. A name is for the nets inside a subcircuit, given by a label or an alias (section 4.1). A
+  node of another circuit, inside a subcircuit, added after `build`, or connected to no part is a
+  `ProbeError`.
+- **Probes** come from the deck, which checks the nets: `voltage`, `voltage_between` and
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
   uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
@@ -250,7 +257,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   sources with their instance paths.
 - **Initial conditions**: `deck.initial_condition("/cc/INT", 0.005)?` adds `.ic v("/cc/INT")=0.005`
   (the voltage at the start of a `Tran` with `with_uic`) and `deck.nodeset(net, volts)?` adds
-  `.nodeset` (a first guess for the operating point). The net is checked like a probe, whereas
+  `.nodeset` (a first guess for the operating point). The net is given and checked like that of a probe, whereas
   ngspice ignores a `.ic` directive on an unknown node and starts from 0 V, with a warning only
   (`Simulation::warnings()`, section 5.2).
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
@@ -449,9 +456,8 @@ let tx = DigitalSequence::new(Level::High).uart(10e-6, 115_200.0, b"Hi");
 let driver = bench.instantiate_part(DigitalDriver::new(OutputCharacteristics::cmos(3.3), tx));
 let input = InputCharacteristics::cmos(3.3).with_pull(Pull::up(3.3, 10e3));
 let load = bench.instantiate_part(DigitalLoad::new(input.clone()));
-// ... connect `driver.out` / `load.r#in`, label the net `RX`,
-//     build the deck ...
-let rx = deck.voltage("/RX")?;
+// ... connect `driver.out` / `load.r#in`, build the deck ...
+let rx = deck.voltage(load.r#in)?;
 let tran = Tran::new(1e-7, 200e-6).probe(&rx);
 let result = deck.analysis(&tran).run()?.result(&tran)?;
 let read = input.decode(result.scale(), result.get(&rx)?);

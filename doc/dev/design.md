@@ -75,12 +75,28 @@ reads their results without file or column names. The string commands of `SpiceD
 stay, and both go into the `.control` block in the order they are added, so `meas`, `let`,
 `setplot` and analyses not covered by types can be mixed in.
 
-- Probes are made by the deck (`deck.voltage("/OUT")`, `voltage_between`, `current("V1")`), as is
+- Probes are made by the deck (`deck.voltage(amp.out)`, `voltage_between`, `current("V1")`), as is
   the source a `Dc` sweeps (`deck.source("V1")`, a `V` or `I` element), not by
   the netlist or the analysis: the deck is the test bench, `deck.netlist()` knows the nets and
   elements to check the name against, and `SpiceDeck::run_with` of the co-simulation takes the same
   deck. An unknown net or source is an error (`ProbeError`) naming it, before the run, not an
   ngspice error after it.
+- **A net is given by a node or by name** (`NetRef`, sealed like `cosim::PinRef`). Labels made only for a
+  test had to be repeated as strings, and a typo appeared at run time. The names stay: the nets inside a
+  subcircuit have no node outside it. How a `Node` finds its net:
+  - The nodes of the outermost circuit are the first ones of the built circuit, since a subcircuit's are
+    added after them. So the index of a `Node` stays valid, if its builder is the one built or an
+    ancestor it was cloned from, and it was there then (`NodeOwners`). `build` expands a clone, so
+    the builder it is called on is such an ancestor, with its number of nodes at that time.
+  - Each `Net` holds its nodes of the outermost circuit. An index into `Netlist::nets` would point
+    to another net after a caller reorders that public field.
+  - `SpiceNetlist` keeps the SPICE node of each of them, not the net name to look up: a caller can
+    also rename nets.
+  - The ids of the builders differ between two builds of the same circuit, so `==` ignores them
+    (`Uncompared`).
+  - Another index is never tried instead: the errors tell a node of another circuit, one inside a
+    subcircuit, one added later and one without parts apart, as each is fixed differently. A
+    node inside a subcircuit cannot be supported: every `build` runs its generator again, with a new builder.
 - `SpiceDeck::analysis(&a)` appends the analysis command and a `wrdata analysis<n>.txt <probes>`
   right after it (`wrdata` writes the current plot). The deck records the analysis by an identity
   (`id`) with its file, and `Simulation` copies the record, so `sim.result(&a)` finds the file. The

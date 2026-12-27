@@ -58,12 +58,11 @@ pub fn bench(stop: f64) -> Result<Bench, Box<dyn std::error::Error>> {
     bench.connect(mcu["pwm"], r.p1);
     bench.connect(r.p2, c.p1);
     bench.connect(c.p1, mcu["adc"]);
-    bench.label(c.p1, NetLabel::local("OUT"));
     bench.label(c.p2, NetLabel::global("GND"));
     bench.label(mcu[CosimDevice::GND], NetLabel::global("GND"));
     let netlist = bench.build(&()).to_netlist()?.to_spice()?;
     let deck = netlist.deck();
-    let out = deck.voltage("/OUT")?;
+    let out = deck.voltage(c.p1)?;
     let tran = Tran::new(100e-9, stop).probe(&out);
     Ok(Bench {
         deck: deck.analysis(&tran),

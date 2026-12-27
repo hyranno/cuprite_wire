@@ -10,14 +10,18 @@ use std::{
 };
 
 use cuprite_wire_kicad_lib::spice_lib::InnerGndPort;
+use petgraph::graph::NodeIndex;
 
 use crate::{
+    circuit::{Node, NodeOwners, NotOwned},
     error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, warn},
     naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
     spice::{
         ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
-        SpiceProblem, library,
+        SpiceProblem,
+        analysis::ProbeError,
+        library,
         location::{self, NodePart},
         spice_number, spice_path,
         stress::{Ratings, check_ratings},
@@ -26,6 +30,7 @@ use crate::{
         variation::{Adjustment, Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
+    uncompared::Uncompared,
 };
 
 mod node_name;
@@ -128,8 +133,52 @@ pub struct SpiceNetlist {
     excluded: Vec<ExcludedPart>,
     /// The parts of each net used by an element, keyed by the net name.
     net_parts: Arc<BTreeMap<String, Vec<NodePart>>>,
+    /// The nets of the [`Node`]s of the circuit. Not compared: two builds of the same circuit have
+    /// different builders.
+    circuit_nodes: Uncompared<Arc<CircuitNodes>>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
+}
+
+/// The nets of the [`Node`]s of the circuit a [`SpiceNetlist`] was made from.
+#[derive(Debug)]
+struct CircuitNodes {
+    owners: Arc<NodeOwners>,
+    /// The nets with nodes of the outermost circuit.
+    nets: Vec<NodeNet>,
+    /// The index in `nets` of the net of each node of the outermost circuit that is on a net with
+    /// a part pin.
+    net_of: HashMap<NodeIndex, usize>,
+}
+
+#[derive(Debug)]
+struct NodeNet {
+    name: String,
+    /// The SPICE node name, if an element uses the net.
+    spice_node: Option<String>,
+}
+
+impl CircuitNodes {
+    /// The nets of `netlist`, with the SPICE node names `nodes` of those used by an element.
+    fn new(netlist: &Netlist, nodes: &BTreeMap<usize, String>) -> Self {
+        let mut nets = Vec::new();
+        let mut net_of = HashMap::new();
+        for (i, net) in netlist.nets.iter().enumerate() {
+            if net.circuit_nodes.is_empty() {
+                continue;
+            }
+            net_of.extend(net.circuit_nodes.iter().map(|&node| (node, nets.len())));
+            nets.push(NodeNet {
+                name: net.name.clone(),
+                spice_node: nodes.get(&i).cloned(),
+            });
+        }
+        CircuitNodes {
+            owners: Arc::clone(&netlist.node_owners),
+            nets,
+            net_of,
+        }
+    }
 }
 
 /// A component with elements, for the stress check.
@@ -728,6 +777,7 @@ impl Netlist {
         let simulated: HashSet<&str> = parts.iter().map(|part| part.instance.as_str()).collect();
         let used_nets = nodes.keys().map(|&net| &self.nets[net]);
         let net_parts = location::parts_of_nets(used_nets, &self.components, &simulated);
+        let circuit_nodes = CircuitNodes::new(self, &nodes);
         let elements = Elements::new(lines, &nodes);
         let mut nodes: BTreeMap<String, String> = nodes
             .into_iter()
@@ -761,6 +811,7 @@ impl Netlist {
                 warnings,
                 excluded,
                 net_parts: Arc::new(net_parts),
+                circuit_nodes: Uncompared(Arc::new(circuit_nodes)),
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices: elements.cosim_devices,
             },
@@ -1095,6 +1146,22 @@ impl SpiceNetlist {
     /// not listed.
     pub fn excluded(&self) -> &[ExcludedPart] {
         &self.excluded
+    }
+
+    /// The names of the net of `node` and of its SPICE node.
+    pub(crate) fn find_node(&self, node: Node) -> Result<(&str, &str), ProbeError> {
+        let nodes = &self.circuit_nodes;
+        let index = nodes.owners.index_of(node).map_err(|reason| match reason {
+            NotOwned::Foreign => ProbeError::ForeignNode,
+            NotOwned::InSubcircuit => ProbeError::NodeInSubcircuit,
+            NotOwned::AddedLater => ProbeError::NodeAddedLater,
+        })?;
+        let net = (nodes.net_of.get(&index)).ok_or(ProbeError::NodeWithoutPins)?;
+        let net = &nodes.nets[*net];
+        match &net.spice_node {
+            Some(spice_node) => Ok((&net.name, spice_node)),
+            None => Err(ProbeError::UnknownNet(net.name.clone())),
+        }
     }
 
     /// Where the node `node` of a message of ngspice is in the circuit, if it is known.

@@ -129,6 +129,7 @@ give the global label `GND` outside the boards to the net that the voltages are 
 circuit.label(supply.gnd, NetLabel::global("GND"));
 let drop = deck.voltage("load:GND")?;                             // the drop on the ground wire
 let across = deck.voltage_between("load:+5V", "load:GND")?;       // what the load board gets
+let output = deck.voltage(supply.vout)?;                          // a node of the interface of a board
 let current = deck.current("/supply/source")?;                    // parts by their instance path
 ```
 

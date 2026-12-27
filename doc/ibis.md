@@ -41,9 +41,8 @@ let seq = DigitalSequence::new(Level::High).uart(1e-6, 1e6, b"Hi");
 let driver = bench.instantiate_part(IbisDriver::new(Mcu::tx(Corner::Typ)?, seq));
 let trace = bench.instantiate_part(TransmissionLine::new(50.0, 1e-9));
 let receiver = bench.instantiate_part(IbisReceiver::new(rx.clone()));
-// ... connect driver.out - trace - receiver.r#in, the grounds,
-//     label the receiver's pin `RX`, build the deck ...
-let pin = deck.voltage("/RX")?;
+// ... connect driver.out - trace - receiver.r#in, the grounds, build the deck ...
+let pin = deck.voltage(receiver.r#in)?;
 let tran = Tran::new(1e-10, 25e-6).probe(&pin);
 let result = deck.analysis(&tran).run()?.result(&tran)?;
 let read = rx.input().unwrap().decode(result.scale(), result.get(&pin)?);

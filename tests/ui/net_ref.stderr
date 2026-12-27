@@ -1,0 +1,59 @@
+error[E0277]: `IndependentSourceNodes` is not a net to probe
+ --> tests/ui/net_ref.rs:7:26
+  |
+7 |     let _ = deck.voltage(vin);
+  |                  ------- ^^^ neither a node nor the name of a net
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the trait `AsRef<str>` is not implemented for `IndependentSourceNodes`
+  = note: give a node, such as a pin of a part (`amp.out`), or the name of a net (`"/OUT"`)
+help: the following other types implement trait `NetRef`
+ --> src/spice/analysis/net.rs
+  |
+  | impl NetRef for Node {}
+  | ^^^^^^^^^^^^^^^^^^^^ `Node`
+  | impl NetRef for &Node {}
+  | ^^^^^^^^^^^^^^^^^^^^^ `&Node`
+  = note: required for `IndependentSourceNodes` to implement `NetRef`
+note: required by a bound in `analysis::<impl SpiceDeck>::voltage`
+ --> src/spice/analysis.rs
+  |
+  | impl SpiceDeck {
+...
+  |     pub fn voltage(&self, net: impl NetRef) -> Result<Probe, ProbeError> {
+  |                                     ^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::voltage`
+
+error[E0277]: `{integer}` is not a net to probe
+ --> tests/ui/net_ref.rs:8:41
+  |
+8 |     let _ = deck.voltage_between(vin.p, 0);
+  |                  ---------------        ^ neither a node nor the name of a net
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+  = help: the trait `AsRef<str>` is not implemented for `{integer}`
+  = note: give a node, such as a pin of a part (`amp.out`), or the name of a net (`"/OUT"`)
+help: the following other types implement trait `NetRef`
+ --> src/spice/analysis/net.rs
+  |
+  | impl NetRef for Node {}
+  | ^^^^^^^^^^^^^^^^^^^^ `Node`
+  | impl NetRef for &Node {}
+  | ^^^^^^^^^^^^^^^^^^^^^ `&Node`
+  = note: required for `{integer}` to implement `NetRef`
+note: required by a bound in `analysis::<impl SpiceDeck>::voltage_between`
+ --> src/spice/analysis.rs
+  |
+  | impl SpiceDeck {
+...
+  |     pub fn voltage_between(&self, p: impl NetRef, n: impl NetRef) -> Result<Probe, ProbeError> {
+  |                                                           ^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::voltage_between`
+
+error[E0609]: no field `out` on type `IndependentSourceNodes`
+ --> tests/ui/net_ref.rs:9:30
+  |
+9 |     let _ = deck.voltage(vin.out);
+  |                              ^^^ unknown field
+  |
+  = note: available fields are: `p`, `n`

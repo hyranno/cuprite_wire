@@ -60,11 +60,14 @@ impl SubcircuitGenerator for LowPass {
 
 #[cfg(test)]
 mod tests {
-    use cuprite_wire::spice::{
-        IndependentSource, SpiceDeck, Waveform,
-        analysis::{Ac, Op, Tran},
-        measure::Reference,
-        variation::Samples,
+    use cuprite_wire::{
+        circuit::Node,
+        spice::{
+            IndependentSource, SpiceDeck, Waveform,
+            analysis::{Ac, Op, Tran},
+            measure::Reference,
+            variation::Samples,
+        },
     };
 
     use super::*;
@@ -75,16 +78,17 @@ mod tests {
         check_stage(&LowPass);
     }
 
-    /// The filter on a 5 V supply with an ideal 2.5 V reference, driven by `input`.
-    fn bench(input: IndependentSource) -> Bench {
+    /// The filter on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
+    /// output.
+    fn bench(input: IndependentSource) -> (Bench, Node) {
         Bench::stage(Named("filter", LowPass), input)
     }
 
     #[test]
     fn frequency_response() {
-        let bench = bench(IndependentSource::voltage(2.5).with_ac(1.0));
+        let (bench, output) = bench(IndependentSource::voltage(2.5).with_ac(1.0));
         let deck = bench.deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(output).unwrap();
         let op = Op::new().probe(&out);
         let ac = Ac::decade(50, 10.0, 100e3).probe(&out);
         let sim = run(&deck.analysis(&op).analysis(&ac));
@@ -108,9 +112,10 @@ mod tests {
     /// combination of the values is worse.
     #[test]
     fn cutoff_over_tolerances() {
-        let netlist = bench(IndependentSource::voltage(2.5).with_ac(1.0)).netlist();
+        let (bench, output) = bench(IndependentSource::voltage(2.5).with_ac(1.0));
+        let netlist = bench.netlist();
         let cutoff = |deck: SpiceDeck| -> Result<f64, SampleFailure> {
-            let out = deck.voltage("/OUT")?;
+            let out = deck.voltage(output)?;
             let ac = Ac::decade(50, 10.0, 10e3).probe(&out);
             let sim = deck.analysis(&ac).run()?;
             assert_no_warnings(&sim);
@@ -155,9 +160,9 @@ mod tests {
             width: f64::INFINITY,
             period: f64::INFINITY,
         };
-        let bench = bench(IndependentSource::voltage(2.5).with_waveform(step));
+        let (bench, output) = bench(IndependentSource::voltage(2.5).with_waveform(step));
         let deck = bench.deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(output).unwrap();
         let tran = Tran::new(1e-6, 5e-3).probe(&out);
         let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
         // From the step at 1 ms.

@@ -89,22 +89,21 @@ mod tests {
             .assert_clean();
     }
 
-    /// The reference on `supply`, probed as `VREF`.
-    fn bench(supply: IndependentSource) -> Bench {
+    /// The reference on `supply`, and its output.
+    fn bench(supply: IndependentSource) -> (Bench, Node) {
         let mut bench = Bench::new(supply);
         let ports = bench
             .circuit
             .instantiate_subcircuit(Named("bias", MidSupply));
         bench.circuit.connect(ports.vcc, bench.vcc);
         bench.circuit.connect(ports.gnd, bench.gnd);
-        bench.probe(ports.vref, "VREF");
         // A 1 mA load at 2.5 V, as if other stages were biased from the reference.
         let load = bench
             .circuit
             .instantiate_part(Named("load", Resistor0603::new("2.5k")));
         bench.circuit.connect(load.p1, ports.vref);
         bench.circuit.connect(load.p2, bench.gnd);
-        bench
+        (bench, ports.vref)
     }
 
     /// After power-up the reference settles at half the supply, also under load.
@@ -116,10 +115,10 @@ mod tests {
         for supply in [3.3, 5.0] {
             // The supply ramps up in 1 ms.
             let ramp = Waveform::Pwl(vec![(0.0, 0.0), (1e-3, supply)]);
-            let bench = bench(IndependentSource::voltage(0.0).with_waveform(ramp));
+            let (bench, output) = bench(IndependentSource::voltage(0.0).with_waveform(ramp));
             // The divider's filter settles with a time constant of 50 ms.
             let deck = bench.deck();
-            let vref = deck.voltage("/VREF").unwrap();
+            let vref = deck.voltage(output).unwrap();
             let tran = Tran::new(100e-6, 600e-3).probe(&vref);
             let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
             let last = *result.get(&vref).unwrap().last().unwrap();
@@ -131,10 +130,11 @@ mod tests {
     /// (5 V x 99 / 200 = 2.475 V) and 5 mV from the offset of the op-amp.
     #[test]
     fn reference_over_tolerances() {
-        let netlist = bench(IndependentSource::voltage(5.0)).netlist();
+        let (bench, output) = bench(IndependentSource::voltage(5.0));
+        let netlist = bench.netlist();
         let results = Samples::corners(&netlist)
             .run(&netlist, |deck| {
-                let vref = deck.voltage("/VREF")?;
+                let vref = deck.voltage(output)?;
                 let op = Op::new().probe(&vref);
                 let sim = deck.analysis(&op).run()?;
                 assert_no_warnings(&sim);

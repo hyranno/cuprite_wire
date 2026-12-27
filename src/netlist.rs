@@ -6,13 +6,14 @@ pub mod snapshot;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::Arc,
 };
 
 use petgraph::graph::NodeIndex;
 use uuid::Uuid;
 
 use crate::{
-    circuit::BuiltCircuit,
+    circuit::{BuiltCircuit, NodeOwners},
     erc::{NodeMark, PinAllowance},
     error::{
         CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
@@ -22,6 +23,7 @@ use crate::{
     parts::{Part, PartPins, PinType},
     subcircuit::InterfacePort,
     trace::Trace,
+    uncompared::Uncompared,
 };
 
 pub use snapshot::{NetlistDiff, NetlistSnapshot};
@@ -43,6 +45,8 @@ pub struct Netlist {
     pub warnings: Vec<CircuitWarning>,
     /// The name and the trace of each board in the circuit ([`BuiltCircuit::boards`]).
     pub(crate) boards: Vec<(String, Trace)>,
+    /// Which [`Node`](crate::circuit::Node)s are those of the circuit, for [`Net::circuit_nodes`].
+    pub(crate) node_owners: Arc<NodeOwners>,
 }
 
 /// A part instance in a [`Netlist`].
@@ -295,6 +299,9 @@ pub struct Net {
     /// The interface values of subcircuit instances the net is connected to, in the order of the
     /// nodes they are on: the names the subcircuits give the net.
     pub interface_ports: Vec<InterfacePort>,
+    /// The nodes of the outermost circuit on the net, to find the net of a
+    /// [`Node`](crate::circuit::Node). They are kept in the net, as the nets can be reordered.
+    pub(crate) circuit_nodes: Uncompared<Vec<NodeIndex>>,
 }
 
 impl Net {
@@ -392,6 +399,7 @@ impl BuiltCircuit {
                 .iter()
                 .map(|board| (board.name(), board.trace().clone()))
                 .collect(),
+            node_owners: Arc::clone(&self.node_owners),
         })
     }
 
@@ -549,6 +557,11 @@ impl BuiltCircuit {
             marks,
             sim_aliases,
             interface_ports,
+            circuit_nodes: Uncompared(
+                (group.iter().copied())
+                    .filter(|node| node.index() < self.node_owners.node_count())
+                    .collect(),
+            ),
         })
     }
 

@@ -20,8 +20,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod net;
 mod noise;
 
+pub use net::NetRef;
 pub use noise::{Noise, NoiseResult};
 
 use crate::spice::{
@@ -110,6 +112,16 @@ impl fmt::Display for Probe {
 pub enum ProbeError {
     /// No element of the netlist uses the net.
     UnknownNet(String),
+    /// The [`Node`](crate::circuit::Node) is of another circuit than the one of the netlist.
+    ForeignNode,
+    /// The [`Node`](crate::circuit::Node) is inside a subcircuit of the circuit. Name its net with a label or
+    /// [`CircuitBuilder::sim_alias`](crate::circuit::CircuitBuilder::sim_alias), and give the name.
+    NodeInSubcircuit,
+    /// The [`Node`](crate::circuit::Node) was added after the circuit was built, or to the original after the clone that
+    /// was built was made.
+    NodeAddedLater,
+    /// The [`Node`](crate::circuit::Node) is not connected to a pin of a part.
+    NodeWithoutPins,
     /// The net is the ground, the reference of the other voltages (0 V; ngspice has no vector
     /// for it).
     Ground(String),
@@ -166,6 +178,21 @@ impl fmt::Display for ProbeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ProbeError::UnknownNet(net) => write!(f, "no element uses the net {net:?}"),
+            ProbeError::ForeignNode => {
+                write!(f, "the node is of another circuit than the netlist")
+            }
+            ProbeError::NodeInSubcircuit => write!(
+                f,
+                "the node is inside a subcircuit: name its net with a label or \
+                 `CircuitBuilder::sim_alias`, and give the name, e.g. `/sub/OUT`"
+            ),
+            ProbeError::NodeAddedLater => write!(
+                f,
+                "the node was added after the circuit of the netlist was built or cloned"
+            ),
+            ProbeError::NodeWithoutPins => {
+                write!(f, "the node is not connected to a pin of a part")
+            }
             ProbeError::Ground(net) => {
                 write!(
                     f,
@@ -209,30 +236,37 @@ impl std::error::Error for ProbeError {}
 
 impl SpiceDeck {
     /// The voltage of `net` against the ground, `v(<node>)`.
+    /// `net` is a node of the circuit or the name of a net ([`NetRef`]).
     ///
     /// # Errors
     /// If no element uses the net, it is the ground, or its node cannot be probed.
-    pub fn voltage(&self, net: &str) -> Result<Probe, ProbeError> {
+    pub fn voltage(&self, net: impl NetRef) -> Result<Probe, ProbeError> {
         Ok(Probe::node_voltage(&self.probed_node(net)?))
     }
 
     /// The voltage of `p` against `n`, `v(<p>)-v(<n>)`. Either may be the ground.
+    /// Each is a node of the circuit or the name of a net ([`NetRef`]).
     ///
     /// # Errors
     /// If no element uses one of the nets, both are the ground, or a node cannot be probed.
-    pub fn voltage_between(&self, p: &str, n: &str) -> Result<Probe, ProbeError> {
-        let node = |net| match self.probed_node(net) {
+    pub fn voltage_between(&self, p: impl NetRef, n: impl NetRef) -> Result<Probe, ProbeError> {
+        let or_ground = |node| match node {
             Ok(node) => Ok(Some(node)),
             Err(ProbeError::Ground(_)) => Ok(None),
             Err(e) => Err(e),
         };
-        let nodes = [node(p)?, node(n)?];
+        let nodes = match (self.probed_node(p), self.probed_node(n)) {
+            (Err(ground @ ProbeError::Ground(_)), Err(ProbeError::Ground(_))) => {
+                return Err(ground);
+            }
+            (p, n) => [or_ground(p)?, or_ground(n)?],
+        };
         let expression = match &nodes {
             [Some(p), Some(n)] => format!("{}-{}", node_voltage(p), node_voltage(n)),
             [Some(p), None] => node_voltage(p),
             // A leading `-` would subtract it from the previous argument of `wrdata`.
             [None, Some(n)] => format!("(-{})", node_voltage(n)),
-            [None, None] => return Err(ProbeError::Ground(p.to_string())),
+            [None, None] => unreachable!("both are the ground"),
         };
         Ok(Probe {
             expression,
@@ -331,13 +365,14 @@ impl SpiceDeck {
     /// with [`Tran::with_uic`] (without it, ngspice holds the node at the voltage while it solves
     /// the operating point). Unlike a `.ic` [`directive`](SpiceDeck::directive), which ngspice
     /// ignores for an unknown node, the net is checked like a probe.
+    /// `net` is a node of the circuit or the name of a net ([`NetRef`]).
     ///
     /// # Errors
     /// If no element uses the net, it is the ground, or its node cannot be referred to.
     ///
     /// # Panics
     /// If `volts` is not finite.
-    pub fn initial_condition(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+    pub fn initial_condition(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".ic {}={}",
             node_voltage(&self.probed_node(net)?),
@@ -347,7 +382,7 @@ impl SpiceDeck {
     }
 
     /// Adds `.nodeset v(<node>)=<volts>`: a first guess of the voltage of `net` for the operating
-    /// point, which ngspice then releases, to help it converge. The net is checked as in
+    /// point, which ngspice then releases, to help it converge. The net is given and checked as in
     /// [`SpiceDeck::initial_condition`].
     ///
     /// # Errors
@@ -355,7 +390,7 @@ impl SpiceDeck {
     ///
     /// # Panics
     /// If `volts` is not finite.
-    pub fn nodeset(self, net: &str, volts: f64) -> Result<Self, ProbeError> {
+    pub fn nodeset(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".nodeset {}={}",
             node_voltage(&self.probed_node(net)?),
@@ -365,11 +400,8 @@ impl SpiceDeck {
     }
 
     /// The node of `net`, which a probe can refer to.
-    fn probed_node(&self, net: &str) -> Result<String, ProbeError> {
-        let node = self
-            .netlist()
-            .node(net)
-            .ok_or_else(|| ProbeError::UnknownNet(net.to_string()))?;
+    fn probed_node(&self, net: impl NetRef) -> Result<String, ProbeError> {
+        let (net, node) = net.find_in(self.netlist())?;
         if node == GROUND {
             Err(ProbeError::Ground(net.to_string()))
         } else if node.contains('$') {

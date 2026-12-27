@@ -129,7 +129,7 @@ fn run(
         .map(|&(_, label)| {
             (
                 label.to_string(),
-                deck.voltage(&format!("/{label}")).unwrap(),
+                deck.voltage(format!("/{label}")).unwrap(),
             )
         })
         .collect();

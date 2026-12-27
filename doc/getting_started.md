@@ -192,7 +192,6 @@ fn corner_frequency() {
     for gnd in [filter.gnd, supply.n, input.n] {
         bench.label(gnd, NetLabel::global("GND"));
     }
-    bench.label(filter.output, NetLabel::local("OUT"));
 
     let deck = bench
         .build(&())
@@ -201,7 +200,7 @@ fn corner_frequency() {
         .to_spice()
         .unwrap()
         .deck();
-    let out = deck.voltage("/OUT").unwrap();
+    let out = deck.voltage(filter.output).unwrap();
     let ac = Ac::decade(20, 1.0, 100e3).probe(&out);
     let result = deck.analysis(&ac).run().unwrap().result(&ac).unwrap();
     let response = result.response(&out).unwrap();
@@ -214,8 +213,9 @@ fn corner_frequency() {
 }
 ```
 
-The global label `GND` is the SPICE ground. The local label `OUT` names the output net, so the
-deck can probe it as `/OUT`. The sources exist only in the bench, so they never reach the board.
+The global label `GND` is the SPICE ground. The deck probes the voltage of a node of the bench, here the
+output of the filter; a net can also be given by its name (`deck.voltage("/OUT")` for the local label
+`OUT`). The sources exist only in the bench, so they never reach the board.
 
 From here, tests can also run transient analyses, measure rise times, overshoot and distortion,
 vary the parts over their tolerances (corners and Monte Carlo), compare the results with the limits

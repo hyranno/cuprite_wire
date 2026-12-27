@@ -209,7 +209,6 @@ pub fn run(
     );
     bench.connect(ramp.p, adc["ain"]);
     bench.connect(adc["drdy"], mcu_device["drdy"]);
-    bench.label(dac["out"], NetLabel::local("OUT"));
     bench.label(mcu_device["led"], NetLabel::local("LED"));
     for gnd in [
         mcu_device[CosimDevice::GND],
@@ -220,7 +219,7 @@ pub fn run(
         bench.label(gnd, NetLabel::global("GND"));
     }
     let deck = bench.build(&()).to_netlist()?.to_spice()?.deck();
-    let out = deck.voltage("/OUT")?;
+    let out = deck.voltage(dac["out"])?;
     let tran = Tran::new(1e-6, stop).probe(&out);
     let deck = deck.analysis(&tran);
 

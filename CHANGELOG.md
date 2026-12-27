@@ -10,6 +10,22 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `SpiceDeck::voltage`, `voltage_between`, `initial_condition` and `nodeset` take a node of the circuit as well as
+  the name of a net (`deck.voltage(filter.output)`, `deck.voltage(amp.out)`): the net needs no label for the
+  test, and a misspelled pin is a compile error. A node that is not of the circuit, is inside a
+  subcircuit, was added after `build`, or is connected to no part is an error, never another net
+  (`ProbeError::ForeignNode`, `NodeInSubcircuit`, `NodeAddedLater`, `NodeWithoutPins`).
+  `spice::analysis::NetRef` is the trait of what they take.
+
+### Changed
+
+- **Breaking:** the parameters `net`, `p` and `n` of these methods are `impl NetRef` instead of `&str`. Names are
+  given as before (`&str`, `&String`, `String`). An argument converted to an inferred type (`name.into()`,
+  `name.as_ref()`), or a reference to a pointer to a `String` (`&Arc<String>`), needs `name.as_str()` or `&*name`;
+  and clippy suggests `format!(...)` for `&format!(...)`.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added

@@ -200,7 +200,7 @@ fn simulate_devices(simulator: &dyn Simulator) {
     ];
     let probes: Vec<_> = names
         .iter()
-        .map(|name| deck.voltage(&format!("/{name}")).unwrap())
+        .map(|name| deck.voltage(format!("/{name}")).unwrap())
         .collect();
     let op = Op::new().probes(probes.clone());
     let sim = simulator.run(&deck.analysis(&op)).unwrap();
