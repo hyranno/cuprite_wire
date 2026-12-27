@@ -11,7 +11,7 @@ use super::{
 use crate::{
     error::{CircuitWarning, CircuitWarningKind},
     netlist::{Component, Netlist},
-    parts::{PartOverrides, PinType},
+    parts::{PartOverrides, PinType, kept_ratings},
     spice::{
         SpiceDialect, SpiceElement,
         value::parse_spice_number,
@@ -260,6 +260,22 @@ pub(super) fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
         },
         component.trace.clone(),
     ))
+}
+
+/// The warning about the ratings of the part of `component` that the elements replacing its own cannot
+/// be checked for.
+pub(super) fn ratings_not_measured(component: &Component) -> Option<CircuitWarning> {
+    let (part, overrides) = component.part.overridden()?;
+    let (_, quantities) = kept_ratings(part, overrides);
+    (!quantities.is_empty()).then(|| {
+        CircuitWarning::new(
+            CircuitWarningKind::RatingsNotMeasured {
+                ref_name: component.ref_name.clone(),
+                quantities,
+            },
+            component.trace.clone(),
+        )
+    })
 }
 
 /// The overrides of the part of `component`, if it has any.

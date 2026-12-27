@@ -489,3 +489,59 @@ fn test_unused_pins_connected_to_nothing_simulated() {
     let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
     assert_eq!(spice.warnings(), []);
 }
+
+/// The warnings about a resistor with the behavioral `model`, whose pin 1 is on `IN` with another resistor
+/// to the ground, and whose pin 2 is on `OUT` with one more.
+fn warnings_of_behavioral(
+    model: impl Into<crate::spice::devices::BehavioralModel>,
+) -> Vec<CircuitWarningKind> {
+    let mut circuit = CircuitBuilder::new();
+    let part = circuit.instantiate_part(Resistor("1k").with_behavioral(model));
+    for (pin, net) in [("1", "IN"), ("2", "OUT")] {
+        let load = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(part[pin], load["1"]);
+        circuit.label(load["1"], NetLabel::local(net));
+        circuit.label(load["2"], NetLabel::global("GND"));
+    }
+    let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+    spice.warnings().iter().map(|w| w.kind.clone()).collect()
+}
+
+/// A pin that no line names, also because it is misspelled, is not in the model.
+#[test]
+fn test_behavioral_pin_not_named() {
+    use crate::spice::devices::{Behavioral, BehavioralModel};
+
+    let warning = [CircuitWarningKind::UnusedPinsConnected {
+        ref_name: "R1".into(),
+        pins: vec![("2".into(), "/OUT".into())],
+    }];
+    assert_eq!(warnings_of_behavioral(["R1 1 0 1k"]), warning);
+    assert_eq!(warnings_of_behavioral(["R1 1 22 1k ; 2"]), warning);
+    assert_eq!(warnings_of_behavioral(["R1 1 2 1k"]), []);
+    assert_eq!(
+        warnings_of_behavioral(vec!["R1 1 0 1k", "B1 1 0 I = 1m*V(2)"]),
+        []
+    );
+    let model = BehavioralModel::new(["R1 1 0 1k"]).with_ignored_pins(["2"]);
+    assert_eq!(warnings_of_behavioral(model), []);
+
+    // A part of the test bench gets the warning too.
+    let warnings = |part: Behavioral| {
+        let mut circuit = CircuitBuilder::new();
+        let part = circuit.instantiate_part(part);
+        let load = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(part["out"], load["1"]);
+        circuit.label(part["in"], NetLabel::global("GND"));
+        circuit.label(load["2"], NetLabel::global("GND"));
+        let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
+        spice.warnings().len()
+    };
+    let misspelled = Behavioral::new(["in", "out"], ["R1 in ouT_ 1k"]);
+    assert_eq!(warnings(misspelled.clone()), 1);
+    assert_eq!(warnings(misspelled.with_ignored_pins(["out"])), 0);
+    assert_eq!(
+        warnings(Behavioral::new(["in", "out"], ["R1 IN Out 1k"])),
+        0
+    );
+}

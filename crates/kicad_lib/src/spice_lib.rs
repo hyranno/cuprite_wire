@@ -930,15 +930,16 @@ fn statements(text: &str) -> Vec<Statement<'_>> {
     statements
 }
 
-fn is_comment_line(line: &str) -> bool {
+/// Whether `line` has nothing but a comment, or is empty.
+pub fn is_comment_line(line: &str) -> bool {
     let trimmed = line.trim_start();
     trimmed.starts_with('*') || strip_comment(trimmed).trim().is_empty()
 }
 
 /// Removes an inline comment: `;`, `//`, or a `$` after whitespace and followed by whitespace
-/// (ngspice's `$` comment; `$G_DPWR` is a node name in PSpice and stays). Like [`tokenize`],
+/// (ngspice's `$` comment; `$G_DPWR` is a node name in PSpice and stays). As for tokens,
 /// `{...}`, `'...'` and `"..."` are not searched (`.include "a;b.lib"`).
-pub(crate) fn strip_comment(line: &str) -> &str {
+pub fn strip_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut depth = 0usize;
     let mut quote: Option<u8> = None;

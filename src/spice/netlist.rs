@@ -39,8 +39,8 @@ mod warnings;
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
 use warnings::{
-    floating_unplaced_units, inner_gnd_warnings, simulated_dnp, tolerance_not_in_transient,
-    unsimulated_value, unused_pins,
+    floating_unplaced_units, inner_gnd_warnings, ratings_not_measured, simulated_dnp,
+    tolerance_not_in_transient, unsimulated_value, unused_pins,
 };
 
 /// The node name of the ground.
@@ -607,6 +607,7 @@ impl<'a> Conversion<'a> {
         self.warnings
             .extend(floating_unplaced_units(component, &elements, alone));
         self.warnings.extend(simulated_dnp(component));
+        self.warnings.extend(ratings_not_measured(component));
         self.warnings
             .extend(unsimulated_value(component, &elements));
         self.warnings.extend(tolerance_not_in_transient(
@@ -1155,7 +1156,8 @@ impl SpiceNetlist {
     /// meant ([`CircuitWarningKind::SimulatedValueDiffers`], [`CircuitWarningKind::DnpSimulated`],
     /// [`CircuitWarningKind::UnknownGroundNet`], [`CircuitWarningKind::MisreadLimitFunction`],
     /// [`CircuitWarningKind::FloatingGnd`], [`CircuitWarningKind::InnerGndPort`],
-    /// [`CircuitWarningKind::UnusedPinsConnected`]), a
+    /// [`CircuitWarningKind::UnusedPinsConnected`]), ratings are not checked
+    /// ([`CircuitWarningKind::RatingsNotMeasured`]), a
     /// tolerance has no effect in a transient analysis
     /// ([`CircuitWarningKind::ToleranceNotInTransient`]), or pins of units that are not placed float
     /// ([`CircuitWarningKind::UnplacedUnitPinsFloating`]).
@@ -1168,6 +1170,7 @@ impl SpiceNetlist {
     /// [`CircuitWarningKind::FloatingGnd`]: crate::error::CircuitWarningKind::FloatingGnd
     /// [`CircuitWarningKind::InnerGndPort`]: crate::error::CircuitWarningKind::InnerGndPort
     /// [`CircuitWarningKind::UnusedPinsConnected`]: crate::error::CircuitWarningKind::UnusedPinsConnected
+    /// [`CircuitWarningKind::RatingsNotMeasured`]: crate::error::CircuitWarningKind::RatingsNotMeasured
     /// [`CircuitWarningKind::ToleranceNotInTransient`]: crate::error::CircuitWarningKind::ToleranceNotInTransient
     /// [`CircuitWarningKind::UnplacedUnitPinsFloating`]: crate::error::CircuitWarningKind::UnplacedUnitPinsFloating
     pub fn warnings(&self) -> &[CircuitWarning] {

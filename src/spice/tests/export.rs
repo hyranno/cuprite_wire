@@ -731,3 +731,31 @@ fn test_gnd_port_not_grounded() {
     assert_eq!(to_spice("", Some(["in", "GND"]), &default), [error("GND")]);
     assert_eq!(to_spice("", Some(["in", "ref"]), &default), []);
 }
+
+/// A pin named `GND` can be a port of a behavioral model if it is on the ground.
+#[test]
+fn test_behavioral_gnd_pin() {
+    use crate::spice::devices::Behavioral;
+
+    let errors = |net: &str| {
+        let mut circuit = CircuitBuilder::new();
+        let fan = circuit.instantiate_part(Behavioral::new(["pwr", "GND"], ["R1 pwr GND 100"]));
+        let r = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(fan["pwr"], r["1"]);
+        circuit.label(fan["GND"], NetLabel::global(net));
+        circuit.label(r["2"], NetLabel::global("GND"));
+        match circuit.build(&()).to_netlist().unwrap().to_spice() {
+            Ok(spice) => {
+                assert_eq!(spice.warnings().len(), 0);
+                vec![]
+            }
+            Err(errors) => errors.errors.into_iter().map(|e| e.kind).collect(),
+        }
+    };
+    assert_eq!(errors("GND"), []);
+    let errors = errors("AGND");
+    assert!(
+        matches!(&errors[..], [CircuitErrorKind::GndPortNotGrounded { pin_id, .. }] if pin_id == "GND"),
+        "{errors:?}"
+    );
+}

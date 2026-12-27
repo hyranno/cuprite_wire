@@ -31,6 +31,10 @@ kind go there, not into macro options, so that there is one place to look for th
   a model the macro did derive, at the cost of being given per instance (a function returning the
   overridden part makes it reusable) and of a missing description being found when the SPICE
   netlist is made rather than at compile time.
+- `with_behavioral` is a `with_spice` with the subcircuit of a `Behavioral`, not another override: the
+  later of the two wins, and the rest of the netlist knows one kind of description. It takes
+  `impl Into<BehavioralModel>`, so that lines need no constructor and parameters need no second method. The
+  lines are checked where the model is given to a part, as the pins are known there.
 - The KiCad overrides (`with_value`, ...) do not change the SPICE description, which is replaced
   only by `with_spice`, so that what is simulated never changes implicitly. `to_spice` warns
   instead where the two disagree (`SimulatedValueDiffers`, `DnpSimulated`). `with_value` is not
@@ -62,6 +66,14 @@ kind go there, not into macro options, so that there is one place to look for th
   `no_connect` (substrates and mounting pins). `power_in` is left out because many models have no
   supply pins, and a warning for each of them would hide the others. An element of the part itself
   on the net does not count: a pin tied to its neighbour in the layout is common.
+- The pins that the lines of a `BehavioralModel` do not name are made `unused`, and are not ports of the
+  subcircuit. As ports of a subcircuit without an element on them, they counted as used, so a misspelled
+  pin was silent. The lines are searched for words, not parsed: the nodes of an element depend on its letter
+  and, for `X` and `A`, on its model, and expressions have nodes too. A value that is the same word as a pin
+  number hides a missing pin, but a pin that is used is never reported. A model that names no pin at all
+  panics, as it has no effect on the circuit.
+- A pin `GND` of a `BehavioralModel` is allowed although ngspice takes it as the ground: `GndPortNotGrounded`
+  reports it where it matters.
 - A model library that may be missing (`deferred`, `external`) is in section 17.
 - `LIMIT` is the only PSpice function ngspice misreads without an error, so it is the only one
   checked; the others stop the run. It is a compile error with an explicit wrong `dialect`, but a
@@ -691,6 +703,12 @@ the text of a `Value` field.
   quantity by an instance (`PartExt::with_ratings`). The stress check is the only user, and it
   needs the elements of the part to know what to measure, so they travel with the SPICE
   description. The macro option takes numbers only (no expression), like the other options.
+- **`with_spice` keeps the ratings of the part**, although they are stored in the description it replaces: they
+  are limits of the real part, and losing them took the part out of the check without a message. Those that
+  the new elements do not have are left out with a warning (`RatingsNotMeasured`) rather than being the
+  error `InvalidRating`, since the user gave the elements and not the ratings; a rating given to the instance
+  (`with_ratings`) is still an error. The warning has no switch of its own: the elements as lines
+  (`with_behavioral`) are an `X` element, which can be measured.
 - **The parts of `basic` have typical ratings**: a check that knows
   nothing passes everything, and most designs start with such generic parts. The values are those
   of common parts in the package, from their datasheets: thick-film 0603 resistors (Yageo RC0603,
