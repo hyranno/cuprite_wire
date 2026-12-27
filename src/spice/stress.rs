@@ -27,18 +27,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::{Bound, RangeBounds},
+    sync::Arc,
 };
 
 use crate::{
     spice::{
         GROUND, SimulationError, SpiceNetlist,
-        analysis::{OpResult, Probe, ProbeError, SweepResult, SweepScale},
+        analysis::{OpResult, PartRef, Probe, ProbeError, SweepResult, SweepScale},
         measure::Signal,
-        netlist::SimulatedPart,
+        netlist::{CircuitNodes, SimulatedPart},
         terminals::{DEVICES, Terminal},
         value::Sig,
     },
     trace::Trace,
+    uncompared::Uncompared,
 };
 
 /// A quantity of a part that has a rating.
@@ -338,6 +340,8 @@ pub struct StressCheck {
     left_out_quantities: BTreeMap<Quantity, usize>,
     derating: f64,
     window: (Bound<f64>, Bound<f64>),
+    /// To find a part given to [`StressReport::get`].
+    circuit_nodes: Uncompared<Arc<CircuitNodes>>,
 }
 
 /// The probes of a check, each recorded once.
@@ -517,6 +521,7 @@ impl StressCheck {
             left_out_quantities: BTreeMap::new(),
             derating: 1.0,
             window: (Bound::Unbounded, Bound::Unbounded),
+            circuit_nodes: netlist.circuit_nodes().clone(),
         })
     }
 
@@ -719,6 +724,7 @@ impl StressCheck {
             left_out: self.left_out,
             left_out_quantities: self.left_out_quantities.clone(),
             derating: self.derating,
+            circuit_nodes: self.circuit_nodes.clone(),
         }
     }
 }
@@ -877,6 +883,8 @@ pub struct StressReport {
     left_out: usize,
     left_out_quantities: BTreeMap<Quantity, usize>,
     derating: f64,
+    /// Not compared: two builds of the same circuit have different builders.
+    circuit_nodes: Uncompared<Arc<CircuitNodes>>,
 }
 
 impl StressReport {
@@ -895,8 +903,13 @@ impl StressReport {
         self.violations().next().is_none()
     }
 
-    /// The quantity of the part at the instance path `instance`, if it was checked.
-    pub fn get(&self, instance: &str, quantity: Quantity) -> Option<&StressItem> {
+    /// The quantity of `part`, if it was checked. `part` is an instantiated part (`&r`) or its
+    /// instance path ([`PartRef`]).
+    ///
+    /// `None` also for a part that is not one of the circuit: one of another circuit, inside a
+    /// subcircuit (give its instance path), or added after the circuit was built.
+    pub fn get(&self, part: impl PartRef, quantity: Quantity) -> Option<&StressItem> {
+        let instance = self.circuit_nodes.part_name(&part).ok()?;
         self.items
             .iter()
             .find(|item| item.instance == instance && item.quantity == quantity)

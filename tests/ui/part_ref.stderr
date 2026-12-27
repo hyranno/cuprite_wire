@@ -1,0 +1,135 @@
+error[E0277]: `&Resistor0603Nodes` is not a voltage source
+  --> tests/ui/part_ref.rs:13:26
+   |
+13 |     let _ = deck.current(&r);
+   |                  ------- ^^ neither a reference to an instantiated voltage source nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `VoltageSourceRef` is not implemented for `&Resistor0603Nodes`
+   = note: give a reference to an instantiated `IndependentSource` or `Ammeter` (`&vin`), or its name (`"V1"`, `"/sub/vin"`)
+   = note: to measure the current of another part, put an `Ammeter` in series with it, or probe its `device_parameter`
+   = help: the following other types implement trait `VoltageSourceRef`:
+             &&str
+             &AmmeterNodes
+             &Arc<str>
+             &Box<str>
+             &Cow<'_, str>
+             &IndependentSourceNodes
+             &Rc<str>
+             &String
+           and $N others
+note: required by a bound in `analysis::<impl SpiceDeck>::current`
+  --> src/spice/analysis.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn current(&self, source: impl VoltageSourceRef) -> Result<Probe, ProbeError> {
+   |                                        ^^^^^^^^^^^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::current`
+
+error[E0277]: `&AmmeterNodes` is not an independent source
+  --> tests/ui/part_ref.rs:14:25
+   |
+14 |     let _ = deck.source(&meter);
+   |                  ------ ^^^^^^ neither a reference to an instantiated independent source nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `SourceRef` is not implemented for `&AmmeterNodes`
+   = note: give a reference to an instantiated `IndependentSource` (`&vin`), or its name (`"V1"`, `"/sub/vin"`)
+   = help: the following other types implement trait `SourceRef`:
+             &&str
+             &Arc<str>
+             &Box<str>
+             &Cow<'_, str>
+             &IndependentSourceNodes
+             &Rc<str>
+             &String
+             &str
+           and $N others
+note: required by a bound in `analysis::<impl SpiceDeck>::source`
+  --> src/spice/analysis.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn source(&self, source: impl SourceRef) -> Result<Source, ProbeError> {
+   |                                       ^^^^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::source`
+
+error[E0277]: `Node` is not a part
+  --> tests/ui/part_ref.rs:15:35
+   |
+15 |     let _ = deck.device_parameter(r.p1, "p");
+   |                  ---------------- ^^^^ neither a reference to an instantiated part nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `PartRef` is not implemented for `Node`
+   = note: give a reference to what `instantiate_part` returned (`&r`), or the instance path (`"/sub/r1"`)
+   = help: the following other types implement trait `PartRef`:
+             &&str
+             &Arc<str>
+             &Box<str>
+             &Cow<'_, str>
+             &N
+             &Rc<str>
+             &String
+             &str
+           and $N others
+note: required by a bound in `analysis::<impl SpiceDeck>::device_parameter`
+  --> src/spice/analysis.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn device_parameter(
+   |         &self,
+   |         part: impl PartRef,
+   |                    ^^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::device_parameter`
+
+error[E0277]: `Node` is not a part
+  --> tests/ui/part_ref.rs:16:24
+   |
+16 |     let _ = report.get(r.p1, Quantity::Power);
+   |                    --- ^^^^ neither a reference to an instantiated part nor its name
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `PartRef` is not implemented for `Node`
+   = note: give a reference to what `instantiate_part` returned (`&r`), or the instance path (`"/sub/r1"`)
+   = help: the following other types implement trait `PartRef`:
+             &&str
+             &Arc<str>
+             &Box<str>
+             &Cow<'_, str>
+             &N
+             &Rc<str>
+             &String
+             &str
+           and $N others
+note: required by a bound in `StressReport::get`
+  --> src/spice/stress.rs
+   |
+   | impl StressReport {
+...
+   |     pub fn get(&self, part: impl PartRef, quantity: Quantity) -> Option<&StressItem> {
+   |                                  ^^^^^^^ required by this bound in `StressReport::get`
+
+error[E0277]: `IndependentSourceNodes` is not a voltage source
+  --> tests/ui/part_ref.rs:17:26
+   |
+17 |     let _ = deck.current(vin);
+   |                  ------- ^^^ the trait `VoltageSourceRef` is not implemented for `IndependentSourceNodes`
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = note: the trait bound `IndependentSourceNodes: VoltageSourceRef` is not satisfied
+note: required by a bound in `analysis::<impl SpiceDeck>::current`
+  --> src/spice/analysis.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn current(&self, source: impl VoltageSourceRef) -> Result<Probe, ProbeError> {
+   |                                        ^^^^^^^^^^^^^^^^ required by this bound in `analysis::<impl SpiceDeck>::current`
+help: consider borrowing here
+   |
+17 |     let _ = deck.current(&vin);
+   |                          +

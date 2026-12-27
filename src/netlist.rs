@@ -86,6 +86,9 @@ pub struct Component {
     /// The pins of [`Component::unplaced_units`], and those a stand-in for a part outside the
     /// circuit leaves to it.
     unplaced_pins: HashSet<String>,
+    /// The nodes of its pins, if the component is in the outermost circuit, to find it by a
+    /// [`Node`](crate::circuit::Node).
+    pub(crate) circuit_nodes: Vec<NodeIndex>,
 }
 
 impl Component {
@@ -491,6 +494,9 @@ impl BuiltCircuit {
             trace: part.trace.clone(),
             unplaced_units,
             unplaced_pins,
+            circuit_nodes: (part.pin_mapping.values().copied())
+                .filter(|node| node.index() < self.node_owners.node_count())
+                .collect(),
         };
         (component, extra_ids)
     }

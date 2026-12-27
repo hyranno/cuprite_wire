@@ -123,6 +123,17 @@ last resort. In order of preference:
 Avoid false positives: a correct circuit must not fail. Test that the mistake is reported, and
 that a correct use is not.
 
+### Names are types before they are strings
+
+Users should be able to give what they name (a pin, a net, a part, a parameter) as a value with a type: a
+field (`amp.out`), a `Node`, the nodes of a part (`&vin`), a constant. The editor then completes it, and a
+mistake is a compile error instead of a run-time one.
+
+Keep a string where the name is known only at run time, such as the pins of a part chosen while the program
+runs, or is of something inside a subcircuit, which has no value outside it (`"/cc/INN_A"`). An API usually
+takes both, through a sealed trait (`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it
+takes. Fix the text of the compile errors in `tests/ui`.
+
 ## Refactoring aids
 
 The devcontainer also has these tools. CI does not run them, and their findings are hints to

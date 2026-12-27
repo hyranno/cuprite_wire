@@ -130,7 +130,7 @@ circuit.label(supply.gnd, NetLabel::global("GND"));
 let drop = deck.voltage("load:GND")?;                             // the drop on the ground wire
 let across = deck.voltage_between("load:+5V", "load:GND")?;       // what the load board gets
 let output = deck.voltage(supply.vout)?;                          // a node of the interface of a board
-let current = deck.current("/supply/source")?;                    // parts by their instance path
+let current = deck.current("/supply/source")?;                    // a part of a board by its instance path
 ```
 
 To simulate the wires, connect the boards through resistors (and inductors) in place of `connect`.

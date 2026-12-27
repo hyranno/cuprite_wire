@@ -212,12 +212,12 @@ let deck = netlist.deck();
 let out = deck.voltage(filter.output)?;                // the net of a node of the bench
 let mid = deck.voltage("/filter/MID")?;                // v("/filter/MID"), a net by its name
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
-let supply = deck.current("V1")?;                      // i(V1), into the source's positive pin
-let load = deck.current("/bench/meter")?;              // by the instance path of the part
-let heat = deck.device_parameter("/r_load", "p")?;     // @R2[p], the power of a resistor
+let supply = deck.current(&vin)?;                      // i(V1), into the positive pin of the source `vin`
+let load = deck.current("/bench/meter")?;              // a part in a subcircuit, by its instance path
+let heat = deck.device_parameter(&r_load, "p")?;       // @R2[p], the power of a resistor
 let op = Op::new().probe(&out).probe(&supply);
 let tran = Tran::new(1e-6, 5e-3).probe(&out);          // step, stop
-let dc = Dc::new(&deck.source("V1")?, 0.0, 5.0, 0.1).probe(&out);
+let dc = Dc::new(&deck.source(&vin)?, 0.0, 5.0, 0.1).probe(&out);
 let ac = Ac::decade(50, 10.0, 100e3).probes([out.clone(), diff]);
 let simulation = deck.analysis(&op).analysis(&tran).analysis(&dc).analysis(&ac).run()?;
 
@@ -248,7 +248,11 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
   when the current flows through it from `p` to `n`, so no sign is flipped for a meter in series.
-- **Sources** for `current` and `deck.source` are named by the element (`V1`, numbered in the
+- **Parts** for `current`, `deck.source` and `device_parameter` are given by what `instantiate_part`
+  returned (`deck.current(&vin)`). `current` takes an `IndependentSource` or an `Ammeter`, and `source` an
+  `IndependentSource`; any other part is a compile error. A part of another circuit, or one added after `build`, is
+  a `ProbeError`.
+- **Names of parts** are for those inside a subcircuit: the element (`V1`, numbered in the
   order of the whole circuit, so it shifts when a part is added) or by the instance path of the
   part, which does not: the names of the subcircuit instances and of the part, each after a `/`
   (`/vin` for `Named("vin", IndependentSource::voltage(5.0))` at the root, `/bench/meter` in the
@@ -261,7 +265,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   ngspice ignores a `.ic` directive on an unknown node and starts from 0 V, with a warning only
   (`Simulation::warnings()`, section 5.2).
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
-  `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(name)`;
+  `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(&vin)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
   `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records
   its noise densities without probes ([`verification.md`](verification.md#3-noise) section 3).

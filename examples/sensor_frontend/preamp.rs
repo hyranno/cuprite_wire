@@ -83,6 +83,7 @@ mod tests {
             IndependentSource, Waveform,
             analysis::{Ac, Noise, Tran},
             measure::Reference,
+            sources::IndependentSourceNodes,
             stress::{Quantity, StressCheck},
             variation::Samples,
         },
@@ -99,6 +100,12 @@ mod tests {
     /// The preamp on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
     /// output.
     fn bench(input: IndependentSource) -> (Bench, Node) {
+        let (bench, _, output) = bench_with_input(input);
+        (bench, output)
+    }
+
+    /// The same with the source of the input, which the noise is referred to.
+    fn bench_with_input(input: IndependentSource) -> (Bench, IndependentSourceNodes, Node) {
         Bench::stage(Named("preamp", Preamp::default()), input)
     }
 
@@ -123,10 +130,10 @@ mod tests {
     /// shorts the noise of the bias resistor above the high-pass corner.
     #[test]
     fn input_noise() {
-        let (bench, output) = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let (bench, input, output) = bench_with_input(IndependentSource::voltage(0.0).with_ac(1.0));
         let deck = bench.deck();
         let out = deck.voltage(output).unwrap();
-        let noise = Noise::decade(&out, &deck.source("/input").unwrap(), 10, 10.0, 100e3);
+        let noise = Noise::decade(&out, &deck.source(&input).unwrap(), 10, 10.0, 100e3);
         let result = run(&deck.analysis(&noise)).result(&noise).unwrap();
         let density = result.input_density_at(1e3).unwrap();
         assert_near("input noise (nV/sqrt(Hz))", density * 1e9, 12.3, 0.5);
@@ -143,7 +150,7 @@ mod tests {
             gain: f64,
             noise: f64,
         }
-        let (bench, output) = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let (bench, input, output) = bench_with_input(IndependentSource::voltage(0.0).with_ac(1.0));
         let netlist = bench.netlist();
         let samples = Samples::nominal()
             .chain(Samples::corners(&netlist))
@@ -153,7 +160,7 @@ mod tests {
             .run(&netlist, |deck| {
                 let out = deck.voltage(output)?;
                 let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
-                let noise = Noise::decade(&out, &deck.source("/input")?, 10, 100.0, 10e3);
+                let noise = Noise::decade(&out, &deck.source(&input)?, 10, 100.0, 10e3);
                 let sim = deck.analysis(&ac).analysis(&noise).run()?;
                 assert_no_warnings(&sim);
                 let response = sim.result(&ac)?.response(&out)?;

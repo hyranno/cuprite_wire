@@ -81,7 +81,8 @@ mod tests {
     /// The filter on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
     /// output.
     fn bench(input: IndependentSource) -> (Bench, Node) {
-        Bench::stage(Named("filter", LowPass), input)
+        let (bench, _, output) = Bench::stage(Named("filter", LowPass), input);
+        (bench, output)
     }
 
     #[test]

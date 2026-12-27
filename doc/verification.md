@@ -394,7 +394,7 @@ use cuprite_wire::spice::analysis::Noise;
 
 let deck = bench.deck().temperature(85.0);
 let out = deck.voltage("/OUT")?;
-let noise = Noise::decade(&out, &deck.source("/vin")?, 20, 1.0, 1e6);
+let noise = Noise::decade(&out, &deck.source(&vin)?, 20, 1.0, 1e6);
 let result = deck.analysis(&noise).run()?.result(&noise)?;
 
 let audio = result.integrated_output(20.0..20e3)?;       // V rms in the band
@@ -405,7 +405,7 @@ assert!(floor < 20e-9);
 
 - **The output** is a voltage: `deck.voltage(net)` (a node or a name) or `deck.voltage_between(p, n)`. ngspice
   cannot take a current; a current probe panics when the analysis is made.
-- **The input source** is an independent source of the bench (`deck.source(name)`), with an AC
+- **The input source** is an independent source of the bench (`deck.source(&vin)`), with an AC
   value (`with_ac(1.0)`), whatever its magnitude: without one, ngspice stops the analysis and the
   run fails with `Noise input source ... has no AC value`. Referred to a current source, the input
   is in A/√Hz.
@@ -806,7 +806,7 @@ let tran = Tran::new(1e-6, 10e-3).probes(check.probes());
 let sim = deck.analysis(&tran).run()?;
 let report = check.report(&sim.result(&tran)?)?;
 assert!(report.passed(), "{report}");
-let power = report.get("/r_sense", Quantity::Power).unwrap();
+let power = report.get(&r_sense, Quantity::Power).unwrap();
 println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the rating 0.25 W (peak ...)
 ```
 
@@ -933,7 +933,7 @@ let check = StressCheck::new(deck.netlist())?.for_quantities(|q| !continuous.con
 The power and the current of `R`, `C`, `L` and `D` are device parameters (`@r1[p]`, `@d1[id]`),
 which ngspice records only when they are saved before the analysis: a deck writes
 `save all <vectors>` before an analysis with such a probe. Probe one yourself with
-`SpiceDeck::device_parameter(name, parameter)`, e.g. `deck.device_parameter("/q1", "ic")` for the
+`SpiceDeck::device_parameter(part, parameter)`, e.g. `deck.device_parameter(&q1, "ic")` for the
 collector current of a transistor. Do not use the power of a MOSFET (`@m1[p]`) while it switches:
 for a `VDMOS` model, ngspice 44.2 gives several times the real one.
 

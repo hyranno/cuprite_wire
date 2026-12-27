@@ -39,6 +39,7 @@ mod digital;
 mod export;
 mod library;
 mod probe_nodes;
+mod probe_parts;
 #[cfg(feature = "shared-ngspice")]
 mod shared;
 mod simulation;

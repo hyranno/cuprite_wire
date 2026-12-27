@@ -9,3 +9,5 @@
 - `main` is protected on GitHub (pull request required). Never commit directly to `main`; create a topic branch first.
 - Do not settle for a caveat in the documentation where a mistake can be detected: prefer a compile error,
   then a run-time error, then a warning (see "Report mistakes, do not just document them" in `CONTRIBUTING.md`).
+- Let users give names (pins, nets, parts, parameters) as types before strings (see "Names are types before they are
+  strings" in `CONTRIBUTING.md`).
