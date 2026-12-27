@@ -8,8 +8,14 @@ use std::{
 };
 
 use crate::spice::{
-    NodeLocation, SimOptions, SpiceDeck, analysis::Analysis, deck::AnalysisFiles, location::locate,
-    retry, switches, temp_dir::TempDir,
+    NodeLocation, SimOptions, SpiceDeck,
+    analysis::Analysis,
+    deck::AnalysisFiles,
+    location::locate,
+    retry,
+    run_limit::{RUNS, max_runs},
+    switches,
+    temp_dir::TempDir,
 };
 
 /// The ngspice program, run in batch mode (`ngspice -b deck.cir`).
@@ -54,16 +60,28 @@ impl Ngspice {
     /// environment variable `CUPRITE_WIRE_KEEP_RUNS` set (to anything but empty or `0`), it is
     /// kept after a successful run too, and its path logged with [`log::info!`].
     ///
+    /// At most as many ngspice processes run at the same time as the computer has CPUs
+    /// ([`std::thread::available_parallelism`]), or as the environment variable
+    /// `CUPRITE_WIRE_MAX_RUNS` says: further runs wait for one to end. The limit is shared by all
+    /// threads of the process, whatever starts them (the tests of `cargo test`,
+    /// [`run_cases`](crate::spice::run_cases), threads of your own), but not by other processes
+    /// (`cargo nextest` runs each test in one).
+    ///
     /// # Errors
-    /// [`SimulationError::Io`] if the program cannot be run or the run directory cannot be
-    /// prepared, and [`SimulationError::Ngspice`] if ngspice fails or prints an error.
+    /// [`SimulationError::Io`] if the program cannot be run, the run directory cannot be
+    /// prepared or `CUPRITE_WIRE_MAX_RUNS` is not a number from 1, and [`SimulationError::Ngspice`] if ngspice fails or prints an error.
     pub fn run(&self, deck: &SpiceDeck) -> Result<Simulation, SimulationError> {
+        let limit = max_runs()?;
         let dir = prepare_run_dir(deck)?;
-        let output = Command::new(&self.program)
-            .arg("-b")
-            .arg(dir.join(DECK_FILE))
-            .current_dir(dir.path())
-            .output()?;
+        let output = {
+            // Only while the process runs, so that no thread waits for a run with one of its own.
+            let _slot = RUNS.take(limit);
+            Command::new(&self.program)
+                .arg("-b")
+                .arg(dir.join(DECK_FILE))
+                .current_dir(dir.path())
+                .output()?
+        };
         finish_run(deck, dir, output_log(&output), output.status.success())
     }
 }

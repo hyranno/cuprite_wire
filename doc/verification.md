@@ -3,8 +3,8 @@
 This document explains how to check a circuit in tests: how to measure the waveforms, frequency
 responses and noise that simulations give and assert on the measurements (sections 1-3), how to
 choose the standard values of parts (section 4), how to give parts tolerances and simulate the
-circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them
-and compare the results with the limits of a specification (section 6), how to check that no part is
+circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them,
+compare the results with the limits of a specification and run other lists of cases (section 6), how to check that no part is
 stressed beyond its ratings (section 7), and how to review the changes of a netlist with snapshots
 (section 8). The simulations build on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
@@ -702,6 +702,8 @@ parameter): adding a part does not change the draws of the others.
 
 The samples run on several threads, which suits `Ngspice`: each run is a process of its own.
 `SharedNgspice` works too, but runs one deck at a time (the library is loaded once per process).
+However many threads there are, only as many ngspice processes run at once as there are CPUs
+([`spice_netlist_usage.md`](spice_netlist_usage.md#5-running-ngspice) section 5).
 
 When the closure fails on a sample, `run` returns the first failing sample (by index) with the
 error (`SampleError`, whose `Display` shows the sample), and does not start the samples left. A
@@ -826,6 +828,31 @@ error: cutoff is 1262 Hz at #1 (corner) at -40 °C: /c1 value ×0.95, /r1 value 
   results of both runs.
 - The names must differ, and a limit must be a finite number. A metric may be infinite, such as a gain
   margin without a crossing that the closure replaced with `f64::INFINITY`.
+
+### 6.3 Other lists of cases
+
+`Samples` varies the values of one netlist. For cases that change more than that, such as the load, the
+supply voltage or the time of a fault, for which the test builds the circuit anew, `run_cases` runs a
+closure on each of a list in parallel:
+
+```rust
+use cuprite_wire::spice::run_cases;
+
+let cases = [("no load", 12.0, 0.0), ("full load", 12.0, 3.0), ("low supply", 9.0, 3.0)];
+let outputs = run_cases(&cases, |(_, supply, load)| simulate(*supply, *load))?;
+for ((name, ..), output) in cases.iter().zip(&outputs) {
+    assert!(*output > 4.9, "{output} V at {name}");
+}
+```
+
+The results are in the order of the cases. A case is any type with `Debug`, whose text tells which one
+failed; a tuple with a `&str` gives it a name. As with `Samples::run`, the first failing case (by index) is
+returned with its error (`CaseError`), the cases left are not started, and a panic is raised again with the
+case in its message:
+
+```text
+case #1 `("full load", 12.0, 3.0)` failed: ...
+```
 
 ## 7. Ratings and stress
 

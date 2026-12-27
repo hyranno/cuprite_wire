@@ -719,6 +719,14 @@ the part to one of the model (stacked pins, an exposed pad in `internal_connecti
 (`Ngspice::default()`, the program from `PATH`); another program can be given with
 `Ngspice::new(program).run(&deck)`.
 
+**Runs at the same time.** At most as many ngspice processes run at once as there are CPUs; further runs
+wait for one to end. The limit holds for the whole test process: the tests that `cargo test` runs in
+parallel, `Samples::run`, `run_cases` ([`verification.md`](verification.md#63-other-lists-of-cases)
+section 6.3) and threads of your own share it. The environment variable `CUPRITE_WIRE_MAX_RUNS` sets another
+number, e.g. a lower one if the runs need much memory; anything but a number from 1 is an error of the run
+(empty is as good as unset). Processes do not share the limit: `cargo nextest` runs each test in a process of
+its own, so limit its tests instead (`--test-threads`).
+
 ### 5.1 Results and failures
 
 A `Simulation` gives the results and the log:

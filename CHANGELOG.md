@@ -57,6 +57,10 @@ break the API).
 - `PartExt::with_param_tolerance` and `SpiceNetlist::with_changed` take a parameter of the `.model` of a part
   (`with_param_tolerance("Vto", Tolerance::absolute(-1.0, 0.5))`), if the element does not set one of this name.
   `with_changed` needs the model in the deck, which that of a library is with a parameter or a tolerance.
+- `spice::run_cases` runs a closure on each of a list of cases in parallel, such as loads or supply voltages the
+  circuit is built anew for, which are not `Samples` of one netlist. The results are in the order of the cases, and an
+  error (`CaseError`) or a panic tells the case.
+- The environment variable `CUPRITE_WIRE_MAX_RUNS` sets how many ngspice processes may run at the same time.
 
 ### Changed
 
@@ -84,6 +88,8 @@ break the API).
 - **Breaking:** the pins given to `Adc::new`, `Dac::new` and `Pwm::new` have to be `AsRef<str>` or a constant besides
   `Into<String>`, and those given to the methods of `DeviceBench`, `BenchIo`, `BenchResult` and `Board` are generic
   instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
+- `Ngspice::run` runs at most as many ngspice processes at the same time as there are CPUs, over all threads of
+  the process; further runs wait. Tests running in parallel that each ran `Samples` started up to the square of that.
 
 ### Fixed
 
