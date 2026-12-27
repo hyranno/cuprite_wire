@@ -42,6 +42,9 @@
 //! | [Co-simulation with Rust models](https://github.com/hyranno/cuprite_wire/blob/main/doc/cosimulation.md) | microcontroller models driving the circuit (`spice::cosim`, feature `shared-ngspice`), XSPICE `d_cosim` ([`spice::xspice`]) |
 //! | [Co-simulation in a browser](https://github.com/hyranno/cuprite_wire/blob/main/doc/web.md) | a co-simulation running in a web page (`cuprite_wire_web`, `wasm32-unknown-emscripten`) |
 //! | [Electrical rules check](https://github.com/hyranno/cuprite_wire/blob/main/doc/erc.md) | [`erc`] |
+//!
+//! Existing open-hardware boards rewritten with this crate, and compared with their KiCad schematics, are in
+//! [cuprite_wire_demos](https://github.com/hyranno/cuprite_wire_demos).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(
