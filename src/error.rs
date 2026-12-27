@@ -926,6 +926,17 @@ pub enum CircuitWarningKind {
         /// The keyword of the waveform, e.g. `SIN`.
         waveform: String,
     },
+    /// The value of a source with a waveform was changed
+    /// ([`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed)). This is the DC
+    /// value, which `op`, `dc` and `ac` analyses use, while a transient analysis takes the
+    /// waveform, unchanged. To change the waveform, make the circuit with another
+    /// [`Waveform`](crate::spice::Waveform).
+    ChangeNotInTransient {
+        /// The reference of the part.
+        ref_name: String,
+        /// The keyword of the waveform, e.g. `SIN`.
+        waveform: String,
+    },
     /// No net has the name given to
     /// [`SpiceOptions::ground_net`](crate::spice::SpiceOptions::ground_net), so it connects nothing
     /// to the ground.
@@ -1051,6 +1062,10 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::ToleranceNotInTransient { ref_name, waveform } => write!(
                 f,
                 "{ref_name}: the tolerance varies the DC value only, a transient analysis uses the nominal {waveform} waveform"
+            ),
+            CircuitWarningKind::ChangeNotInTransient { ref_name, waveform } => write!(
+                f,
+                "{ref_name}: only the DC value was changed, a transient analysis uses the unchanged {waveform} waveform"
             ),
             CircuitWarningKind::UnknownGroundNet { name, similar } => {
                 write!(

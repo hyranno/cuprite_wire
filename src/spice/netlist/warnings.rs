@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cuprite_wire_kicad_lib::spice_lib::{floating_gnd_elements, instance_args, misreads_limit};
 
 use super::{
-    GROUND, Models, PendingLine, SpiceOptions, UnusedPins, spice_node_name, value_parameter,
+    GROUND, Models, PendingLine, SpiceOptions, UnusedPins, spice_node_name, values::value_parameter,
 };
 use crate::{
     error::{CircuitWarning, CircuitWarningKind},
@@ -358,7 +358,7 @@ pub(super) fn tolerance_not_in_transient(
 
 /// The keyword of the waveform of a `V` or `I` element with the arguments `args`, if it has one
 /// whose values replace the DC value in a transient analysis. (`TRNOISE` and `TRRANDOM` add to it.)
-fn transient_waveform(device: char, args: &str) -> Option<String> {
+pub(super) fn transient_waveform(device: char, args: &str) -> Option<String> {
     if !matches!(device, 'V' | 'I') {
         return None;
     }

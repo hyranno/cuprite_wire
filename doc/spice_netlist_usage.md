@@ -673,7 +673,8 @@ subcircuit that a model connects to another node than the ground, which ngspice 
 about ratings of a part that the elements of a `with_spice` cannot be checked for (`RatingsNotMeasured`,
 [`verification.md`](verification.md#7-ratings-and-stress) section 7),
 and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
-`Behavioral` or the arguments of an element (`MisreadLimitFunction`). Outside its PSpice mode
+`Behavioral` or the arguments of an element (`MisreadLimitFunction`). `SpiceNetlist::with_changed` adds one for a source with a waveform
+(`ChangeNotInTransient`, [`verification.md`](verification.md#53-another-value-what-if) section 5.3). Outside its PSpice mode
 ngspice evaluates it to 0 (a random value in a parameter) without an error: write `min(max(x, lo),
 hi)`, or mark a PSpice model with `.pspice()`. `FloatingGnd` is about elements whose name starts
 like a command of ngspice (`CODEMODEL`, `ECHO`, `LOAD`, or the name `CD`): it does not find a `GND`

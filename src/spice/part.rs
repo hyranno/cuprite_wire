@@ -429,9 +429,7 @@ impl SpiceElement {
         let Some((subcircuit, params)) = instance_args(&self.args) else {
             return Vec::new();
         };
-        let Some(known) =
-            (self.declared_params.clone()).or_else(|| self.inline_params(&subcircuit))
-        else {
+        let Some(known) = self.known_params() else {
             return Vec::new();
         };
         params
@@ -446,6 +444,14 @@ impl SpiceElement {
                 known: known.clone(),
             })
             .collect()
+    }
+
+    /// The parameters that the arguments of an `X` element may set, besides `m`, if they are known.
+    pub(super) fn known_params(&self) -> Option<Vec<String>> {
+        if self.device != 'X' {
+            return None;
+        }
+        (self.declared_params.clone()).or_else(|| self.inline_params(&instance_args(&self.args)?.0))
     }
 
     /// The parameters of `subcircuit` in the inline definitions of the element.

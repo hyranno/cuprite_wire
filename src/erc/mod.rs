@@ -683,6 +683,7 @@ impl Netlist {
                 CircuitWarningKind::SimulatedValueDiffers { .. }
                 | CircuitWarningKind::DnpSimulated { .. }
                 | CircuitWarningKind::ToleranceNotInTransient { .. }
+                | CircuitWarningKind::ChangeNotInTransient { .. }
                 | CircuitWarningKind::UnknownGroundNet { .. }
                 | CircuitWarningKind::MisreadLimitFunction { .. }
                 | CircuitWarningKind::FloatingGnd { .. }
