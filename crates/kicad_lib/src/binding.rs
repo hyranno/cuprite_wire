@@ -702,6 +702,23 @@ fn bind_read(
     Ok((element, unmapped_pins))
 }
 
+/// The `.subckt` or `.model` named `name` in the library at `path` or the files it includes.
+///
+/// # Errors
+///
+/// If a file cannot be read, or none defines it.
+pub fn library_definition(
+    path: &Path,
+    name: &str,
+    resolver: &mut Resolver,
+) -> Result<Definition, Error> {
+    let libs = read_library(path, None, resolver)?;
+    (libs.iter())
+        .find_map(|(lib, section, _)| lib.find_in(name, section.as_deref()))
+        .cloned()
+        .ok_or_else(|| not_found(name, path, &libs))
+}
+
 /// The `.subckt` or `.model` named `name` in the library or the files it includes, with the file
 /// it is in.
 fn find_definition(

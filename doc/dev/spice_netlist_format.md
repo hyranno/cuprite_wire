@@ -277,6 +277,17 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - Any other name is ignored **without a message**, or is the fatal error `Mismatch: 0 formal but
     1 actual params` if the subcircuit has no parameters. `to_spice` reports both
     (`UnknownSpiceParam`).
+- The parameters of a `.model` (ngspice 44.2; to reproduce, `M1 d g 0 m` with `V1 d1 0 5`, `R1 d1 d 1` and `V2 g 0 3`,
+  or a diode with a current source, and `op`):
+  - The last of several values of a parameter counts, also under another name (`Vt0=2 Vto=1`). After the `)` of a
+    `VDMOS(...)`, a parameter is ignored without a message, but not after that of an `NMOS(...)`. `=` may have spaces
+    around it, and commas may separate the parameters, but a `VDMOS` with commas (`VDMOS(Vto=2.0, Kp=0.2 , Rs=0.1)`)
+    makes ngspice **run forever**.
+  - An unknown one is ignored with `Warning: Model issue on line 3 :`, the start of the `.model` on the next line,
+    and `unrecognized parameter (vtoo) - ignored` on one more for each. The run succeeds.
+  - `.model new ako:old ...` is `Unknown model type ako:old - ignored`.
+  - In the PSpice mode, `IF(...)` in a `.model` is translated, and `T_MEASURED` becomes `TNOM`: with `ps` in included files
+    only, with `psa` in the deck too. Otherwise the first is a fatal error, and the second an unknown parameter.
 - `LIMIT(x, lo, hi)` is a function of the PSpice mode only. `B1 o 0 V=limit(V(a),0,1)` with 3 V at `a`
   gives 1 V with `psa`, but 0 V without a message in the default mode and with `lt`, or with `ps`
   (which translates included files only) if the line is in the deck. In a `.param` or `{...}`, the

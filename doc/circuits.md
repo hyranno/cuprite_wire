@@ -107,6 +107,7 @@ function that takes any part, with overrides or not, as `part: impl IntoPart` (`
 | `with_spice` | the SPICE description (below) |
 | `with_behavioral` | the SPICE description, as lines that name the pins (below) |
 | `with_spice_params` | instance parameters of the SPICE elements (below) |
+| `with_model_params` | parameters of the `.model` of the SPICE elements (below) |
 | `with_tolerance`, `with_param_tolerance` | the tolerance of the value or of a parameter, for corners and Monte Carlo ([`verification.md`](verification.md#5-tolerances) section 5) |
 | `with_ratings` | the maximum ratings, for the stress check ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
 | `with_schematic_symbols` | the symbols in a schematic drawing ([`schematic.md`](schematic.md#3-symbols) section 3) |
@@ -146,6 +147,10 @@ macros have constants for the names (`OpAmpSot23::PARAM_VOS`,
 subcircuit does not have is an error of `to_spice`
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
 section 3).
+
+`with_model_params([("Vto", "2.5")])` sets parameters in the `.model` that the SPICE elements name instead, e.g.
+the threshold of a MOSFET at the end of its spread, also if the model is in a library
+([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3).
 
 The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
 against the symbol and footprint), and a different pin set is a different part.

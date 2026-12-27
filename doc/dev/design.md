@@ -618,6 +618,23 @@ the text of a `Value` field.
   keeps its default is not in the element line, and adding a name that the subcircuit does not have would
   simulate the default without a message. Parameters of other devices are only changed, not added, as no list of
   them is kept.
+- **A parameter of a `.model` is set in a copy of the model** (`src/spice/model.rs`), made when the SPICE netlist is
+  made: other parts name the same model, and that of a library is in a file that is only included. ngspice has no
+  shorter way (`.model new ako:2N7002 ...` is an unknown model type in 44.2).
+  - The library is read only for a part that needs a copy, so that all others convert without it as before.
+    `with_changed` therefore finds only the models in the deck.
+  - The name of the copy is the original name and a hash of its text: parts with the same values share one, and
+    snapshots of netlists do not change with the order of the parts. The hash is written out (FNV-1a), as
+    that of the standard library may change between versions of Rust. Each change starts from the original name, so
+    names do not grow.
+  - Tolerances and `with_changed` go through the same step (`ValuePlace::write`): only the element that is
+    changed names the new copy. No model per part is needed in advance.
+  - An argument of the element comes before a parameter of the model with the same name, as the one
+    that acts on the element alone and the only one that was found before.
+  - The copy is written in ngspice's dialect unless its text needs another (`ModelStatement::needs_dialect`), as an
+    inline model of another dialect sets the mode for the whole deck.
+  - The names are not checked against a list: ngspice knows them, and warns
+    ([`spice_netlist_format.md`](spice_netlist_format.md#5-models-and-subcircuits) section 5).
 - **KiCad's `Tolerance` field is not read**: the official libraries' resistors and capacitors
   have none, and in other libraries its format varies (`1%`, `±1 %`, `-20%/+80%`).
 - `PartOverrides` and `SpicePartInfo::Elements` are `#[non_exhaustive]`, since features add fields

@@ -207,6 +207,10 @@ pub struct SpiceElement {
     pub args: String,
     /// Model definitions the element needs.
     pub models: Vec<ModelSource>,
+    /// Parameters set in a copy of its `.model` made for it (see [`SpiceElement::with_model_params`]).
+    pub model_params: Vec<(String, String)>,
+    /// The name of the `.model` that the one named by the arguments is a copy of.
+    pub(crate) original_model: Option<String>,
     /// The parameters of the subcircuit of an `X` element that its arguments may set, if known
     /// (see [`SpiceElement::with_declared_params`]).
     pub declared_params: Option<Vec<String>>,
@@ -237,6 +241,8 @@ impl SpiceElement {
             nodes: nodes.into_iter().map(Into::into).collect(),
             args: args.into(),
             models: Vec::new(),
+            model_params: Vec::new(),
+            original_model: None,
             declared_params: None,
             declared_ports: None,
             floating_gnd: Vec::new(),
@@ -319,6 +325,21 @@ impl SpiceElement {
     /// Adds a model definition the element needs.
     pub fn with_model(mut self, model: ModelSource) -> Self {
         self.models.push(model);
+        self
+    }
+
+    /// Sets the parameters `params` (`name`, `value`) of the `.model` of the element for this element
+    /// alone. See [`PartExt::with_model_params`](crate::parts::PartExt::with_model_params), which sets
+    /// them for all the elements of a part.
+    ///
+    /// # Panics
+    /// As [`PartExt::with_model_params`](crate::parts::PartExt::with_model_params).
+    #[track_caller]
+    pub fn with_model_params<N: Into<String>, V: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = (N, V)>,
+    ) -> Self {
+        set_params(&mut self.model_params, params);
         self
     }
 
@@ -541,6 +562,24 @@ pub(crate) fn check_param(name: &str, value: &str) -> Result<(), String> {
         ));
     }
     cuprite_wire_kicad_lib::binding::check_param_value(name, value).map_err(|e| e.message)
+}
+
+/// Sets the parameters `new` in `params`, each replacing one of the same name.
+///
+/// # Panics
+/// If one cannot be written in a deck ([`check_param`]).
+#[track_caller]
+pub(crate) fn set_params<N: Into<String>, V: Into<String>>(
+    params: &mut Vec<(String, String)>,
+    new: impl IntoIterator<Item = (N, V)>,
+) {
+    for (name, value) in new {
+        let (name, value) = (name.into(), value.into());
+        if let Err(message) = check_param(&name, &value) {
+            panic!("{message}");
+        }
+        set_named(params, &name, value);
+    }
 }
 
 /// Sets the entry `name` of `entries` to `value`: replaces the value of an entry of that name

@@ -50,6 +50,13 @@ break the API).
   tolerance (`netlist.with_changed(&r_upper, Parameter::Value, 56e3)?`), which `vary` cannot do. A tolerance of the
   part applies to the new value. `spice::variation::ChangeError` is its error, and
   `CircuitWarningKind::ChangeNotInTransient` the warning for a source whose waveform stays.
+- `PartExt::with_model_params` sets parameters in the `.model` of a part, also of one in a library, for this
+  part alone (`Mosfet2N7002::new().with_model_params([("Vto", "2.5")])`), which `with_spice_params` cannot do. The
+  netlist has a copy of the model under another name. `SpiceElement::with_model_params` sets those of one
+  element. `CircuitErrorKind::InvalidModelParams` is the error for a part without a `.model`.
+- `PartExt::with_param_tolerance` and `SpiceNetlist::with_changed` take a parameter of the `.model` of a part
+  (`with_param_tolerance("Vto", Tolerance::absolute(-1.0, 0.5))`), if the element does not set one of this name.
+  `with_changed` needs the model in the deck, which that of a library is with a parameter or a tolerance.
 
 ### Changed
 
@@ -80,6 +87,8 @@ break the API).
 
 ### Fixed
 
+- The warning of ngspice about a parameter that a `.model` does not have was `Warning: Model issue on line 3 :` in
+  `Simulation::warnings`, without the model and the parameter, which are on the next lines of its output.
 - PNP transistors were drawn with the emitter and the collector exchanged: the skins of the renderers have the arrow of the
   emitter at the port they name `C`. The emitter is now on top.
 - `doc/schematic.md`: netlist2svg failed on some boxes with pins on both sides, such as a USB connector
