@@ -29,6 +29,10 @@ c.connect(amp.out, amp.in_n);
 - **Parts from libraries.** `kicad_part!` generates a part type from a KiCad symbol and footprint
   at compile time and checks the pins against the pads; `spice_part!` and the `sim` block attach
   vendor SPICE models. `cuprite_wire::basic` has ready-made resistors, capacitors and so on.
+- **Names the compiler knows.** Pins, the ports of subcircuits, nets and parts to probe, the pins of
+  co-simulated devices and the parameters of SPICE models are fields, values and constants (`amp.out`,
+  `deck.voltage(amp.out)`, `OpAmpSot23::PARAM_VOS`): the editor completes them, and a misspelled one is a compile error
+  ([`doc/circuits.md`](doc/circuits.md#34-names-as-types-and-as-strings)).
 - **ERC.** The electrical rules of KiCad 10 that depend only on the netlist are checked, on a whole
   board or on a subcircuit alone with its ports given pin types. Violations point to the lines of
   the Rust source that placed the parts and connected their pins.
@@ -80,7 +84,7 @@ editors with language servers, and `cargo test` in CI.
 SKiDL pioneered describing circuits for KiCad in code, in Python, and is a great project to learn
 from. cuprite_wire takes the same idea to Rust, with these aims:
 
-- **Richer types.** Parts are types generated from their libraries, pins can be named constants,
+- **Richer types.** Parts are types generated from their libraries, with their pins as fields,
   and subcircuits declare their interfaces, so many mistakes are found by the compiler or by ERC
   with a precise source location.
 - **SPICE dialects.** Vendor models are often written for PSpice or LTspice. cuprite_wire talks to

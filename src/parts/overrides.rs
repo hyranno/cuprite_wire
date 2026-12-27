@@ -332,7 +332,8 @@ pub trait PartExt: IntoPart + Sized {
     /// a parameter of the same name in the arguments is replaced (case-insensitively), the others
     /// are appended in order. For a subcircuit (an `X` element, e.g. of
     /// [`spice_part!`](crate::spice_part)), they override the defaults of its `params:` for this
-    /// instance, also in ngspice's PSpice and LTspice compatibility modes; for other elements they
+    /// instance, also in ngspice's PSpice and LTspice compatibility modes, and the parts of the macros have
+    /// constants for their names (`OpAmpSot23::PARAM_VOS`); for other elements they
     /// are instance parameters (e.g. `m=2` of a MOSFET). A parameter the subcircuit does not have is
     /// an error when the SPICE netlist is made
     /// ([`UnknownSpiceParam`](crate::error::CircuitErrorKind::UnknownSpiceParam)).

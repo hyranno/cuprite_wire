@@ -29,6 +29,10 @@ break the API).
   in the model (`Mcu::PWM`, `Sram::ADDRESS`), so that the editor completes them, and a misspelled pin, reading an
   output or driving an input is a compile error. `DeviceIo`, `DeviceBench`, `Adc`, `Dac`, `Pwm` and the `Board` of
   `cuprite_wire_embedded_hal` take the constants; names and `PinIndex`es are taken as before.
+- `spice_part!` and `kicad_part!` make a constant for each parameter on the `.subckt` line of a model
+  (`OpAmpSot23::PARAM_VOS`), for `PartExt::with_spice_params` and `with_param_tolerance`: the editor completes it with
+  its default, and a misspelled one is a compile error. With `deferred` and `external`, the parameters given in
+  `params` have one. A pin ID that would make the same constant (`param_vos`) is an error.
 
 ### Changed
 

@@ -79,6 +79,8 @@ with the same nickname.
 - `Name::PINS`: the pin IDs. Each pin renamed with `pins` also gets a constant (`out_a` -> `Name::OUT_A`),
   so the given IDs must differ in more than case (`out` and `OUT` are an error) and must not make the
   name of another constant of the type (`pins`; `library`, `component` and `ibis_pin` for an IBIS part).
+- `Name::PARAM_VOS`: a constant for each parameter `vos` of the part's subcircuit model
+  ([`spice_part_macro.md`](spice_part_macro.md#1-options) section 1).
 - The documentation of the type gets the symbol, the footprint, the symbol's description and
   datasheet, and a table of the pins (ID, pad, name, electrical type, unit, and the role in the
   unit for a multi-unit symbol), shown by rust-analyzer.

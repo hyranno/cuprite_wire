@@ -20,10 +20,13 @@ use crate::{
     text_var,
 };
 
+mod params;
 mod pins;
 mod spice;
 mod units;
 
+pub use params::ParamConstant;
+use params::param_constants;
 use pins::{
     PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, pin_constants,
     pin_fields, rename_pins, symbol_internal_connections, symbol_part_pins,
@@ -200,6 +203,8 @@ pub struct PartDef {
     /// The associated constants of the pins given an ID that can be one, as
     /// `(constant name, pin ID)` (`out_a` -> `OUT_A`).
     pub pin_constants: Vec<(String, String)>,
+    /// The associated constants of the parameters of the models.
+    pub param_constants: Vec<ParamConstant>,
     /// The fields of the pins in the generated struct, as `(field name, pin ID)`: the ID if it can be
     /// one, `p1` for `1`. Pins with other IDs (`IN+`) have none.
     pub pin_fields: Vec<(String, String)>,
@@ -295,6 +300,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     }
     let value = part.value(&fields)?;
     let pin_constants = pin_constants(&common.pins, &spice)?;
+    let param_constants = param_constants(&spice, &common.pins, &pin_constants)?;
     Ok(PartDef {
         kicad: Some(kicad_def(symbol_id, &symbol, footprint, fields)),
         ref_prefix,
@@ -304,6 +310,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
         global_labels,
         spice,
         pin_constants,
+        param_constants,
         pin_fields: fields_of_pins.part,
         units,
         unit_fields: fields_of_pins.units,
@@ -783,6 +790,7 @@ pub fn load_spice_part(
         ignored_pins: Vec::new(),
     });
     let pin_constants = pin_constants(&common.pins, &spice)?;
+    let param_constants = param_constants(&spice, &common.pins, &pin_constants)?;
     let fields = pin_fields(&pins, &[], &common.pins, &[])?;
     Ok(PartDef {
         kicad: None,
@@ -793,6 +801,7 @@ pub fn load_spice_part(
         global_labels: Vec::new(),
         spice,
         pin_constants,
+        param_constants,
         pin_fields: fields.part,
         units: Vec::new(),
         unit_fields: Vec::new(),

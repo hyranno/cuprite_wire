@@ -164,6 +164,8 @@ pub struct ModelInfo {
     pub ports: Vec<String>,
     /// The parameters of the `.subckt` with their defaults (none if the library is deferred).
     pub params: Vec<(String, String)>,
+    /// The names of the parameters given in the binding, if the library is deferred.
+    pub deferred_params: Vec<String>,
     /// The parameters an instance of the `.subckt` can set ([`Definition::instance_params`]):
     /// those of `params` and those defined in its body.
     pub instance_params: Option<Vec<String>>,
@@ -514,6 +516,9 @@ fn bind_unread(
             sim_device: model.sim_device,
             ports: model.ports,
             params: Vec::new(),
+            deferred_params: (binding.params.iter())
+                .map(|(name, _)| name.clone())
+                .collect(),
             instance_params: None,
             floating_gnd: Vec::new(),
             inner_gnd: Vec::new(),
@@ -686,6 +691,7 @@ fn bind_read(
             sim_device: model.sim_device,
             ports: model.ports,
             params: model.defaults.unwrap_or_default(),
+            deferred_params: Vec::new(),
             instance_params,
             floating_gnd,
             inner_gnd,

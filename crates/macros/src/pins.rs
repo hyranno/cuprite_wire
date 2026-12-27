@@ -235,6 +235,7 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            param_constants: Vec::new(),
             pin_fields: pairs(pin_fields),
             units: Vec::new(),
             unit_fields: Vec::new(),
