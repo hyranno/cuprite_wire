@@ -414,3 +414,4 @@ format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#
 | simulate digital I/O with IBIS models | [`ibis_part_macro.md`](ibis_part_macro.md), [`ibis.md`](ibis.md) |
 | run firmware models against the circuit | [`cosimulation.md`](cosimulation.md), [`web.md`](web.md) |
 | see a larger board with several subcircuits and their tests | [`examples/sensor_frontend/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/sensor_frontend) |
+| see existing open-hardware boards rewritten with cuprite_wire, next to their KiCad schematics | [cuprite_wire_demos](https://github.com/hyranno/cuprite_wire_demos) |

@@ -66,7 +66,9 @@ c.connect(amp.out, amp.in_n);
 [`examples/sensor_frontend/`](examples/sensor_frontend/) shows this on a small board: an analog front
 end made of subcircuits, each with its own ERC and SPICE tests (measurements, noise, tolerances and
 limits, stress), checked as a whole, drawn, and exported to pcbnew. IBIS models and co-simulation have
-examples of their own ([Documentation](#documentation)).
+examples of their own ([Documentation](#documentation)). For whole boards that exist, see
+[cuprite_wire_demos](https://github.com/hyranno/cuprite_wire_demos): open-hardware boards rewritten with
+cuprite_wire and compared with their KiCad schematics.
 
 ```sh
 cargo run --example sensor_frontend > sensor_frontend.net   # ERC, then the netlist
@@ -158,6 +160,13 @@ Examples:
   with a Rust model of a microcontroller regulating a PWM DAC
 - [`examples/web_backup_supply/`](examples/web_backup_supply/): a circuit running in a web page, whose
   values change while it runs
+
+Demos, in a repository of their own:
+
+- [cuprite_wire_demos](https://github.com/hyranno/cuprite_wire_demos): existing open-hardware boards
+  (a microcontroller board and a phono preamplifier) rewritten with the published crate, unofficially. Their
+  netlists are compared with those of the original KiCad schematics, and each demo tells what was better in the
+  schematic and what in the code
 
 The changes in each release are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
