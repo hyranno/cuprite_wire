@@ -1,0 +1,15 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "BUS": {"direction": "output", "bits": [2]},
+        "DN": {"direction": "output", "bits": [3]},
+        "DP": {"direction": "output", "bits": [4]}
+      },
+      "cells": {
+        "X1": {"type": "X1", "port_directions": {"B6:D+": "output", "B7:D-": "output", "B4:VBUS": "input", "B9:VBUS": "input"}, "connections": {"B6:D+": [4], "B7:D-": [3], "B4:VBUS": [2], "B9:VBUS": [2]}, "attributes": {"value": "custom"}}
+      }
+    }
+  }
+}

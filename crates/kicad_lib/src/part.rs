@@ -22,6 +22,7 @@ use crate::{
 
 mod params;
 mod pins;
+mod schematic;
 mod spice;
 mod units;
 
@@ -31,6 +32,8 @@ use pins::{
     PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, pin_constants,
     pin_fields, rename_pins, symbol_internal_connections, symbol_part_pins,
 };
+pub use schematic::SchematicSymbolDef;
+use schematic::schematic_symbol;
 use spice::{sim_block, sim_fields};
 use units::unit_defs;
 
@@ -212,6 +215,8 @@ pub struct PartDef {
     pub units: Vec<UnitDef>,
     /// The fields of the pins of each unit, as `(field name, role)`, then those of the common pins.
     pub unit_fields: Vec<Vec<(String, String)>>,
+    /// The symbol the part is drawn with, if the netlist does not tell it.
+    pub schematic_symbol: Option<SchematicSymbolDef>,
 }
 
 /// A unit of a part made from a multi-unit symbol.
@@ -301,6 +306,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     let value = part.value(&fields)?;
     let pin_constants = pin_constants(&common.pins, &spice)?;
     let param_constants = param_constants(&spice, &common.pins, &pin_constants)?;
+    let schematic_symbol = schematic_symbol(&symbol_id, &symbol, &pins, &spice);
     Ok(PartDef {
         kicad: Some(kicad_def(symbol_id, &symbol, footprint, fields)),
         ref_prefix,
@@ -314,6 +320,7 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
         pin_fields: fields_of_pins.part,
         units,
         unit_fields: fields_of_pins.units,
+        schematic_symbol,
     })
 }
 
@@ -805,6 +812,7 @@ pub fn load_spice_part(
         pin_fields: fields.part,
         units: Vec::new(),
         unit_fields: Vec::new(),
+        schematic_symbol: None,
     })
 }
 

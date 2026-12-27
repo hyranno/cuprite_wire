@@ -239,6 +239,7 @@ mod tests {
             pin_fields: pairs(pin_fields),
             units: Vec::new(),
             unit_fields: Vec::new(),
+            schematic_symbol: None,
         }
     }
 

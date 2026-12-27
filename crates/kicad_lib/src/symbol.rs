@@ -130,6 +130,8 @@ impl Pin {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
     pub name: String,
+    /// The symbol at the end of the `extends` chain, which has the pins; `name` if it extends none.
+    pub base_name: String,
     /// Properties in the order of the library (`Reference`, `Value`, `Footprint`, `Sim.*`, ...).
     pub properties: Vec<(String, String)>,
     /// Pins sorted by number (in natural order: `2` before `10`). KiCad 10 allows several pins
@@ -264,6 +266,7 @@ impl SymbolLib {
         let units = collect_units(base, base_name)?;
         Ok(Symbol {
             name: name.to_string(),
+            base_name: base_name.to_string(),
             properties,
             pins,
             units,
@@ -514,6 +517,7 @@ mod tests {
             vec![vec!["4".to_string(), "5".to_string()]]
         );
         assert!(symbol.in_bom);
+        assert_eq!(symbol.base_name, "AMP");
         // Unit 2 has a `unit_name`.
         assert_eq!(symbol.units, ["A", "PWR"]);
     }
@@ -522,6 +526,7 @@ mod tests {
     fn test_extends() {
         let lib = SymbolLib::parse(LIB).unwrap();
         let symbol = lib.symbol("AMP2").unwrap();
+        assert_eq!((&*symbol.name, &*symbol.base_name), ("AMP2", "AMP"));
         assert_eq!(symbol.property("Value"), Some("AMP2"));
         assert_eq!(symbol.property("Description"), Some("base"));
         assert_eq!(symbol.property("Sim.Device"), Some("SUBCKT"));

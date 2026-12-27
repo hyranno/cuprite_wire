@@ -33,6 +33,12 @@ break the API).
   (`OpAmpSot23::PARAM_VOS`), for `PartExt::with_spice_params` and `with_param_tolerance`: the editor completes it with
   its default, and a misspelled one is a compile error. With `deferred` and `external`, the parameters given in
   `params` have one. A pin ID that would make the same constant (`param_vos`) is an error.
+- `kicad_part!` gives the schematic symbols of transistors and diodes whose own names do not tell what they are,
+  which were drawn as boxes: symbols derived from an NPN or PNP transistor (`BC547` from `Q_NPN_CBE`) or with
+  such a `Sim.Device`, and the diodes of the library `Diode` or with `Sim.Device` `D` (`1N4148`, `1N5819` as a Schottky
+  diode). A part simulated as a single `Q` element is drawn as a transistor if it tells its device
+  (`SpiceElement::with_model_device`, or a `.model` written into the deck). `with_schematic_symbols([])` draws
+  a box as before.
 
 ### Changed
 
@@ -50,6 +56,15 @@ break the API).
 - **Breaking:** the pins given to `Adc::new`, `Dac::new` and `Pwm::new` have to be `AsRef<str>` or a constant besides
   `Into<String>`, and those given to the methods of `DeviceBench`, `BenchIo`, `BenchResult` and `Board` are generic
   instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
+
+### Fixed
+
+- PNP transistors were drawn with the emitter and the collector exchanged: the skins of the renderers have the arrow of the
+  emitter at the port they name `C`. The emitter is now on top.
+- `doc/schematic.md`: netlist2svg failed on some boxes with pins on both sides, such as a USB connector
+  (`Invalid hitboxes for scanline constraint calculation`), since the bidirectional pins are drawn on the right, and
+  netlistsvg fails on them too. The guide now uses the skin without the compaction of the layout,
+  with which netlist2svg draws them.
 
 ## [0.10.0] - 2026-12-27
 

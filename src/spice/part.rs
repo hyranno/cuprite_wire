@@ -453,10 +453,10 @@ impl SpiceElement {
         self.inline_definition(subcircuit, Definition::instance_params)
     }
 
-    /// What `read` gives for the definition of `subcircuit` in the inline models of the element.
-    fn inline_definition<T>(
+    /// What `read` gives for the definition of `name` in the inline models of the element.
+    pub(super) fn inline_definition<T>(
         &self,
-        subcircuit: &str,
+        name: &str,
         read: impl Fn(&Definition) -> Option<T>,
     ) -> Option<T> {
         self.models.iter().find_map(|model| {
@@ -464,7 +464,7 @@ impl SpiceElement {
                 return None;
             };
             let lib = SpiceLib::parse(text).ok()?;
-            read(lib.find_in(subcircuit, None)?)
+            read(lib.find_in(name, None)?)
         })
     }
 

@@ -39,21 +39,28 @@ them with npm:
 npm install -g @johnnycubides/netlist2svg@1.2.1 netlistsvg@1.0.2
 ```
 
-Give the analog skin of the package with `--skin` (the default skin draws logic gates):
+Give the analog skin of the package with `--skin` (the default skin draws logic gates), without the
+compaction of the layout, on which netlist2svg fails for some circuits:
 
 ```sh
 SKINS=$(npm root -g)
-netlist2svg board.json --skin $SKINS/@johnnycubides/netlist2svg/skin/analog.svg -o board.svg
-netlistsvg board.json --skin $SKINS/netlistsvg/lib/analog.svg -o board.svg
+sed 's/postCompaction.strategy="4"/postCompaction.strategy="0"/' \
+    $SKINS/@johnnycubides/netlist2svg/skin/analog.svg > analog.svg
+netlist2svg board.json --skin analog.svg -o board.svg
 ```
+
+The drawing is about a tenth higher than with the skin as it is, up to a quarter on a large board, and as
+clear. With the skin as it is, a box with pins on both sides, such as a USB connector, can fail with
+`Invalid hitboxes for scanline constraint calculation`, and other layouts with `Points must be orthogonal`.
 
 - **netlist2svg** (`@johnnycubides/netlist2svg`) is a maintained fork of netlistsvg with current
   dependencies, and it leaves room for the labels. Use it first.
-- netlist2svg 1.2.1 fails on some layouts with `Error: Points must be orthogonal`, a bug of the
-  renderer ([`doc/dev/netlistsvg.md`](dev/netlistsvg.md#4-checking-a-drawing) section 4). Draw such
-  a circuit with **netlistsvg** 1.0.2, which reads the same JSON; its labels may be cut at the edge
-  of the drawing. It was last released in 2020, and `npm audit` reports advisories of its
-  dependencies (json5, yargs-parser), which concern parsing untrusted input; here the input is the
+- **netlistsvg** 1.0.2 reads the same JSON, with its own skin (`$SKINS/netlistsvg/lib/analog.svg`). It is
+  worth a try if netlist2svg still fails with the skin above
+  ([`doc/dev/netlistsvg.md`](dev/netlistsvg.md#4-checking-a-drawing) section 4), but it fails on more
+  layouts (`java.lang.ClassCastException`), among them those of the hitboxes, whatever the skin. Its labels
+  may be cut at the edge of the drawing. It was last released in 2020, and `npm audit` reports advisories
+  of its dependencies (json5, yargs-parser), which concern parsing untrusted input; here the input is the
   JSON cuprite_wire wrote and the skin of the package.
 
 Any SVG viewer or browser shows the result; `resvg` and other SVG renderers convert it to PNG (the
@@ -79,16 +86,28 @@ Without symbols given by the part, they are inferred, in this order:
    drawn on each of them.
 2. From the KiCad symbol name and pin names: an **LED** (a name starting with `LED`) or a
    **Schottky diode** (containing `Schottky`) whose pins are `A` and `K`; an **NPN** or **PNP**
-   transistor (containing `NPN` / `PNP`) whose pins are `B`, `C` and `E`. A symbol derived from
-   another in KiCad (`BC547` from `Q_NPN_CBE`) carries its own name, so it is not recognized.
+   transistor (containing `NPN` / `PNP`) whose pins are `B`, `C` and `E`.
 3. A part simulated as a single **resistor, capacitor, inductor, diode, voltage source or current
    source** (`R`, `C`, `L`, `D`, `V`, `I`) whose two nodes are all its pins: the symbol of the
    element, vertical, its first SPICE node on top (the anode of a diode, the positive terminal of a
-   source).
+   source). Likewise a single **bipolar transistor** (`Q`) with three nodes, if the part tells whether it
+   is an NPN or a PNP: with `SpiceElement::with_model_device`, or a `.model` written into the deck.
 4. A part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library `Device`, or a
    variant of one (`R_US`, `C_Polarized`, `D_Zener`): that symbol, pad 1 on top (left for a crystal), the
    anode of a diode on top. This is for parts whose simulation does not tell what they are, such as those
    excluded from it. The symbols have no polarity mark for capacitors and no Zener form.
+
+Most part numbers in KiCad's libraries are symbols derived from another (`BC547` from `Q_NPN_CBE`), whose own
+names tell nothing. `kicad_part!` reads what they are from the library, and the part gives its symbol:
+
+- a **transistor** with the pins `B`, `C` and `E` whose `Sim.Device` is `NPN` or `PNP`, or whose original
+  symbol has one of these in its name;
+- a **diode** with the pins `A` and `K` whose `Sim.Device` is `D`, or which is in the library `Diode` (a Zener or
+  a unidirectional TVS diode too; not a DIAC). It is a Schottky diode if the keywords, the description or
+  the name of the original symbol say `Schottky`, also if it is simulated as a `D` element.
+
+A transistor or diode with more pins (a second collector, a dual transistor) and a MOSFET, for which the
+skin has no symbol, are boxes.
 
 Any other part, such as a crystal with four pins, is a **box** labeled with its reference, its pins named
 `<pin ID>:<pin name>` (the pin ID alone if the name is missing, `~` or the ID). The parts of

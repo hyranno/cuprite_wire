@@ -295,8 +295,19 @@ const RENDERERS: [(&str, &str); 2] = [
     ("netlistsvg", "lib/analog.svg"),
 ];
 
-/// The error of netlist2svg 1.2.1 on some layouts, which netlistsvg draws: a warning, not a failure.
-const KNOWN_NETLIST2SVG_BUG: &str = "Points must be orthogonal";
+/// The errors of the renderers on layouts the other one may draw (`doc/dev/netlistsvg.md` section 4), as
+/// the program and what its message has: warnings, not failures.
+const KNOWN_RENDERER_BUGS: [(&str, &str); 2] = [
+    ("netlist2svg", "Points must be orthogonal"),
+    ("netlistsvg", "java.lang.ClassCastException"),
+];
+
+/// What `schematic` changes in the skins, as `doc/schematic.md` section 2 does with `sed`: with the
+/// compaction, netlist2svg fails on some boxes with pins on both sides.
+const SKIN_COMPACTION: [&str; 2] = [
+    "postCompaction.strategy=\"4\"",
+    "postCompaction.strategy=\"0\"",
+];
 
 /// The subcircuit instances of sensor_frontend `schematic` draws alone, besides the whole board.
 const SENSOR_FRONTEND_SUBCIRCUITS: [&str; 3] = ["bias", "preamp", "filter"];
@@ -311,7 +322,10 @@ fn schematic() -> Result<(), String> {
         .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
     let skins = RENDERERS
         .iter()
-        .map(|(program, skin)| Ok((*program, package_dir(program)?.join(skin))))
+        .map(|(program, skin)| {
+            let skin = package_dir(program)?.join(skin);
+            Ok((*program, skin_without_compaction(program, &skin, &out)?))
+        })
         .collect::<Result<Vec<_>, String>>()?;
 
     let mut inputs = Vec::new();
@@ -356,6 +370,7 @@ fn schematic() -> Result<(), String> {
 
     let mut failed = Vec::new();
     for (name, input) in &inputs {
+        let mut undrawn = Vec::new();
         for (program, skin) in &skins {
             let svg = out.join(format!("{name}.{program}.svg"));
             let _ = fs::remove_file(&svg);
@@ -377,14 +392,19 @@ fn schematic() -> Result<(), String> {
             if output.status.success() && fs::metadata(&svg).is_ok_and(|meta| meta.len() > 0) {
                 continue;
             }
-            if *program == "netlist2svg" && stderr.contains(KNOWN_NETLIST2SVG_BUG) {
+            let known = |(of, message): &(&str, &str)| of == program && stderr.contains(message);
+            if KNOWN_RENDERER_BUGS.iter().any(known) {
+                undrawn.push(name);
                 eprintln!(
-                    "xtask: warning: netlist2svg cannot lay out {name} (its known bug; \
+                    "xtask: warning: {program} cannot lay out {name} (its known bug; \
                      doc/dev/netlistsvg.md section 4)"
                 );
             } else {
                 failed.push(format!("{name} ({program})"));
             }
+        }
+        if undrawn.len() == skins.len() {
+            failed.push(format!("{name} (any renderer)"));
         }
     }
     if !failed.is_empty() {
@@ -392,6 +412,24 @@ fn schematic() -> Result<(), String> {
     }
     eprintln!("xtask: the drawings are in {}", out.display());
     Ok(())
+}
+
+/// Writes `skin` of `program` without the compaction ([`SKIN_COMPACTION`]) into `out`, and returns its path.
+fn skin_without_compaction(program: &str, skin: &Path, out: &Path) -> Result<PathBuf, String> {
+    let text = fs::read_to_string(skin)
+        .map_err(|error| format!("cannot read {}: {error}", skin.display()))?;
+    let [compaction, without] = SKIN_COMPACTION;
+    if !text.contains(compaction) {
+        return Err(format!(
+            "{} has no {compaction}: check what the skin of this version needs \
+             (doc/dev/netlistsvg.md section 4)",
+            skin.display()
+        ));
+    }
+    let path = out.join(format!("{program}_skin.svg"));
+    fs::write(&path, text.replace(compaction, without))
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    Ok(path)
 }
 
 /// The directory of the npm package of `program`: the program on PATH is a link to `bin/` in it.

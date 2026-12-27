@@ -8,7 +8,7 @@ use crate::{
     naming::natural_cmp,
     netlist::Component,
     parts::{PartPins, PinType},
-    spice::SpicePartInfo,
+    spice::{ModelDevice, SpicePartInfo},
 };
 
 /// A symbol of the analog skin of netlistsvg, with the pin IDs of the part on its terminals.
@@ -77,7 +77,7 @@ pub enum SchematicSymbol {
         /// The emitter.
         emitter: String,
     },
-    /// A PNP transistor (`q_pnp`): the collector on top, the base on the left, the emitter at
+    /// A PNP transistor (`q_pnp`): the emitter on top, the base on the left, the collector at
     /// the bottom.
     Pnp {
         /// The collector.
@@ -279,15 +279,20 @@ impl SchematicSymbol {
                 collector,
                 base,
                 emitter,
-            }
-            | SchematicSymbol::Pnp {
-                collector,
-                base,
-                emitter,
             } => vec![
                 ("C", collector.as_str(), Input),
                 ("B", base, Input),
                 ("E", emitter, Output),
+            ],
+            // The skins have the arrow of the emitter at the port on top, though they name it `C`.
+            SchematicSymbol::Pnp {
+                collector,
+                base,
+                emitter,
+            } => vec![
+                ("C", emitter.as_str(), Input),
+                ("B", base, Input),
+                ("E", collector, Output),
             ],
             SchematicSymbol::OpAmp {
                 non_inverting,
@@ -450,7 +455,8 @@ fn op_amps(pins: &[(&str, &str, &KicadPinInfo)]) -> Vec<SchematicSymbol> {
         .collect()
 }
 
-/// The symbol of a part simulated as one two-terminal element whose nodes are all its pins.
+/// The symbol of a part simulated as one element whose nodes are all its pins: a two-terminal element,
+/// or a bipolar transistor whose `.model` the part has.
 fn from_spice(component: &Component) -> Option<SchematicSymbol> {
     let Some(SpicePartInfo::Elements { elements, .. }) = component.part.spice() else {
         return None;
@@ -461,13 +467,22 @@ fn from_spice(component: &Component) -> Option<SchematicSymbol> {
     let pins: BTreeSet<&str> = component.pins.ids().iter().map(String::as_str).collect();
     let nodes: BTreeSet<&str> = element.nodes.iter().map(String::as_str).collect();
     let in_terminal_order = element.nodes_by_terminal();
-    let [top, bottom] = in_terminal_order.as_slice() else {
-        return None;
-    };
-    if nodes != pins || pins.len() != 2 {
+    if nodes != pins || pins.len() != in_terminal_order.len() {
         return None;
     }
-    Some(match element.device.to_ascii_uppercase() {
+    let device = element.device.to_ascii_uppercase();
+    let (top, bottom) = match in_terminal_order.as_slice() {
+        [top, bottom] => (top, bottom),
+        [collector, base, emitter] if device == 'Q' => {
+            return match element.model_device()? {
+                ModelDevice::Npn => Some(SchematicSymbol::npn(collector, base, emitter)),
+                ModelDevice::Pnp => Some(SchematicSymbol::pnp(collector, base, emitter)),
+                _ => None,
+            };
+        }
+        _ => return None,
+    };
+    Some(match device {
         'R' => SchematicSymbol::resistor(top, bottom),
         'C' => SchematicSymbol::capacitor(top, bottom),
         'L' => SchematicSymbol::inductor(top, bottom),
