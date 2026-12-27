@@ -656,6 +656,16 @@ the text of a `Value` field.
   threads ran (among the samples run). A panic is caught on its thread and raised again in the
   caller with the sample, since the message of a panic on a scoped thread would not say which
   sample it was.
+- **`run_cases` is the same runner without samples** (`run_indexed` in `src/spice/cases.rs`): threads, order,
+  failures and panics are the same. A case needs `Debug` rather than a name, since a failure must tell which case it
+  was, and a tuple with a `&str` gives a name without another function. It returns a plain `Vec`: the
+  cases have no common structure to compare by.
+- **The number of ngspice processes is limited in `Ngspice::run`** (`src/spice/run_limit.rs`), not in the
+  runners: `cargo test` runs tests in parallel, each of which may run samples, so a limit for each
+  runner would multiply, and threads made by a test would have none. A slot is held only while
+  the process runs, never while a closure runs, so nested runners cannot wait for themselves.
+  A `CUPRITE_WIRE_MAX_RUNS` that is not a number from 1 is an error, as a default used silently
+  would hide the mistake. The shared library runs one deck at a time anyway.
 - **A mistake in making the samples panics** (no tolerances, too many corners, no temperatures),
   as `vary` does for an unknown value (section 6): they are mistakes in the test. The factors are
   checked against the netlist before any thread starts.

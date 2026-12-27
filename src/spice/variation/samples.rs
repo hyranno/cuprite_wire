@@ -377,7 +377,8 @@ impl Samples {
     }
 
     /// Runs the samples on `threads` threads in [`Samples::run`], instead of
-    /// [`std::thread::available_parallelism`].
+    /// [`std::thread::available_parallelism`]. More threads than the limit of
+    /// [`Ngspice::run`](crate::spice::Ngspice::run) wait for each other.
     #[must_use]
     pub fn threads(mut self, threads: NonZeroUsize) -> Self {
         self.threads = Some(threads);

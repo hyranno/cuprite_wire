@@ -3,6 +3,7 @@
 //! See the guide [Exporting a SPICE netlist and simulating](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_netlist_usage.md).
 
 pub mod analysis;
+pub mod cases;
 #[cfg(feature = "shared-ngspice")]
 pub mod cosim;
 pub mod deck;
@@ -18,6 +19,7 @@ pub mod netlist;
 pub mod options;
 pub mod part;
 mod retry;
+mod run_limit;
 #[cfg(feature = "shared-ngspice")]
 pub mod shared;
 pub mod simulation;
@@ -31,6 +33,7 @@ pub mod value;
 pub mod variation;
 pub mod xspice;
 
+pub use cases::{CaseError, run_cases};
 pub use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
 pub use deck::SpiceDeck;
 pub use library::{LibraryModel, ModelDevice, ModelLibrary};

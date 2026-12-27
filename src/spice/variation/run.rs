@@ -1,16 +1,10 @@
 //! Running the samples of a [`Samples`] in parallel, and their results.
 
-use std::{
-    any::Any,
-    error::Error,
-    fmt,
-    num::NonZeroUsize,
-    panic::{self, AssertUnwindSafe},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-};
+use std::{error::Error, fmt, panic};
 
 use crate::spice::{
     SpiceDeck, SpiceNetlist,
+    cases::{Failure, run_indexed},
     variation::{Sample, Samples},
 };
 
@@ -24,6 +18,8 @@ impl Samples {
     /// [`std::thread::available_parallelism`] (or [`Samples::threads`]), which suits
     /// [`Ngspice`](crate::spice::Ngspice): each run is a process of its own.
     /// [`SharedNgspice`](crate::spice::SharedNgspice) works too, but runs one deck at a time.
+    /// For cases that differ in more than the values of one netlist, see
+    /// [`run_cases`](crate::spice::run_cases).
     ///
     /// ```no_run
     /// # use cuprite_wire::spice::{SpiceNetlist, analysis::Ac, measure::Reference, variation::Samples};
@@ -63,62 +59,20 @@ impl Samples {
     {
         // Check the adjustments here, for a panic at the caller rather than in a thread.
         let decks: Vec<SpiceDeck> = self.iter().map(|sample| sample.deck(netlist)).collect();
-        let threads = self
-            .threads
-            .or_else(|| std::thread::available_parallelism().ok())
-            .map_or(1, NonZeroUsize::get)
-            .min(self.len());
-
-        let next = AtomicUsize::new(0);
-        let failed = AtomicBool::new(false);
-        let work = || {
-            let mut done = Vec::new();
-            while !failed.load(Ordering::Relaxed) {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(deck) = decks.get(index) else {
-                    break;
-                };
-                let outcome = panic::catch_unwind(AssertUnwindSafe(|| simulate(deck.clone())));
-                if !matches!(outcome, Ok(Ok(_))) {
-                    failed.store(true, Ordering::Relaxed);
+        let results = run_indexed(decks.len(), self.threads, |i| simulate(decks[i].clone()));
+        match results {
+            Ok(values) => Ok(SampleResults {
+                results: self.iter().cloned().zip(values).collect(),
+            }),
+            Err((index, failure)) => {
+                let sample = self.get(index).expect("an index of a sample").clone();
+                match failure {
+                    Failure::Error(error) => Err(SampleError { sample, error }),
+                    Failure::Panic(message) => panic!("sample {sample} panicked: {message}"),
                 }
-                done.push((index, outcome));
-            }
-            done
-        };
-        let mut outcomes = if threads <= 1 {
-            work()
-        } else {
-            std::thread::scope(|scope| {
-                let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-                workers
-                    .into_iter()
-                    .flat_map(|worker| worker.join().expect("the panics are caught"))
-                    .collect()
-            })
-        };
-        outcomes.sort_by_key(|(index, _)| *index);
-
-        let mut results = Vec::with_capacity(outcomes.len());
-        for (index, outcome) in outcomes {
-            let sample = self.get(index).expect("an index of a sample").clone();
-            match outcome {
-                Ok(Ok(value)) => results.push((sample, value)),
-                Ok(Err(error)) => return Err(SampleError { sample, error }),
-                Err(payload) => panic!("sample {sample} panicked: {}", panic_message(&*payload)),
             }
         }
-        Ok(SampleResults { results })
     }
-}
-
-/// The message of a panic, if it has one.
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("(no message)")
 }
 
 /// A sample [`Samples::run`] failed on, with the error of its closure.
@@ -367,6 +321,8 @@ impl fmt::Display for Stats {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use super::*;
     use crate::{
         circuit::{CircuitBuilder, Named},
