@@ -18,6 +18,12 @@ break the API).
   subcircuit, was added after `build`, or is connected to no part is an error, never another net
   (`ProbeError::ForeignNode`, `NodeInSubcircuit`, `NodeAddedLater`, `NodeWithoutPins`).
   `spice::analysis::NetRef` is the trait of what they take.
+- `SpiceDeck::current`, `source` and `device_parameter`, and `StressReport::get`, take an instantiated part as
+  well as its name (`deck.current(&vin)`, `report.get(&r_sense, Quantity::Power)`): the part needs no name for the
+  test. `current` takes only an `IndependentSource` or an `Ammeter`, and `source` only an `IndependentSource`; others
+  are compile errors. A part that is not of the circuit, is inside a subcircuit, or was added after `build` is an
+  error (`ProbeError::ForeignPart`, `PartInSubcircuit`, `PartAddedLater`, `PartWithoutPins`; `None` from
+  `StressReport::get`). `spice::analysis::VoltageSourceRef`, `SourceRef` and `PartRef` are the traits of what they take.
 
 ### Changed
 
@@ -25,6 +31,10 @@ break the API).
   given as before (`&str`, `&String`, `String`). An argument converted to an inferred type (`name.into()`,
   `name.as_ref()`), or a reference to a pointer to a `String` (`&Arc<String>`), needs `name.as_str()` or `&*name`;
   and clippy suggests `format!(...)` for `&format!(...)`.
+- **Breaking:** likewise, the names given to `SpiceDeck::current`, `source` and `device_parameter`, and to
+  `StressReport::get`, are `impl VoltageSourceRef`, `SourceRef` and `PartRef` instead of `&str`. `&str`, `String`,
+  `Cow<str>`, `Box<str>`, `Rc<str>`, `Arc<str>` and references to them are taken as before; for another type that
+  dereferences to `str`, give `&*name`.
 
 ## [0.10.0] - 2026-12-27
 

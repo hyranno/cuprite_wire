@@ -22,9 +22,12 @@ use std::{
 
 mod net;
 mod noise;
+mod part;
 
 pub use net::NetRef;
 pub use noise::{Noise, NoiseResult};
+pub(crate) use part::sealed::{Given, Sealed as GivenPart};
+pub use part::{PartRef, SourceRef, VoltageSourceRef};
 
 use crate::spice::{
     GROUND, SimulationError, SpiceDeck, Waveform,
@@ -122,6 +125,15 @@ pub enum ProbeError {
     NodeAddedLater,
     /// The [`Node`](crate::circuit::Node) is not connected to a pin of a part.
     NodeWithoutPins,
+    /// The part is of another circuit than the one of the netlist.
+    ForeignPart,
+    /// The part is inside a subcircuit of the circuit. Give its instance path.
+    PartInSubcircuit,
+    /// The part was added after the circuit was built, or to the original after the clone that was
+    /// built was made.
+    PartAddedLater,
+    /// The part has no pins, by which it is found. Give its instance path.
+    PartWithoutPins,
     /// The net is the ground, the reference of the other voltages (0 V; ngspice has no vector
     /// for it).
     Ground(String),
@@ -193,6 +205,21 @@ impl fmt::Display for ProbeError {
             ProbeError::NodeWithoutPins => {
                 write!(f, "the node is not connected to a pin of a part")
             }
+            ProbeError::ForeignPart => {
+                write!(f, "the part is of another circuit than the netlist")
+            }
+            ProbeError::PartInSubcircuit => write!(
+                f,
+                "the part is inside a subcircuit: give its instance path, e.g. `/sub/r1`"
+            ),
+            ProbeError::PartAddedLater => write!(
+                f,
+                "the part was added after the circuit of the netlist was built or cloned"
+            ),
+            ProbeError::PartWithoutPins => write!(
+                f,
+                "the part has no pins, by which it is found: give its instance path, e.g. `/sub/r1`"
+            ),
             ProbeError::Ground(net) => {
                 write!(
                     f,
@@ -275,7 +302,7 @@ impl SpiceDeck {
         })
     }
 
-    /// The current through the voltage source `name` (an [`IndependentSource`] or an [`Ammeter`]),
+    /// The current through the voltage source `source` (an [`IndependentSource`] or an [`Ammeter`]),
     /// flowing into its positive pin, `i(<element>)`. The same rule reads differently for the two:
     ///
     /// - An [`IndependentSource`] supplying power to the circuit has a **negative** current
@@ -283,7 +310,8 @@ impl SpiceDeck {
     /// - An [`Ammeter`] reads a **positive** current flowing from its pin `p` to its pin `n`
     ///   through it: put it in series with `p` on the side the current comes from.
     ///
-    /// `name` is the element name (`V1`, case-insensitively), or the instance path of the part
+    /// `source` is the instantiated part (`&vin`), or a name ([`VoltageSourceRef`]): the element
+    /// name (`V1`, case-insensitively), or the instance path of the part
     /// ([`Component::instance_path`]): the names of the subcircuit instances and of the part,
     /// each after a `/` (`/vin` for `Named("vin", source)` at the root, `/cc/vd` in the
     /// subcircuit instance `cc`). An instance path names the only voltage source of the part.
@@ -294,8 +322,10 @@ impl SpiceDeck {
     ///
     /// # Errors
     /// If the netlist has no voltage source of this name, or the part at the instance path has
-    /// none or several. The error lists the voltage sources.
-    pub fn current(&self, name: &str) -> Result<Probe, ProbeError> {
+    /// none or several; the error lists the voltage sources. An [`IndependentSource`] may be a
+    /// current source, which has no such vector. If the part is not one of the circuit.
+    pub fn current(&self, source: impl VoltageSourceRef) -> Result<Probe, ProbeError> {
+        let name = self.netlist().part_name(&source)?;
         match self.netlist().element(name, is_voltage_source) {
             Some(element) => Ok(Probe::source_current(element)),
             None => Err(ProbeError::UnknownVoltageSource {
@@ -305,12 +335,13 @@ impl SpiceDeck {
         }
     }
 
-    /// The parameter `parameter` of the device `name`, `@<element>[<parameter>]`: e.g. `p`
+    /// The parameter `parameter` of the device `part`, `@<element>[<parameter>]`: e.g. `p`
     /// (the power) or `i` (the current) of a resistor, `id` (the current) of a diode, `ic` (the
     /// collector current) of a bipolar transistor; `show <element>` in ngspice lists them. It is
-    /// for [`Op`], [`Tran`] and [`Dc`]. `name` is the element name (`R1`, case-insensitively), or
-    /// the instance path of a part with one element, as in [`SpiceDeck::current`]. Only the
-    /// elements of the netlist can be named, not those inside a `.subckt`.
+    /// for [`Op`], [`Tran`] and [`Dc`]. `part` is an instantiated part with one element (`&r`), or
+    /// a name ([`PartRef`]): the element name (`R1`, case-insensitively), or the instance path, as in
+    /// [`SpiceDeck::current`]. Only the elements of the netlist can be named, not those inside a
+    /// `.subckt`.
     ///
     /// ngspice records a device parameter only if it is saved before the analysis, so the deck
     /// writes `save all <vectors>` before an analysis with one (without it, `wrdata` would write
@@ -319,12 +350,16 @@ impl SpiceDeck {
     ///
     /// # Errors
     /// If the netlist has no element of this name, or the part at the instance path has none or
-    /// several. The error lists the elements.
+    /// several; the error lists the elements. If the part is not one of the circuit.
     ///
     /// # Panics
     /// If `parameter` is empty or has a character other than an ASCII letter, a digit or `_`.
     #[track_caller]
-    pub fn device_parameter(&self, name: &str, parameter: &str) -> Result<Probe, ProbeError> {
+    pub fn device_parameter(
+        &self,
+        part: impl PartRef,
+        parameter: &str,
+    ) -> Result<Probe, ProbeError> {
         assert!(
             !parameter.is_empty()
                 && parameter
@@ -332,6 +367,7 @@ impl SpiceDeck {
                     .all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "a device parameter is a name of ASCII letters, digits and `_`: {parameter:?}"
         );
+        let name = self.netlist().part_name(&part)?;
         match self.netlist().element(name, |_| true) {
             Some(element) => Ok(Probe::device_parameter(element, parameter)),
             None => Err(ProbeError::UnknownElement {
@@ -341,13 +377,16 @@ impl SpiceDeck {
         }
     }
 
-    /// The independent source `name` (a `V` or `I` element), to sweep with [`Dc`]. `name` is the
-    /// element name or the instance path of the part, as in [`SpiceDeck::current`].
+    /// The independent source `source` (a `V` or `I` element), to sweep with [`Dc`]. `source` is
+    /// the instantiated part (`&vin`), or a name ([`SourceRef`]): the element name or the instance
+    /// path of the part, as in [`SpiceDeck::current`].
     ///
     /// # Errors
     /// If the netlist has no voltage or current source of this name, or the part at the instance
-    /// path has none or several. The error lists the independent sources.
-    pub fn source(&self, name: &str) -> Result<Source, ProbeError> {
+    /// path has none or several; the error lists the independent sources. If the part is not one of
+    /// the circuit.
+    pub fn source(&self, source: impl SourceRef) -> Result<Source, ProbeError> {
+        let name = self.netlist().part_name(&source)?;
         match self.netlist().element(name, is_independent_source) {
             Some(element) => Ok(Source {
                 element: element.to_string(),

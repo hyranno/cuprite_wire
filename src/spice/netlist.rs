@@ -20,7 +20,7 @@ use crate::{
     spice::{
         ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
         SpiceProblem,
-        analysis::ProbeError,
+        analysis::{Given, GivenPart, ProbeError},
         library,
         location::{self, NodePart},
         spice_number, spice_path,
@@ -133,22 +133,26 @@ pub struct SpiceNetlist {
     excluded: Vec<ExcludedPart>,
     /// The parts of each net used by an element, keyed by the net name.
     net_parts: Arc<BTreeMap<String, Vec<NodePart>>>,
-    /// The nets of the [`Node`]s of the circuit. Not compared: two builds of the same circuit have
+    /// The nets and the parts of the [`Node`]s of the circuit. Not compared: two builds of the same circuit have
     /// different builders.
     circuit_nodes: Uncompared<Arc<CircuitNodes>>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
 
-/// The nets of the [`Node`]s of the circuit a [`SpiceNetlist`] was made from.
+/// The nets and the parts of the [`Node`]s of the circuit a [`SpiceNetlist`] was made from.
 #[derive(Debug)]
-struct CircuitNodes {
+pub(crate) struct CircuitNodes {
     owners: Arc<NodeOwners>,
     /// The nets with nodes of the outermost circuit.
     nets: Vec<NodeNet>,
     /// The index in `nets` of the net of each node of the outermost circuit that is on a net with
     /// a part pin.
     net_of: HashMap<NodeIndex, usize>,
+    /// The instance paths of the parts in the outermost circuit.
+    instances: Vec<String>,
+    /// The index in `instances` of the part of each pin.
+    instance_of: HashMap<NodeIndex, usize>,
 }
 
 #[derive(Debug)]
@@ -173,11 +177,40 @@ impl CircuitNodes {
                 spice_node: nodes.get(&i).cloned(),
             });
         }
+        let mut instances = Vec::new();
+        let mut instance_of = HashMap::new();
+        for component in &netlist.components {
+            if component.circuit_nodes.is_empty() {
+                continue;
+            }
+            let pins = component.circuit_nodes.iter();
+            instance_of.extend(pins.map(|&node| (node, instances.len())));
+            instances.push(component.instance_path());
+        }
         CircuitNodes {
             owners: Arc::clone(&netlist.node_owners),
             nets,
             net_of,
+            instances,
+            instance_of,
         }
+    }
+
+    /// The name `part` is given by, or the instance path of the part with its nodes.
+    pub(crate) fn part_name<'a>(&'a self, part: &'a impl GivenPart) -> Result<&'a str, ProbeError> {
+        let nodes = match part.given() {
+            Given::Name(name) => return Ok(name),
+            Given::Nodes(nodes) => nodes,
+        };
+        let (_, node) = nodes.iter().next().ok_or(ProbeError::PartWithoutPins)?;
+        let index = self.owners.index_of(node).map_err(|reason| match reason {
+            NotOwned::Foreign => ProbeError::ForeignPart,
+            NotOwned::InSubcircuit => ProbeError::PartInSubcircuit,
+            NotOwned::AddedLater => ProbeError::PartAddedLater,
+        })?;
+        // A caller may have removed the component from the public field of the netlist.
+        let instance = (self.instance_of.get(&index)).ok_or(ProbeError::ForeignPart)?;
+        Ok(&self.instances[*instance])
     }
 }
 
@@ -1146,6 +1179,16 @@ impl SpiceNetlist {
     /// not listed.
     pub fn excluded(&self) -> &[ExcludedPart] {
         &self.excluded
+    }
+
+    /// The nets and the parts of the nodes of the circuit.
+    pub(crate) fn circuit_nodes(&self) -> &Uncompared<Arc<CircuitNodes>> {
+        &self.circuit_nodes
+    }
+
+    /// The name `part` is given by, or its instance path.
+    pub(crate) fn part_name<'a>(&'a self, part: &'a impl GivenPart) -> Result<&'a str, ProbeError> {
+        self.circuit_nodes.part_name(part)
     }
 
     /// The names of the net of `node` and of its SPICE node.

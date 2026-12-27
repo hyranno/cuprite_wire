@@ -75,13 +75,14 @@ reads their results without file or column names. The string commands of `SpiceD
 stay, and both go into the `.control` block in the order they are added, so `meas`, `let`,
 `setplot` and analyses not covered by types can be mixed in.
 
-- Probes are made by the deck (`deck.voltage(amp.out)`, `voltage_between`, `current("V1")`), as is
-  the source a `Dc` sweeps (`deck.source("V1")`, a `V` or `I` element), not by
+- Probes are made by the deck (`deck.voltage(amp.out)`, `voltage_between`, `current(&vin)`), as is
+  the source a `Dc` sweeps (`deck.source(&vin)`, a `V` or `I` element), not by
   the netlist or the analysis: the deck is the test bench, `deck.netlist()` knows the nets and
   elements to check the name against, and `SpiceDeck::run_with` of the co-simulation takes the same
   deck. An unknown net or source is an error (`ProbeError`) naming it, before the run, not an
   ngspice error after it.
-- **A net is given by a node or by name** (`NetRef`, sealed like `cosim::PinRef`). Labels made only for a
+- **A net is given by a node or by name** (`NetRef`, sealed like `cosim::PinRef`; the policy is in
+  [`CONTRIBUTING.md`](../../CONTRIBUTING.md#names-are-types-before-they-are-strings)). Labels made only for a
   test had to be repeated as strings, and a typo appeared at run time. The names stay: the nets inside a
   subcircuit have no node outside it. How a `Node` finds its net:
   - The nodes of the outermost circuit are the first ones of the built circuit, since a subcircuit's are
@@ -97,6 +98,20 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   - Another index is never tried instead: the errors tell a node of another circuit, one inside a
     subcircuit, one added later and one without parts apart, as each is fixed differently. A
     node inside a subcircuit cannot be supported: every `build` runs its generator again, with a new builder.
+- **A part is given by the nodes `instantiate_part` returned, or by name** (`PartRef`; `VoltageSourceRef` for
+  `current` and `SourceRef` for `source`). It is found by the node of its first pin, as `erc_allow_pin` finds a pin,
+  so the types of the nodes need no identity of the part.
+  - `current` and `source` take the node types of the parts that have such an element, so that a resistor is a
+    compile error. `IndependentSource` is one type for voltage and current sources: the current of a current source
+    stays a run-time error. Two types would break every bench for a mistake that the error explains.
+  - The part is then looked up by its instance path like a name, so that a part without an element of the
+    kind gives the same error, with the candidates.
+  - The types of names are listed (`names!`) rather than every `AsRef<str>` as in `NetRef`: `PinNodes` is a public
+    trait, and a type could implement both.
+  - The errors are others than those of nodes, since the fix is another: the instance path, not a label.
+  - `StressReport::get` finds a part in the same way, as the check keeps the nodes of its netlist.
+    `Variation::with` does not take a part: a variation is made without a netlist, so it could not turn the
+    part into the instance path that it is keyed, compared and printed by.
 - `SpiceDeck::analysis(&a)` appends the analysis command and a `wrdata analysis<n>.txt <probes>`
   right after it (`wrdata` writes the current plot). The deck records the analysis by an identity
   (`id`) with its file, and `Simulation` copies the record, so `sim.result(&a)` finds the file. The
@@ -1047,7 +1062,8 @@ Not checked:
   concrete part type is not accepted: an implementation for `Box<P>` overlaps with the one for every
   `Part`, since another crate may implement `Part` for a `Box` of its own type. So constructors of
   parts return `Self`, not `Box<Self>`.
-- **The pins are in the type of the instantiated part** (`Part::Pins`, `src/circuit/nodes.rs`), mainly so
+- **The pins are in the type of the instantiated part** (`Part::Pins`, `src/circuit/nodes.rs`; the policy is in
+  [`CONTRIBUTING.md`](../../CONTRIBUTING.md#names-are-types-before-they-are-strings)), mainly so
   that the editor completes them while a circuit is written: string keys give no list, and the constants of
   the part type are on another type than the instance. rust-analyzer completes the fields of a struct made by
   a function-like macro with their documentation, also through `Named(..)` and `.with_value(..).dnp()`

@@ -5,7 +5,9 @@ use cuprite_wire::{
     erc::{ErcSettings, check_subcircuit},
     naming::NetLabel,
     parts::PinType,
-    spice::{IndependentSource, Simulation, SpiceDeck, SpiceNetlist},
+    spice::{
+        IndependentSource, Simulation, SpiceDeck, SpiceNetlist, sources::IndependentSourceNodes,
+    },
     subcircuit::{IntoSubcircuit, SubcircuitGenerator},
 };
 
@@ -31,33 +33,33 @@ impl Bench {
         circuit.label(vcc, NetLabel::local("VCC"));
         circuit.label(gnd, NetLabel::global("GND"));
         let mut bench = Self { circuit, vcc, gnd };
-        let supply_node = bench.source("supply", supply);
-        bench.circuit.connect(supply_node, vcc);
+        let supply = bench.source("supply", supply);
+        bench.circuit.connect(supply.p, vcc);
         bench
     }
 
-    /// Adds a source between a new node (returned) and the ground.
-    pub fn source(&mut self, name: &str, source: IndependentSource) -> Node {
+    /// Adds a source with its negative pin on the ground.
+    pub fn source(&mut self, name: &str, source: IndependentSource) -> IndependentSourceNodes {
         let pins = self.circuit.instantiate_part(Named(name, source));
         self.circuit.connect(pins.n, self.gnd);
-        pins.p
+        pins
     }
 
-    /// A signal stage on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
-    /// output.
+    /// A signal stage on a 5 V supply with an ideal 2.5 V reference, driven by `input`, with the
+    /// source of the input and the output of the stage.
     pub fn stage<S: IntoSubcircuit<(), Interface = StagePorts>>(
         stage: S,
         input: IndependentSource,
-    ) -> (Self, Node) {
+    ) -> (Self, IndependentSourceNodes, Node) {
         let mut bench = Self::new(IndependentSource::voltage(5.0));
         let ports = bench.circuit.instantiate_subcircuit(stage);
         bench.circuit.connect(ports.vcc, bench.vcc);
         bench.circuit.connect(ports.gnd, bench.gnd);
         let vref = bench.source("vref", IndependentSource::voltage(2.5));
-        bench.circuit.connect(ports.vref, vref);
+        bench.circuit.connect(ports.vref, vref.p);
         let input = bench.source("input", input);
-        bench.circuit.connect(ports.input, input);
-        (bench, ports.output)
+        bench.circuit.connect(ports.input, input.p);
+        (bench, input, ports.output)
     }
 
     /// The SPICE netlist of the bench.
