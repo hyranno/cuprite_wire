@@ -41,8 +41,8 @@ impl SubcircuitGenerator for MidSupply {
         let decoupling = c.instantiate_part(Named("c_decoupling", Capacitor0603::new("100n")));
         // The offset is 0 nominally, so its tolerance is absolute (in volts), not in percent.
         let buffer = RrioOpAmp::new()
-            .with_spice_params([("vos", "0")])
-            .with_param_tolerance("vos", Tolerance::absolute(-5e-3, 5e-3));
+            .with_spice_params([(RrioOpAmp::PARAM_VOS, "0")])
+            .with_param_tolerance(RrioOpAmp::PARAM_VOS, Tolerance::absolute(-5e-3, 5e-3));
         let amp = c.instantiate_part(Named("buffer", buffer));
         // Divider, filtered (corner 3.2 Hz with 50k and 1u).
         c.connect(vcc, upper.p1);

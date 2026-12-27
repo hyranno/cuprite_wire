@@ -70,6 +70,21 @@ made only for the pins renamed with `pins` (whose IDs must differ in more than c
 for a `.subckt`, `D` `Q` `M` `J` for a `.model` of type `D`, `NPN`/`PNP`, `NMOS`/`PMOS`/`VDMOS`,
 `NJF`/`PJF` (terminals `A K`, `C B E`, `D G S [B]`, `D G S`).
 
+Each parameter on the `.subckt` line gets a constant, `PARAM_` and its name in upper case, for setting it on
+an instance and giving it a tolerance ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1). The
+editor completes them, with the default of the model, and a misspelled one is a compile error:
+
+```rust
+let supervisor = Tps3899Model::new().with_spice_params([(Tps3899Model::PARAM_VTH, "0.6")]);
+```
+
+- The parts of `kicad_part!` with a subcircuit have them too, from the `sim` block or the symbol's `Sim.*` fields.
+- With `deferred` and `external`, the library is not read, so only the parameters given in `params` have one: list
+  those you want to set there, with their values.
+- Parameters of the `.param` lines in the body have none, nor `m`; `with_spice_params` takes their names as strings.
+- In a part with several models, only the parameters that all of them have get one, since an instance sets a
+  parameter on every model.
+
 ### The `sim` block of `kicad_part!`
 
 | Key | Value | Default |
@@ -258,7 +273,7 @@ section 6).
 - Verilog-A, the `.model` of an XSPICE code model as a part by itself (wrap it in a
   `.subckt`, section 5) and TINA-TI's own formats.
 - Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
-  instance with `PartExt::with_spice_params`
+  instance with `PartExt::with_spice_params` and the constants of section 1
   ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
   section 3); a parameter the subcircuit does not have is `UnknownSpiceParam` when the SPICE
   netlist is made.

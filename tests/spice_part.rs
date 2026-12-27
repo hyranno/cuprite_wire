@@ -151,6 +151,9 @@ fn test_spice_part() {
         ["CTR", "CTS", "GND", "reset_n", "SENSE", "VDD"]
     );
     assert_eq!(Supervisor::RESET_N, "reset_n");
+    // As the library writes them.
+    assert_eq!(Supervisor::PARAM_VTH, "VTH");
+    assert_eq!(Supervisor::PARAM_VDDMIN, "VDDMIN");
     assert_eq!(part.ref_prefix(), "U");
     assert_eq!(part.value(), "VSUP01");
     assert_eq!(part.kicad(), None);
@@ -260,6 +263,7 @@ fn test_several_models() {
                 .with_declared_ports(["in+", "in-", "vcc", "vee", "out"]),
         ]))
     );
+    assert_eq!(DualAmp::PARAM_GAIN, "GAIN");
     // KiCad's Sim.* fields describe one model, so none are written for several.
     assert!(amp.kicad().unwrap().fields.is_empty());
 }
@@ -280,7 +284,7 @@ fn test_unknown_instance_params() {
     let parts: [fn() -> Box<dyn Part>; 2] =
         [|| Box::new(Vsup::new()), || Box::new(VsupNgspice::new())];
     for part in parts {
-        for known in ["VTH", "vddmin", "m"] {
+        for known in [Vsup::PARAM_VTH, VsupNgspice::PARAM_VDDMIN, "vddmin", "m"] {
             assert_eq!(errors(part(), known), [], "{known}");
         }
         assert_eq!(

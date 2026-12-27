@@ -129,7 +129,9 @@ let amp = Lm358Soic::new().with_spice(
 ```
 
 `with_spice_params([("TD", "2m")])` sets instance parameters on the SPICE elements (its own or
-those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance; one the
+those of `with_spice`), e.g. the `params:` of a subcircuit model for this instance. The parts of the
+macros have constants for the names (`OpAmpSot23::PARAM_VOS`,
+[`spice_part_macro.md`](spice_part_macro.md#1-options) section 1). A name the
 subcircuit does not have is an error of `to_spice`
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
 section 3).
@@ -382,6 +384,23 @@ In a circuit of several boards, `instantiate_board` instantiates a subcircuit as
 its global labels connect only the nodes on the board, and `BuiltCircuit::boards` gives its circuit
 alone, for its KiCad netlist. `connect_pins` and `connect_pin_map` connect rows of nodes, such as the
 pins of two connectors, by their numbers. See [`boards.md`](boards.md).
+
+### 3.4 Names as types and as strings
+
+What you name in a circuit and its tests can mostly be given as a value with a type. The editor completes it,
+and a misspelled name is a compile error. The same places take strings, for the names in the last column:
+
+| Name | As a type | Strings are needed for |
+|---|---|---|
+| a pin of a part | a field: `amp.out`, `u.unit2.out` (section 3) | IDs that cannot be a field (`u["IN+"]`), parts chosen at run time, hand-written parts |
+| a port of a subcircuit | a field of its `Interface`: `amp.output` (section 3.1) | tables of names (`value(name)`) |
+| a net to probe | a node: `deck.voltage(amp.out)` ([`spice_netlist_usage.md`](spice_netlist_usage.md#31-typed-analyses-and-probes) section 3.1) | nets inside a subcircuit (`"/amp_left/FB"`) |
+| a part to probe, a source to sweep, a part in a stress report | the instantiated part: `deck.current(&vin)`, `deck.source(&vin)`, `report.get(&r, ..)` | parts inside a subcircuit (`"/amp_left/r1"`) |
+| a pin of a co-simulated device | a constant in the model, a field in the circuit: `Mcu::PWM`, `mcu.pwm` ([`cosimulation.md`](cosimulation.md#11-the-pins-of-a-device) section 1.1) | devices whose pins are known only at run time |
+| a parameter of a SPICE model | a constant: `OpAmpSot23::PARAM_VOS` ([`spice_part_macro.md`](spice_part_macro.md#1-options) section 1) | parameters of other elements (`"tc1"` of a resistor), of a `Behavioral`, and those a deferred library does not list in `params` |
+
+Labels, instance names and the metrics of `limits` are strings: they are the names you give. A `Variation` is
+keyed by the instance path.
 
 ## 4. Instance names
 

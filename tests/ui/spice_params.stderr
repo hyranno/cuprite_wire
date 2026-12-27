@@ -1,0 +1,37 @@
+error: pin ID "param_vth" would make the constant PARAM_VTH, which is that of the parameter VTH of the model
+  --> tests/ui/spice_params.rs:24:33
+   |
+24 |         pins: { "VDD" => "vdd", "SENSE" => "param_vth" },
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `PARAM_VTHR` found for struct `Supervisor` in the current scope
+  --> tests/ui/spice_params.rs:29:25
+   |
+ 3 | / cuprite_wire::spice_part! {
+ 4 | |     pub struct Supervisor {
+   | |_________________________- associated function or constant `PARAM_VTHR` not found for this struct
+...
+29 |       let _ = Supervisor::PARAM_VTHR;
+   |                           ^^^^^^^^^^ associated function or constant not found in `Supervisor`
+   |
+help: there is an associated constant `PARAM_VTH` with a similar name
+   |
+29 -     let _ = Supervisor::PARAM_VTHR;
+29 +     let _ = Supervisor::PARAM_VTH;
+   |
+
+error[E0599]: no associated function or constant named `PARAM_VDDMIN` found for struct `Deferred` in the current scope
+  --> tests/ui/spice_params.rs:32:23
+   |
+10 | / cuprite_wire::spice_part! {
+11 | |     pub struct Deferred {
+   | |_______________________- associated function or constant `PARAM_VDDMIN` not found for this struct
+...
+32 |       let _ = Deferred::PARAM_VDDMIN;
+   |                         ^^^^^^^^^^^^ associated function or constant not found in `Deferred`
+   |
+help: there is an associated constant `PARAM_VTH` with a similar name
+   |
+32 -     let _ = Deferred::PARAM_VDDMIN;
+32 +     let _ = Deferred::PARAM_VTH;
+   |

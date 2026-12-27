@@ -190,7 +190,8 @@ Analyses and stimuli belong to the test, not to the circuit:
   instance parameters on the SPICE elements of the part, replacing a parameter of the same name.
   For a subcircuit (a `spice_part!`, a `kicad_part!` with `sim`, a `Behavioral`), they override
   the defaults of its `params:` for that instance, e.g. the time a fault starts, without a control
-  pin or a global net. A parameter the subcircuit does not have is an error of `to_spice`
+  pin or a global net. The parts of the macros have constants for the names
+  (`Fuse::PARAM_TOPEN`, [`spice_part_macro.md`](spice_part_macro.md#1-options) section 1). A parameter the subcircuit does not have is an error of `to_spice`
   (`UnknownSpiceParam`, section 4.2), since ngspice would simulate the default without one.
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.

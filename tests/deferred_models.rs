@@ -115,6 +115,8 @@ fn test_generated_elements() {
             ports
         )))
     );
+    // The library is not read, there or not: the constants are those of `params`.
+    assert_eq!(missing::Vsup::PARAM_VTH, "VTH");
     // As the path is written, so that the netlist is the same everywhere.
     let fields = missing::Vsup::new().kicad().unwrap().fields;
     assert!(fields.contains(&(
@@ -207,7 +209,7 @@ fn test_missing_library() {
 #[test]
 fn test_present_library() {
     let of_symbol = bench(
-        present::Vsup::new().with_spice_params([("VTH", "0.5")]),
+        present::Vsup::new().with_spice_params([(present::Vsup::PARAM_VTH, "0.5")]),
         ["5", "reset_n"],
         present::Clamp::new(),
     );

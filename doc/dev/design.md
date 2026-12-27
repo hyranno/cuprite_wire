@@ -1097,6 +1097,21 @@ Not checked:
     are not replaced (`IN+` as `in_p`): any rule would be a guess, and `pins` names such a pin.
   - The structs are named `<part>Nodes`, like `PartNodes`. `<part>Pins` was tried and collided with a type
     in the tests of this repository.
+- **The parameters of a model are constants with a prefix** (`PARAM_VOS`, `kicad_lib/src/part/params.rs`), of the
+  type `&'static str` like those of the pins.
+  - Without the prefix, a parameter and a pin of the same name (`vth`) would be one constant. An error would break
+    parts for a name their author did not choose, and leaving one out would give the pin where the
+    parameter is meant. The prefix also keeps clear of constants users add to the type, and groups the parameters in
+    the completion. A pin ID `param_vos` is still an error.
+  - Only the parameters of the `.subckt` line, which are what the option `params` takes and what the author of the
+    model means to be set. An instance can set those of `.param` lines in the body too, but vendor models have many,
+    for their internal values.
+  - A library that may be missing is not read even if it is there, so that the code compiles in the same way on both
+    machines. The names in `params` are the ones known without it.
+  - A parameter that one of several models does not have gets no constant: `with_spice_params` sets it on
+    every element, so using it would always be `UnknownSpiceParam`.
+  - A type of its own was not made for them: an array given to `with_spice_params` could then not mix constants
+    with names.
 - **`footprint_pads` lists the pads of a footprint that cannot be in the repository.** Reading another
   footprint with the same pads and replacing its name with `with_footprint` was the way around, which put an
   unrelated name into the code. A file that is there is compared with the list instead of being an error: the

@@ -562,11 +562,11 @@ temperature coefficient, takes an absolute tolerance on a parameter set to 0:
 ```rust
 use cuprite_wire::spice::{IndependentSource, variation::{Adjustment, Parameter, Tolerance, Variation}};
 
-// The input offset voltage of an op-amp of `basic`, ±5 mV (`vos1` and `vos2` of `DualOpAmpSoic8`).
+// The input offset voltage of an op-amp of `basic`, ±5 mV (`PARAM_VOS1` and `PARAM_VOS2` of `DualOpAmpSoic8`).
 let offset = Tolerance::absolute(-5e-3, 5e-3);
 let amp = OpAmpSot23::new("LMV321")
-    .with_spice_params([("vos", "0")])
-    .with_param_tolerance("vos", offset);
+    .with_spice_params([(OpAmpSot23::PARAM_VOS, "0")])
+    .with_param_tolerance(OpAmpSot23::PARAM_VOS, offset);
 // A resistor of 1 % and ±100 ppm/K.
 let r1 = Resistor0603::new("10k")
     .with_tolerance(Tolerance::percent(1.0))
@@ -575,7 +575,7 @@ let r1 = Resistor0603::new("10k")
 // In the test bench, the offset of an input whose model has no parameter for it.
 let vos = IndependentSource::voltage(0.0).with_tolerance(offset);
 
-let high = Variation::new().with("/amp", Parameter::Named("vos".into()), Adjustment::Offset(5e-3));
+let high = Variation::new().with("/amp", Parameter::Named(OpAmpSot23::PARAM_VOS.into()), Adjustment::Offset(5e-3));
 ```
 
 The model of a vendor seldom has a parameter for its offset: put a source of 0 V with the tolerance

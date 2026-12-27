@@ -82,7 +82,8 @@ kicad_part! {
     /// no supply rails); the value is the part number.
     ///
     /// The SPICE parameter `vos` is the input offset voltage, 0 by default:
-    /// `.with_spice_params([("vos", "0")]).with_param_tolerance("vos", Tolerance::absolute(-5e-3, 5e-3))`
+    /// `.with_spice_params([(OpAmpSot23::PARAM_VOS, "0")])
+    /// .with_param_tolerance(OpAmpSot23::PARAM_VOS, Tolerance::absolute(-5e-3, 5e-3))`
     /// varies it in the [corner and Monte Carlo analyses](crate::spice::variation).
     ///
     /// Typical rating of a low-voltage op-amp (LMV321): 5.5 V across its pins.
@@ -340,12 +341,15 @@ mod tests {
         let offset = Tolerance::absolute(-5e-3, 5e-3);
         let mut c = CircuitBuilder::new();
         let single = OpAmpSot23::new("LMV321")
-            .with_spice_params([("vos", "0")])
-            .with_param_tolerance("vos", offset);
+            .with_spice_params([(OpAmpSot23::PARAM_VOS, "0")])
+            .with_param_tolerance(OpAmpSot23::PARAM_VOS, offset);
         let dual = DualOpAmpSoic8::new("LM358")
-            .with_spice_params([("vos1", "0"), ("vos2", "0")])
-            .with_param_tolerance("vos1", offset)
-            .with_param_tolerance("vos2", offset);
+            .with_spice_params([
+                (DualOpAmpSoic8::PARAM_VOS1, "0"),
+                (DualOpAmpSoic8::PARAM_VOS2, "0"),
+            ])
+            .with_param_tolerance(DualOpAmpSoic8::PARAM_VOS1, offset)
+            .with_param_tolerance(DualOpAmpSoic8::PARAM_VOS2, offset);
         let single = c.instantiate_part(Named("single", single));
         let dual = c.instantiate_part(Named("dual", dual));
         let gnd = NetLabel::global("GND");

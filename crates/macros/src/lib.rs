@@ -22,7 +22,7 @@ use cuprite_wire_kicad_lib::{
     binding::DialectOption,
     deferred::{DeferredLibrary, ExternalLibrary},
     ibis_part::IbisLibrary,
-    part::{KicadDef, OptionKey, PartDef, PartError, load_part, load_spice_part},
+    part::{KicadDef, OptionKey, ParamConstant, PartDef, PartError, load_part, load_spice_part},
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, SpiceDef, Value, ibis::IbisDef},
     spice_lib::{Dialect, InnerGndPort},
@@ -33,7 +33,8 @@ use quote::{format_ident, quote};
 /// Generates a part type (a struct implementing `Part`) from a KiCad symbol and footprint.
 ///
 /// `instantiate_part` returns a struct with a field for each pin of the part, `<name>Nodes`
-/// (`amp.out_a`, `r.p1` for the pin `1`), and for each unit (`amp.unit2.out`).
+/// (`amp.out_a`, `r.p1` for the pin `1`), and for each unit (`amp.unit2.out`). The type has a constant for each
+/// parameter of its subcircuit model (`PARAM_VOS`).
 ///
 /// The libraries are read at compile time; the generated code does not read them at run time,
 /// except an IBIS file (`Sim.Device IBIS` or the `ibis` block), which `new` reads again, and libraries
@@ -138,7 +139,7 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// | `ports` | `["IN+", ...]`: the ports of the `.subckt`, which are the pins; needed with `deferred` and `external` | those in the library |
 /// | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names |
 /// | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
-/// | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt` | the model's defaults |
+/// | `params` | `{ "TD" => "1m" }`: parameters of the `.subckt`; an instance sets them with `with_spice_params` and the constants `PARAM_TD` | the model's defaults |
 /// | `value` | `"text"` or `param` | the model name |
 /// | `ref_prefix` | reference prefix | `U` for a `.subckt`; `D` or `Q` for a `.model` |
 /// | `dialect` | `auto`, `ngspice`, `pspice` or `ltspice` | `auto` (detected from the library) |
@@ -328,6 +329,13 @@ fn generate(
         quote! { #[doc = #doc] pub const #ident: &'static str = #id; }
     });
 
+    let param_consts = part.param_constants.iter().map(|constant| {
+        let ident = format_ident!("{}", constant.constant);
+        let doc = param_doc(constant);
+        let param = &constant.param;
+        quote! { #[doc = #doc] pub const #ident: &'static str = #param; }
+    });
+
     let ValueItems {
         mut fields,
         mut constructor,
@@ -389,6 +397,7 @@ fn generate(
             /// The pin IDs of the part.
             pub const PINS: &'static [&'static str] = &[#(#pin_ids),*];
             #(#pin_consts)*
+            #(#param_consts)*
             #constructor
         }
 
@@ -417,6 +426,21 @@ fn generate(
             #unit_pins_fn
         }
     }
+}
+
+/// The documentation of the constant of a parameter: the models that have it, with their defaults.
+fn param_doc(constant: &ParamConstant) -> String {
+    let models: Vec<String> = (constant.models.iter())
+        .map(|(model, default)| match default {
+            Some(default) => format!("`{model}` (`{default}` by default)"),
+            None => format!("`{model}`"),
+        })
+        .collect();
+    format!(
+        "The SPICE parameter `{}` of {}, for `PartExt::with_spice_params` and `with_param_tolerance`.",
+        constant.param,
+        list(&models)
+    )
 }
 
 /// The items of a part that depend on its value.
@@ -1086,6 +1110,7 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            param_constants: Vec::new(),
             pin_fields: Vec::new(),
             unit_fields: Vec::new(),
             units: Vec::new(),
@@ -1144,6 +1169,7 @@ mod tests {
             global_labels: Vec::new(),
             spice: SpiceDef::Unsupported,
             pin_constants: Vec::new(),
+            param_constants: Vec::new(),
             pin_fields: Vec::new(),
             unit_fields: Vec::new(),
             units: vec![
