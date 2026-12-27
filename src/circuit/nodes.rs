@@ -85,6 +85,31 @@ type KeyedIter<'a> =
 /// let supply = c.add_node();
 /// pull_up(&mut c, Resistor0603::new("10k"), supply);
 /// ```
+///
+/// Different parts have different types, also if their pins have the same IDs. To choose one of them in
+/// the arms of a `match`, convert the nodes to the type of one part with [`PinNodes::from_nodes`]:
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::{DiodeSod123, DiodeSod123Nodes, Led0603},
+///     circuit::{CircuitBuilder, PinNodes},
+/// };
+///
+/// # let indicator = true;
+/// let mut c: CircuitBuilder = CircuitBuilder::new();
+/// let d = match indicator {
+///     false => c.instantiate_part(DiodeSod123::new("1N4148W")),
+///     true => {
+///         let led = c.instantiate_part(Led0603::new("RED"));
+///         DiodeSod123Nodes::from_nodes(led.nodes().clone())
+///     }
+/// };
+/// let node = c.add_node();
+/// c.connect(d.a, node);
+/// ```
+///
+/// If only the simulation differs, the same part with other overrides
+/// ([`PartExt`](crate::parts::PartExt)) needs no conversion.
 pub trait PinNodes:
     for<'a> Index<&'a str, Output = Node> + for<'a> Index<&'a String, Output = Node>
 {

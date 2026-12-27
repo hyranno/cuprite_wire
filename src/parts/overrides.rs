@@ -132,6 +132,29 @@ fn set_field(fields: &mut Vec<(String, String)>, name: String, value: String) {
 /// `N` is the type of the nodes of its pins, that of the part ([`Part::Pins`]): the pins of an
 /// instance are the same with and without overrides. A function that takes any part with its overrides
 /// has a parameter of `impl IntoPart` ([`IntoPart`]).
+///
+/// A function that takes any part and returns it with overrides names the type of its pins, `P::Pins`:
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::Resistor0603,
+///     circuit::CircuitBuilder,
+///     parts::{Overridden, Part, PartExt},
+///     spice::variation::Tolerance,
+/// };
+///
+/// fn general<P: Part>(part: P) -> Overridden<P::Pins> {
+///     part.with_tolerance(Tolerance::percent(1.0))
+/// }
+///
+/// let mut c: CircuitBuilder = CircuitBuilder::new();
+/// let r = c.instantiate_part(general(Resistor0603::new("10k")));
+/// let node = r.p1; // the fields of the part
+/// ```
+///
+/// The bound is `Part` alone, as every part has the methods of [`PartExt`]. With `P: Part + PartExt`, the
+/// compiler does not see that the `Pins` of the two are the same type. `P: PartExt` alone also takes a
+/// `Box<dyn Part>`.
 pub struct Overridden<N = PartNodes> {
     /// The part.
     pub part: Box<dyn Part>,

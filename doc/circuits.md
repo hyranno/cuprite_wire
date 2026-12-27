@@ -95,7 +95,19 @@ c.instantiate_part(Resistor0603::new("10k").with_footprint("Resistor_SMD:R_0805_
 
 The methods return an `Overridden`, on which they can be chained. Its instance has the same pins as that of
 the part. Its type depends on the part (`Overridden<Resistor0603Nodes>`), so write the parameter of a
-function that takes any part, with overrides or not, as `part: impl IntoPart` (`circuit::IntoPart`):
+function that takes any part, with overrides or not, as `part: impl IntoPart` (`circuit::IntoPart`). One that
+takes any part and returns it with overrides names the type of its pins:
+
+```rust
+fn general<P: Part>(part: P) -> Overridden<P::Pins> {
+    part.with_tolerance(Tolerance::percent(1.0))
+}
+```
+
+`Part` alone is enough, since every part has the methods of `PartExt`; the bound `P: Part + PartExt` does not
+compile here, as the compiler does not see that the `Pins` of the two are the same type.
+
+The methods are:
 
 | Method | Overrides |
 |---|---|
@@ -196,6 +208,33 @@ hand-written parts (`type Pins = PartNodes;`) have a `PartNodes` itself, without
 Different parts have different types: for an array of them, take the `PartNodes` in each
 (`[&*sine, &*pulse]`). A function that takes any part (`part: impl IntoPart`) indexes the result with
 the pin IDs.
+
+The arms of a `match` or an `if` that choose a part need one type too. If only the simulation differs, such as a
+MOSFET at the end of its spread or a failed one, use the same part with other overrides (section 2.1);
+`into_overridden` gives the arm without any the same type:
+
+```rust
+let q = circuit.instantiate_part(match case {
+    Case::Nominal => Mosfet2N7002::new().into_overridden(),
+    Case::HighThreshold => Mosfet2N7002::new().with_model_params([("Vto", "2.5")]),
+    Case::Shorted => Mosfet2N7002::new().with_behavioral(["R1 d s 10m", "R2 g s 1G"]),
+});
+```
+
+For different parts whose pins have the same IDs, `PinNodes::from_nodes` converts the nodes to the type of one of
+them. The nodes stay the same, and it panics if a pin of that type is missing:
+
+```rust
+use cuprite_wire::circuit::PinNodes;
+
+let q = match vendor {
+    Vendor::A => circuit.instantiate_part(MosfetA::new()),
+    Vendor::B => {
+        let q = circuit.instantiate_part(MosfetB::new());
+        MosfetANodes::from_nodes(q.nodes().clone())
+    }
+};
+```
 
 Nodes are `circuit::Node`s. A node belongs to the builder that created it: using it in another
 builder (e.g. a node of the outer circuit inside a subcircuit's generator) is reported as

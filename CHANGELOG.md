@@ -189,9 +189,15 @@ break the API).
   - `Overridden` has a type parameter. Write `impl IntoPart` for the parameter of a function that takes
     one, and `impl Part<Pins = Resistor0603Nodes>` for its result. It can no longer be made with a
     literal: use the methods of `PartExt`, or change the `overrides` of `PartExt::into_overridden`.
+    A function that returns any part with overrides is `fn f<P: Part>(part: P) -> Overridden<P::Pins>`; with
+    the bound `P: Part + PartExt` it does not compile.
+  - Arms of a `match` or an `if` with different parts have different types: see `doc/circuits.md` section 3.
   - The macros generate the types `<part>Nodes` and `<part>Unit<n>Nodes`: rename a type of yours with the
     same name. Two pins that would have the same field, such as `2` and another pin with the ID `p2`, are
     a compile error: change the ID in `pins`.
+  - The fields can wait: update with the pin IDs as they are, and check that the netlists are the same. Then
+    replace all of `u["out"]` with `u.out` (`u["1"]` with `u.p1`, `u["in"]` with `u.r#in`) by search and replace, and
+    put back those that do not compile, such as the pins of a `Box<dyn Part>`, an `impl Part` or a `Behavioral`.
 - `cargo cuprite check-board` lists the components of which only the reference differs, and the nets of which
   only the automatic name does, at the end, so that they do not hide the other differences.
 - `cargo cuprite check-board` compares only the name of the file in the field `Sim.Library`. The directory,
