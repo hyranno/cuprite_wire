@@ -523,6 +523,26 @@ mod tests {
         assert_eq!(other.lanes[1].output, "lanes.1.output");
     }
 
+    /// The types that a `macro_rules!` macro passes on are the same as those written out.
+    #[test]
+    fn test_interface_made_by_a_macro() {
+        macro_rules! ports {
+            ($name:ident<$param:ident> { $($field:ident: $ty:ty,)* }) => {
+                #[derive(Interface)]
+                struct $name<$param = Node> {
+                    $($field: $ty,)*
+                }
+            };
+        }
+        ports!(Made<T> { one: T, pair: [T; 2], ports: Ports<T>, });
+        assert_eq!(
+            <Made as Interface>::names(),
+            ["one", "pair.0", "pair.1", "ports.input", "ports.output"]
+        );
+        let made = Made::<usize>::from_fn(|index| index);
+        assert_eq!((made.one, made.pair, made.ports.output), (0, [1, 2], 4));
+    }
+
     #[test]
     fn test_port_expression() {
         for (name, expression) in [

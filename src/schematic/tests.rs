@@ -124,10 +124,10 @@ fn test_box_pin_order() {
         &[
             ("1", "GND", PowerIn),
             ("2", "PA0", Bidirectional),
-            ("3", "~{RESET}", Input),
+            ("3", "XTAL", Passive),
             ("4", "TX", Output),
             ("5", "V_{CCA}", PowerIn),
-            ("6", "XTAL", Passive),
+            ("6", "~{RESET}", Input),
             ("7", "GND", Passive),
             ("8", "PA1{slash}SDA", Bidirectional),
             ("9", "VDD", PowerIn),
@@ -152,7 +152,7 @@ fn test_box_pin_order() {
     assert_eq!(
         side("X1", Direction::Input),
         [
-            "5:VCCA", "9:VDD", "3:~RESET", "6:XTAL", "1:GND", "7:GND", "11:VS-"
+            "5:VCCA", "9:VDD", "6:~RESET", "3:XTAL", "1:GND", "7:GND", "11:VS-"
         ]
     );
     assert_eq!(

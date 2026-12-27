@@ -1470,6 +1470,17 @@ pins and ports:
 suggested from the names (not applied; check them against the datasheet):
   \"6\" => \"RESET_B\","
         );
+        // A pin said to be missing in the model is not suggested.
+        for field in [BindingField::Unused, BindingField::Ignored] {
+            let mut binding = vsup(&VSUP_PINS[..5]);
+            match field {
+                BindingField::Unused => binding.unused = strings(&["6"]),
+                _ => binding.ignored = strings(&["6"]),
+            }
+            let (_, _, message) = error(&[binding]);
+            assert!(message.starts_with("no pin is mapped"), "{message}");
+            assert!(!message.contains("\"6\" => "), "{field:?}: {message}");
+        }
         // Without any mapping, every port is suggested.
         let (_, _, message) = error(&[vsup(&[])]);
         assert!(

@@ -258,6 +258,36 @@ mod tests {
         File::open(path).unwrap()
     }
 
+    /// Of units used lately, the oldest are removed until the rest fits in [`MAX_SIZE`]. The files are
+    /// sparse, which those of Windows are not by default.
+    #[cfg(unix)]
+    #[test]
+    fn the_oldest_units_go_until_the_rest_fits() {
+        let target = std::env::temp_dir().join(format!("xtask-sweep-size-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        let profile = target.join("debug");
+        // The incremental caches are units, too.
+        let units = ["build/p/b", "incremental/a", "build/q/c", "build/q/d"];
+        for (unit, days) in units.into_iter().zip([4, 5, 3, 2]) {
+            let unit = profile.join(unit);
+            fs::create_dir_all(&unit).unwrap();
+            let file = unit.join("file");
+            File::create(&file)
+                .unwrap()
+                .set_len(MAX_SIZE / 5 * 2)
+                .unwrap();
+            let time = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+            set_time(&file, time);
+            set_time(&unit, time);
+        }
+        fs::write(profile.join(BUILD_LOCK), "").unwrap();
+        let result = sweep(&target, false);
+        let kept = units.map(|unit| profile.join(unit).exists());
+        fs::remove_dir_all(&target).unwrap();
+        assert_eq!(result, Ok(()));
+        assert_eq!(kept, [false, false, true, true]);
+    }
+
     #[test]
     fn a_removed_file_has_no_size() {
         let path = std::env::temp_dir().join(format!("xtask-sweep-none-{}", std::process::id()));
@@ -300,10 +330,12 @@ mod tests {
 
         sweep(&target, true).unwrap();
         sweep(&target, true).unwrap();
+        let stale_kept = profile.join("build/p/stale/out/file").exists();
         sweep(&target, false).unwrap();
         let stale_removed = !profile.join("build/p/stale").exists();
         let read_kept = profile.join("build/p/read").exists();
         fs::remove_dir_all(&target).unwrap();
+        assert!(stale_kept, "a dry run removed a unit");
         assert!(stale_removed, "the unit unused for 40 days was kept");
         assert!(read_kept, "the unit whose fingerprint was read was removed");
     }

@@ -683,6 +683,30 @@ mod tests {
         }
     }
 
+    /// Where the first nodes are is after the warnings, with the number of the others.
+    #[test]
+    fn test_nodes_in_warnings_message() {
+        let node = |i: usize| NodeLocation {
+            node: format!("n{i}"),
+            net: Some(format!("/N{i}")),
+            parts: Vec::new(),
+        };
+        let nodes: Vec<_> = (1..=8).map(node).collect();
+        let lines = |count: usize| -> Vec<String> {
+            let message = warnings_message(&["Warning: x".into()], &nodes[..count]);
+            message.lines().skip(1).map(str::to_string).collect()
+        };
+        let first = ["  Warning: x", "  the node \"n1\" is the net \"/N1\": "];
+        assert_eq!(lines(1), first);
+        assert_eq!(lines(5).len(), 6);
+        let lines = lines(8);
+        assert_eq!(lines.len(), 7);
+        assert_eq!(
+            lines[6],
+            "  ... and 3 more nodes (Simulation::warning_nodes)"
+        );
+    }
+
     #[test]
     fn test_value() {
         let sim = simulation("Note: ...\nf3db                =  1.591549e+03\n");

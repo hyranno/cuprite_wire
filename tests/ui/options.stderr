@@ -81,3 +81,15 @@ error: `ratings` needs a part simulated by SPICE elements (not `spice: none`, `s
     |
 119 |         ratings: { power: 0.1 },
     |                  ^^^^^^^^^^^^^^
+
+error: pcbnew ignores a field named `Footprint`; give it with `footprint`
+   --> tests/ui/options.rs:128:19
+    |
+128 |         fields: { "Footprint" => "test:R_0805" },
+    |                   ^^^^^^^^^^^
+
+error: pcbnew ignores a field named `Reference`; the circuit numbers the parts (`PartExt::with_ref` gives an instance its reference)
+   --> tests/ui/options.rs:137:19
+    |
+137 |         fields: { "Reference" => "R7" },
+    |                   ^^^^^^^^^^^

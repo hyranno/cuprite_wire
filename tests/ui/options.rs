@@ -119,3 +119,21 @@ cuprite_wire::kicad_part! {
         ratings: { power: 0.1 },
     }
 }
+
+cuprite_wire::kicad_part! {
+    struct ReservedFootprint {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        fields: { "Footprint" => "test:R_0805" },
+    }
+}
+
+cuprite_wire::kicad_part! {
+    struct ReservedReference {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        fields: { "Reference" => "R7" },
+    }
+}

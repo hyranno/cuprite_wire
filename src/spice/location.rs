@@ -237,5 +237,11 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("R8 (/r8), ... and 2 more parts"), "{text}");
+        let location = NodeLocation {
+            parts: (1..=8).map(part).collect(),
+            ..location
+        };
+        let text = location.to_string();
+        assert!(text.ends_with("pins 1 2 of R8 (/r8)"), "{text}");
     }
 }
