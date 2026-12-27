@@ -92,7 +92,6 @@ mod tests {
         for gnd in [filter.gnd, supply.n, input.n] {
             bench.label(gnd, NetLabel::global("GND"));
         }
-        bench.label(filter.output, NetLabel::local("OUT"));
 
         let deck = bench
             .build(&())
@@ -101,7 +100,7 @@ mod tests {
             .to_spice()
             .unwrap()
             .deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(filter.output).unwrap();
         let ac = Ac::decade(20, 1.0, 100e3).probe(&out);
         let result = deck.analysis(&ac).run().unwrap().result(&ac).unwrap();
         let response = result.response(&out).unwrap();

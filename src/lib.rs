@@ -64,6 +64,7 @@ mod sexpr;
 pub mod spice;
 pub mod subcircuit;
 pub mod trace;
+mod uncompared;
 pub mod values;
 
 #[cfg(test)]

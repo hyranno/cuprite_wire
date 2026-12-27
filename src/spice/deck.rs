@@ -92,7 +92,7 @@ impl SpiceDeck {
     /// exist. Take the name of a node from [`SpiceNetlist::node`] of [`SpiceDeck::netlist`], which
     /// also knows the aliases of [`CircuitBuilder::sim_alias`]: the node has the name of the net,
     /// not of the alias. [`SpiceDeck::initial_condition`] and [`SpiceDeck::nodeset`] write `.ic` and
-    /// `.nodeset` from the name of a net or an alias, and check it.
+    /// `.nodeset` for a node of the circuit, or the name of a net or an alias, and check it.
     ///
     /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
     pub fn directive(mut self, line: impl Into<String>) -> Self {

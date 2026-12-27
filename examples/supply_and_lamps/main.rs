@@ -220,7 +220,7 @@ mod tests {
         let netlist = c.build(&()).to_netlist().unwrap();
         let deck = netlist.to_spice().unwrap().deck();
         let across = deck.voltage_between("lamp1:+5V", "lamp1:GND").unwrap();
-        let monitor = deck.voltage("/supply/output1/MONITOR").unwrap();
+        let monitor = deck.voltage(supply.outputs[0][3]).unwrap();
         let op = Op::new().probes([across.clone(), monitor.clone()]);
         let simulation = deck.analysis(&op).run().unwrap();
         let result = simulation.result(&op).unwrap();

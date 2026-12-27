@@ -403,7 +403,7 @@ let floor = result.input_density_at(1e3).unwrap();       // V/√Hz at the input
 assert!(floor < 20e-9);
 ```
 
-- **The output** is a voltage: `deck.voltage(net)` or `deck.voltage_between(p, n)`. ngspice
+- **The output** is a voltage: `deck.voltage(net)` (a node or a name) or `deck.voltage_between(p, n)`. ngspice
   cannot take a current; a current probe panics when the analysis is made.
 - **The input source** is an independent source of the bench (`deck.source(name)`), with an AC
   value (`with_ac(1.0)`), whatever its magnitude: without one, ngspice stops the analysis and the

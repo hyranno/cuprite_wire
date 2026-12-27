@@ -77,12 +77,15 @@ impl SubcircuitGenerator for Preamp {
 
 #[cfg(test)]
 mod tests {
-    use cuprite_wire::spice::{
-        IndependentSource, Waveform,
-        analysis::{Ac, Noise, Tran},
-        measure::Reference,
-        stress::{Quantity, StressCheck},
-        variation::Samples,
+    use cuprite_wire::{
+        circuit::Node,
+        spice::{
+            IndependentSource, Waveform,
+            analysis::{Ac, Noise, Tran},
+            measure::Reference,
+            stress::{Quantity, StressCheck},
+            variation::Samples,
+        },
     };
 
     use super::*;
@@ -93,16 +96,17 @@ mod tests {
         check_stage(&Preamp::default());
     }
 
-    /// The preamp on a 5 V supply with an ideal 2.5 V reference, driven by `input`.
-    fn bench(input: IndependentSource) -> Bench {
+    /// The preamp on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
+    /// output.
+    fn bench(input: IndependentSource) -> (Bench, Node) {
         Bench::stage(Named("preamp", Preamp::default()), input)
     }
 
     #[test]
     fn gain_and_high_pass() {
-        let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let (bench, output) = bench(IndependentSource::voltage(0.0).with_ac(1.0));
         let deck = bench.deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(output).unwrap();
         let ac = Ac::decade(20, 0.1, 100e3).probe(&out);
         let result = run(&deck.analysis(&ac)).result(&ac).unwrap();
         // The input source has an AC magnitude of 1, so the output is the gain.
@@ -119,9 +123,9 @@ mod tests {
     /// shorts the noise of the bias resistor above the high-pass corner.
     #[test]
     fn input_noise() {
-        let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let (bench, output) = bench(IndependentSource::voltage(0.0).with_ac(1.0));
         let deck = bench.deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(output).unwrap();
         let noise = Noise::decade(&out, &deck.source("/input").unwrap(), 10, 10.0, 100e3);
         let result = run(&deck.analysis(&noise)).result(&noise).unwrap();
         let density = result.input_density_at(1e3).unwrap();
@@ -139,7 +143,7 @@ mod tests {
             gain: f64,
             noise: f64,
         }
-        let bench = bench(IndependentSource::voltage(0.0).with_ac(1.0));
+        let (bench, output) = bench(IndependentSource::voltage(0.0).with_ac(1.0));
         let netlist = bench.netlist();
         let samples = Samples::nominal()
             .chain(Samples::corners(&netlist))
@@ -147,7 +151,7 @@ mod tests {
             .with_temperatures([-40.0, 25.0, 85.0]);
         let results = samples
             .run(&netlist, |deck| {
-                let out = deck.voltage("/OUT")?;
+                let out = deck.voltage(output)?;
                 let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
                 let noise = Noise::decade(&out, &deck.source("/input")?, 10, 100.0, 10e3);
                 let sim = deck.analysis(&ac).analysis(&noise).run()?;
@@ -178,9 +182,9 @@ mod tests {
     /// feedback were positive, which the AC analysis alone does not show).
     #[test]
     fn small_signal() {
-        let bench =
+        let (bench, output) =
             bench(IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 0.01, 1e3)));
-        let (vmin, vmax) = output_range(&bench);
+        let (vmin, vmax) = output_range(&bench, output);
         assert_near("vmax", vmax, 2.5 + 0.11, 0.003);
         assert_near("vmin", vmin, 2.5 - 0.11, 0.003);
     }
@@ -188,9 +192,9 @@ mod tests {
     /// A 0.4 V amplitude input would give 4.4 V; the output clips at the rails.
     #[test]
     fn clips_at_the_rails() {
-        let bench =
+        let (bench, output) =
             bench(IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 0.4, 1e3)));
-        let (vmin, vmax) = output_range(&bench);
+        let (vmin, vmax) = output_range(&bench, output);
         assert_near("vmax", vmax, 4.99, 0.02);
         assert_near("vmin", vmin, 0.01, 0.02);
     }
@@ -202,9 +206,9 @@ mod tests {
     fn distortion() {
         let thd = |amplitude: f64| {
             let sine = Waveform::sin(0.0, amplitude, 1e3);
-            let bench = bench(IndependentSource::voltage(0.0).with_waveform(sine));
+            let (bench, output) = bench(IndependentSource::voltage(0.0).with_waveform(sine));
             let deck = bench.deck();
-            let out = deck.voltage("/OUT").unwrap();
+            let out = deck.voltage(output).unwrap();
             let tran = Tran::new(5e-6, 5e-3).with_start(1e-3).probe(&out);
             let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
             result.signal(&out).unwrap().thd(1e3, 10).unwrap()
@@ -218,7 +222,7 @@ mod tests {
     /// ratings: the typical ones of the basic resistors and capacitors, and 6 V for the op-amp.
     #[test]
     fn stress_when_clipping() {
-        let bench =
+        let (bench, _) =
             bench(IndependentSource::voltage(0.0).with_waveform(Waveform::sin(0.0, 0.4, 1e3)));
         let deck = bench.deck();
         let check = StressCheck::new(deck.netlist())
@@ -237,10 +241,10 @@ mod tests {
         assert_eq!(unrated, ["/input", "/supply", "/vref"]);
     }
 
-    /// The range of `OUT` from 1 ms to 3 ms, after the start-up.
-    fn output_range(bench: &Bench) -> (f64, f64) {
+    /// The range of `output` from 1 ms to 3 ms, after the start-up.
+    fn output_range(bench: &Bench, output: Node) -> (f64, f64) {
         let deck = bench.deck();
-        let out = deck.voltage("/OUT").unwrap();
+        let out = deck.voltage(output).unwrap();
         let tran = Tran::new(1e-6, 3e-3).with_start(1e-3).probe(&out);
         let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
         let vout = result.get(&out).unwrap().iter().copied();

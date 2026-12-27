@@ -1,12 +1,17 @@
 //! Circuits with their subcircuits expanded: [`BuiltCircuit`] and its [`Board`]s.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 
 #[cfg(doc)]
 use super::CircuitBuilder;
-use super::{NetGraph, NodeInfo, References, references::number_parts, shared::UnitPlacement};
+use super::{
+    NetGraph, NodeInfo, NodeOwners, References, references::number_parts, shared::UnitPlacement,
+};
 use crate::{
     erc::{ErcMark, NodeMark, PinAllowance},
     error::{CircuitError, CircuitErrorKind, CircuitWarning},
@@ -24,6 +29,7 @@ pub(crate) struct ExpandedCircuit {
     pub(super) placements: Vec<UnitPlacement>,
     /// The boards in this circuit.
     pub(super) boards: Vec<Board>,
+    pub(super) node_owners: NodeOwners,
     pub(super) errors: Vec<CircuitError>,
 }
 
@@ -185,6 +191,7 @@ impl ExpandedCircuit {
             .collect();
         let index_map = self.merge_nets(&other.nets, &outer_node, outward);
 
+        self.node_owners.add_subcircuit(other.node_owners);
         let parts = other.parts.into_iter();
         self.parts
             .extend(parts.map(|part| outward.part(part, &index_map)));
@@ -286,6 +293,7 @@ impl From<ExpandedCircuit> for BuiltCircuit {
             ref_names,
             nets: expanded.nets,
             boards: expanded.boards,
+            node_owners: Arc::new(expanded.node_owners),
             errors: expanded.errors,
             warnings,
         }
@@ -301,6 +309,8 @@ pub struct BuiltCircuit {
     pub(crate) ref_names: Vec<String>,
     pub(crate) nets: NetGraph,
     pub(super) boards: Vec<Board>,
+    /// Which [`Node`](super::Node)s are those of this circuit.
+    pub(crate) node_owners: Arc<NodeOwners>,
     /// Errors found while describing the circuit (reported by the netlist conversion).
     pub(crate) errors: Vec<CircuitError>,
     /// Warnings about the references given to the circuit (reported by the netlist conversion).

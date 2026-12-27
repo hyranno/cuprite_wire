@@ -43,12 +43,12 @@ impl Bench {
         pins.p
     }
 
-    /// A signal stage on a 5 V supply with an ideal 2.5 V reference, driven by `input`, with its
-    /// output probed as `OUT`.
+    /// A signal stage on a 5 V supply with an ideal 2.5 V reference, driven by `input`, and its
+    /// output.
     pub fn stage<S: IntoSubcircuit<(), Interface = StagePorts>>(
         stage: S,
         input: IndependentSource,
-    ) -> Self {
+    ) -> (Self, Node) {
         let mut bench = Self::new(IndependentSource::voltage(5.0));
         let ports = bench.circuit.instantiate_subcircuit(stage);
         bench.circuit.connect(ports.vcc, bench.vcc);
@@ -57,13 +57,7 @@ impl Bench {
         bench.circuit.connect(ports.vref, vref);
         let input = bench.source("input", input);
         bench.circuit.connect(ports.input, input);
-        bench.probe(ports.output, "OUT");
-        bench
-    }
-
-    /// Names a node, so that the deck can refer to it as `v("/<name>")`.
-    pub fn probe(&mut self, node: Node, name: &str) {
-        self.circuit.label(node, NetLabel::local(name));
+        (bench, ports.output)
     }
 
     /// The SPICE netlist of the bench.

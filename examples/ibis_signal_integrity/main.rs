@@ -104,8 +104,8 @@ fn bits() -> DigitalSequence {
 }
 
 /// The clock from `CLK_OUT` of one chip through a trace to `CLK_IN` of the other, through a
-/// series resistor of `series` (KiCad's notation, `"33"`) at the driver if given. The pins of the
-/// receiver is probed as `RX`.
+/// series resistor of `series` (KiCad's notation, `"33"`) at the driver if given. The voltage at the
+/// pin of the receiver is recorded.
 fn clock_link(corner: Corner, series: Option<&str>) -> Result<Link, Error> {
     let mut bench = CircuitBuilder::new();
     let gnd = bench.add_node();
@@ -125,13 +125,12 @@ fn clock_link(corner: Corner, series: Option<&str>) -> Result<Link, Error> {
     for pin in [driver.gnd, trace.n1, trace.n2, receiver.gnd] {
         bench.connect(pin, gnd);
     }
-    bench.label(receiver.r#in, NetLabel::local("RX"));
     let title = format!("clock link, series {}", series.unwrap_or("none"));
     let netlist = bench.build(&()).to_netlist()?.to_spice()?.with_title(title);
-    Link::new(netlist, 90e-9, |deck| deck.voltage("/RX"))
+    Link::new(netlist, 90e-9, |deck| deck.voltage(receiver.r#in))
 }
 
-/// The bit pattern from `TX_P`/`TX_N` of one chip through a pair of traces to `RX_P`/`RX_N` of
+/// The bit pattern from one chip through a pair of traces to
 /// the other, where the receiver's termination joins the pins. The receiver is probed between its
 /// pins.
 fn differential_link(corner: Corner) -> Result<Link, Error> {
@@ -140,16 +139,12 @@ fn differential_link(corner: Corner) -> Result<Link, Error> {
     bench.label(gnd, NetLabel::global("GND"));
     let driver = bench.instantiate_part(IbisDiffDriver::new(DemoIo::lvds_out(corner)?, bits()));
     let receiver = bench.instantiate_part(IbisDiffReceiver::new(DemoIo::lvds_in(corner)?));
-    for (from, to, probe) in [
-        (IbisDiffDriver::P, IbisDiffReceiver::P, "RX_P"),
-        (IbisDiffDriver::N, IbisDiffReceiver::N, "RX_N"),
-    ] {
+    for (from, to) in [(driver.p, receiver.p), (driver.n, receiver.n)] {
         let trace = bench.instantiate_part(TransmissionLine::new(Z0, TRACE_DELAY));
-        bench.connect(driver[from], trace.p1);
-        bench.connect(trace.p2, receiver[to]);
+        bench.connect(from, trace.p1);
+        bench.connect(trace.p2, to);
         bench.connect(trace.n1, gnd);
         bench.connect(trace.n2, gnd);
-        bench.label(receiver[to], NetLabel::local(probe));
     }
     bench.connect(driver.gnd, gnd);
     bench.connect(receiver.gnd, gnd);
@@ -159,7 +154,7 @@ fn differential_link(corner: Corner) -> Result<Link, Error> {
         .to_spice()?
         .with_title("differential link");
     Link::new(netlist, 40e-9, |deck| {
-        deck.voltage_between("/RX_P", "/RX_N")
+        deck.voltage_between(receiver.p, receiver.n)
     })
 }
 
