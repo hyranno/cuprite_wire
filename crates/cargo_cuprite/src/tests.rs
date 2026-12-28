@@ -439,6 +439,10 @@ fn test_args() {
     assert_eq!(action(""), Action::Help);
     assert_eq!(action("cuprite fetch --help"), Action::Help);
     assert_eq!(action("-V"), Action::Version);
+    // Whatever else is given.
+    assert_eq!(action("fetch --yes --help"), Action::Help);
+    assert_eq!(action("hash --toml -V"), Action::Version);
+    assert_eq!(action("hash --manifest-path a --help"), Action::Help);
     let fetch = parse("cuprite fetch --yes a --manifest-path=b/Cargo.toml").unwrap();
     assert_eq!(fetch.manifest, Some("b/Cargo.toml".into()));
     assert_eq!(
@@ -457,6 +461,18 @@ fn test_args() {
         ("cuprite models a", "models takes no names"),
         ("cuprite fetch --all", "unknown option --all"),
         ("cuprite fetch --manifest-path", "--manifest-path needs"),
+        (
+            "hash --manifest-path none a.lib",
+            "--manifest-path is for models, fetch, add and footprints",
+        ),
+        (
+            "check-footprints --manifest-path=none a.net",
+            "--manifest-path is for",
+        ),
+        (
+            "check-board --manifest-path=none a.net b.kicad_pcb",
+            "--manifest-path is for",
+        ),
     ] {
         let message = parse(text).unwrap_err();
         assert!(message.starts_with(expected), "{message}");

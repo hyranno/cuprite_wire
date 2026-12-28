@@ -60,7 +60,8 @@ Commands:
                          classes in its project (.kicad_pro) are for nets of it
 
 Options:
-  --manifest-path <path> The Cargo.toml of the project, if it is not in the current directory
+  --manifest-path <path> models, fetch, add, footprints: the Cargo.toml of the project, if it is not
+                         in the current directory
   -y, --yes              fetch: do not ask
   --check                footprints: copy nothing, and fail if the copies differ
   --footprints <dir>     check-footprints: also use the libraries <dir>/*.pretty, before those of
@@ -147,6 +148,15 @@ impl Args {
         let mut words = words.into_iter();
         let command = words.next().unwrap_or_else(|| "help".into());
         let rest: Vec<String> = words.collect();
+        // Whatever else is given.
+        let asked = match command.as_str() {
+            "help" => Some(Action::Help),
+            "version" => Some(Action::Version),
+            _ => None,
+        };
+        if let Some(action) = asked {
+            return Ok(Args { action, manifest });
+        }
         let paths = || -> Result<Vec<PathBuf>, String> {
             if rest.is_empty() {
                 return Err(format!("{command} needs a file"));
@@ -165,9 +175,12 @@ impl Args {
         if !libraries.is_empty() && command != "check-footprints" {
             return Err("--footprints is for check-footprints".into());
         }
+        if manifest.is_some()
+            && ["hash", "check-footprints", "check-board"].contains(&command.as_str())
+        {
+            return Err("--manifest-path is for models, fetch, add and footprints".into());
+        }
         let action = match command.as_str() {
-            "help" => Action::Help,
-            "version" => Action::Version,
             "models" if rest.is_empty() => Action::Models,
             "models" => return Err("models takes no names".into()),
             "add" => Action::Add(paths()?),
