@@ -219,6 +219,38 @@ pub fn bind(
         elements.push(element);
     }
     let mapped: BTreeSet<&String> = elements.iter().flat_map(|e| &e.nodes).collect();
+    check_not_mapped(bindings, &mapped)?;
+    for (index, binding) in bindings.iter().enumerate() {
+        check_left_out(binding).map_err(|e| BindingError {
+            element: index,
+            field: e.field,
+            entry: e.entry,
+            error: e.error,
+        })?;
+    }
+    check_suffixes(bindings)?;
+    if let (true, PartPins::Given(pins)) = (options.strict, options.pins) {
+        let left_out = |pin: &String| unused.contains(pin) || ignored.contains(pin);
+        check_covered(
+            pins,
+            &elements,
+            &mapped,
+            left_out,
+            options.internal_connections,
+        )?;
+    }
+    Ok(Elements {
+        elements,
+        unused_pins: unused,
+        ignored_pins: ignored,
+    })
+}
+
+/// An error if a pin in `unused` or `ignored` is `mapped` to a port.
+fn check_not_mapped(
+    bindings: &[ModelBinding],
+    mapped: &BTreeSet<&String>,
+) -> Result<(), BindingError> {
     for (index, binding) in bindings.iter().enumerate() {
         for (field, pins, what) in [
             (BindingField::Unused, &binding.unused, "unused"),
@@ -238,14 +270,11 @@ pub fn bind(
             }
         }
     }
-    for (index, binding) in bindings.iter().enumerate() {
-        check_left_out(binding).map_err(|e| BindingError {
-            element: index,
-            field: e.field,
-            entry: e.entry,
-            error: e.error,
-        })?;
-    }
+    Ok(())
+}
+
+/// An error if a suffix is not one of an element, or two elements share it.
+fn check_suffixes(bindings: &[ModelBinding]) -> Result<(), BindingError> {
     let mut suffixes = BTreeSet::new();
     for (index, binding) in bindings.iter().enumerate() {
         let suffix = &binding.suffix;
@@ -264,43 +293,48 @@ pub fn bind(
             }));
         }
     }
-    if let (true, PartPins::Given(pins)) = (options.strict, options.pins) {
-        let covered = |pin: &String| {
-            mapped.contains(pin)
-                || unused.contains(pin)
-                || ignored.contains(pin)
-                || options.internal_connections.iter().any(|group| {
-                    group.contains(pin) && group.iter().any(|other| mapped.contains(other))
-                })
-        };
-        let missing: Vec<&PartPin> = pins.iter().filter(|pin| !covered(&pin.id)).collect();
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(|pin| describe_pin(pin)).collect();
-            let ids: Vec<String> = missing.iter().map(|pin| format!("{:?}", pin.id)).collect();
-            let mut message = format!(
-                "pins not mapped to the model: {}; map them in `pins`, or declare them with `unused: [{}]` (`ignored` if the circuit connects them)",
-                list.join(", "),
-                ids.join(", ")
-            );
-            message.push_str(&pin_table(pins, |id| {
-                elements
-                    .iter()
-                    .filter_map(|element| element.port_of(id, str::to_string))
-                    .collect()
-            }));
-            return Err(BindingError {
-                element: 0,
-                field: BindingField::Pins,
-                entry: None,
-                error: Error::new(message),
-            });
-        }
+    Ok(())
+}
+
+/// An error if one of `pins` is neither mapped to a port, nor left out on purpose, nor connected
+/// to a mapped pin inside the part.
+fn check_covered(
+    pins: &[PartPin],
+    elements: &[ElementDef],
+    mapped: &BTreeSet<&String>,
+    left_out: impl Fn(&String) -> bool,
+    internal_connections: &[Vec<String>],
+) -> Result<(), BindingError> {
+    let covered = |pin: &String| {
+        mapped.contains(pin)
+            || left_out(pin)
+            || internal_connections.iter().any(|group| {
+                group.contains(pin) && group.iter().any(|other| mapped.contains(other))
+            })
+    };
+    let missing: Vec<&PartPin> = pins.iter().filter(|pin| !covered(&pin.id)).collect();
+    if !missing.is_empty() {
+        let list: Vec<String> = missing.iter().map(|pin| describe_pin(pin)).collect();
+        let ids: Vec<String> = missing.iter().map(|pin| format!("{:?}", pin.id)).collect();
+        let mut message = format!(
+            "pins not mapped to the model: {}; map them in `pins`, or declare them with `unused: [{}]` (`ignored` if the circuit connects them)",
+            list.join(", "),
+            ids.join(", ")
+        );
+        message.push_str(&pin_table(pins, |id| {
+            elements
+                .iter()
+                .filter_map(|element| element.port_of(id, str::to_string))
+                .collect()
+        }));
+        return Err(BindingError {
+            element: 0,
+            field: BindingField::Pins,
+            entry: None,
+            error: Error::new(message),
+        });
     }
-    Ok(Elements {
-        elements,
-        unused_pins: unused,
-        ignored_pins: ignored,
-    })
+    Ok(())
 }
 
 /// An error if a pin is in `unused` or `ignored` twice, or in both: an unused pin is one that the circuit does
@@ -1069,26 +1103,16 @@ pub(crate) fn map_ports(
         if !seen_pins.insert(pin) {
             return Err(fail_at(Pins, entry, format!("pin {pin:?} is mapped twice")));
         }
-        // A port by name, or by its number (from 1) as KiCad also reads `Sim.Pins`.
-        let index = ports
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(port))
-            .or_else(|| {
-                port.parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=ports.len()).contains(n))
-                    .map(|n| n - 1)
-            })
-            .ok_or_else(|| {
-                fail_at(
-                    Pins,
-                    entry,
-                    format!(
-                        "{what} has no port {port:?}; its ports are {}",
-                        ports.join(" ")
-                    ),
-                )
-            })?;
+        let index = port_index(ports, port).ok_or_else(|| {
+            fail_at(
+                Pins,
+                entry,
+                format!(
+                    "{what} has no port {port:?}; its ports are {}",
+                    ports.join(" ")
+                ),
+            )
+        })?;
         if let Some(other) = nodes[index].replace(pin.clone()) {
             return Err(fail_at(
                 Pins,
@@ -1110,32 +1134,7 @@ pub(crate) fn map_ports(
         }
     }
     let left_out = |pin: &String| unused.contains(pin) || ignored.contains(pin);
-    let unmapped_ports: Vec<&str> = ports
-        .iter()
-        .zip(&nodes)
-        .filter(|(_, node)| node.is_none())
-        .map(|(port, _)| port.as_str())
-        .collect();
-    if !unmapped_ports.is_empty() {
-        let mut message = format!(
-            "no pin is mapped to the ports {} of {what}",
-            unmapped_ports.join(", ")
-        );
-        message.push_str(&pin_table(part_pins, |pin| {
-            nodes
-                .iter()
-                .position(|node| node.as_deref() == Some(pin))
-                .map(|index| ports[index].clone())
-                .into_iter()
-                .collect()
-        }));
-        let free_pins: Vec<&PartPin> = part_pins
-            .iter()
-            .filter(|pin| !seen_pins.contains(&pin.id) && !left_out(&pin.id))
-            .collect();
-        message.push_str(&suggestions(&free_pins, &unmapped_ports));
-        return Err(fail(Pins, message));
-    }
+    check_ports_mapped(part_pins, ports, &nodes, left_out, what)?;
     let nodes: Vec<String> = nodes.into_iter().map(Option::unwrap).collect();
     let unmapped_pins = if strict {
         Vec::new()
@@ -1147,6 +1146,58 @@ pub(crate) fn map_ports(
             .collect()
     };
     Ok((nodes, unmapped_pins))
+}
+
+/// The index of the port `port`: by name (case-insensitively), or by its number (from 1) as KiCad
+/// also reads `Sim.Pins`.
+fn port_index(ports: &[String], port: &str) -> Option<usize> {
+    ports
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(port))
+        .or_else(|| {
+            port.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=ports.len()).contains(n))
+                .map(|n| n - 1)
+        })
+}
+
+/// An error if a port has no pin in `nodes` (in port order), which suggests the pins that are
+/// neither mapped nor `left_out`.
+fn check_ports_mapped(
+    part_pins: &[PartPin],
+    ports: &[String],
+    nodes: &[Option<String>],
+    left_out: impl Fn(&String) -> bool,
+    what: &str,
+) -> Result<(), FieldError> {
+    let unmapped_ports: Vec<&str> = ports
+        .iter()
+        .zip(nodes)
+        .filter(|(_, node)| node.is_none())
+        .map(|(port, _)| port.as_str())
+        .collect();
+    if unmapped_ports.is_empty() {
+        return Ok(());
+    }
+    let mut message = format!(
+        "no pin is mapped to the ports {} of {what}",
+        unmapped_ports.join(", ")
+    );
+    message.push_str(&pin_table(part_pins, |pin| {
+        nodes
+            .iter()
+            .position(|node| node.as_deref() == Some(pin))
+            .map(|index| ports[index].clone())
+            .into_iter()
+            .collect()
+    }));
+    let free_pins: Vec<&PartPin> = part_pins
+        .iter()
+        .filter(|pin| !nodes.contains(&Some(pin.id.clone())) && !left_out(&pin.id))
+        .collect();
+    message.push_str(&suggestions(&free_pins, &unmapped_ports));
+    Err(fail(BindingField::Pins, message))
 }
 
 /// The arguments of the element: the name of the model and the parameters of the `.subckt`, which

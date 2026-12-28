@@ -599,6 +599,33 @@ impl<'a> Drawing<'a> {
     }
 }
 
+/// The name of the cell `unit` (from 0) of the `count` cells of `component`. It is what every symbol
+/// shows; only some show the value.
+fn cell_name(component: &Component, unit: usize, count: usize) -> String {
+    let dnp = (component.kicad.as_ref()).is_some_and(|info| info.flags.dnp);
+    let suffix = if dnp { " DNP" } else { "" };
+    match count {
+        1 => format!("{}{suffix}", component.ref_name),
+        _ => {
+            let letters = unit_letters(unit as u32 + 1);
+            format!("{}{letters}{suffix}", component.ref_name)
+        }
+    }
+}
+
+/// The placed pins of `component` that are not `on_drawn` symbols, in the order they are drawn on
+/// its box.
+fn box_pins<'a>(component: &'a Component, on_drawn: &BTreeSet<&str>) -> Vec<&'a String> {
+    let mut pins: Vec<&String> = (component.pins.ids().iter())
+        .filter(|pin_id| component.is_pin_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
+        .collect();
+    pins.sort_by_key(|pin_id| {
+        let (side, group) = box_place(component, pin_id);
+        (side == Direction::Input, group)
+    });
+    pins
+}
+
 /// The cells of `component`: its symbols, and a box with the pins on none of them. `bit` is the
 /// net of a pin: every placed pin is on one; the others have none, and are left out. `no_connect`
 /// tells the pins that are left open on purpose.
@@ -622,28 +649,12 @@ fn component_cells(
         .collect();
     let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
     let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
-    let mut box_pins: Vec<&String> = pin_ids
-        .iter()
-        .filter(|pin_id| is_placed(pin_id) && !on_drawn.contains(pin_id.as_str()))
-        .collect();
-    box_pins.sort_by_key(|pin_id| {
-        let (side, group) = box_place(component, pin_id);
-        (side == Direction::Input, group)
-    });
+    let box_pins = box_pins(component, &on_drawn);
     let has_box = symbols.is_empty() || !box_pins.is_empty();
     // Whether the part has a box with every unit placed.
     let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
     let count = symbols.len() + usize::from(has_box || has_full_box);
-    // The name is what every symbol shows; only some show the value.
-    let dnp = (component.kicad.as_ref()).is_some_and(|info| info.flags.dnp);
-    let suffix = if dnp { " DNP" } else { "" };
-    let name = |unit: usize| match count {
-        1 => format!("{}{suffix}", component.ref_name),
-        _ => {
-            let letters = unit_letters(unit as u32 + 1);
-            format!("{}{letters}{suffix}", component.ref_name)
-        }
-    };
+    let name = |unit: usize| cell_name(component, unit, count);
     let attributes = vec![("value", component.part.value())];
     let port = |name: String, direction: Direction, pin_id: &str| {
         Some(CellPort {

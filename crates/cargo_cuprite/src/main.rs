@@ -164,17 +164,16 @@ impl Args {
             }
             Ok(rest.iter().map(PathBuf::from).collect())
         };
-        if yes && command != "fetch" {
-            return Err("--yes is for fetch".into());
-        }
-        if toml && command != "hash" {
-            return Err("--toml is for hash".into());
-        }
-        if check && command != "footprints" {
-            return Err("--check is for footprints".into());
-        }
-        if !libraries.is_empty() && command != "check-footprints" {
-            return Err("--footprints is for check-footprints".into());
+        // An option that does nothing may be a mistake.
+        for (option, given, only) in [
+            ("--yes", yes, "fetch"),
+            ("--toml", toml, "hash"),
+            ("--check", check, "footprints"),
+            ("--footprints", !libraries.is_empty(), "check-footprints"),
+        ] {
+            if given && command != only {
+                return Err(format!("{option} is for {only}"));
+            }
         }
         if manifest.is_some()
             && ["hash", "check-footprints", "check-board"].contains(&command.as_str())
@@ -627,29 +626,7 @@ impl<'a> App<'a> {
             // Several models may be in one archive.
             let mut downloads = HashMap::new();
             for model in &direct {
-                let mut problems = Vec::new();
-                for url in model.urls() {
-                    let bytes = downloads.entry(url).or_insert_with(|| download(url));
-                    match bytes {
-                        Ok(bytes) => {
-                            let name = url.split(['?', '#']).next().unwrap_or(url);
-                            let name = name.rsplit('/').next().unwrap_or(name);
-                            let placed = self.store.place(&[*model], name, bytes)?;
-                            if self.store.check(model).is_ok() {
-                                break;
-                            }
-                            problems.extend(
-                                (placed.differences(model).into_iter())
-                                    .chain(placed.unreadable)
-                                    .map(|problem| format!("{url}: {problem}")),
-                            );
-                            if is_web_page(bytes) {
-                                problems.push(format!("{url} gave a web page, not a file"));
-                            }
-                        }
-                        Err(message) => problems.push(message.clone()),
-                    }
-                }
+                let problems = self.fetch_model(model, download, &mut downloads)?;
                 if self.store.check(model).is_ok() {
                     let dir = self.store.dir_of(model);
                     let text = format!("{}: put into {}", model.title(), dir.display());
@@ -679,6 +656,40 @@ impl<'a> App<'a> {
             count(failed.len()),
             failed.join("\n")
         ))
+    }
+
+    /// Downloads `model` from its URLs in order until its files are right. Returns what was wrong
+    /// with each; `downloads` has what the URLs gave so far.
+    fn fetch_model<'u>(
+        &self,
+        model: &'u Model,
+        download: Download,
+        downloads: &mut HashMap<&'u str, Result<Vec<u8>, String>>,
+    ) -> Result<Vec<String>, String> {
+        let mut problems = Vec::new();
+        for url in model.urls() {
+            let bytes = downloads.entry(url).or_insert_with(|| download(url));
+            match bytes {
+                Ok(bytes) => {
+                    let name = url.split(['?', '#']).next().unwrap_or(url);
+                    let name = name.rsplit('/').next().unwrap_or(name);
+                    let placed = self.store.place(&[model], name, bytes)?;
+                    if self.store.check(model).is_ok() {
+                        return Ok(problems);
+                    }
+                    problems.extend(
+                        (placed.differences(model).into_iter())
+                            .chain(placed.unreadable)
+                            .map(|problem| format!("{url}: {problem}")),
+                    );
+                    if is_web_page(bytes) {
+                        problems.push(format!("{url} gave a web page, not a file"));
+                    }
+                }
+                Err(message) => problems.push(message.clone()),
+            }
+        }
+        Ok(problems)
     }
 
     /// Takes the files of the models from `paths`.

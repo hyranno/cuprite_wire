@@ -7,7 +7,7 @@ use cuprite_wire_kicad_lib::part::{PartDef, PinDef, UnitDef};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::{input::Header, list};
+use crate::{doc::list, input::Header};
 
 /// The struct of the pins of a part, and those of its units.
 pub struct PinStructs {

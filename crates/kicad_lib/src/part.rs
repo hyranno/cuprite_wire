@@ -603,6 +603,19 @@ fn footprint(
             .footprint(id.library(), id.name())
             .map_err(at(Footprint))?,
     };
+    check_pads(&id, &pads, symbol, &options.extra_pads)?;
+    Ok(Some(id))
+}
+
+/// An error unless the pads of the footprint `id` are those of the pins of the symbol and
+/// `extra_pads`.
+fn check_pads(
+    id: &LibId,
+    pads: &crate::footprint::Footprint,
+    symbol: &Symbol,
+    extra_pads: &[String],
+) -> Result<(), PartError> {
+    use OptionKey::{ExtraPads, Footprint};
     let symbol_pads: BTreeSet<&str> = symbol
         .pins
         .iter()
@@ -625,7 +638,7 @@ fn footprint(
             ),
         );
     }
-    for (i, pad) in options.extra_pads.iter().enumerate() {
+    for (i, pad) in extra_pads.iter().enumerate() {
         let error = |message| err_at(ExtraPads, i, message);
         if symbol_pads.contains(pad.as_str()) {
             return error(format!("pad {pad:?} is a pin of the symbol"));
@@ -633,7 +646,7 @@ fn footprint(
         if !pads.has_pad(pad) {
             return error(format!("footprint {id} has no pad {pad:?}"));
         }
-        if options.extra_pads[..i].contains(pad) {
+        if extra_pads[..i].contains(pad) {
             return error(format!("pad {pad:?} is listed twice"));
         }
     }
@@ -641,7 +654,7 @@ fn footprint(
         .pad_numbers
         .iter()
         .map(String::as_str)
-        .filter(|pad| !symbol_pads.contains(pad) && !options.extra_pads.iter().any(|p| p == pad))
+        .filter(|pad| !symbol_pads.contains(pad) && !extra_pads.iter().any(|p| p == pad))
         .collect();
     if !unlisted.is_empty() {
         return err(
@@ -653,7 +666,7 @@ fn footprint(
             ),
         );
     }
-    Ok(Some(id))
+    Ok(())
 }
 
 /// The pads `numbers` given for the footprint `id`, whose file may be missing. Where it is there, it
