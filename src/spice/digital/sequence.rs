@@ -131,7 +131,10 @@ impl DigitalSequence {
                 self.push(begin, Level::High);
             }
             if duty < 1.0 {
-                self.push(begin + duty * period, Level::Low);
+                // The sum of a duty just below 1 may be rounded to after the start of the next
+                // period.
+                let end = start + (k + 1) as f64 * period;
+                self.push((begin + duty * period).min(end), Level::Low);
             }
         }
         self.push(start + cycles as f64 * period, Level::Low);
@@ -332,6 +335,24 @@ mod tests {
         assert_eq!(full.events(), [(1.0, Level::High), (4.0, Level::Low)]);
         let none = DigitalSequence::new(Level::Low).pwm(1.0, 1.0, 0.0, 3);
         assert!(none.events().is_empty());
+    }
+
+    /// Rounding does not put the end of a pulse after the start of the next one.
+    #[test]
+    fn test_pwm_duty_just_below_one() {
+        let duty = (0..10).fold(0.0, |sum, _| sum + 0.1);
+        assert!(duty < 1.0);
+        for period in [1e-6, 1e-3] {
+            for start in [0.0, 1e-7] {
+                let sequence = DigitalSequence::new(Level::Low).pwm(start, period, duty, 20);
+                assert_eq!(sequence.final_level(), Level::Low);
+                assert_eq!(sequence.end_time(), start + 20.0 * period);
+                // The waveform has no repeated times.
+                let output = OutputCharacteristics::cmos(3.3);
+                let points = pwl(sequence.voltage_waveform(&output));
+                assert!(points.windows(2).all(|w| w[0].0 < w[1].0), "{points:?}");
+            }
+        }
     }
 
     #[test]
