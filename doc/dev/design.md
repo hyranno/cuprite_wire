@@ -160,8 +160,8 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - The margins take the smallest over all crossings, so a conditionally stable loop reports its worst
   crossing.
 - The phase margin follows the Nyquist criterion: a turn of the phase through ±180° counts
-  if the gain is above 0 dB there, and not below. `180° + phase` was used before, with the phase as
-  `continuous_phase` gives it, and is wrong by 360° for a loop coupled by capacitors (it starts at
+  if the gain is above 0 dB there, and not below. `180° + phase`, with the phase as
+  `continuous_phase` gives it, would be wrong by 360° for a loop coupled by capacitors (it starts at
   +90° for each) or one that starts near ±180°. Folding the phase at each crossover into ±180° instead
   would pass an unstable loop at -200° with a margin of 20°. The turn at the lowest frequency comes
   from the slope of the gain there (90° for 20 dB per decade), or is 0 if the gain is below 0 dB. The
@@ -891,7 +891,7 @@ component, one reference, one model. The units are a view of its pins, not parts
 
 - **`PartNodes`, not `HashMap<String, Node>`**: `instantiate_part` could return a map, but it has no
   place for the units. `PartNodes` keeps the pins in the order of `Part::pin_ids`, indexes them by
-  `&str` and `&String` (a `String` key no longer needs `.as_str()`), names the part's pin IDs when
+  `&str` and `&String` (so that a `String` key works without `.as_str()`), names the part's pin IDs when
   an unknown one panics, and gives `unit(n)`.
 - **The units are fields too** (`u.unit2.out`, section 14), with one struct for the units that have the same
   roles, so that they can be in an array. `place_unit` returns a `UnitNodes`: the number of the unit is
@@ -1171,9 +1171,9 @@ Not checked:
     every element, so using it would always be `UnknownSpiceParam`.
   - A type of its own was not made for them: an array given to `with_spice_params` could then not mix constants
     with names.
-- **`footprint_pads` lists the pads of a footprint that cannot be in the repository.** Reading another
-  footprint with the same pads and replacing its name with `with_footprint` was the way around, which put an
-  unrelated name into the code. A file that is there is compared with the list instead of being an error: the
+- **`footprint_pads` lists the pads of a footprint that cannot be in the repository.** Without it, the macro
+  would have to read another footprint with the same pads, and `with_footprint` replace its name, which puts
+  an unrelated name into the code. A file that is there is compared with the list instead of being an error: the
   author of the part has the file and the CI does not, and the code has to compile on both. A name that is
   misspelled cannot be told from a file that is missing, so the file is not optional without the list.
 - **`{` in a label is allowed only in closed text markup** (`check_markup`), so that the escaped names stay

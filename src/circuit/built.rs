@@ -278,7 +278,7 @@ impl ExpandedCircuit {
 }
 
 impl From<ExpandedCircuit> for BuiltCircuit {
-    /// Numbers the references ([`number_parts`]). Those kept from an earlier version of the circuit are
+    /// Numbers the references (`number_parts`). Those kept from an earlier version of the circuit are
     /// given afterwards ([`BuiltCircuit::with_references`]).
     fn from(expanded: ExpandedCircuit) -> Self {
         let boards = expanded.boards.iter().map(|board| &board.path).collect();

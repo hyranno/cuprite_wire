@@ -117,14 +117,6 @@ In cuprite_wire, the `nodes` of a `SpiceElement` are the pin IDs of the part in 
 
 ### 3.3 Values and sources
 
-The parameters of a built-in model (`Sim.Params` of a diode or a transistor) are on the element line if ngspice has them for
-the element, such as `m` (KiCad 10; its source, read for reference only, `spice_generator.cpp` and
-`sim_model_ngspice_data_*.cpp`). Those of the `.model` with the name of such a one have a `_` at the end in `Sim.Params`:
-`m=2 m_=0.4` of a diode is `m=2` on its line and `m=0.4`, the grading coefficient of the junction, in its `.model`.
-In ngspice 44.2, `m` in a `.model` never multiplies the current, and has no message: it is a grading coefficient (diode,
-`VDMOS`, `NJF`) or ignored (`NMOS` level 1, `NPN`). `m=3` on the line gives three times the current; `area`, `w`, `l`, `nrd` and `temp` work in the `.model` too, where cuprite_wire
-writes them.
-
 KiCad derives the value either from `Sim.Device`/`Sim.Type`/`Sim.Params`, or, without `Sim.*`
 fields, from the reference prefix and the `Value` field (`10k`, `100n`, `DC 5`).
 Forms observed in the KiCad 9 output:
@@ -149,6 +141,18 @@ it writes the netlist: `4k7` -> `4.7k`, `2R2` -> `2.2`, `1M` -> `1Meg`, `1e3` ->
 the RKM code (`r=4k7` stays `4k7`, which ngspice reads as 4k). Text it cannot parse is copied as is,
 so values like `100uF;16V` appear in its output; ngspice happens to accept them (`;16V` is an inline
 comment and the `F` after the suffix is ignored), but cuprite_wire emits clean numeric values.
+
+#### Parameters of a built-in model (`Sim.Params`), and `m`
+
+The parameters of a built-in model of a diode or a transistor are on the element line if ngspice has them
+for the element, such as `m` (KiCad 10; its source, read for reference only, `spice_generator.cpp` and
+`sim_model_ngspice_data_*.cpp`). Those of the `.model` with the name of such a one have a `_` at the end in
+`Sim.Params`: `m=2 m_=0.4` of a diode is `m=2` on its line and `m=0.4`, the grading coefficient of the
+junction, in its `.model`.
+
+In ngspice 44.2, `m` in a `.model` never multiplies the current, and has no message: it is a grading
+coefficient (diode, `VDMOS`, `NJF`) or ignored (`NMOS` level 1, `NPN`). `m=3` on the line gives three times
+the current; `area`, `w`, `l`, `nrd` and `temp` work in the `.model` too, where cuprite_wire writes them.
 
 #### Sources (`Sim.Device` `V` / `I`)
 

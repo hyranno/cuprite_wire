@@ -682,38 +682,31 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element. Not checked while a part has an error that leaves its elements out, as it may be the one on the ground |
 
 The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
-can check that there are none: `assert!(spice.warnings().is_empty())`. Besides `UnknownGroundNet`,
-they are about parts whose simulation differs from their value or DNP flag (`SimulatedValueDiffers`,
-`DnpSimulated`, [`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1), about floating
-pins of units that are not placed (`UnplacedUnitPinsFloating`,
-[`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2), about a tolerance on a source
-with a waveform (`ToleranceNotInTransient`, [`verification.md`](verification.md#5-tolerances)
-section 5), about a node `GND` in a model that floats (`FloatingGnd`), about a port `GND` of a
-subcircuit that a model connects to another node than the ground, which ngspice ignores
-(`InnerGndPort`), about pins that are connected but not in the model (`UnusedPinsConnected`, below),
-about ratings of a part that the elements of a `with_spice` cannot be checked for (`RatingsNotMeasured`,
-[`verification.md`](verification.md#7-ratings-and-stress) section 7),
-and about PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a
-`Behavioral` or the arguments of an element (`MisreadLimitFunction`). `SpiceNetlist::with_changed` adds one for a source with a waveform
-(`ChangeNotInTransient`, [`verification.md`](verification.md#53-another-value-what-if) section 5.3). Outside its PSpice mode
-ngspice evaluates it to 0 (a random value in a parameter) without an error: write `min(max(x, lo),
-hi)`, or mark a PSpice model with `.pspice()`. `FloatingGnd` is about elements whose name starts
-like a command of ngspice (`CODEMODEL`, `ECHO`, `LOAD`, or the name `CD`): it does not find a `GND`
-in uppercase in their line, and the node is connected to nothing. Rename the element, or write `0`.
-Libraries of `ModelSource::include` are not read by `to_spice`; the part macros check them
-([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section
-4).
+can check that there are none: `assert!(spice.warnings().is_empty())`.
+
+| Warning (`CircuitWarningKind`) | Cause |
+|---|---|
+| `SimulatedValueDiffers` | a value given by `with_value` that the `R`, `C` or `L` element of the part does not have ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) |
+| `DnpSimulated` | a part marked as not populated (DNP) is simulated ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) |
+| `UnplacedUnitPinsFloating` | pins of units that are not placed float ([`circuits.md`](circuits.md#32-parts-with-several-units) section 3.2) |
+| `UnusedPinsConnected` | pins of a part that are not in its model are connected to another simulated part (below) |
+| `UnknownGroundNet` | no net has the name given to `SpiceOptions::ground_net` (section 4) |
+| `FloatingGnd` | a node `GND` in a model is connected to nothing: in the line of an element whose name starts like a command of ngspice (`CODEMODEL`, `ECHO`, `LOAD`, or the name `CD`), ngspice does not find a `GND` in uppercase. Rename the element, or write `0` |
+| `InnerGndPort` | a model connects a port `GND` of a subcircuit it uses to another node than the ground, which ngspice ignores. Rename the port in the model |
+| `MisreadLimitFunction` | PSpice's `LIMIT(x, lo, hi)` in an inline model, the lines of a `Behavioral` or the arguments of an element. Outside its PSpice mode ngspice evaluates it to 0 (a random value in a parameter) without an error. Write `min(max(x, lo), hi)`, or mark a PSpice model with `.pspice()`. Libraries of `ModelSource::include` are not read by `to_spice`; the part macros check them ([`spice_part_macro.md`](spice_part_macro.md#4-dialects-and-ngspices-compatibility-modes) section 4) |
+| `ToleranceNotInTransient` | a tolerance on the value of a source with a waveform: a transient analysis takes the waveform, which stays nominal ([`verification.md`](verification.md#5-tolerances) section 5) |
+| `ChangeNotInTransient` | the value of a source with a waveform was changed by `SpiceNetlist::with_changed`, which adds this warning to those of the conversion: a transient analysis takes the waveform, unchanged ([`verification.md`](verification.md#53-another-value-what-if) section 5.3) |
+| `RatingsNotMeasured` | ratings of a part that the elements of a `with_spice` cannot be checked for ([`verification.md`](verification.md#7-ratings-and-stress) section 7) |
 
 `UnusedPinsConnected` lists the pins of a part that its model does not have (`with_unused_pins`, `unused` in
 the macros, missing from the `Sim.Pins` of the symbol, or named by no line of a `with_behavioral` or a
-`Behavioral`) but that are on a net with an element of another
-part: what the part does there is missing, e.g. a signal ends at a switch that is not simulated. Map the
-pins to the model, or declare them with `with_ignored_pins` (`ignored` in the `sim` block of
-`kicad_part!`, or the method of `BehavioralModel`) if the simulation does not need them; for one instance, or a part whose macro has
-no `sim` block, change its own description:
-`let spice = part.spice().unwrap().with_ignored_pins(["3"]);` and `part.with_spice(spice)`. Not
-reported are pins on the ground, pins of the types `power_in` and `no_connect`, and pins connected inside
-the part to one of the model (stacked pins, an exposed pad in `internal_connections`).
+`Behavioral`) but that are on a net with an element of another part: what the part does there is missing,
+e.g. a signal ends at a switch that is not simulated. Map the pins to the model, or declare them with
+`with_ignored_pins` (`ignored` in the `sim` block of `kicad_part!`, or the method of `BehavioralModel`) if
+the simulation does not need them; for one instance, or a part whose macro has no `sim` block, change its
+own description: `let spice = part.spice().unwrap().with_ignored_pins(["3"]);` and `part.with_spice(spice)`.
+Not reported are pins on the ground, pins of the types `power_in` and `no_connect`, and pins connected
+inside the part to one of the model (stacked pins, an exposed pad in `internal_connections`).
 
 ## 5. Running ngspice
 
