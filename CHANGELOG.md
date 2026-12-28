@@ -117,6 +117,17 @@ break the API).
   `.subckt`, whose copy did not find the file. Their PSpice and LTspice constructs count for the dialect.
 - **Breaking:** a parameter given twice in the `Sim.Params` of a symbol (`dc=high dc=low`) is an error for every
   `Sim.Device`, as it was for sources: the first or the last one counted, depending on the device.
+- **Breaking:** a model that is or uses a `.subckt`, `.param` or `.func` in an `.if` of its library is an error, also with `sim_model:
+  include` and for deferred libraries (in `to_spice`): ngspice ignores the condition for these, and takes the first `.subckt` and the last
+  `.param` and `.func` whatever it is.
+- **Breaking:** `kicad_part!`, `spice_part!` and `ibis_part!` report options that did nothing or contradict each other:
+  `sim: []`, `ratings: {}`, an `ibis_part!` without pins, a pad twice in `extra_pads` (it made the pins `5` and
+  `5#2`), and a pin twice in `unused` or `ignored`, or in both.
+- **Breaking:** `cuprite_wire_ibis::parse` reports an `R_fixture` that is not positive, whose waveform gave wrong edges, a row of
+  `[Diff Pin]` with one pin twice, a part of `C_comp` (`C_comp_pullup`, ...) given twice, and keywords of a `[Component]` or a `[Model]`
+  after a `[Model Selector]`, which were skipped (`[Diff Pin]` was then said to be missing).
+- **Breaking:** `IbisFile::series_model`, `IbisSeries::of_pins`, `IbisDiffBuffer` and `ibis_part!` report several rows of
+  `[Series Pin Mapping]` between the same pins (`LookupError::SeveralSeriesPinMappings`), of which only the first model was used.
 
 ### Fixed
 
@@ -154,6 +165,13 @@ break the API).
 - The parameter `m` in the `Sim.Params` of a built-in diode or transistor, the number of parallel devices, was written into the
   `.model`, where ngspice ignored it or read it as the grading coefficient of the junction: `m=3` gave a third of the
   current. It is now on the element line, and `m_` is the grading coefficient, as in KiCad.
+- An IBIS driver never switched at a corner where the column of its waveform has a value in one row only, or if the
+  times of the waveform are all 0 or less. Such a waveform is not used, and is in `IbisBuffer::notes`.
+- `[C Comp Corner]` of an IBIS model was ignored. It replaces `C_comp` and `C_comp_*` of the `[Model]`. `[C Comp Model]`,
+  which is not simulated, is in `Model::unsupported_keywords` and `IbisBuffer::notes`.
+- A `private` field of a symbol was read as a field named `private`, so that `Sim.*` fields marked so were ignored.
+- Pins shared by all units of a symbol were not connected to the pins at the same place in a unit, nor were pins repeated in
+  several units in any but the first, as KiCad connects them.
 - A SPICE library in UTF-16, which ngspice cannot read, is an error that says so, not one about a missing `.subckt`.
 
 ## [0.10.0] - 2026-12-27

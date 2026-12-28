@@ -58,7 +58,7 @@ after them, and `NA` marks missing min/max values. It reads:
   `[Series Pin Mapping]`;
 - `[Model Selector]`;
 - `[Model]` with its subparameters (`Model_type`, `Polarity`, `Enable`, `Vinl`, `Vinh`,
-  `Vmeas`, `Vref`, `Cref`, `Rref`, `C_comp`, or the `C_comp_*` parts), `[Model Spec]`
+  `Vmeas`, `Vref`, `Cref`, `Rref`, `C_comp`, or the `C_comp_*` parts), `[C Comp Corner]`, `[Model Spec]`
   (`Vinl` and `Vinh`), `[Temperature Range]`, `[Voltage Range]`, the references
   (`[Pullup Reference]`, ...), the I-V tables (`[Pullup]`, `[Pulldown]`, `[GND Clamp]`,
   `[POWER Clamp]`), the terminations (`[Rgnd]`, `[Rpower]`, `[Rac]`, `[Cac]`), `[Ramp]`,

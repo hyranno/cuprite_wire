@@ -80,6 +80,23 @@ cuprite_wire::kicad_part! {
     }
 }
 
+cuprite_wire::kicad_part! {
+    struct NoRatings {
+        symbol: "test:R",
+        footprint: "test:R_0603",
+        value: param,
+        ratings: {},
+    }
+}
+
+cuprite_wire::kicad_part! {
+    struct ExtraPadTwice {
+        symbol: "test:DUAL_AMP",
+        footprint: "test:SOIC-8-EP",
+        extra_pads: ["9", "9"],
+    }
+}
+
 fn main() {}
 
 cuprite_wire::kicad_part! {

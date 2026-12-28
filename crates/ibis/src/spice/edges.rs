@@ -231,6 +231,10 @@ pub(super) fn from_waveforms(
         .iter()
         .enumerate()
         .filter(|(i, w)| {
+            let mut leave_out = |reason: String| {
+                notes.push(format!("{keyword} {} is not used: {reason}", i + 1));
+                false
+            };
             let unsupported: Vec<_> = [
                 ("L_fixture", w.l_fixture),
                 ("R_dut", w.r_dut),
@@ -241,13 +245,19 @@ pub(super) fn from_waveforms(
             .filter_map(|(name, value)| value.filter(|&v| v != 0.0).map(|v| format!("{name} {v}")))
             .collect();
             if !unsupported.is_empty() {
-                notes.push(format!(
-                    "{keyword} {} is not used: {} not supported",
-                    i + 1,
-                    unsupported.join(", ")
+                return leave_out(format!("{} not supported", unsupported.join(", ")));
+            }
+            // Without an edge after time 0, the weights would stay at the level they start from.
+            let curve = w.curve(corner);
+            if curve.len() < 2 {
+                return leave_out(format!(
+                    "it has fewer than two points at the corner {corner:?}"
                 ));
             }
-            unsupported.is_empty()
+            if curve[curve.len() - 1].0 <= 0.0 {
+                return leave_out("it ends before the edge starts at time 0".into());
+            }
+            true
         })
         .map(|(_, w)| w)
         .collect();

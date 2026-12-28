@@ -181,6 +181,12 @@ fn ratings_block(input: ParseStream, span: Span) -> syn::Result<RatingsInput> {
         },
         &mut Spans::default(),
     )?;
+    if entries.is_empty() {
+        return Err(syn::Error::new(
+            span,
+            "`ratings` has no rating; give one, or leave it out",
+        ));
+    }
     Ok(RatingsInput { entries, span })
 }
 
@@ -337,8 +343,9 @@ impl Parse for PartInput {
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::ExtraPads) => {
-                        options.extra_pads = string_list(content)?.0;
-                        Some((OptionKey::ExtraPads, Vec::new()))
+                        let entries;
+                        (options.extra_pads, entries) = string_list(content)?;
+                        Some((OptionKey::ExtraPads, entries))
                     }
                     KicadPartKey::Kicad(KicadKey::FootprintPads) => {
                         let (pads, entries) = string_list(content)?;
@@ -365,7 +372,7 @@ impl Parse for PartInput {
                         Some((OptionKey::Spice, Vec::new()))
                     }
                     KicadPartKey::Kicad(KicadKey::Sim) => {
-                        options.sim = sim_block(content, &mut named, &mut sim_spans)?;
+                        options.sim = sim_block(content, span, &mut named, &mut sim_spans)?;
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::Ibis) => {
@@ -465,6 +472,7 @@ impl Parse for SpicePartInput {
 /// `sim: { ... }` or `sim: [{ ... }, ...]`.
 fn sim_block(
     input: ParseStream,
+    span: Span,
     named: &mut Vec<Named>,
     spans: &mut Spans,
 ) -> syn::Result<Vec<ModelBinding>> {
@@ -496,6 +504,13 @@ fn sim_block(
     if input.peek(syn::token::Bracket) {
         let list;
         bracketed!(list in input);
+        if list.is_empty() {
+            return Err(syn::Error::new(
+                span,
+                "`sim` has no model; leave it out to use the `Sim.*` fields of the symbol, or write \
+                 `spice: none` for a part that is not simulated",
+            ));
+        }
         comma_separated(&list, one)?;
     } else {
         one(input)?;

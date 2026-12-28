@@ -20,7 +20,7 @@ pub(crate) use devices::given_device;
 pub use devices::{DEVICE_NAMES, ModelDevice, model_device};
 pub(crate) use diagnostics::similar_names;
 use diagnostics::{describe_pin, not_found, pin_table, suggestions};
-use library::{LibFile, check_copied, dependencies, read_library};
+use library::{LibFile, check_conditions, check_copied, dependencies, read_library};
 #[cfg(test)]
 use {diagnostics::normalize, library::MAX_LIBRARY_FILES};
 
@@ -238,6 +238,14 @@ pub fn bind(
             }
         }
     }
+    for (index, binding) in bindings.iter().enumerate() {
+        check_left_out(binding).map_err(|e| BindingError {
+            element: index,
+            field: e.field,
+            entry: e.entry,
+            error: e.error,
+        })?;
+    }
     let mut suffixes = BTreeSet::new();
     for (index, binding) in bindings.iter().enumerate() {
         let suffix = &binding.suffix;
@@ -293,6 +301,31 @@ pub fn bind(
         unused_pins: unused,
         ignored_pins: ignored,
     })
+}
+
+/// An error if a pin is in `unused` or `ignored` twice, or in both: an unused pin is one that the circuit does
+/// not connect, and an ignored one may be connected.
+fn check_left_out(binding: &ModelBinding) -> Result<(), FieldError> {
+    use BindingField::{Ignored, Unused};
+    for (field, pins, name) in [
+        (Unused, &binding.unused, "unused"),
+        (Ignored, &binding.ignored, "ignored"),
+    ] {
+        for (i, pin) in pins.iter().enumerate() {
+            if pins[..i].contains(pin) {
+                let message = format!("pin {pin:?} is listed twice in `{name}`");
+                return Err(fail_at(field, i, message));
+            }
+            if field == Ignored && binding.unused.contains(pin) {
+                let message = format!(
+                    "pin {pin:?} is in `unused` too; an ignored pin may be connected in the circuit, and an \
+                     unused one may not"
+                );
+                return Err(fail_at(field, i, message));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Binds `binding`, which is deferred, to its library model when the deck is made: the element with
@@ -618,6 +651,7 @@ fn bind_read(
     }
     let dependencies = dependencies(&found, &file, &libs);
     check_encrypted(&found, &dependencies)?;
+    check_conditions(&dependencies, &libs).map_err(|e| (Library, e))?;
     let files = model_files(&found, &dependencies, resolver)?;
 
     let (part_pins, mapping) = match options.pins {
@@ -1891,9 +1925,78 @@ suggested from the names (not applied; check them against the datasheet):
             ".if (1)\n.param x=1\n.endif\n.subckt S a b\n.if (1)\nR1 a b 1k\n.endif\n.ends\n";
         assert!(bind(&[("top.lib", after)], "S", ["a", "b"], ModelMode::Inline).is_ok());
         // ngspice applies the condition to no other definition.
-        let param = ".if (1)\n.param x=1\n.endif\n.subckt S a b\nR1 a b {x}\n.ends\n";
-        let e = bind(&[("top.lib", param)], "S", ["a", "b"], ModelMode::Inline).unwrap_err();
+        let modes = [ModelMode::Include, ModelMode::Inline];
+        for used in [
+            ".param x=1\n.endif\n.subckt S a b\nR1 a b {x}\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b\nR1 a b\n+ x\n.ends\n",
+            ".param x=1\n.endif\n.param y={2*x}\n.subckt S a b\nR1 a b r={y}\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b r={x}\nR1 a b {r}\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b\nB1 a b I=v(a)*x\n.ends\n",
+            ".param x=1\n.endif\n.model DD D(Is={x})\n.subckt S a b\nD1 a b DD\n.ends\n",
+            ".func x(y) {y}\n.endif\n.subckt S a b\nR1 a b {x(3)}\n.ends\n",
+            ".subckt x a b\nR1 a b 1\n.ends\n.endif\n.subckt S a b\nX1 (a, b) x\n.ends\n",
+            ".subckt S a b\nR1 a b 1\n.ends\n.endif\n",
+        ] {
+            for mode in modes {
+                let text = format!(".if (1)\n{used}");
+                let e = bind(&[("top.lib", &text)], "S", ["a", "b"], mode).unwrap_err();
+                assert!(e.contains("ngspice ignores the condition"), "{used}: {e}");
+            }
+        }
+        // A deferred library, when the deck is made.
+        let dir = std::env::temp_dir().join(format!("cuprite_deferred_if_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("top.lib");
+        std::fs::write(&path, ".if (1)\n.subckt S a b\nR1 a b 1\n.ends\n.endif\n").unwrap();
+        let binding = ModelBinding {
+            library: LibraryRef::Deferred(DeferredLibrary::Path(path.to_str().unwrap().into())),
+            name: "S".into(),
+            pins: pairs(&[("1", "a"), ("2", "b")]),
+            ..Default::default()
+        };
+        let e = bind_deferred(&binding, &symbol_pins()[..2], &mut fixture_resolver());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let e = e.unwrap_err().message;
         assert!(e.contains("ngspice ignores the condition"), "{e}");
+        // The same word as something else.
+        for unused in [
+            ".param x=1\n.endif\n.subckt S a b\nR1 a x 1k\nR2 x b 1k\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b\nR1 a x 1k\nB1 x b I=v(x,b)\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b x=2\nR1 a b {x}\n.ends\n",
+            ".param x=1\n.endif\n.subckt S a b\n.param x=2\nR1 a b {x}\n.ends\n",
+            ".param x=1\n.endif\n.func f(x) {2*x}\n.subckt S a b\nR1 a b {f(3)}\n.ends\n",
+            ".param x=1\n.endif\n.subckt T a b x=2\nR1 a b {x}\n.ends\n.subckt S a b\nX1 a b T x=3\n.ends\n",
+            ".subckt x a b\nR1 a b 1\n.ends\n.endif\n.subckt S a b\nR1 a x 1k\nR2 x b 1k\n.ends\n",
+        ] {
+            for mode in modes {
+                let text = format!(".if (1)\n{unused}");
+                let result = bind(&[("top.lib", &text)], "S", ["a", "b"], mode);
+                assert!(result.is_ok(), "{unused}: {result:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_unused_and_ignored() {
+        let bind = |unused: &[&str], ignored: &[&str]| {
+            let binding = ModelBinding {
+                library: "models/opamp.lib".into(),
+                name: "NONE".into(),
+                unused: strings(unused),
+                ignored: strings(ignored),
+                ..Default::default()
+            };
+            check_left_out(&binding).map_err(|e| (e.field, e.entry, e.error.message))
+        };
+        assert_eq!(bind(&["1", "2"], &["3", "4"]), Ok(()));
+        let (field, entry, message) = bind(&["1", "2", "1"], &[]).unwrap_err();
+        assert_eq!((field, entry), (BindingField::Unused, Some(2)));
+        assert_eq!(message, "pin \"1\" is listed twice in `unused`");
+        let (field, entry, _) = bind(&[], &["1", "1"]).unwrap_err();
+        assert_eq!((field, entry), (BindingField::Ignored, Some(1)));
+        let (field, entry, message) = bind(&["1"], &["2", "1"]).unwrap_err();
+        assert_eq!((field, entry), (BindingField::Ignored, Some(1)));
+        assert!(message.contains("is in `unused` too"), "{message}");
     }
 
     #[test]

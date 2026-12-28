@@ -27,6 +27,7 @@ pub fn parse(text: &str) -> Result<IbisFile, Error> {
         model_selectors: Vec::new(),
         skipped: Vec::new(),
         pin_refs: Vec::new(),
+        c_comp_corner: None,
     };
     parser.run(&blocks)?;
     parser.finish(comment_char)
@@ -45,12 +46,12 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<IbisFile, Error> {
 /// Where the keywords belong.
 #[derive(Clone, Copy)]
 enum Context {
-    /// Before the first component or model.
+    /// Before the first component or model, or after a `[Model Selector]`.
     Top,
     Component(usize),
     Model(usize),
-    /// In a scope that is skipped as a whole ([`SKIPPED_SCOPES`]) or after a `[Model Selector]`,
-    /// where keywords may have the names of model keywords.
+    /// In a scope that is skipped as a whole ([`SKIPPED_SCOPES`]), where keywords may have the
+    /// names of model keywords.
     Skipped,
 }
 
@@ -77,6 +78,8 @@ struct Parser<'a> {
     skipped: Vec<Skipped>,
     /// The models named by pins, with the lines.
     pin_refs: Vec<(usize, String)>,
+    /// The `[C Comp Corner]` of the current model, if it was read.
+    c_comp_corner: Option<TypMinMax<f64>>,
 }
 
 /// Top-level keywords whose scope, up to the next component or model, is skipped.
@@ -124,6 +127,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     self.models.push(model);
+                    self.c_comp_corner = None;
                     context = Context::Model(self.models.len() - 1);
                 }
                 ("model selector", _) => {
@@ -139,8 +143,8 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     self.model_selectors.push(selector);
-                    // The keywords up to the next component or model belong to neither.
-                    context = Context::Skipped;
+                    // A keyword of a component or a model that follows is out of place.
+                    context = Context::Top;
                 }
                 (_, _) if SKIPPED_SCOPES.contains(&name) => {
                     self.skip(b);
@@ -318,6 +322,12 @@ impl<'a> Parser<'a> {
             for (delay, s) in delays.iter_mut().zip(tdelay) {
                 *delay = value(s)?;
             }
+            if pin == inv_pin {
+                return Err(Error::new(
+                    l.line,
+                    format!("{} pairs the pin {pin} with itself", b.keyword),
+                ));
+            }
             for p in [pin, inv_pin] {
                 self.check_pin(c, b, l.line, p)?;
                 if rows.iter().any(|d: &DiffPin| d.pin == p || d.inv_pin == p) {
@@ -471,7 +481,7 @@ impl<'a> Parser<'a> {
             series: SeriesElements::default(),
             skipped: Vec::new(),
         };
-        let mut c_comp_parts = Vec::new();
+        let mut c_comp = CComp::default();
         for s in subparams(&b.body) {
             let lower = s.name.to_ascii_lowercase();
             match lower.as_str() {
@@ -515,30 +525,11 @@ impl<'a> Parser<'a> {
                     let v = parse_number(value).ok_or_else(|| s.invalid(value))?;
                     set_once(field, &s, v)?;
                 }
-                "c_comp" => {
-                    let value = typ_min_max(&s.values, s.line, &s.name, parse_optional)?;
-                    set_once(&mut model.c_comp, &s, value)?;
-                }
-                "c_comp_pullup" | "c_comp_pulldown" | "c_comp_power_clamp" | "c_comp_gnd_clamp" => {
-                    c_comp_parts.push(typ_min_max(&s.values, s.line, &s.name, parse_optional)?);
-                }
+                _ if c_comp.read(&s)? => {}
                 _ => self.skip(&s),
             }
         }
-        if model.c_comp.is_none() && !c_comp_parts.is_empty() {
-            let sum = |corner| {
-                c_comp_parts
-                    .iter()
-                    .map(|c: &TypMinMax<f64>| c.get(corner))
-                    .sum()
-            };
-            let any = |f: fn(&TypMinMax<f64>) -> bool| c_comp_parts.iter().any(f);
-            model.c_comp = Some(TypMinMax {
-                typ: sum(Corner::Typ),
-                min: any(|c| c.min.is_some()).then(|| sum(Corner::Min)),
-                max: any(|c| c.max.is_some()).then(|| sum(Corner::Max)),
-            });
-        }
+        model.c_comp = c_comp.total();
         model.model_type = model_type.ok_or_else(|| {
             Error::new(b.line, format!("[Model] {} has no Model_type", model.name))
         })?;
@@ -584,6 +575,23 @@ impl<'a> Parser<'a> {
                     return Err(Error::new(b.line, format!("duplicate {}", b.keyword)));
                 }
                 self.models[m].model_spec = spec;
+                Ok(())
+            }
+            "c comp corner" => {
+                let mut c_comp = CComp::default();
+                for s in subparams(&b.body) {
+                    if !c_comp.read(&s)? {
+                        self.skip(&s);
+                    }
+                }
+                let total = c_comp.total().ok_or_else(|| {
+                    Error::new(
+                        b.line,
+                        format!("{} needs C_comp or one of the C_comp_* parts", b.keyword),
+                    )
+                })?;
+                set_once(&mut self.c_comp_corner, b, total)?;
+                self.models[m].c_comp = Some(total);
                 Ok(())
             }
             "rising waveform" | "falling waveform" => {
@@ -706,6 +714,13 @@ impl Parser<'_> {
             };
             let value = s.single()?;
             let v = parse_number(value).ok_or_else(|| s.invalid(value))?;
+            // The current into the fixture is a voltage divided by it.
+            if lower == "r_fixture" && v <= 0.0 {
+                return Err(Error::new(
+                    s.line,
+                    format!("{} must be positive: {v}", s.name),
+                ));
+            }
             set_once(field, &s, v)?;
         }
         let missing = |what: &str| Error::new(b.line, format!("{} needs {what}", b.keyword));
@@ -776,7 +791,8 @@ const SERIES_KEYWORDS: [&str; 8] = [
 
 /// The keywords read in the scope of a `[Model]`, besides `[Model]` itself and
 /// [`SERIES_KEYWORDS`].
-const MODEL_KEYWORDS: [&str; 18] = [
+const MODEL_KEYWORDS: [&str; 19] = [
+    "c comp corner",
     "rgnd",
     "rpower",
     "rac",
@@ -839,6 +855,53 @@ impl Subparam {
             self.line,
             format!("invalid value `{value}` for {}", self.name),
         )
+    }
+}
+
+/// The die capacitance, as `[Model]` and `[C Comp Corner]` give it.
+#[derive(Default)]
+struct CComp {
+    /// `C_comp`.
+    whole: Option<TypMinMax<f64>>,
+    /// The parts of [`CComp::PARTS`].
+    parts: [Option<TypMinMax<f64>>; 4],
+}
+
+impl CComp {
+    const PARTS: [&str; 4] = [
+        "c_comp_pullup",
+        "c_comp_pulldown",
+        "c_comp_power_clamp",
+        "c_comp_gnd_clamp",
+    ];
+
+    /// Reads the subparameter if it is one of the die capacitance.
+    fn read(&mut self, s: &Subparam) -> Result<bool, Error> {
+        let name = s.name.to_ascii_lowercase();
+        let field = if name == "c_comp" {
+            &mut self.whole
+        } else if let Some(i) = Self::PARTS.iter().position(|&part| part == name) {
+            &mut self.parts[i]
+        } else {
+            return Ok(false);
+        };
+        let value = typ_min_max(&s.values, s.line, &s.name, parse_optional)?;
+        set_once(field, s, value)?;
+        Ok(true)
+    }
+
+    /// `C_comp`, or else the sum of the parts.
+    fn total(&self) -> Option<TypMinMax<f64>> {
+        let parts: Vec<_> = self.parts.iter().flatten().collect();
+        if self.whole.is_some() || parts.is_empty() {
+            return self.whole;
+        }
+        let sum = |corner| parts.iter().map(|c| c.get(corner)).sum();
+        Some(TypMinMax {
+            typ: sum(Corner::Typ),
+            min: (parts.iter().any(|c| c.min.is_some())).then(|| sum(Corner::Min)),
+            max: (parts.iter().any(|c| c.max.is_some())).then(|| sum(Corner::Max)),
+        })
     }
 }
 

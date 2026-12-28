@@ -293,7 +293,12 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
     .subckt s, ignored`), and the last `.param` and `.func`. `sim_model: inline` copies these.
   - `.if (sel == 1)` ... `.else` ... `.endif` outside the subcircuits chooses a `.model`, but has **no effect** on a `.subckt`,
     `.param` or `.func`: they count as if the lines of the `.if` were not there, whichever branch they are in.
-    `sim_model: inline` is an error for all of them, as the condition is not evaluated.
+    So a model that is or uses one of these three is an error in every mode (`check_conditions` in
+    `crates/kicad_lib/src/binding/library.rs`), and `sim_model: inline` is one for a `.model` too, as the condition is
+    not evaluated. As an `.include` has no way around the error, a word that is only a node or the name of something
+    else does not count (`spice_lib::uses`).
+  - In `R1 a x {x}` the node `x` is not the parameter, but in `R1 a b x` the value is, without braces. A parameter of
+    the `.subckt` line or a `.param` in the body hides the global one of the name.
   - The ports of a `.subckt` and the nodes of an `X` line may have parentheses and commas, which separate them like
     spaces: `.subckt s (a b)`, `(a, b)` and `a(1) b` (three ports). A parameter inside the parentheses is a fatal error.
   - An `.include` in the body of a `.subckt` is relative to the file it is in, as others.

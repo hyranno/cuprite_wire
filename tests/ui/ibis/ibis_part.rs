@@ -78,4 +78,12 @@ cuprite_wire::ibis_part! {
     }
 }
 
+cuprite_wire::ibis_part! {
+    struct NoPins {
+        library: "${TEST_MODELS}/ibis_part.ibs",
+        component: "Chip",
+        pins: {},
+    }
+}
+
 fn main() {}

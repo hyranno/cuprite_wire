@@ -1332,6 +1332,118 @@ fn param_assignments(tokens: &[String]) -> Vec<Assignment> {
     assignments
 }
 
+/// Whether the text of `definition` uses `other`, as ngspice reads it: a `.subckt` as that of an `X` element, a
+/// `.param` or `.func` in a value or an expression, and not as a node, the name of a parameter that is set, or a
+/// name that `definition` defines itself. For a `.model`, any word counts.
+pub fn uses(definition: &Definition, other: &Definition) -> bool {
+    let is_other = |name: &str| name.eq_ignore_ascii_case(&other.name);
+    let mut own: Vec<String> = definition.instance_params().unwrap_or_default();
+    let is_subckt = matches!(other.kind, DefinitionKind::Subckt { .. });
+    let mut used = false;
+    for (i, statement) in statements(&definition.text).iter().enumerate() {
+        let tokens = tokenize(&statement.text);
+        let first = tokens
+            .first()
+            .map_or("", String::as_str)
+            .to_ascii_lowercase();
+        if i > 0 && first == ".subckt" && is_subckt {
+            own.extend(tokens.get(1).cloned());
+        }
+        if first == ".func" || matches!(definition.kind, DefinitionKind::Func) {
+            let args = (statement.text.split_once('('))
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .map_or("", |(args, _)| args);
+            own.extend(args.split(',').map(|arg| arg.trim().to_string()));
+        }
+        used |= match other.kind {
+            DefinitionKind::Subckt { .. } => {
+                first.starts_with('x') && {
+                    let names = &tokens[1..1 + first_param(&tokens[1..])];
+                    (names
+                        .iter()
+                        .rev()
+                        .flat_map(|token| node_names(token).last()))
+                    .next()
+                    .is_some_and(is_other)
+                }
+            }
+            DefinitionKind::Model { .. } => (statement
+                .text
+                .split(|c: char| c.is_whitespace() || "(),={}'\"".contains(c)))
+            .any(is_other),
+            DefinitionKind::Param | DefinitionKind::Func => {
+                let values = &tokens[value_start(&first, &tokens).min(tokens.len())..];
+                expression_names(&values.join(" "))
+                    .into_iter()
+                    .any(is_other)
+            }
+        };
+    }
+    used && !own.iter().any(|name| is_other(name))
+}
+
+/// The index of the first of the `tokens` of a statement, which starts with `first`, that may be a value: after the
+/// name and the nodes of an element, as far as their number is known.
+fn value_start(first: &str, tokens: &[String]) -> usize {
+    let nodes = match first.chars().next() {
+        Some('.') => {
+            return match first {
+                // The name and the ports.
+                ".subckt" => 2 + first_param(tokens.get(2..).unwrap_or_default()),
+                _ => 1,
+            };
+        }
+        Some('x') => return 1 + first_param(&tokens[1..]),
+        Some('r' | 'c' | 'l' | 'v' | 'i' | 'b' | 'd' | 'e' | 'f' | 'g' | 'h' | 'k' | 'w') => 2,
+        Some('q' | 'j' | 'z' | 'u') => 3,
+        Some('m' | 's' | 't' | 'o') => 4,
+        _ => 0,
+    };
+    let mut names = 0;
+    for (i, token) in tokens.iter().enumerate().skip(1) {
+        if names >= nodes {
+            return i;
+        }
+        names += node_names(token).count();
+    }
+    tokens.len()
+}
+
+/// The names in values and expressions, without those that are set (`name=1`) and those in `v(...)` and `i(...)`.
+fn expression_names(text: &str) -> Vec<&str> {
+    let is_separator =
+        |c: char| c.is_whitespace() || OPERATORS.contains(c) || "(){}[],'\";~%".contains(c);
+    let mut names = Vec::new();
+    // For each open parenthesis, whether nodes or sources are in it.
+    let mut probes: Vec<bool> = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if is_separator(c) {
+            match c {
+                '(' => probes.push(false),
+                ')' => {
+                    probes.pop();
+                }
+                _ => {}
+            }
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let (name, after) = rest.split_at(rest.find(is_separator).unwrap_or(rest.len()));
+        rest = after;
+        if after.starts_with('(') && ["v", "i"].iter().any(|f| name.eq_ignore_ascii_case(f)) {
+            probes.push(true);
+            rest = &after[1..];
+        } else if !probes.contains(&true) {
+            let next = after.trim_start();
+            if !next.starts_with('=') || next.starts_with("==") {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// The names of the nodes in a token of a `.subckt` or `X` line: ngspice reads parentheses and commas around them
 /// as spaces.
 fn node_names(token: &str) -> impl Iterator<Item = &str> {

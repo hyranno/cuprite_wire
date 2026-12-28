@@ -206,11 +206,13 @@ impl Component {
             .find(|d| d.pin == pin || d.inv_pin == pin)
     }
 
-    /// The `[Series Pin Mapping]` between the two pins, in either order.
+    /// The first row of `[Series Pin Mapping]` between the two pins, in either order. The
+    /// specification allows several rows for the same pins, whose models are in parallel;
+    /// [`IbisFile::series_model`] is an error for them.
     pub fn series_pin_mapping(&self, pin1: &str, pin2: &str) -> Option<&SeriesPinMapping> {
         self.series_pin_mappings
             .iter()
-            .find(|m| (m.pin1 == pin1 && m.pin2 == pin2) || (m.pin1 == pin2 && m.pin2 == pin1))
+            .find(|m| m.joins(pin1, pin2))
     }
 }
 
@@ -265,6 +267,13 @@ pub struct SeriesPinMapping {
     pub model: String,
     /// `function_table_group` of a series switch, if given.
     pub function_table_group: Option<String>,
+}
+
+impl SeriesPinMapping {
+    /// Whether it is between the two pins, in either order.
+    fn joins(&self, pin1: &str, pin2: &str) -> bool {
+        (self.pin1 == pin1 && self.pin2 == pin2) || (self.pin1 == pin2 && self.pin2 == pin1)
+    }
 }
 
 /// The default package parasitics of a component (`[Package]`), for pins without their own.
@@ -337,6 +346,7 @@ pub struct Model {
     /// `C_comp`: the die capacitance, in farads. Without `C_comp`, the sum of `C_comp_pullup`,
     /// `C_comp_pulldown`, `C_comp_power_clamp` and `C_comp_gnd_clamp` (the parts of the die
     /// capacitance to each rail, which the model then holds as one capacitance to ground).
+    /// `[C Comp Corner]`, if the model has it, replaces all of these with its own.
     pub c_comp: Option<TypMinMax<f64>>,
     /// `[Temperature Range]`, in degrees Celsius.
     pub temperature_range: Option<TypMinMax<f64>>,
@@ -410,12 +420,13 @@ pub struct SeriesElements {
 
 impl Model {
     /// The skipped keywords that describe behavior of the buffer, so that a simulation without
-    /// them may differ from the device: `[Add Submodel]`, `[Driver Schedule]`,
+    /// them may differ from the device: `[C Comp Model]`, `[Add Submodel]`, `[Driver Schedule]`,
     /// `[Receiver Thresholds]`, `[External Model]`, `[Composite Current]`, `[ISSO PU]` and
     /// `[ISSO PD]`. Each is given once, as spelled here. The others of [`Model::skipped`], such as
     /// measurement conditions, are left out.
     pub fn unsupported_keywords(&self) -> Vec<&'static str> {
-        const KEYWORDS: [&str; 7] = [
+        const KEYWORDS: [&str; 8] = [
+            "[C Comp Model]",
             "[Add Submodel]",
             "[Driver Schedule]",
             "[Receiver Thresholds]",
