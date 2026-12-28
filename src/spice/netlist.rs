@@ -228,6 +228,15 @@ pub(crate) struct SimulatedPart {
     pub(crate) trace: Trace,
 }
 
+/// An element of a [`SimulatedPart`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SimulatedElement<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) nodes: &'a [String],
+    /// The terminals whose currents are measured.
+    pub(crate) terminals: &'a [Terminal],
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpiceLine {
     name: String,
@@ -1172,11 +1181,14 @@ impl SpiceNetlist {
         &self.parts
     }
 
-    /// The name, the nodes and the measured terminals of the element at `index` (see
-    /// [`SimulatedPart::elements`]).
-    pub(crate) fn element_at(&self, index: usize) -> (&str, &[String], &[Terminal]) {
+    /// The element at `index` (see [`SimulatedPart::elements`]).
+    pub(crate) fn element_at(&self, index: usize) -> SimulatedElement<'_> {
         let element = &self.elements[index];
-        (&element.name, &element.nodes, &element.terminals)
+        SimulatedElement {
+            name: &element.name,
+            nodes: &element.nodes,
+            terminals: &element.terminals,
+        }
     }
 
     /// The measured terminals of all the elements.
