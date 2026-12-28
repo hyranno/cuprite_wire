@@ -675,12 +675,14 @@ impl Body {
                     open.last_mut().expect("one is left").nested.push(body);
                 }
                 keyword if keyword.starts_with('x') => {
-                    if let Some((subcircuit, nodes)) =
-                        tokens[1..1 + first_param(&tokens[1..])].split_last()
-                    {
+                    let names = &tokens[1..1 + first_param(&tokens[1..])];
+                    let mut nodes: Vec<String> = (names.iter())
+                        .flat_map(|token| node_names(token))
+                        .map(str::to_string)
+                        .collect();
+                    if let Some(subcircuit) = nodes.pop() {
                         let body = open.last_mut().expect("one is always open");
-                        let instance = (first.to_string(), nodes.to_vec(), subcircuit.clone());
-                        body.instances.push(instance);
+                        (body.instances).push((first.to_string(), nodes, subcircuit));
                     }
                 }
                 _ => {}
@@ -1330,6 +1332,12 @@ fn param_assignments(tokens: &[String]) -> Vec<Assignment> {
     assignments
 }
 
+/// The names of the nodes in a token of a `.subckt` or `X` line: ngspice reads parentheses and commas around them
+/// as spaces.
+fn node_names(token: &str) -> impl Iterator<Item = &str> {
+    token.split(['(', ')', ',']).filter(|name| !name.is_empty())
+}
+
 /// Parses the tokens after `.subckt NAME`.
 fn subckt_header(tokens: &[String]) -> DefinitionKind {
     #[derive(PartialEq)]
@@ -1367,7 +1375,7 @@ fn subckt_header(tokens: &[String]) -> DefinitionKind {
             (name.to_string(), value.to_string())
         };
         match part {
-            Part::Ports => ports.push(token.to_string()),
+            Part::Ports => ports.extend(node_names(token).map(str::to_string)),
             Part::Optional => optional_ports.push(pair()),
             Part::Params => params.push(pair()),
         }
@@ -1445,11 +1453,24 @@ fn join(lines: &[&str]) -> String {
 
 /// Decodes a text file: UTF-8, or Windows-1252 if it is not valid UTF-8 (vendor models often
 /// have `µ`, `°` or `Ω` in comments in that encoding).
-pub fn decode(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
+///
+/// # Errors
+///
+/// If it is UTF-16, which ngspice cannot read (`UTF-8 syntax error in input deck`).
+pub fn decode(bytes: Vec<u8>) -> Result<String, Error> {
+    // With a byte order mark, or an ASCII character first.
+    if matches!(
+        bytes.as_slice(),
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] | [0, _, ..] | [_, 0, ..]
+    ) {
+        return Err(Error::new(
+            "the file is UTF-16 text, which ngspice cannot read; save it as UTF-8",
+        ));
+    }
+    Ok(match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(e) => e.into_bytes().iter().map(|&b| windows_1252(b)).collect(),
-    }
+    })
 }
 
 fn windows_1252(byte: u8) -> char {
@@ -1632,6 +1653,18 @@ R1 a b 1k
             params,
             pairs(&[("VTH", "{0.5 * 2}"), ("TD", "1m"), ("NAME", "\"x y\"")])
         );
+    }
+
+    #[test]
+    fn test_ports_in_parentheses() {
+        for header in ["(a b)", "( a, b )", "(a b) params: k=1", "a,b k=1"] {
+            let lib = SpiceLib::parse(&format!(".subckt s {header}\n.ends\n")).unwrap();
+            assert_eq!(subckt(lib.find("s").unwrap()).0, ["a", "b"], "{header}");
+        }
+        let lib = SpiceLib::parse(".subckt s (a gnd)\n.ends\n.subckt t a b\nX1 (a, b) s\n.ends\n");
+        let found = inner_gnd_ports("t", &lib.unwrap().definitions);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].node.as_str(), found[0].port), ("b", Some(1)));
     }
 
     #[test]
@@ -2015,7 +2048,7 @@ R1 a b 1k
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/models/vsup01.lib"
         );
-        let text = decode(std::fs::read(path).unwrap());
+        let text = decode(std::fs::read(path).unwrap()).unwrap();
         assert!(text.contains("0 \u{b5}s"), "Windows-1252 is decoded");
         let lib = SpiceLib::parse(&text).unwrap();
         let sup = lib.find("vsup01").unwrap();
@@ -2042,7 +2075,7 @@ R1 a b 1k
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/models/vsup_unsupported.lib"
         );
-        let lib = SpiceLib::parse(&decode(std::fs::read(path).unwrap())).unwrap();
+        let lib = SpiceLib::parse(&decode(std::fs::read(path).unwrap()).unwrap()).unwrap();
         assert_eq!(subckt(lib.find("VSUP_DIGITAL").unwrap()).1.len(), 2);
         assert!(lib.find("VSUP_LOCKED").unwrap().encrypted);
     }
@@ -2080,8 +2113,8 @@ a0 [d] clk [q] state1
 
     #[test]
     fn test_decode() {
-        assert_eq!(decode(b"1\xb5F \x80\r\n".to_vec()), "1µF €\r\n");
-        assert_eq!(decode("µ".as_bytes().to_vec()), "µ");
+        assert_eq!(decode(b"1\xb5F \x80\r\n".to_vec()).unwrap(), "1µF €\r\n");
+        assert_eq!(decode("µ".as_bytes().to_vec()).unwrap(), "µ");
         // CRLF line ends are handled by `str::lines`.
         let lib = SpiceLib::parse(".subckt a x y\r\n.ends a\r\n").unwrap();
         assert_eq!(subckt(lib.find("a").unwrap()).0, ["x", "y"]);

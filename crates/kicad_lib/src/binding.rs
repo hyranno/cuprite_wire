@@ -1897,6 +1897,24 @@ suggested from the names (not applied; check them against the datasheet):
     }
 
     #[test]
+    fn test_utf_16() {
+        let dir = std::env::temp_dir().join(format!("cuprite_utf_16_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, to_bytes) in [
+            ("le.lib", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+            ("be.lib", u16::to_be_bytes),
+        ] {
+            let path = dir.join(file);
+            let text = "\u{feff}.model clamp D\n";
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(to_bytes).collect();
+            std::fs::write(&path, bytes).unwrap();
+            let e = library_definition(&path, "clamp", &mut fixture_resolver()).unwrap_err();
+            assert!(e.message.contains("UTF-16"), "{e}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn test_include_in_subckt() {
         let files = [
             (

@@ -146,6 +146,10 @@ break the API).
 - `sim_model: inline` copied the first of several definitions of a `.param` or a `.func`, while ngspice uses the last one
   of a library. Definitions that differ between two files of a library, where the place of the `.include` decides,
   are an error.
+- The ports of a `.subckt` line with parentheses or commas (`.subckt S1 (a b)`) were read with them, as `(a` and `b)`.
+- The device of a `.model` of a `VDMOS` with `pchan` at the start of a continuation line (`+pchan Vto=-2`) was `NMOS`, so that
+  the correct `device: PMOS` was an error.
+- A SPICE library in UTF-16, which ngspice cannot read, is an error that says so, not one about a missing `.subckt`.
 
 ## [0.10.0] - 2026-12-27
 

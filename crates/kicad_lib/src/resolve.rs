@@ -167,7 +167,7 @@ impl Resolver {
         self.load(
             path,
             || "SPICE library".to_string(),
-            |bytes| SpiceLib::parse(&spice_lib::decode(bytes)),
+            |bytes| SpiceLib::parse(&spice_lib::decode(bytes)?),
         )
     }
 
