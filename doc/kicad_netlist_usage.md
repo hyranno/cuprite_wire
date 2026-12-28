@@ -2,8 +2,8 @@
 
 This document explains how to export a circuit described with cuprite_wire
 ([`circuits.md`](circuits.md)) as a KiCad 9 netlist (`.net`) for pcbnew, and its bill of materials
-(section 6). See [`doc/dev/kicad_netlist_format.md`](dev/kicad_netlist_format.md) for the file
-format itself. A complete example is in
+(section 6). How the netlist becomes a board there is in [`pcbnew.md`](pcbnew.md), and the file format
+itself in [`doc/dev/kicad_netlist_format.md`](dev/kicad_netlist_format.md). A complete example is in
 [`examples/kicad_rc_filter.rs`](https://github.com/hyranno/cuprite_wire/blob/main/examples/kicad_rc_filter.rs)
 (`cargo run --example kicad_rc_filter > rc_filter.net`).
 
@@ -66,7 +66,7 @@ fn kicad(&self) -> Option<KicadPartInfo> {
 - For hand-written parts, whether a pad number exists in the footprint is not checked (it would
   require reading the footprint libraries; `kicad_part!` does it). Run
   `cargo cuprite check-footprints` on the netlist
-  ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8).
+  ([`pcbnew.md`](pcbnew.md#2-checking-the-footprints) section 2).
 
 ## 3. UUIDs
 

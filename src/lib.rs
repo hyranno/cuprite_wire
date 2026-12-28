@@ -31,6 +31,7 @@
 //! | [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md) | parts, labels, subcircuits, errors ([`circuit`], [`parts`], [`subcircuit`]) |
 //! | [Circuits of several boards](https://github.com/hyranno/cuprite_wire/blob/main/doc/boards.md) | boards, the wiring between them, its ERC and simulation, a netlist per board ([`circuit::CircuitBuilder::instantiate_board`], [`circuit::Board`]) |
 //! | [Exporting a KiCad netlist](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_netlist_usage.md) | the netlist for pcbnew and the bill of materials ([`kicad`]) |
+//! | [Bringing a circuit into pcbnew](https://github.com/hyranno/cuprite_wire/blob/main/doc/pcbnew.md) | footprint libraries, importing again after a change, checking the board, `cargo cuprite` |
 //! | [Drawing a schematic](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md) | the circuit as an SVG drawn by netlist2svg, its symbols ([`schematic`]) |
 //! | [Generating parts from KiCad libraries](https://github.com/hyranno/cuprite_wire/blob/main/doc/kicad_part_macro.md) | [`kicad_part!`] and [`basic`] |
 //! | [Parts from SPICE models](https://github.com/hyranno/cuprite_wire/blob/main/doc/spice_part_macro.md) | [`spice_part!`], the `sim` block, dialects |

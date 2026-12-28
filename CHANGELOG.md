@@ -60,6 +60,8 @@ break the API).
   circuit is built anew for, which are not `Samples` of one netlist. The results are in the order of the cases, and an
   error (`CaseError`) or a panic tells the case.
 - The environment variable `CUPRITE_WIRE_MAX_RUNS` sets how many ngspice processes may run at the same time.
+- The guide `doc/pcbnew.md`: footprint libraries, importing a netlist again after a change, and checking the board
+  with `cargo cuprite`. Most of it was in `doc/getting_started.md` section 8.
 
 ### Changed
 
