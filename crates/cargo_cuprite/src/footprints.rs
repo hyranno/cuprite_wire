@@ -177,13 +177,13 @@ impl Library {
     /// The line of `fp-lib-table` for the copy in the directory `to`, given relative to that of the
     /// KiCad project.
     pub fn table_line(&self, to: &str) -> String {
-        let nickname = self.directory.trim_end_matches(".pretty");
+        let directory = &self.directory;
+        let nickname = directory.strip_suffix(".pretty").unwrap_or(directory);
         // Without the version, which would be out of date in the table after an update.
         let package = self.package.split(' ').next().unwrap_or_default();
         let separator = if to.is_empty() { "" } else { "/" };
         format!(
-            r#"  (lib (name "{nickname}")(type "KiCad")(uri "${{KIPRJMOD}}/{to}{separator}{}")(options "")(descr "From {package}"))"#,
-            self.directory
+            r#"  (lib (name "{nickname}")(type "KiCad")(uri "${{KIPRJMOD}}/{to}{separator}{directory}")(options "")(descr "From {package}"))"#
         )
     }
 }
@@ -386,6 +386,12 @@ mod tests {
              (options \"\")(descr \"From parts\"))"
         );
         assert!((library.table_line("")).contains("\"${KIPRJMOD}/parts.pretty\""));
+        // Only the last `.pretty` is not of the name.
+        let library = Library {
+            directory: "a.pretty.pretty".into(),
+            ..library
+        };
+        assert!((library.table_line("")).contains("(name \"a.pretty\")"));
     }
 
     /// The declaration of `cuprite_wire` itself, where it is developed.
