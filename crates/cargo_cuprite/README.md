@@ -26,8 +26,7 @@ nothing themselves.
 See
 [`doc/vendor_models.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/vendor_models.md#6-getting-the-models)
 section 6 for the models, and
-[`doc/getting_started.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/getting_started.md#8-into-pcbnew)
-section 8 for the footprints and the checks.
+[`doc/pcbnew.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/pcbnew.md) for the footprints and the checks.
 
 ## License
 

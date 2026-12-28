@@ -118,7 +118,7 @@ footprint given in the declaration, and a pin without a pad, or a pad without a 
 error (section 3). A footprint given with `with_footprint` is never read, neither when compiling nor
 by `to_kicad`: a name that does not exist, or a pad that is missing, is not an error there, and an
 exposed pad that the part does not have is left unconnected. `cargo cuprite check-footprints` finds
-all three in the netlist ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8): run it
+all three in the netlist ([`pcbnew.md`](pcbnew.md#2-checking-the-footprints) section 2): run it
 in CI. Use `with_footprint` only between footprints with the same pads (0603 and 0805 of a resistor),
 and declare another part for a package with other pads. The ratings (`ratings`) stay those of the
 declaration too; change them with `with_ratings`.
@@ -245,7 +245,7 @@ declaration too; change them with `with_ratings`.
   The symbol and `extra_pads` are checked against the list. Where the file is there, as on the machine of
   someone who has it, a list that differs from its pads is a compile error. Elsewhere nothing tells a wrong list
   or a misspelled name: run `cargo cuprite check-footprints`
-  ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8) where the footprint is.
+  ([`pcbnew.md`](pcbnew.md#2-checking-the-footprints) section 2) where the footprint is.
 - Not supported (compile error): power symbols (`power:GND`; use `NetLabel::global`).
 
 ## 4. Simulation (`spice()`)
@@ -497,7 +497,7 @@ constructor argument, the op-amps' models are inlined). They have typical rating
 check (`ratings`, [Verifying a Circuit in Tests](verification.md#7-ratings-and-stress)). To import
 their netlists into pcbnew, add `libs/footprints/cuprite_basic.pretty` to the footprint library table
 as `cuprite_basic`: `cargo cuprite footprints` copies it into the project
-([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8). The check scripts in `tools/`
+([`pcbnew.md`](pcbnew.md#1-footprint-libraries) section 1). The check scripts in `tools/`
 add it themselves.
 
 ## 8. Verifying

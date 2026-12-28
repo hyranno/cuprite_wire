@@ -252,7 +252,7 @@ they are looked up. Install it with `cargo install cargo-cuprite`, and run it in
 
 **Footprint libraries** in the crate are of use only where pcbnew finds them. Declare them in its
 `Cargo.toml`, so that `cargo cuprite footprints <directory>` copies them into the projects that use the
-crate ([`getting_started.md`](getting_started.md#8-into-pcbnew) section 8):
+crate ([`pcbnew.md`](pcbnew.md#1-footprint-libraries) section 1):
 
 ```toml
 [package.metadata.cuprite_wire]

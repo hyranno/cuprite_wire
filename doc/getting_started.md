@@ -323,79 +323,29 @@ the board, in a form that can be reviewed.
 cargo run > my_board.net
 ```
 
-1. Make the footprint libraries the netlist names known to pcbnew. The parts of
-   `cuprite_wire::basic` use the footprint library `cuprite_basic`, which is in the crate. Copy it
-   into the project, e.g. into `libs` beside the `.kicad_pro` file:
+1. Copy the footprint library of `cuprite_wire::basic` into the project, e.g. into `libs` beside the
+   `.kicad_pro` file, and add the lines the command prints to the `fp-lib-table` file there. The
+   footprint libraries of KiCad need nothing more.
 
    ```sh
    cargo install cargo-cuprite
    cargo cuprite footprints libs
    ```
-
-   This takes the library from the version of `cuprite_wire` that the project uses, and those that other
-   crates of parts declare. Add the lines it prints to the `fp-lib-table` file beside the `.kicad_pro`
-   file, or the directories in Preferences → Manage Footprint Libraries (Project Specific Libraries).
-   The paths are relative to the KiCad project, so the copies and the table can be committed. Run the
-   command again after an update of the crates: it replaces what changed, also changes of your own, and
-   warns of footprints the crates do not have. `cargo cuprite footprints --check libs` fails if the
-   copies differ, for CI. Footprints of the KiCad libraries need nothing more.
-
-   Up to version 0.8.0, `cuprite_wire` does not declare its library, and the command says so: copy
-   `libs/footprints/cuprite_basic.pretty` by hand, from this repository or the source that Cargo
-   downloaded (`~/.cargo/registry/src/*/cuprite_wire-<version>/`).
 2. Check that the footprints exist and have the pads the netlist uses:
 
    ```sh
    cargo cuprite check-footprints --footprints libs my_board.net
    ```
-
-   `--footprints` names the directory of the copies; libraries in it come before those of KiCad, which are
-   looked up as by `kicad_part!` (`KICAD10_FOOTPRINT_DIR`, `KICAD9_FOOTPRINT_DIR`, then
-   `/usr/share/kicad/footprints`; the variables may be in `[env]` of `.cargo/config.toml`). A footprint or
-   a pad that is missing is an error, and the command fails, for CI. A pad that no pin of the part is on,
-   such as a forgotten exposed pad, is a warning. It reads only the files, so KiCad need not be installed
-   if all the libraries are in `libs`.
 3. In pcbnew, open the board and import the netlist (File → Import → Netlist...).
 4. Place and route as usual.
 
-After a change of the circuit, export the netlist again and import it into the same board. pcbnew
-links each footprint to its component by UUID, so the footprints already placed keep their places,
-new ones are added and the nets are updated (removing footprints is an option of the import
-dialog). The UUIDs come from the instance names (section 4), not from the reference designators,
-which may be numbered differently after parts are added. To keep those too, e.g. for a board that is
-already made, see [`circuits.md`](circuits.md#41-references) section 4.1.
+After a change of the circuit, export the netlist again and import it into the same board. The footprints
+already placed keep their places, as pcbnew links them to the components by UUIDs that come from the
+instance names (section 4). `cargo cuprite check-board my_board.net my_board.kicad_pcb` fails if the
+board was not imported again, e.g. in CI.
 
-To find a board that was not imported again, e.g. in CI, compare it with the netlist:
-
-```sh
-cargo run > my_board.net
-cargo cuprite check-footprints --footprints libs my_board.net
-cargo cuprite check-board my_board.net my_board.kicad_pcb
-```
-
-`check-board` fails if a component is missing on the board, or is not in the netlist any more or excluded
-from the board in it, or if a reference, value, field, footprint, flag (DNP, exclude from BOM) or the
-net of a pad differs. An automatic net name that changed counts too: the import updates it. Where only
-references or automatic net names differ, as after a part was added before the others, they are listed at the
-end. Of the path of a SPICE model (`Sim.Library`) only the name of the file is compared. A
-footprint linked to no component is a warning; for one you added by hand, set
-"Not in schematic" in its properties, or make it a part of the circuit, as a mounting hole can be
-([`kicad_part_macro.md`](kicad_part_macro.md#3-pins-and-pads) section 3). The placement and the tracks are not checked;
-`kicad-cli pcb drc` does that. The board must be saved by KiCad 8 or newer.
-
-If an instance name changed, or that of a subcircuit, the footprints of the parts in it are no longer
-found by their UUIDs, and an import would add new ones to be placed again. `check-board` says which those
-are. Import once with "Link footprints using symbol references" selected in the dialog: the footprints
-with the same reference keep their places and get the new UUIDs. Make no other change that renumbers
-the parts before it. Copper zones follow the nets that are renamed with a subcircuit (`/a/X` to `/b/X`),
-but the net classes do not: `check-board` reads the project (`.kicad_pro`) beside the board, and warns of
-patterns of net classes that are for no net any more, whose clearances and widths DRC would no longer check.
-
-The footprint of a part removed from the circuit, or excluded from the board, stays there unless that
-option is on, but it is no longer linked to a component. If the part comes back in a later netlist,
-pcbnew adds a new footprint beside the old one, to be placed again. To leave a part unpopulated, keep
-it in the circuit and mark it with `.dnp()` ([`circuits.md`](circuits.md#21-overriding-an-instance)
-section 2.1): its footprint stays linked.
+[`pcbnew.md`](pcbnew.md) explains these commands, and what to do when an instance is renamed or a part is removed
+after the board was laid out.
 
 The netlist can also be written as a bill of materials in the
 format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)).
@@ -406,6 +356,7 @@ format of KiCad's BOM export ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#
 |---|---|
 | use more of the circuit description: labels, net names, generics, errors | [`circuits.md`](circuits.md) |
 | describe a product of several boards | [`boards.md`](boards.md) |
+| keep a board in pcbnew in step with the circuit, and check it in CI | [`pcbnew.md`](pcbnew.md) |
 | generate parts from KiCad or vendor libraries | [`kicad_part_macro.md`](kicad_part_macro.md), [`spice_part_macro.md`](spice_part_macro.md) |
 | configure ERC or understand a violation | [`erc.md`](erc.md) |
 | write test benches, analyses and simulator settings | [`spice_netlist_usage.md`](spice_netlist_usage.md) |

@@ -129,7 +129,8 @@ program or shim with this note.
 | [`doc/getting_started.md`](doc/getting_started.md) | **start here**: from an empty project to a netlist in pcbnew, with tests |
 | [`doc/circuits.md`](doc/circuits.md) | describing circuits: parts, labels, subcircuits, errors |
 | [`doc/boards.md`](doc/boards.md) | a product of several boards: wiring, ERC and simulation of the whole, a netlist per board |
-| [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew |
+| [`doc/kicad_netlist_usage.md`](doc/kicad_netlist_usage.md) | exporting a KiCad netlist for pcbnew, bill of materials |
+| [`doc/pcbnew.md`](doc/pcbnew.md) | the netlist in pcbnew: footprint libraries, importing again after a change, checking the board (`cargo-cuprite`) |
 | [`doc/kicad_part_macro.md`](doc/kicad_part_macro.md) | generating parts from KiCad symbols and footprints |
 | [`doc/spice_part_macro.md`](doc/spice_part_macro.md) | parts from SPICE models, dialects |
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
