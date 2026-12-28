@@ -244,7 +244,14 @@ impl SymbolLib {
         let mut properties: Vec<(String, String)> = Vec::new();
         for symbol in chain.iter().rev() {
             for property in symbol.children("property") {
-                let (Some(key), Some(value)) = (property.arg(0), property.arg(1)) else {
+                // `(property private "name" "value")` is a field that KiCad treats as others in the
+                // netlists. A field may also be named "private", in quotes.
+                let first = match property.args().first() {
+                    Some(Sexpr::Atom(keyword, _)) if keyword == "private" => 1,
+                    _ => 0,
+                };
+                let (Some(key), Some(value)) = (property.arg(first), property.arg(first + 1))
+                else {
                     continue;
                 };
                 match properties.iter_mut().find(|(k, _)| k == key) {
