@@ -35,8 +35,8 @@ use crate::{
         GROUND, SimulationError, SpiceNetlist,
         analysis::{OpResult, PartRef, Probe, ProbeError, SweepResult, SweepScale},
         measure::Signal,
-        netlist::{CircuitNodes, SimulatedPart},
-        terminals::{DEVICES, Terminal},
+        netlist::{CircuitNodes, SimulatedElement, SimulatedPart},
+        terminals::DEVICES,
         value::Sig,
     },
     trace::Trace,
@@ -396,6 +396,89 @@ impl ProbeSet {
         }
         index
     }
+
+    /// Adds the voltage of `node`, a node of `netlist`.
+    fn add_node(&mut self, netlist: &SpiceNetlist, node: &str) -> Result<NodeProbe, ProbeError> {
+        if node == GROUND {
+            Ok(None)
+        } else if node.contains('$') {
+            Err(ProbeError::UnsupportedNode {
+                net: netlist.net_of_node(node).unwrap_or(node).to_string(),
+                node: node.to_string(),
+            })
+        } else {
+            Ok(Some(self.add(Probe::node_voltage(node))))
+        }
+    }
+}
+
+/// The nodes to record for the voltage of `part` ([`CheckedPart::nodes`]).
+fn voltage_nodes(
+    set: &mut ProbeSet,
+    netlist: &SpiceNetlist,
+    part: &SimulatedPart,
+    elements: &[SimulatedElement<'_>],
+) -> Result<Vec<NodeProbe>, ProbeError> {
+    let names: BTreeSet<&str> = (elements.iter())
+        .flat_map(|element| element.nodes)
+        .chain(&part.unmodeled_nodes)
+        .map(String::as_str)
+        .collect();
+    (names.into_iter())
+        .map(|name| set.add_node(netlist, name))
+        .collect()
+}
+
+/// What to record for the power of `elements` ([`CheckedPart::power`]).
+fn power_terms(
+    set: &mut ProbeSet,
+    netlist: &SpiceNetlist,
+    elements: &[SimulatedElement<'_>],
+) -> Result<Vec<PowerTerm>, ProbeError> {
+    let mut terms = Vec::new();
+    for element in elements {
+        if !element.terminals.is_empty() {
+            for terminal in element.terminals {
+                // A current into the ground carries no power.
+                if let Some(node) = set.add_node(netlist, &terminal.net)? {
+                    let current = set.add(Probe::source_current(&terminal.source));
+                    terms.push(PowerTerm::Terminal { current, node });
+                }
+            }
+        } else if is_diode(element) {
+            let [anode, cathode] = [&element.nodes[0], &element.nodes[1]];
+            terms.push(PowerTerm::Diode {
+                current: set.add(Probe::device_parameter(element.name, "id")),
+                nodes: [
+                    set.add_node(netlist, anode)?,
+                    set.add_node(netlist, cathode)?,
+                ],
+            });
+        } else {
+            let power = set.add(Probe::device_parameter(element.name, "p"));
+            terms.push(PowerTerm::Resistor(power));
+        }
+    }
+    Ok(terms)
+}
+
+/// The currents to record of `elements` ([`CheckedPart::currents`]).
+fn element_currents(set: &mut ProbeSet, elements: &[SimulatedElement<'_>]) -> Vec<usize> {
+    let mut currents = Vec::new();
+    for element in elements {
+        if element.terminals.is_empty() {
+            let parameter = if is_diode(element) { "id" } else { "i" };
+            currents.push(set.add(Probe::device_parameter(element.name, parameter)));
+        } else {
+            let sources = element.terminals.iter().map(|terminal| &terminal.source);
+            currents.extend(sources.map(|source| set.add(Probe::source_current(source))));
+        }
+    }
+    currents
+}
+
+fn is_diode(element: &SimulatedElement<'_>) -> bool {
+    element.name.starts_with(['D', 'd'])
 }
 
 impl StressCheck {
@@ -466,24 +549,10 @@ impl StressCheck {
                 });
                 continue;
             }
-            let node = |set: &mut ProbeSet, node: &str| -> Result<NodeProbe, ProbeError> {
-                if node == GROUND {
-                    Ok(None)
-                } else if node.contains('$') {
-                    Err(ProbeError::UnsupportedNode {
-                        net: netlist.net_of_node(node).unwrap_or(node).to_string(),
-                        node: node.to_string(),
-                    })
-                } else {
-                    Ok(Some(set.add(Probe::node_voltage(node))))
-                }
-            };
-            let elements: Vec<(&str, &[String], &[Terminal])> = part
-                .elements
-                .clone()
+            let elements: Vec<SimulatedElement<'_>> = (part.elements.clone())
                 .map(|i| netlist.element_at(i))
                 .collect();
-            let device = |name: &str| name.chars().next().map(|c| c.to_ascii_uppercase());
+            let is_rated = |quantity| part.ratings.get(quantity).is_some();
             let mut checked = CheckedPart {
                 instance: part.instance.clone(),
                 ref_name: part.ref_name.clone(),
@@ -493,58 +562,14 @@ impl StressCheck {
                 power: Vec::new(),
                 currents: Vec::new(),
             };
-            if part.ratings.get(Quantity::Voltage).is_some() {
-                let mut names: Vec<&str> = elements
-                    .iter()
-                    .flat_map(|(_, nodes, _)| nodes.iter())
-                    .chain(&part.unmodeled_nodes)
-                    .map(String::as_str)
-                    .collect();
-                names.sort_unstable();
-                names.dedup();
-                for name in names {
-                    checked.nodes.push(node(&mut set, name)?);
-                }
+            if is_rated(Quantity::Voltage) {
+                checked.nodes = voltage_nodes(&mut set, netlist, part, &elements)?;
             }
-            if part.ratings.get(Quantity::Power).is_some() {
-                for (name, nodes, terminals) in &elements {
-                    if !terminals.is_empty() {
-                        for terminal in *terminals {
-                            // A current into the ground carries no power.
-                            if let Some(node) = node(&mut set, &terminal.net)? {
-                                let current = set.add(Probe::source_current(&terminal.source));
-                                checked.power.push(PowerTerm::Terminal { current, node });
-                            }
-                        }
-                        continue;
-                    }
-                    let term = if device(name) == Some('D') {
-                        PowerTerm::Diode {
-                            current: set.add(Probe::device_parameter(name, "id")),
-                            nodes: [node(&mut set, &nodes[0])?, node(&mut set, &nodes[1])?],
-                        }
-                    } else {
-                        PowerTerm::Resistor(set.add(Probe::device_parameter(name, "p")))
-                    };
-                    checked.power.push(term);
-                }
+            if is_rated(Quantity::Power) {
+                checked.power = power_terms(&mut set, netlist, &elements)?;
             }
-            if part.ratings.get(Quantity::Current).is_some()
-                || part.ratings.get(Quantity::RmsCurrent).is_some()
-            {
-                for (name, _, terminals) in &elements {
-                    if !terminals.is_empty() {
-                        let currents = terminals
-                            .iter()
-                            .map(|terminal| set.add(Probe::source_current(&terminal.source)));
-                        checked.currents.extend(currents);
-                        continue;
-                    }
-                    let parameter = if device(name) == Some('D') { "id" } else { "i" };
-                    checked
-                        .currents
-                        .push(set.add(Probe::device_parameter(name, parameter)));
-                }
+            if is_rated(Quantity::Current) || is_rated(Quantity::RmsCurrent) {
+                checked.currents = element_currents(&mut set, &elements);
             }
             parts.push(checked);
         }
