@@ -126,6 +126,15 @@ impl Pin {
     }
 }
 
+/// Where a pin of the library is.
+#[derive(Debug, Clone, PartialEq)]
+struct PlacedPin {
+    number: String,
+    /// As [`Pin::unit`].
+    unit: u32,
+    position: Position,
+}
+
 /// A symbol with its `extends` resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
@@ -140,6 +149,9 @@ pub struct Symbol {
     /// netlist): by unit, then by position in the unit (left to right, then top to bottom), then
     /// in file order.
     pub pins: Vec<Pin>,
+    /// Each pin of the library with its unit and position, for [`Symbol::stacked_pins`]: `pins` has
+    /// a pin that is in several units once.
+    placed: Vec<PlacedPin>,
     /// What KiCad appends to the reference of each unit, from unit 1: the unit's `unit_name`, or
     /// letters (`A`, `B`, ...). Empty for a symbol with a single unit.
     pub units: Vec<String>,
@@ -163,21 +175,31 @@ impl Symbol {
         crate::unique_by(&self.pins, |pin| pin.number.as_str())
     }
 
-    /// Groups of pin numbers placed at the same position in the same unit. KiCad connects such
-    /// stacked pins in the schematic, so they are connected inside the part.
+    /// Groups of pin numbers placed at the same position in the same unit, which also has the pins shared
+    /// by all units. KiCad connects such stacked pins in the schematic, so they are connected inside the
+    /// part.
     /// (These are pin numbers; the pads of a stacked pin notation are not listed here.)
     pub fn stacked_pins(&self) -> Vec<Vec<String>> {
-        let mut groups: BTreeMap<(u32, Position), Vec<String>> = BTreeMap::new();
-        for pin in &self.pins {
-            let group = groups.entry((pin.unit, pin.position())).or_default();
-            if !group.contains(&pin.number) {
-                group.push(pin.number.clone());
+        let mut stacks: BTreeMap<(u32, Position), Vec<String>> = BTreeMap::new();
+        for unit in 0..=self.units.len().max(1) as u32 {
+            for pin in self.placed.iter().filter(|p| p.unit == 0 || p.unit == unit) {
+                let stack = stacks.entry((unit, pin.position)).or_default();
+                if !stack.contains(&pin.number) {
+                    stack.push(pin.number.clone());
+                }
             }
         }
-        let mut groups: Vec<_> = groups
-            .into_values()
-            .filter(|group| group.len() > 1)
-            .collect();
+        // The stacks of several units may share pins, which connects them all.
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        for mut group in stacks.into_values().filter(|stack| stack.len() > 1) {
+            let (joined, others): (Vec<_>, Vec<_>) = (groups.into_iter())
+                .partition(|other| other.iter().any(|number| group.contains(number)));
+            group.extend(joined.into_iter().flatten());
+            group.sort_by(|a, b| natural_cmp(a, b));
+            group.dedup();
+            groups = others;
+            groups.push(group);
+        }
         groups.sort_by(|a, b| natural_cmp(&a[0], &b[0]));
         groups
     }
@@ -269,13 +291,14 @@ impl SymbolLib {
                 .unwrap_or(default)
         };
 
-        let pins = collect_pins(base, base_name)?;
+        let (pins, placed) = collect_pins(base, base_name)?;
         let units = collect_units(base, base_name)?;
         Ok(Symbol {
             name: name.to_string(),
             base_name: base_name.to_string(),
             properties,
             pins,
+            placed,
             units,
             power: chain.iter().any(|symbol| symbol.child("power").is_some()),
             exclude_from_sim: flag("exclude_from_sim", false),
@@ -293,8 +316,9 @@ impl SymbolLib {
 
 /// Collects the pins of the unit sub-symbols `<base>_<unit>_<style>`. Only body style 1
 /// (and 0, shared by all styles) is used: other styles (De Morgan) repeat the same pins.
-fn collect_pins(base: &Sexpr, base_name: &str) -> Result<Vec<Pin>, Error> {
+fn collect_pins(base: &Sexpr, base_name: &str) -> Result<(Vec<Pin>, Vec<PlacedPin>), Error> {
     let mut pins: Vec<Pin> = Vec::new();
+    let mut placed: Vec<PlacedPin> = Vec::new();
     for unit_symbol in base.children("symbol") {
         let (unit, style) = unit_and_style(unit_symbol, base_name)?;
         if style > 1 {
@@ -302,6 +326,11 @@ fn collect_pins(base: &Sexpr, base_name: &str) -> Result<Vec<Pin>, Error> {
         }
         for pin in unit_symbol.children("pin") {
             let pin = parse_pin(pin, unit)?;
+            placed.push(PlacedPin {
+                number: pin.number.clone(),
+                unit,
+                position: pin.position(),
+            });
             // The same number with the same name and type in several units (e.g. a shared supply
             // pin) is one pin, of the lowest of the units whatever their order in the file. With
             // another name or type, it is a duplicate pin of the pad(s).
@@ -337,7 +366,8 @@ fn collect_pins(base: &Sexpr, base_name: &str) -> Result<Vec<Pin>, Error> {
             .then(a.at.0.total_cmp(&b.at.0))
             .then(b.at.1.total_cmp(&a.at.1))
     });
-    Ok(pins)
+    placed.sort_by(|a, b| natural_cmp(&a.number, &b.number));
+    Ok((pins, placed))
 }
 
 /// The unit and body style of a unit sub-symbol `<base>_<unit>_<style>`.
@@ -661,6 +691,60 @@ mod tests {
         );
         assert!(symbol.stacked_pins().is_empty());
         assert_eq!(symbol.units, ["A", "B"]);
+    }
+
+    /// `private` is not the name of the field, unless it is in quotes.
+    #[test]
+    fn test_private_property() {
+        let lib = SymbolLib::parse(
+            r#"(kicad_symbol_lib (symbol "X"
+                 (property private "Sim.Device" "R" (at 0 0 0))
+                 (property "private" "yes" (at 0 0 0))
+                 (property private "Sim.Params" "r=4k7" (at 0 0 0)))
+               (symbol "Y" (extends "X") (property "Sim.Params" "r=1k" (at 0 0 0))))"#,
+        )
+        .unwrap();
+        let symbol = lib.symbol("X").unwrap();
+        assert_eq!(symbol.property("Sim.Device"), Some("R"));
+        assert_eq!(symbol.property("Sim.Params"), Some("r=4k7"));
+        assert_eq!(symbol.property("private"), Some("yes"));
+        assert_eq!(symbol.properties.len(), 3);
+        let derived = lib.symbol("Y").unwrap();
+        assert_eq!(derived.property("Sim.Params"), Some("r=1k"));
+    }
+
+    /// A pin shared by all units (unit 0), or repeated in several units, is stacked on the pins at its
+    /// place in each unit.
+    #[test]
+    fn test_stacked_pins_of_units() {
+        let stacked = |symbols: &str| {
+            let text = format!("(kicad_symbol_lib (symbol \"X\" {symbols}))");
+            let lib = SymbolLib::parse(&text).unwrap();
+            lib.symbol("X").unwrap().stacked_pins()
+        };
+        let shared = stacked(
+            r#"(symbol "X_0_1" (pin passive line (at 0 0 0) (name "V") (number "9")))
+               (symbol "X_1_1"
+                 (pin input line (at 0 0 0) (name "A") (number "1"))
+                 (pin input line (at 5 0 0) (name "B") (number "2")))
+               (symbol "X_2_1"
+                 (pin input line (at 0 0 0) (name "A") (number "3"))
+                 (pin input line (at 5 0 0) (name "B") (number "4")))"#,
+        );
+        assert_eq!(shared, [strings(&["1", "3", "9"])]);
+        let repeated = stacked(
+            r#"(symbol "X_1_1" (pin power_in line (at 0 9 0) (name "V") (number "9")))
+               (symbol "X_2_1"
+                 (pin power_in line (at 0 0 0) (name "V") (number "9"))
+                 (pin input line (at 0 0 0) (name "A") (number "3")))"#,
+        );
+        assert_eq!(repeated, [strings(&["3", "9"])]);
+        // The pins of two units at one place are not.
+        let apart = stacked(
+            r#"(symbol "X_1_1" (pin input line (at 0 0 0) (name "A") (number "1")))
+               (symbol "X_2_1" (pin input line (at 0 0 0) (name "A") (number "3")))"#,
+        );
+        assert!(apart.is_empty(), "{apart:?}");
     }
 
     #[test]
