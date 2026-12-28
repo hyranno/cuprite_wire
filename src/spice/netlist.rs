@@ -3,24 +3,22 @@
 //! See [SPICE Netlist Format](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/spice_netlist_format.md) for the format.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt, io,
     path::PathBuf,
     sync::Arc,
 };
 
 use cuprite_wire_kicad_lib::spice_lib::InnerGndPort;
-use petgraph::graph::NodeIndex;
 
 use crate::{
-    circuit::{Node, NodeOwners, NotOwned},
+    circuit::Node,
     error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, warn},
     naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
     spice::{
-        ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
-        SpiceProblem,
-        analysis::{Given, GivenPart, ProbeError},
+        NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
+        analysis::{GivenPart, ProbeError},
         library,
         location::{self, NodePart},
         model, spice_path,
@@ -32,10 +30,14 @@ use crate::{
     uncompared::Uncompared,
 };
 
+mod circuit_nodes;
+mod models;
 mod node_name;
 mod values;
 mod warnings;
 
+pub(crate) use circuit_nodes::CircuitNodes;
+use models::Models;
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
 use values::{TolerancedValue, find_value};
@@ -141,80 +143,6 @@ pub struct SpiceNetlist {
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
 
-/// The nets and the parts of the [`Node`]s of the circuit a [`SpiceNetlist`] was made from.
-#[derive(Debug)]
-pub(crate) struct CircuitNodes {
-    owners: Arc<NodeOwners>,
-    /// The nets with nodes of the outermost circuit.
-    nets: Vec<NodeNet>,
-    /// The index in `nets` of the net of each node of the outermost circuit that is on a net with
-    /// a part pin.
-    net_of: HashMap<NodeIndex, usize>,
-    /// The instance paths of the parts in the outermost circuit.
-    instances: Vec<String>,
-    /// The index in `instances` of the part of each pin.
-    instance_of: HashMap<NodeIndex, usize>,
-}
-
-#[derive(Debug)]
-struct NodeNet {
-    name: String,
-    /// The SPICE node name, if an element uses the net.
-    spice_node: Option<String>,
-}
-
-impl CircuitNodes {
-    /// The nets of `netlist`, with the SPICE node names `nodes` of those used by an element.
-    fn new(netlist: &Netlist, nodes: &BTreeMap<usize, String>) -> Self {
-        let mut nets = Vec::new();
-        let mut net_of = HashMap::new();
-        for (i, net) in netlist.nets.iter().enumerate() {
-            if net.circuit_nodes.is_empty() {
-                continue;
-            }
-            net_of.extend(net.circuit_nodes.iter().map(|&node| (node, nets.len())));
-            nets.push(NodeNet {
-                name: net.name.clone(),
-                spice_node: nodes.get(&i).cloned(),
-            });
-        }
-        let mut instances = Vec::new();
-        let mut instance_of = HashMap::new();
-        for component in &netlist.components {
-            if component.circuit_nodes.is_empty() {
-                continue;
-            }
-            let pins = component.circuit_nodes.iter();
-            instance_of.extend(pins.map(|&node| (node, instances.len())));
-            instances.push(component.instance_path());
-        }
-        CircuitNodes {
-            owners: Arc::clone(&netlist.node_owners),
-            nets,
-            net_of,
-            instances,
-            instance_of,
-        }
-    }
-
-    /// The name `part` is given by, or the instance path of the part with its nodes.
-    pub(crate) fn part_name<'a>(&'a self, part: &'a impl GivenPart) -> Result<&'a str, ProbeError> {
-        let nodes = match part.given() {
-            Given::Name(name) => return Ok(name),
-            Given::Nodes(nodes) => nodes,
-        };
-        let (_, node) = nodes.iter().next().ok_or(ProbeError::PartWithoutPins)?;
-        let index = self.owners.index_of(node).map_err(|reason| match reason {
-            NotOwned::Foreign => ProbeError::ForeignPart,
-            NotOwned::InSubcircuit => ProbeError::PartInSubcircuit,
-            NotOwned::AddedLater => ProbeError::PartAddedLater,
-        })?;
-        // A caller may have removed the component from the public field of the netlist.
-        let instance = (self.instance_of.get(&index)).ok_or(ProbeError::ForeignPart)?;
-        Ok(&self.instances[*instance])
-    }
-}
-
 /// A component with elements, for the stress check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SimulatedPart {
@@ -304,63 +232,6 @@ struct UnusedPins<'a> {
     pins: Vec<(String, usize)>,
     /// The indices of the lines of the component.
     lines: std::ops::Range<usize>,
-}
-
-/// The models used by the elements.
-#[derive(Default)]
-struct Models<'a> {
-    includes: BTreeSet<PathBuf>,
-    dialects: BTreeSet<(SpiceDialect, bool)>,
-    /// Lowercase name -> inline definition.
-    inline: BTreeMap<String, InlineModel<'a>>,
-    /// Lowercase name of an included model -> its elements with a floating node `GND`.
-    floating_gnd: BTreeMap<String, CircuitWarning>,
-}
-
-struct InlineModel<'a> {
-    name: String,
-    text: String,
-    /// The trace of the first component using it.
-    trace: &'a Trace,
-}
-
-impl<'a> Models<'a> {
-    /// Adds a model used by the component at `trace`. Reports an inline model defined
-    /// differently by another component.
-    fn add(&mut self, model: &ModelSource, trace: &'a Trace, errors: &mut Vec<CircuitError>) {
-        self.dialects
-            .insert((model.dialect(), matches!(model, ModelSource::Inline { .. })));
-        match model {
-            ModelSource::Include { path, .. } => {
-                self.includes.insert(path.clone());
-            }
-            ModelSource::Inline { name, text, .. } => {
-                let text = text.trim_end().to_string();
-                match self.inline.entry(name.to_ascii_lowercase()) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(InlineModel {
-                            name: name.clone(),
-                            text,
-                            trace,
-                        });
-                    }
-                    Entry::Occupied(entry) if entry.get().text != text => {
-                        errors.push(
-                            CircuitError::new(
-                                CircuitErrorKind::SpiceModelConflict { name: name.clone() },
-                                trace.clone(),
-                            )
-                            .with_note(
-                                "first defined by the part instantiated here",
-                                entry.get().trace.clone(),
-                            ),
-                        );
-                    }
-                    Entry::Occupied(_) => {}
-                }
-            }
-        }
-    }
 }
 
 /// Writes the line of an element: its name, its nodes and the arguments, if any.
@@ -1091,18 +962,7 @@ impl SpiceNetlist {
 
     /// The names of the net of `node` and of its SPICE node.
     pub(crate) fn find_node(&self, node: Node) -> Result<(&str, &str), ProbeError> {
-        let nodes = &self.circuit_nodes;
-        let index = nodes.owners.index_of(node).map_err(|reason| match reason {
-            NotOwned::Foreign => ProbeError::ForeignNode,
-            NotOwned::InSubcircuit => ProbeError::NodeInSubcircuit,
-            NotOwned::AddedLater => ProbeError::NodeAddedLater,
-        })?;
-        let net = (nodes.net_of.get(&index)).ok_or(ProbeError::NodeWithoutPins)?;
-        let net = &nodes.nets[*net];
-        match &net.spice_node {
-            Some(spice_node) => Ok((&net.name, spice_node)),
-            None => Err(ProbeError::UnknownNet(net.name.clone())),
-        }
+        self.circuit_nodes.find_node(node)
     }
 
     /// Where the node `node` of a message of ngspice is in the circuit, if it is known.
