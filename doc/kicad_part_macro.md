@@ -261,7 +261,7 @@ the same elements):
 | `Sim.Device` `R` `C` `L` | the value, or `Sim.Params` `r=` / `c=` / `l=` |
 | `Sim.Device` `V` `I` with `Sim.Type` `DC` (or none) | `DC <value>`, or `Sim.Params` `dc=`; `AC <ac> <ph>` with `ac=` / `ph=` |
 | `Sim.Device` `V` `I` with `Sim.Type` `SIN` `PULSE` `EXP` `AM` `SFFM` `PWL` | the waveform of `Sim.Params` (`SIN( 0 1 1k )`), as KiCad writes it (see below) |
-| `Sim.Device` `D`, `NPN` `PNP` (Gummel-Poon), `NMOS` `PMOS` (`VDMOS`, `MOS1`), `NJFET` `PJFET` (Shichman-Hodges) | a built-in model `.model __<TypeName>_<hash> <type> <Sim.Params>`, or the `.model` `Sim.Name` of `Sim.Library` |
+| `Sim.Device` `D`, `NPN` `PNP` (Gummel-Poon), `NMOS` `PMOS` (`VDMOS`, `MOS1`), `NJFET` `PJFET` (Shichman-Hodges) | a built-in model `.model __<TypeName>_<hash> <type> <Sim.Params>`, or the `.model` `Sim.Name` of `Sim.Library`. `m`, the number of parallel devices, is written on the element line; `m_` is the `m` of the `.model`, as in KiCad |
 | `Sim.Device` `SUBCKT` with `Sim.Library` and `Sim.Name` | `X` element with the `.subckt` and `Sim.Params` as parameters |
 | `Sim.Device` `IBIS` (KiCad 10) | the driver or receiver of a pin of an IBIS file (feature `ibis`; section 4.2) |
 

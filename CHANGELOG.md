@@ -115,6 +115,8 @@ break the API).
 - **Breaking:** the files that the body of a `.subckt` includes are read too: a missing one, and one that `files` of an
   `external` library does not declare, are errors when the part is compiled, and `sim_model: inline` is an error for such a
   `.subckt`, whose copy did not find the file. Their PSpice and LTspice constructs count for the dialect.
+- **Breaking:** a parameter given twice in the `Sim.Params` of a symbol (`dc=high dc=low`) is an error for every
+  `Sim.Device`, as it was for sources: the first or the last one counted, depending on the device.
 
 ### Fixed
 
@@ -149,6 +151,9 @@ break the API).
 - The ports of a `.subckt` line with parentheses or commas (`.subckt S1 (a b)`) were read with them, as `(a` and `b)`.
 - The device of a `.model` of a `VDMOS` with `pchan` at the start of a continuation line (`+pchan Vto=-2`) was `NMOS`, so that
   the correct `device: PMOS` was an error.
+- The parameter `m` in the `Sim.Params` of a built-in diode or transistor, the number of parallel devices, was written into the
+  `.model`, where ngspice ignored it or read it as the grading coefficient of the junction: `m=3` gave a third of the
+  current. It is now on the element line, and `m_` is the grading coefficient, as in KiCad.
 - A SPICE library in UTF-16, which ngspice cannot read, is an error that says so, not one about a missing `.subckt`.
 
 ## [0.10.0] - 2026-12-27
