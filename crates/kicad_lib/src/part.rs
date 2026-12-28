@@ -625,12 +625,16 @@ fn footprint(
             ),
         );
     }
-    for pad in &options.extra_pads {
+    for (i, pad) in options.extra_pads.iter().enumerate() {
+        let error = |message| err_at(ExtraPads, i, message);
         if symbol_pads.contains(pad.as_str()) {
-            return err(ExtraPads, format!("pad {pad:?} is a pin of the symbol"));
+            return error(format!("pad {pad:?} is a pin of the symbol"));
         }
         if !pads.has_pad(pad) {
-            return err(ExtraPads, format!("footprint {id} has no pad {pad:?}"));
+            return error(format!("footprint {id} has no pad {pad:?}"));
+        }
+        if options.extra_pads[..i].contains(pad) {
+            return error(format!("pad {pad:?} is listed twice"));
         }
     }
     let unlisted: Vec<&str> = pads

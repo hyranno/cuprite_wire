@@ -337,8 +337,9 @@ impl Parse for PartInput {
                         None
                     }
                     KicadPartKey::Kicad(KicadKey::ExtraPads) => {
-                        options.extra_pads = string_list(content)?.0;
-                        Some((OptionKey::ExtraPads, Vec::new()))
+                        let entries;
+                        (options.extra_pads, entries) = string_list(content)?;
+                        Some((OptionKey::ExtraPads, entries))
                     }
                     KicadPartKey::Kicad(KicadKey::FootprintPads) => {
                         let (pads, entries) = string_list(content)?;
