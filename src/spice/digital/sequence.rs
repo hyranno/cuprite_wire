@@ -85,16 +85,23 @@ impl DigitalSequence {
     }
 
     /// Appends UART frames (8 data bits, LSB first, no parity, 1 stop bit) sent back to back from
-    /// `start`, at `baud` bits per second. The line should be idle (`High`) before `start`.
+    /// `start`, at `baud` bits per second. The line is idle before `start`: `High`, or `HiZ` with a
+    /// pull-up on it.
     ///
     /// # Panics
-    /// If `baud` is not positive and finite, or `start` is negative, not finite, or before the
+    /// If the sequence is `Low` before a frame (the edge of the first start bit would be missing),
+    /// `baud` is not positive and finite, or `start` is negative, not finite, or before the
     /// last change.
     #[track_caller]
     pub fn uart(mut self, start: f64, baud: f64, bytes: &[u8]) -> Self {
         assert!(
             baud.is_finite() && baud > 0.0,
             "the baud rate must be positive: {baud}"
+        );
+        assert!(
+            bytes.is_empty() || self.final_level() != Level::Low,
+            "the line is Low before the UART frames, so that the first start bit has no edge: \
+             start the sequence with Level::High, or set it before {start} s"
         );
         let bit = 1.0 / baud;
         for (i, byte) in bytes.iter().enumerate() {
@@ -131,7 +138,10 @@ impl DigitalSequence {
                 self.push(begin, Level::High);
             }
             if duty < 1.0 {
-                self.push(begin + duty * period, Level::Low);
+                // The sum of a duty just below 1 may be rounded to after the start of the next
+                // period.
+                let end = start + (k + 1) as f64 * period;
+                self.push((begin + duty * period).min(end), Level::Low);
             }
         }
         self.push(start + cycles as f64 * period, Level::Low);
@@ -316,6 +326,25 @@ mod tests {
         assert_eq!(sequence.final_level(), Level::High);
     }
 
+    /// Without the edge of the first start bit, a receiver would read other bytes.
+    #[test]
+    #[should_panic(expected = "the line is Low before the UART frames")]
+    fn test_uart_after_low() {
+        let _ = DigitalSequence::new(Level::Low).uart(1.0, 10.0, b"A");
+    }
+
+    #[test]
+    fn test_uart_idle_lines() {
+        // A line with a pull-up, and one that is made idle first.
+        let open = DigitalSequence::new(Level::HiZ).uart(1.0, 10.0, b"A");
+        assert_eq!(open.events()[0], (1.0, Level::Low));
+        let idle = DigitalSequence::new(Level::Low).at(0.5, Level::High);
+        assert_eq!(idle.uart(1.0, 10.0, b"A").events()[1], (1.0, Level::Low));
+        // No frame, no start bit.
+        let low = DigitalSequence::new(Level::Low);
+        assert_eq!(low.clone().uart(1.0, 10.0, b""), low);
+    }
+
     #[test]
     fn test_pwm() {
         let sequence = DigitalSequence::new(Level::Low).pwm(0.0, 4.0, 0.25, 2);
@@ -332,6 +361,24 @@ mod tests {
         assert_eq!(full.events(), [(1.0, Level::High), (4.0, Level::Low)]);
         let none = DigitalSequence::new(Level::Low).pwm(1.0, 1.0, 0.0, 3);
         assert!(none.events().is_empty());
+    }
+
+    /// Rounding does not put the end of a pulse after the start of the next one.
+    #[test]
+    fn test_pwm_duty_just_below_one() {
+        let duty = (0..10).fold(0.0, |sum, _| sum + 0.1);
+        assert!(duty < 1.0);
+        for period in [1e-6, 1e-3] {
+            for start in [0.0, 1e-7] {
+                let sequence = DigitalSequence::new(Level::Low).pwm(start, period, duty, 20);
+                assert_eq!(sequence.final_level(), Level::Low);
+                assert_eq!(sequence.end_time(), start + 20.0 * period);
+                // The waveform has no repeated times.
+                let output = OutputCharacteristics::cmos(3.3);
+                let points = pwl(sequence.voltage_waveform(&output));
+                assert!(points.windows(2).all(|w| w[0].0 < w[1].0), "{points:?}");
+            }
+        }
     }
 
     #[test]

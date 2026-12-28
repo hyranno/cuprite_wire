@@ -410,9 +410,23 @@ Verified with ngspice 44.2:
   `to_spice` warns (`FloatingGnd`).
 - `dac_bridge` ignores a differential output (`[%vd(out ref)]`): its output is relative to the
   ground. cuprite_wire puts unity-gain `E` sources around the bridges instead.
+- `dac_bridge` ignores `t_rise` and `t_fall` if `out_low` is above `out_high`: with `out_low=12
+  out_high=-12 t_rise=0.2u` the output changes in about 1 ns. `DCosim` has the bridge make the negated
+  voltage then, and turns it back with the `E` source after it (`test_simulate_inverted_levels` in
+  `src/spice/xspice/tests.rs`).
 - `d_cosim` takes `NULL` for a missing port vector; an empty vector `[]` is an error
   (`Array connection must have at least one port`). Its model parameters are `simulation`,
   `sim_args`, `lib_args`, `delay`, `queue_size` and `irreversible`.
+- The strings of a `d_cosim` model (`simulation`, `sim_args`, `lib_args`) do not reach it as they are written,
+  though they are quoted: uppercase ASCII letters become lowercase; an empty string is left out; `%`, `<`,
+  `>`, `~` and `[` are strings of their own (`"a<b"` gives `a`, `<` and `b`); `(`, `)` and mostly `=` and `,` only
+  separate (`"(p)"` gives `p`); and `]` ends the array, with a warning about the rest. The run succeeds with
+  all of these. A space, `{`, `'`, `a,b` and `a=b` with names are errors (`Cannot compute substitute`). The other printable ASCII characters
+  and non-ASCII ones arrive. `DCosim` refuses all that do not (`string_problem` in `src/spice/xspice.rs`; those that
+  arrive are checked by `test_simulate_arguments`).
+- The files of the other code models (`state_file` of `d_state`, `input_file` of `d_source`, `file` of `filesource`
+  and `table2d`) are read with their uppercase letters, spaces and all others but `'`, `=` and `{`, which are
+  errors.
 - A model with `method = Normal` and no inputs is still stepped at every time point, with
   `vtime` set to the time it may advance to.
 
@@ -476,6 +490,11 @@ Verified with ngspice 44.2:
 - `meas` and `wrdata` work on the **current plot** (the last analysis run).
   Running `op` and then `meas ac ...` fails (`measure limited to tran, dc, sp, or ac analysis`);
   measure right after each analysis, or switch with `setplot`.
+- `ac lin 2 100 200` computes 100 Hz only, without a message (`No. of Data Rows : 1`); `ac lin 3` and more
+  are right, and so is `noise lin 2`. `Ac::linear` with 2 points writes `ac lin 3` and leaves out the
+  frequency in the middle. With the same start and stop, `ac lin` computes one point whatever the number.
+- `dc V1 0 1 3`, whose step is larger than the range, computes the start only, without a message.
+  `Dc::new` refuses it.
 - Branch currents are available only for voltage sources (`i(V1)`, vector `v1#branch`).
   To measure a current elsewhere, insert a 0 V source in series.
 - `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
@@ -674,6 +693,11 @@ Verified with ngspice 44.2:
   verilator_shim.cpp` and links `verilator_shim.o verilated.o verilated_threads.o Vlng__ALL.a` with
   `g++ --shared`. The shim numbers the bits of each port from its most significant bit, inouts after
   the outputs, and sets bits with `1 << n` on `int`, so ports wider than 32 bits do not work.
+- Verilator changes the names of ports in `Vlng.h`: the second of two `_` in a row, a character other than an ASCII
+  letter, digit or `_`, and a digit at the start become `__0` and two hexadecimal digits (`a__b` is
+  `a___05Fb`, `a$b` is `a__024b`, `é` is `__0c3__0a9`), and a keyword of C++ gets the prefix `__SYM__`
+  (`__SYM__delete`, with the warning `SYMRSVDWORD`, an error without `-Wno-fatal` or `-Wno-SYMRSVDWORD`).
+  `read_ports` in `src/spice/xspice/verilator.rs` changes them back.
 - Icarus Verilog through `ivlng.so` does not work with Debian trixie's packages: the `ivlng.so` of
   ngspice 44.2 has no dynamic symbols (`d_cosim` reports `undefined symbol: Cosim_setup`), and the
   `iverilog` 12 package has no `libvvp.so`, which the shim loads.

@@ -92,6 +92,30 @@ fn test_ground_node() {
     assert_eq!(deck.initial_condition(gnd, 1.0).unwrap_err(), ground);
 }
 
+/// The voltage between two nodes of one net is always 0, also under two names.
+#[test]
+fn test_voltage_between_nodes_of_one_net() {
+    let (mut c, input, out) = divider();
+    let other = c.instantiate_part(Resistor0603::new("1k"));
+    c.connect(other.p1, out);
+    c.label(other.p2, NetLabel::global("GND"));
+    c.sim_alias(out, "MID");
+    let deck = deck(&c);
+    let net = "Net-(R1-Pad2)";
+    let same = |p: &str, n: &str| {
+        Err(ProbeError::SameNet {
+            p: p.into(),
+            n: n.into(),
+        })
+    };
+    assert_eq!(deck.voltage_between(out, out), same(net, net));
+    assert_eq!(deck.voltage_between(out, other.p1), same(net, net));
+    assert_eq!(deck.voltage_between("/MID", out), same("/MID", net));
+    assert!(deck.voltage_between(input, out).is_ok());
+    let message = deck.voltage_between("/MID", out).unwrap_err().to_string();
+    assert!(message.contains("name the same net"), "{message}");
+}
+
 /// A net that [`SpiceOptions::ground_net`] connects to the ground.
 #[test]
 fn test_node_on_ground_net_of_options() {

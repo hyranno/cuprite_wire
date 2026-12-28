@@ -278,7 +278,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `ProbeError`.
 - **Probes** come from the deck, which checks the nets: `voltage`, `voltage_between` and
   `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
-  uses, the ground alone, a node with `$` (ngspice reads it as a variable even in quotes) or an
+  uses, the ground alone, a voltage between two nodes of one net, a node with `$` (ngspice reads it as a variable even in quotes) or an
   unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
   `device_parameter` probes a parameter of a device (`p` and `i` of a resistor, `id` of a diode,
   `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
@@ -509,11 +509,13 @@ let read = input.decode(result.scale(), result.get(&rx)?);
 ```
 
 - `DigitalSequence`: an initial `Level` (`Low`, `High`, `HiZ`) and the times it changes
-  (`.at(time, level)`, non-decreasing times). `.uart(start, baud, bytes)` appends 8N1 frames,
+  (`.at(time, level)`, non-decreasing times). `.uart(start, baud, bytes)` appends 8N1 frames
+  (on a line that is not `Low`),
   `.pwm(start, period, duty, cycles)` a PWM signal. `level_at(time)` reads it back.
 - `OutputCharacteristics`: `low` / `high` voltages (`V_OL` / `V_OH`), output `resistance`,
   `rise_time` / `fall_time`. Edges are linear over the whole swing (0-100 %, 1.25 times a
   10-90 % datasheet value); an edge cut short by the next change starts from where it was.
+  `low` may be above `high` (RS-232); `rise_time` is that of the edge to `high`.
   Resistance and edge times must be positive: ideal steps make the simulation fail to converge.
   `cmos(vdd)` gives placeholder values (50 ohm, 2 ns); take the real ones from the datasheet.
 - `DigitalDriver::new(output, sequence)` (pins `out`, `gnd`; `XDRV1`) is written as a subcircuit

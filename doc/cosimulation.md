@@ -757,11 +757,16 @@ let counter = bench.instantiate_part(Named("counter", counter));
 - Each input has the load of its `InputCharacteristics` and an `adc_bridge` at its thresholds
   (`in_low` = `threshold_low`, `in_high` = `threshold_high`; between them the model sees the unknown
   state, without hysteresis). Each output has a `dac_bridge` from `low` to `high` with the rise and
-  fall times (unknown is the middle), behind the output resistance.
+  fall times (unknown is the middle), behind the output resistance. If `low` is above `high`, as at an
+  RS-232 pin, the bridge makes the negated voltage and `ED_<pin>` turns it back.
 - Voltages are relative to the `gnd` pin: the bridges work against the ground, so they are connected
   through unity-gain sources (`EI_<pin>`, `ED_<pin>`).
 - `with_delay(seconds)` sets the delay of the model's outputs (`delay`, 1 ns by default),
   `with_lib_args` the arguments of the library's shim (`lib_args`). Paths must be absolute.
+- ngspice changes the arguments and the path of the library, also within quotes: uppercase ASCII letters become
+  lowercase, an empty argument is left out, and a space or one of ``"%'(),<=>[]{~`` splits it. `DCosim` panics
+  for these. Write `width:8` instead of `width=8`, pass the name of a file with the values, or give the path of a
+  link to the library.
 - The model runs at the time points of the analysis and at its input events: a model that changes
   its outputs by itself (an internal clock) does so at the next time point, so give the analysis a
   time step fine enough for it.
@@ -791,7 +796,9 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   cache directory (`$XDG_CACHE_HOME`, else `~/.cache`, else the system temporary directory;
   `cache_dir` to change it). The libraries built there are loaded into the process, so on Unix
   the cache directory is created with mode `0700`, and one that is writable by the group or
-  others, or (on Linux) belongs to another user, is rejected (`VerilatorError::Io`). The files
+  others, or (on Linux) belongs to another user, is rejected (`VerilatorError::Io`). So is one whose
+  path ngspice would change (section 6), such as `/home/Me/.cache`: set `cache_dir` to a path in
+  lowercase, which may be a link. The files
   Verilator read in besides the sources (`` `include ``, `-y`, `-v`, `-f`) are recorded with their
   size and modification time, and a change to them rebuilds the design.
 - Relative paths (the sources, `shim_dir`, `cache_dir` and paths in the arguments) are resolved
@@ -799,7 +806,8 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
 - A failed step returns `VerilatorError::Command` with the log, and keeps its build directory;
   other errors remove it.
 - Ports are taken in the order of their declaration; a port of several bits gives a pin per bit,
-  `<name>_<bit>` from the most significant bit. `model.inputs()` / `model.outputs()` list them, to
+  `<name>_<bit>` from the most significant bit. A character that a pin name cannot have is written as
+  `__0` and its code (`a__024b` for the port `a$b`). `model.inputs()` / `model.outputs()` list them, to
   build a `DCosim` with other characteristics per pin. Inout ports, ports wider than 32 bits and
   ports whose pins are not valid pin names of the part (`gnd`, `ref`, or a scalar `q_0` next to a
   bus `q`) are not supported (`VerilatorError::Ports`).

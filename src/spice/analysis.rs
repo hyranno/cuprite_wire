@@ -137,6 +137,13 @@ pub enum ProbeError {
     /// The net is the ground, the reference of the other voltages (0 V; ngspice has no vector
     /// for it).
     Ground(String),
+    /// The voltage between two nodes is asked for, which are on one net: it is always 0.
+    SameNet {
+        /// The net of the positive node, or the name it was given by.
+        p: String,
+        /// The net of the negative node, or the name it was given by.
+        n: String,
+    },
     /// ngspice cannot refer to the node in a command: `$` starts a variable there, even in quotes.
     UnsupportedNode {
         /// The net.
@@ -226,6 +233,14 @@ impl fmt::Display for ProbeError {
                     "the net {net:?} is the ground, the reference of the voltages"
                 )
             }
+            ProbeError::SameNet { p, n } if p == n => write!(
+                f,
+                "both nodes are on the net {p:?}: the voltage between them is always 0"
+            ),
+            ProbeError::SameNet { p, n } => write!(
+                f,
+                "{p:?} and {n:?} name the same net: the voltage between them is always 0"
+            ),
             ProbeError::UnsupportedNode { net, node } => write!(
                 f,
                 "the node {node:?} of the net {net:?} cannot be probed: ngspice reads `$` in \
@@ -268,26 +283,33 @@ impl SpiceDeck {
     /// # Errors
     /// If no element uses the net, it is the ground, or its node cannot be probed.
     pub fn voltage(&self, net: impl NetRef) -> Result<Probe, ProbeError> {
-        Ok(Probe::node_voltage(&self.probed_node(net)?))
+        Ok(Probe::node_voltage(&self.probed_node(&net)?))
     }
 
     /// The voltage of `p` against `n`, `v(<p>)-v(<n>)`. Either may be the ground.
     /// Each is a node of the circuit or the name of a net ([`NetRef`]).
     ///
     /// # Errors
-    /// If no element uses one of the nets, both are the ground, or a node cannot be probed.
+    /// If no element uses one of the nets, both are the ground or the same net (also under two
+    /// names), or a node cannot be probed.
     pub fn voltage_between(&self, p: impl NetRef, n: impl NetRef) -> Result<Probe, ProbeError> {
         let or_ground = |node| match node {
             Ok(node) => Ok(Some(node)),
             Err(ProbeError::Ground(_)) => Ok(None),
             Err(e) => Err(e),
         };
-        let nodes = match (self.probed_node(p), self.probed_node(n)) {
+        let nodes = match (self.probed_node(&p), self.probed_node(&n)) {
             (Err(ground @ ProbeError::Ground(_)), Err(ProbeError::Ground(_))) => {
                 return Err(ground);
             }
             (p, n) => [or_ground(p)?, or_ground(n)?],
         };
+        if nodes[0] == nodes[1] {
+            return Err(ProbeError::SameNet {
+                p: p.find_in(self.netlist())?.0.to_string(),
+                n: n.find_in(self.netlist())?.0.to_string(),
+            });
+        }
         let expression = match &nodes {
             [Some(p), Some(n)] => format!("{}-{}", node_voltage(p), node_voltage(n)),
             [Some(p), None] => node_voltage(p),
@@ -415,7 +437,7 @@ impl SpiceDeck {
     pub fn initial_condition(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".ic {}={}",
-            node_voltage(&self.probed_node(net)?),
+            node_voltage(&self.probed_node(&net)?),
             spice_number(volts)
         );
         Ok(self.directive(line))
@@ -434,14 +456,14 @@ impl SpiceDeck {
     pub fn nodeset(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".nodeset {}={}",
-            node_voltage(&self.probed_node(net)?),
+            node_voltage(&self.probed_node(&net)?),
             spice_number(volts)
         );
         Ok(self.directive(line))
     }
 
     /// The node of `net`, which a probe can refer to.
-    fn probed_node(&self, net: impl NetRef) -> Result<String, ProbeError> {
+    fn probed_node(&self, net: &impl NetRef) -> Result<String, ProbeError> {
         let (net, node) = net.find_in(self.netlist())?;
         if node == GROUND {
             Err(ProbeError::Ground(net.to_string()))
@@ -780,8 +802,9 @@ impl Dc {
     /// Sweeps the value of `source` from `start` to `stop` by `step`.
     ///
     /// # Panics
-    /// If a value is not finite, `step` is 0, or `step` goes away from `stop` (ngspice would
-    /// write no points).
+    /// If a value is not finite, `step` is 0, `step` goes away from `stop` (ngspice would write no
+    /// points), or `step` is larger than the range (ngspice would write `start` only). With `stop`
+    /// equal to `start`, any step gives the one point.
     #[track_caller]
     pub fn new(source: &Source, start: f64, stop: f64, step: f64) -> Self {
         assert!(
@@ -789,6 +812,13 @@ impl Dc {
                 && step != 0.0
                 && (stop - start) * step >= 0.0,
             "a DC sweep must go from {start} to {stop} by a finite step toward the stop: {step}"
+        );
+        // ngspice takes a point this far beyond the stop as the stop.
+        let tolerance = 1e3 * f64::EPSILON;
+        assert!(
+            start == stop || step.abs() <= (stop - start).abs() + tolerance,
+            "the step {step} of a DC sweep is larger than its range from {start} to {stop}, so \
+             that it would have only the point {start}"
         );
         Dc {
             source: source.element.clone(),
@@ -859,6 +889,10 @@ impl FrequencySweep {
             stop,
         }
     }
+
+    fn is_two_points(&self) -> bool {
+        self.variation == "lin" && self.points == 2
+    }
 }
 
 impl fmt::Display for FrequencySweep {
@@ -908,7 +942,11 @@ impl Ac {
         Ac::new("oct", points, start, stop)
     }
 
-    /// `points` frequencies in all, evenly spaced from `start` to `stop` hertz.
+    /// `points` frequencies in all, evenly spaced from `start` to `stop` hertz (only one if they
+    /// are equal).
+    ///
+    /// For 2 points, ngspice computes 3 and the one in the middle is left out of the [`AcResult`],
+    /// since `ac lin 2` of ngspice computes `start` only. A `meas` after the analysis sees all 3.
     ///
     /// # Panics
     /// If `points` is 0, `start` is negative, or `stop` is not finite or is below `start`.
@@ -925,7 +963,12 @@ impl sealed::Sealed for Ac {
         self.probes.id
     }
     fn command(&self) -> String {
-        format!("ac {}", self.sweep)
+        let mut sweep = self.sweep.clone();
+        if self.sweep.is_two_points() {
+            // `ac lin 2` computes the start only (`noise lin 2` both); `read` drops the middle.
+            sweep.points = 3;
+        }
+        format!("ac {sweep}")
     }
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
@@ -933,7 +976,13 @@ impl sealed::Sealed for Ac {
     fn complex(&self) -> bool {
         true
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> AcResult {
+    fn read(&self, mut columns: Vec<Vec<f64>>) -> AcResult {
+        if self.sweep.is_two_points() {
+            // One row if the start and the stop are the same.
+            for column in columns.iter_mut().filter(|column| column.len() == 3) {
+                column.remove(1);
+            }
+        }
         let mut columns = columns.into_iter();
         let frequency = columns.next().unwrap_or_default();
         let mut values = Vec::new();
@@ -1508,6 +1557,8 @@ mod tests {
         assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, 0.0))));
         assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, -0.1))));
         assert!(panics(&|| drop(Dc::new(&source, 0.0, f64::NAN, 0.1))));
+        assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, 3.0))));
+        assert!(panics(&|| drop(Dc::new(&source, 1.0, 0.0, -1.1))));
         assert!(panics(&|| drop(Ac::decade(0, 1.0, 1e3))));
         assert!(panics(&|| drop(Ac::decade(10, 0.0, 1e3))));
         assert!(panics(&|| drop(Ac::octave(10, f64::NAN, 1e3))));
@@ -1531,6 +1582,8 @@ mod tests {
         drop(Ac::linear(5, 0.0, 10.0));
         drop(Ac::decade(5, 10.0, 10.0));
         drop(Dc::new(&source, 1.0, 0.0, -0.1));
+        drop(Dc::new(&source, 1.0, 1.0, 3.0));
+        drop(Dc::new(&source, 0.0, 0.3, 0.1 + 0.2));
         drop(Tran::new(1e-6, 1e-3).with_start(0.0).with_max_step(1e-7));
     }
 }

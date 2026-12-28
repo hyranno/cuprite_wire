@@ -111,10 +111,82 @@ fn test_relative_library() {
     let _ = DCosim::new("libx.so");
 }
 
+/// The arguments and paths that ngspice would change are refused, which it mostly does without a
+/// message.
 #[test]
-#[should_panic(expected = "cannot be written in a model")]
-fn test_quote_in_argument() {
-    let _ = DCosim::new(LIBRARY).with_sim_args(["a\"b"]);
+fn test_strings_that_ngspice_changes() {
+    let problem = |make: &dyn Fn() -> DCosim| {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).err()?;
+        Some(panic.downcast_ref::<String>().unwrap().clone())
+    };
+    let sim = |arg: &str| problem(&|| DCosim::new(LIBRARY).with_sim_args(["x", arg]));
+    let lib = |arg: &str| problem(&|| DCosim::new(LIBRARY).with_lib_args(["x", arg]));
+    assert!(sim("Abc").unwrap().contains("'A' to lowercase"));
+    assert!(sim("").unwrap().contains("empty string"));
+    assert!(sim("a\nb").unwrap().contains("control character"));
+    for c in "\"%'(),<=>[]{~ ".chars() {
+        let arg = format!("a{c}b");
+        let message = sim(&arg).unwrap_or_else(|| panic!("{arg:?} is taken"));
+        assert!(
+            message.contains(&format!("does not read {c:?}")),
+            "{message}"
+        );
+        assert_eq!(lib(&arg), Some(message.replace("simulation", "library")));
+    }
+    let path = |dir: &str| problem(&|| DCosim::new(LIBRARY.replace("lib/", dir)));
+    assert_eq!(path("lib/"), None);
+    assert!(path("my lib/").unwrap().contains("a link to it"));
+    assert_eq!(
+        path("Lib/").is_some(),
+        !cfg!(any(windows, target_os = "macos"))
+    );
+}
+
+/// The other arguments reach the model as they are, from a library whose path has them too.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "builds code models with gcc, supported on Linux only"
+)]
+fn test_simulate_arguments() {
+    let (dir, library) = build_library("arguments");
+    let args = [
+        "design.vvp",
+        "1e-6",
+        "-5",
+        "null",
+        "a/b//c",
+        "width:8",
+        "!#$&*+-./",
+        ":;?@\\^_`|}",
+        "é",
+    ];
+    let linked = dir.join("!#$&*+-.:;?@\\^_`|}é");
+    std::fs::create_dir(&linked).unwrap();
+    let linked = linked.join("libarguments.so");
+    std::fs::copy(&library, &linked).unwrap();
+    let mut bench = CircuitBuilder::new();
+    let model = bench.instantiate_part(
+        DCosim::new(&linked)
+            .with_sim_args(args)
+            .with_lib_args(args)
+            .output("q", OutputCharacteristics::cmos(3.3)),
+    );
+    let load = bench.instantiate_part(DigitalLoad::new(InputCharacteristics::cmos(3.3)));
+    bench.connect(model["q"], load[DigitalLoad::IN]);
+    bench.label(model[DCosim::GND], NetLabel::global("GND"));
+    bench.label(load[DigitalLoad::GND], NetLabel::global("GND"));
+    let deck = deck_of(&bench);
+    let tran = Tran::new(1e-6, 2e-6).probe(&deck.voltage(model["q"]).unwrap());
+    let sim = deck.analysis(&tran).run().unwrap();
+    let printed: Vec<&str> = (sim.log().lines())
+        .filter(|line| line.starts_with("sim <") || line.starts_with("lib <"))
+        .collect();
+    let expected: Vec<String> = ["sim", "lib"]
+        .iter()
+        .flat_map(|kind| args.iter().map(move |arg| format!("{kind} <{arg}>")))
+        .collect();
+    assert_eq!(printed, expected, "{}", sim.log());
 }
 
 /// The C inverter between a driver and a load, with the device's `gnd` 1 V above the ground:
@@ -167,6 +239,71 @@ fn test_simulate_inverter() {
         // The delay of the bridges and the model (1 ns each) and the edges.
         assert!(out.0 > edge.0 && out.0 - edge.0 < 10e-9, "{out:?} {edge:?}");
     }
+}
+
+/// The bridge of an output whose `low` is above its `high` makes the negated voltage, since
+/// `dac_bridge` ignores the edge times otherwise.
+#[test]
+fn test_subcircuit_inverted_levels() {
+    let mut output = OutputCharacteristics::cmos(3.3);
+    (output.low, output.high) = (5.0, 0.0);
+    let (_, text) = DCosim::new(LIBRARY).output("q", output).subcircuit();
+    assert!(
+        text.contains("dac_bridge( out_low=-5 out_high=0 out_undef=-2.5 "),
+        "{text}"
+    );
+    assert!(text.contains("ED_q q#d ref q#ao 0 -1\n"), "{text}");
+}
+
+/// The edges of an RS-232 output, 12 V for `Low` and -12 V for `High`, take their times: the rise
+/// time to `High` and the fall time to `Low`.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "builds code models with gcc, supported on Linux only"
+)]
+fn test_simulate_inverted_levels() {
+    let (_dir, library) = build_library("inverter");
+    let mut output = OutputCharacteristics::cmos(3.3).with_edges(0.4e-6, 0.1e-6);
+    (output.low, output.high) = (12.0, -12.0);
+    let mut bench = CircuitBuilder::new();
+    let driver = bench.instantiate_part(DigitalDriver::new(
+        OutputCharacteristics::cmos(3.3),
+        DigitalSequence::new(Level::Low)
+            .at(2e-6, Level::High)
+            .at(4e-6, Level::Low),
+    ));
+    let inverter = bench.instantiate_part(
+        DCosim::new(&library)
+            .input("a", InputCharacteristics::cmos(3.3))
+            .output("y", output),
+    );
+    let load = bench.instantiate_part(DigitalLoad::new(InputCharacteristics::cmos(3.3)));
+    bench.connect(driver[DigitalDriver::OUT], inverter["a"]);
+    bench.connect(inverter["y"], load[DigitalLoad::IN]);
+    for gnd in [
+        driver[DigitalDriver::GND],
+        inverter[DCosim::GND],
+        load[DigitalLoad::GND],
+    ] {
+        bench.label(gnd, NetLabel::global("GND"));
+    }
+    let deck = deck_of(&bench);
+    let probe = deck.voltage(inverter["y"]).unwrap();
+    let tran = Tran::new(5e-9, 6e-6).with_max_step(5e-9).probe(&probe);
+    let result = deck.analysis(&tran).run().unwrap().result(&tran).unwrap();
+    // The first time after `from` at which the voltage is on the other side of `level`.
+    let y = result.get(&probe).unwrap();
+    let crossing = |from: f64, level: f64| {
+        let start = result.scale().partition_point(|&t| t < from);
+        let i = (start..y.len()).find(|&i| (y[i] > level) != (y[start] > level));
+        result.scale()[i.expect("the output changes")]
+    };
+    // At `High` (-12 V) before 2 us, `Low` until 4 us. Half of the swing, from 6 V to -6 V.
+    let fall = crossing(2e-6, 6.0) - crossing(2e-6, -6.0);
+    let rise = crossing(4e-6, -6.0) - crossing(4e-6, 6.0);
+    assert!((fall - 0.05e-6).abs() < 0.012e-6, "{fall}");
+    assert!((rise - 0.2e-6).abs() < 0.012e-6, "{rise}");
 }
 
 /// A model without inputs, configured by its simulation argument: a 250 kHz oscillator.
@@ -400,6 +537,70 @@ fn test_verilator_missing_program() {
         message.contains("Linux only"),
         cfg!(not(target_os = "linux")),
         "{message}"
+    );
+}
+
+/// A cache directory whose path ngspice changes is reported before the build; a link to it can be
+/// used.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Verilator builds are supported on Linux only"
+)]
+fn test_verilator_uppercase_cache_dir() {
+    let dir = test_dir("uppercase");
+    let source = write_buffer(&dir);
+    let cache = dir.join("Cache");
+    let build = |cache: &Path| Verilator::new([&source]).cache_dir(cache).build();
+    let message = build(&cache).unwrap_err().to_string();
+    assert!(
+        message.contains("'C' to lowercase") && message.contains("`cache_dir`"),
+        "{message}"
+    );
+    assert!(!cache.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, symlink};
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&cache)
+            .unwrap();
+        let link = dir.join("link");
+        symlink(&cache, &link).unwrap();
+        assert!(build(&link).unwrap().library().starts_with(&link));
+    }
+}
+
+/// The pins have the names of the ports in the Verilog source, which Verilator changes in C++. The
+/// shim is compiled with those of C++.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Verilator builds are supported on Linux only"
+)]
+fn test_verilator_encoded_port_names() {
+    let dir = test_dir("names");
+    let source = dir.join("names.v");
+    std::fs::write(
+        &source,
+        "module names(input a__b, input a$b, input delete, output [1:0] y__o);\n  \
+         assign y__o = {a__b & a$b, delete};\nendmodule\n",
+    )
+    .unwrap();
+    let model = Verilator::new([&source])
+        .arg("-Wno-SYMRSVDWORD")
+        .cache_dir(dir.join("cache"))
+        .build()
+        .unwrap();
+    let names: Vec<&str> = model.inputs().iter().map(|port| &*port.name).collect();
+    assert_eq!(names, ["a__b", "a$b", "delete"]);
+    let part = model.part(
+        &InputCharacteristics::cmos(3.3),
+        &OutputCharacteristics::cmos(3.3),
+    );
+    assert_eq!(
+        part.pin_ids(),
+        ["a__b", "a__024b", "delete", "y__o_1", "y__o_0", "gnd"]
     );
 }
 

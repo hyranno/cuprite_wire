@@ -95,6 +95,18 @@ break the API).
   instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
 - `Ngspice::run` runs at most as many ngspice processes at the same time as there are CPUs, over all threads of
   the process; further runs wait. Tests running in parallel that each ran `Samples` started up to the square of that.
+- **Breaking:** `Dc::new` panics if the step is larger than the range (0 to 1 V by 3 V), of which ngspice computes
+  the start only without a message.
+- **Breaking:** `SpiceDeck::voltage_between` is an error (`ProbeError::SameNet`) if both nodes are on one net, also
+  under two names: it was a probe that is always 0.
+- **Breaking:** `DigitalSequence::uart` panics if the sequence is `Low` before the first frame, whose start bit then had
+  no edge: a receiver read other bytes. A sequence that is `HiZ` is taken, for a line with a pull-up.
+- `InputCharacteristics::decode` panics with the reason for a negative time (the scale of a DC sweep) and a voltage
+  that is not finite, also where they led to no level change or to the panic of `DigitalSequence::push`.
+- **Breaking:** `DCosim::new`, `with_sim_args` and `with_lib_args` panic for a path or an argument that ngspice does not pass
+  on as it is: with an uppercase ASCII letter (`Abc` arrived as `abc`; allowed in paths on Windows and macOS), a space or one of
+  ``"%'(),<=>[]{~`` (`x=8` arrived as `x` and `8`), or an empty argument, which was left out. Most of these ran without a message.
+  `Verilator::build` returns an error for such a cache directory, from which ngspice could not load the library.
 
 ### Fixed
 
@@ -113,6 +125,13 @@ break the API).
   (`Invalid hitboxes for scanline constraint calculation`), since the bidirectional pins are drawn on the right, and
   netlistsvg fails on them too. The guide now uses the skin without the compaction of the layout,
   with which netlist2svg draws them.
+- `Ac::linear` with 2 points computed only the first, as `ac lin 2` of ngspice does without a message.
+- The rise and fall times of an `OutputCharacteristics` whose `low` is above its `high` (an RS-232 output) were
+  exchanged in `DigitalDriver` and `CosimDevice`, and ignored in `DCosim`, whose output was a step.
+- `DigitalSequence::pwm` panicked for a duty just below 1, such as 0.1 added 10 times, since the end of a pulse was
+  rounded to after the start of the next one.
+- The pins of a `Verilator` design and `Port::name` had the names that Verilator gives the ports in C++ where they
+  differ from the Verilog source: the port `a__b` was the pin `a___05Fb`, and `delete` was `__SYM__delete`.
 
 ## [0.10.0] - 2026-12-27
 
