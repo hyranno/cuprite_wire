@@ -53,9 +53,9 @@ pub enum Quantity {
     /// and at its peak over a DC sweep, where each point is a steady state. The peak at the
     /// terminals includes the power that charges the capacitances of the element.
     Power,
-    /// The voltage across the part, in volts: the highest voltage of the nodes of its elements
-    /// minus the lowest (the voltage between the pins of a two-pin part, the supply span of an
-    /// IC), compared at its peak.
+    /// The voltage across the part, in volts: the highest voltage of its pins minus the lowest (the
+    /// voltage between the pins of a two-pin part, the supply span of an IC), compared at its peak. The
+    /// pins that its model leaves out count too, if their nets are simulated.
     Voltage,
     /// The current through the part, in amperes: the largest magnitude of the current of its
     /// elements (`R`, `C`, `L` or `D`) and of the terminals of its transistors (`Q`, `M`, `J`,
@@ -341,7 +341,7 @@ struct CheckedPart {
     ref_name: String,
     trace: Trace,
     ratings: Ratings,
-    /// The nodes of the elements, for the voltage.
+    /// The nodes of the elements and of the pins that they do not have, for the voltage.
     nodes: Vec<NodeProbe>,
     power: Vec<PowerTerm>,
     /// The currents of the elements, or of their terminals.
@@ -496,7 +496,9 @@ impl StressCheck {
             if part.ratings.get(Quantity::Voltage).is_some() {
                 let mut names: Vec<&str> = elements
                     .iter()
-                    .flat_map(|(_, nodes, _)| nodes.iter().map(String::as_str))
+                    .flat_map(|(_, nodes, _)| nodes.iter())
+                    .chain(&part.unmodeled_nodes)
+                    .map(String::as_str)
                     .collect();
                 names.sort_unstable();
                 names.dedup();

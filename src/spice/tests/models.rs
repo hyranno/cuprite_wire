@@ -6,8 +6,8 @@ use crate::{
     naming::NetLabel,
     parts::{Overridden, Part, PartExt},
     spice::{
-        IndependentSource, ModelDevice, ModelSource, Ngspice, SpiceDeck, SpiceElement,
-        SpiceNetlist, SpicePartInfo,
+        IndependentSource, ModelDevice, ModelSource, Ngspice, SpiceDeck, SpiceDialect,
+        SpiceElement, SpiceNetlist, SpicePartInfo,
         analysis::Op,
         temp_dir::TempDir,
         variation::{Adjustment, Parameter, Samples, Tolerance, Variation},
@@ -206,6 +206,34 @@ fn test_dialect() {
     let translated = mode("Is={IF(1>0,1n,1u)}");
     assert_eq!((plain.0, translated.0), (Some("ps"), Some("psa")));
     assert_near(&[plain.1, translated.1], &[0.358, 0.358]);
+}
+
+/// The copy of a model that ngspice translates for its type or parameters keeps the dialect of the
+/// library.
+#[test]
+fn test_dialect_of_translated_models() {
+    let dir = TempDir::new("translated_models").unwrap();
+    let file = dir.path().join("models.lib");
+    let library = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        ModelSource::include(&file)
+    };
+    // The ideal diode of LTspice: 0.4 V and 100 ohms at 1 mA.
+    let source =
+        library(".model dm D(Ron=1 Roff=1G Vfwd=0.4)\n").with_dialect(SpiceDialect::Ltspice);
+    let ideal = part([diode("dm").with_model(source)]).with_model_params([("Ron", "100")]);
+    let ideal = netlist([ideal]);
+    assert_eq!(ideal.ngbehavior(), Some("lta"));
+    let (voltages, warnings) = simulate(&ideal, 1);
+    assert_near(&voltages, &[0.5]);
+    assert_eq!(warnings, [""; 0]);
+
+    // The switch of PSpice, closed by its own voltage through 1 kohm.
+    let source = library(".model sw VSWITCH(Ron=1 Roff=1G Von=-1 Voff=-2)\n").pspice();
+    let switch = SpiceElement::new('S', ["1", "2", "1", "2"], "sw").with_model(source);
+    let switch = netlist([part([switch]).with_model_params([("Ron", "300")])]);
+    assert_eq!(switch.ngbehavior(), Some("psa"));
+    assert_near(&simulate(&switch, 1).0, &[0.3]);
 }
 
 #[test]

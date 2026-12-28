@@ -669,3 +669,41 @@ fn test_stress_of_behavioral() {
         "{report}"
     );
 }
+
+/// The voltage counts the pins that the model leaves out: 12 V on the supply of an op-amp of 5.5 V whose model
+/// has only its signals.
+#[test]
+fn test_voltage_of_pins_not_in_the_model() {
+    use crate::{basic::OpAmpSot23, spice::devices::BehavioralModel};
+
+    let lines = || BehavioralModel::new(["E1 out 0 in_p in_n 1e5"]);
+    let voltage = |model: BehavioralModel, simulated: bool| {
+        let mut c = CircuitBuilder::new();
+        let v = c.instantiate_part(IndependentSource::voltage(12.0));
+        let amp = OpAmpSot23::new("LMV321").with_behavioral(model);
+        let amp = c.instantiate_part(Named("amp", amp));
+        let load = c.instantiate_part(Resistor("1k"));
+        if simulated {
+            c.connect(amp.vcc, v.p);
+        }
+        c.connect(amp.in_n, amp.out);
+        c.connect(amp.out, load["1"]);
+        for node in [amp.vee, amp.in_p, load["2"], v.n] {
+            c.label(node, NetLabel::global("GND"));
+        }
+        let netlist = spice_netlist(&c);
+        let check = StressCheck::new(&netlist).unwrap();
+        let op = Op::new().probes(check.probes());
+        let sim = netlist.deck().analysis(&op).run().unwrap();
+        let report = check.report_op(&sim.result(&op).unwrap()).unwrap();
+        let item = report.get(&amp, Quantity::Voltage).unwrap();
+        assert_eq!(item.passed(), item.value < 5.5);
+        item.value
+    };
+    assert!(close(voltage(lines(), true), 12.0, 1e-6));
+    // That the simulation does not need the pin says nothing about its rating.
+    let ignored = lines().with_ignored_pins(["vcc"]);
+    assert!(close(voltage(ignored, true), 12.0, 1e-6));
+    // The net of the pin has no element, so it has no voltage.
+    assert!(voltage(lines(), false).abs() < 1e-3);
+}

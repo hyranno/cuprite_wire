@@ -769,6 +769,7 @@ fn without_params_keyword(token: &str) -> Option<&str> {
 pub struct ModelStatement {
     text: String,
     name: Range<usize>,
+    model_type: Range<usize>,
     /// The ranges of the name and of the value of each `name=value`.
     params: Vec<(Range<usize>, Range<usize>)>,
     /// Where a parameter is added: before the first `)`, as ngspice 44.2 ignores those after it for some
@@ -786,8 +787,7 @@ impl ModelStatement {
             return None;
         }
         let name = words.word("")?;
-        // The type.
-        words.word("(")?;
+        let model_type = words.word("(")?;
         let mut params = Vec::new();
         while let Some(param) = words.word("=(),") {
             if words.skip("=") {
@@ -801,6 +801,7 @@ impl ModelStatement {
         let end = text[..end].trim_end().len();
         Some(ModelStatement {
             name,
+            model_type,
             params,
             end,
             text,
@@ -869,17 +870,36 @@ impl ModelStatement {
     }
 
     /// Whether it has something that ngspice reads only in the compatibility mode of a dialect: a
-    /// [`DialectHint`], or a temperature parameter of PSpice (`T_MEASURED`), which ngspice 44.2
-    /// renames in its PSpice mode and ignores with a warning in the others.
+    /// [`DialectHint`], a temperature parameter of PSpice (`T_MEASURED`), which ngspice 44.2
+    /// renames in its PSpice mode and ignores with a warning in the others, a switch of PSpice (`VSWITCH`),
+    /// or an ideal diode of LTspice (`D(Ron=1 Vfwd=0.4)`), which is a plain diode in the others.
     pub fn needs_dialect(&self) -> bool {
+        let is_one_of =
+            |word: &str, words: &[&str]| words.iter().any(|w| w.eq_ignore_ascii_case(word));
+        let has_param = |names: &[&str]| self.params().any(|(name, _)| is_one_of(name, names));
+        let model_type = &self.text[self.model_type.clone()];
         SpiceLib::parse(&self.text).is_ok_and(|lib| !lib.hints.is_empty())
-            || (self.params()).any(|(name, _)| {
-                PSPICE_TEMPERATURES
-                    .iter()
-                    .any(|param| name.eq_ignore_ascii_case(param))
-            })
+            || is_one_of(model_type, &PSPICE_SWITCHES)
+            || has_param(&PSPICE_TEMPERATURES)
+            || (model_type.eq_ignore_ascii_case("d") && has_param(&LTSPICE_IDEAL_DIODE))
     }
 }
+
+/// The types of PSpice's `.model` that ngspice translates.
+const PSPICE_SWITCHES: [&str; 2] = ["vswitch", "iswitch"];
+
+/// The parameters that make a diode of LTspice an ideal one, each on its own.
+const LTSPICE_IDEAL_DIODE: [&str; 9] = [
+    "ron",
+    "roff",
+    "vfwd",
+    "vrev",
+    "rrev",
+    "ilimit",
+    "revilimit",
+    "epsilon",
+    "revepsilon",
+];
 
 /// The temperature parameters of PSpice's `.model`.
 const PSPICE_TEMPERATURES: [&str; 4] = ["t_abs", "t_measured", "t_rel_global", "t_rel_local"];
@@ -1513,6 +1533,20 @@ R1 a b 1k
         assert!(needs(".model M D(Is={IF(1>0,1n,1u)})"));
         assert!(needs(".model M D(Is=1n T_Measured=100)"));
         assert!(!needs(".model M D(Is=1n TNOM=100)"));
+        for param in [
+            "Ron=1",
+            "ROFF=1G",
+            "Vfwd=0.4",
+            "Vrev=5",
+            "Epsilon=0.1",
+            "Ilimit=2",
+        ] {
+            assert!(needs(&format!(".model M D({param})")), "{param}");
+        }
+        assert!(!needs(".model M VDMOS(Ron=1)"));
+        assert!(!needs(".model M SW(Ron=1 Roff=1G)"));
+        assert!(needs(".model M vswitch(Ron=1 Von=3)"));
+        assert!(needs(".model M ISWITCH (Ron=1 Ion=3)"));
     }
 
     #[test]

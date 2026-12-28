@@ -393,7 +393,8 @@ pub trait PartExt: IntoPart + Sized {
     /// The part simulated by SPICE lines written in place, which name its pins by their pin IDs, instead
     /// of its own SPICE description: the lines (an array, a `Vec` or a slice), or a
     /// [`BehavioralModel`] with parameters. It is a [`PartExt::with_spice`] with a subcircuit of the
-    /// lines, so what is said there about the ratings applies, all of which can be checked.
+    /// lines, so what is said there about the ratings applies, all of which can be checked: the voltage also
+    /// counts the pins that no line names.
     ///
     /// ```
     /// use cuprite_wire::{basic::Inductor0603, circuit::CircuitBuilder, parts::PartExt};

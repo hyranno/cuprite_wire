@@ -186,7 +186,7 @@ Analyses and stimuli belong to the test, not to the circuit:
     to a simulated part, `to_spice` warns (`UnusedPinsConnected`, section 4.2); declare it with
     `with_ignored_pins` of the `BehavioralModel` or the `Behavioral` where that is intended. A pin counts as
     named if its ID is a word anywhere in the lines, in any case, except as the name of an element or in a
-    comment: a value `2` hides that the pin `2` is missing. A line cannot name a pin ID such as `IN+`,
+    comment: a value `2` (but not `1e-2`) hides that the pin `2` is missing. A line cannot name a pin ID such as `IN+`,
     which panics: give the pin another ID with `pins`
     ([`kicad_part_macro.md`](kicad_part_macro.md#3-pins-and-pads) section 3).
   - Digital stimuli in `cuprite_wire::spice::digital` (section 3.4), and drivers and receivers of
@@ -230,8 +230,9 @@ Analyses and stimuli belong to the test, not to the circuit:
   be read are errors (`InvalidModelParams`, section 4.2). Whether the type of the model has a parameter of this name is
   known only to ngspice, which ignores another one with a warning (`Simulation::warnings`: `unrecognized parameter
   (vtoo) - ignored`).
-  A copy that uses PSpice's functions or `T_MEASURED` makes ngspice read the whole deck in its PSpice mode, as
-  an inline model does (section 2).
+  A copy that uses PSpice's functions, `T_MEASURED` or `VSWITCH`, or the ideal diode of LTspice
+  (`D(Ron=... Vfwd=...)`), makes ngspice read the whole deck in the mode of the library's dialect, as an inline
+  model does (section 2).
 - Add analyses to a `SpiceDeck`: typed analyses with `analysis(&a)` (section 3.1), `directive(...)`
   for dot lines (`.options`, `.ic`, `.tran`) and `control([...])` for ngspice front-end commands.
   The `.control` block starts with `set filetype=ascii`, `set wr_singlescale`, `set wr_vecnames` and

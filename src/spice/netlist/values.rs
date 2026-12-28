@@ -248,7 +248,8 @@ fn locate(
             (token, String::new(), *text)
         }
         Parameter::Named(name) => {
-            let argument = tokens.iter().enumerate().find_map(|(i, t)| {
+            // ngspice uses the last of several.
+            let argument = tokens.iter().enumerate().rev().find_map(|(i, t)| {
                 let (key, value) = t.split_once('=')?;
                 key.eq_ignore_ascii_case(name)
                     .then(|| (i, format!("{key}="), value))

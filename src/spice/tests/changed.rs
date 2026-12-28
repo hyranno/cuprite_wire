@@ -113,6 +113,17 @@ fn test_parameters() {
     assert_eq!(line(&changed, "R1"), "R1 A 0 1k r=5");
 }
 
+/// ngspice uses the last of several values of a parameter.
+#[test]
+fn test_parameter_given_twice() {
+    let part = subcircuit("load r=1k r=2k").with_param_tolerance("r", Tolerance::percent(10.0));
+    let netlist = netlist_of(part);
+    let changed = netlist.with_changed("/part", named("r"), 3e3).unwrap();
+    assert_eq!(line(&changed, "X1"), "X1 A 0 load r=1k r=3000");
+    let varied = netlist.vary(&Variation::new().with("/part", named("r"), 1.1));
+    assert_eq!(line(&varied, "X1"), "X1 A 0 load r=1k r=2200");
+}
+
 /// The constants of the macros name the parameters of an included or inline model.
 #[test]
 fn test_parameter_of_op_amp() {

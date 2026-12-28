@@ -883,7 +883,7 @@ println!("{power}"); // R3 (/r_sense): power 0.0412 W on average is 16 % of the 
 | Quantity | What is compared | Elements |
 |---|---|---|
 | `Power` (W) | the average over the window (the peak for a `Dc` sweep) of the power of the elements: `@r[p]` of a resistor, the current times the voltage of a diode, the sum over the terminals of their current times their voltage for the others | `R`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
-| `Voltage` (V) | the peak of the highest node voltage of the elements minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
+| `Voltage` (V) | the peak of the highest voltage of the pins minus the lowest: the voltage between the pins of a two-pin part (the reverse voltage of a diode), the supply span of an IC | any |
 | `Current` (A) | the peak of the largest magnitude of the current of the elements, or of their terminals | `R`, `C`, `L`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
 | `RmsCurrent` (A) | the RMS over the window (the peak for a `Dc` sweep) of the current of the element, or the terminal, where it is the largest | `R`, `C`, `L`, `D`; `Q`, `M`, `J`, `Z`, `S`, `X` |
 
@@ -910,8 +910,9 @@ The parts of `cuprite_wire::basic` have **typical** ratings, which a real part m
 
 A rating of a quantity that an element of the part does not have, such as the power of a capacitor
 or the current of a source, is reported by `to_spice` as `InvalidRating` with the trace of the part. The
-voltage works for any part, from the nodes of its elements; a pin the model leaves out
-(`with_unused_pins`, `with_ignored_pins`) is not part of it.
+voltage works for any part. It counts the pins that the model leaves out too (`with_unused_pins`,
+`with_ignored_pins`, those that no line of a `with_behavioral` names), such as a supply that a simple model of an
+op-amp does not need, if an element of another part is on their net. Pins of the type `no_connect` do not count.
 
 The ratings are those of the part, not of its model: they stay when `with_spice` or `with_behavioral`
 ([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) replaces the SPICE description of an

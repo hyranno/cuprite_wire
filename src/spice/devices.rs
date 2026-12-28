@@ -781,7 +781,8 @@ impl BehavioralModel {
 }
 
 /// The words of `line` that may be nodes, in lowercase: without comments and the name of the
-/// element. A `.` is part of a word, so that `1.5` is not the pin `1`.
+/// element. A `.` is part of a word, so that `1.5` is not the pin `1`, and so is the sign of an exponent, so that
+/// `1e-3` is not the pin `3`.
 fn words(line: &str) -> Vec<String> {
     if is_comment_line(line) {
         return Vec::new();
@@ -792,11 +793,29 @@ fn words(line: &str) -> Vec<String> {
     } else {
         line
     };
-    nodes
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect()
+    let mut words = vec![String::new()];
+    for c in nodes.chars().map(|c| c.to_ascii_lowercase()) {
+        let word = words.last_mut().expect("there is one from the start");
+        if c.is_ascii_alphanumeric() || c == '_' || c == '.' || (is_sign(c) && ends_in_e(word)) {
+            word.push(c);
+        } else if !word.is_empty() {
+            words.push(String::new());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+fn is_sign(c: char) -> bool {
+    c == '+' || c == '-'
+}
+
+/// Whether `word`, in lowercase, is a number up to the `e` of its exponent.
+fn ends_in_e(word: &str) -> bool {
+    word.strip_suffix('e').is_some_and(|number| {
+        number.contains(|c: char| c.is_ascii_digit())
+            && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+    })
 }
 
 impl<L: Into<String>, const N: usize> From<[L; N]> for BehavioralModel {
@@ -1049,6 +1068,11 @@ mod tests {
             ("R1 1 0 1k ; inp", vec!["1"]),
             ("R1 1 0 1k $ inp", vec!["1"]),
             ("R1 inp_a 0 1k", vec![]),
+            // The exponent of a number is a part of it, but an operator is not.
+            ("G1 inp 0 ref 0 1e-2", vec!["inp", "ref"]),
+            ("G1 inp 0 ref 0 {1.5E+2}", vec!["inp", "ref"]),
+            ("B1 inp 0 V={k1e-2}", vec!["2", "inp"]),
+            ("B1 inp 0 V={3-2}", vec!["2", "inp"]),
         ] {
             assert_eq!(
                 ports(&["1", "2", "inp", "ref"], &[line]),

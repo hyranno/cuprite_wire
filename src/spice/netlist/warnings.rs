@@ -244,6 +244,19 @@ pub(super) fn unused_pins(
         .collect()
 }
 
+/// The pins of `component` that its model does not have (`unused` or `ignored`), for the voltages of the
+/// stress check: not those without a connection inside the part.
+pub(super) fn unmodeled_pins<'a>(
+    component: &Component,
+    unused: &'a [String],
+    ignored: &'a [String],
+) -> Vec<&'a str> {
+    (unused.iter().chain(ignored))
+        .map(String::as_str)
+        .filter(|pin| component.pin_type(pin) != PinType::NoConnect)
+        .collect()
+}
+
 /// The warning about `component` marked DNP but simulated, unless its SPICE description is given
 /// for the instance.
 pub(super) fn simulated_dnp(component: &Component) -> Option<CircuitWarning> {
