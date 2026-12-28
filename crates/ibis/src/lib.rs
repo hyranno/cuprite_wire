@@ -206,11 +206,13 @@ impl Component {
             .find(|d| d.pin == pin || d.inv_pin == pin)
     }
 
-    /// The `[Series Pin Mapping]` between the two pins, in either order.
+    /// The first row of `[Series Pin Mapping]` between the two pins, in either order. The
+    /// specification allows several rows for the same pins, whose models are in parallel;
+    /// [`IbisFile::series_model`] is an error for them.
     pub fn series_pin_mapping(&self, pin1: &str, pin2: &str) -> Option<&SeriesPinMapping> {
         self.series_pin_mappings
             .iter()
-            .find(|m| (m.pin1 == pin1 && m.pin2 == pin2) || (m.pin1 == pin2 && m.pin2 == pin1))
+            .find(|m| m.joins(pin1, pin2))
     }
 }
 
@@ -265,6 +267,13 @@ pub struct SeriesPinMapping {
     pub model: String,
     /// `function_table_group` of a series switch, if given.
     pub function_table_group: Option<String>,
+}
+
+impl SeriesPinMapping {
+    /// Whether it is between the two pins, in either order.
+    fn joins(&self, pin1: &str, pin2: &str) -> bool {
+        (self.pin1 == pin1 && self.pin2 == pin2) || (self.pin1 == pin2 && self.pin2 == pin1)
+    }
 }
 
 /// The default package parasitics of a component (`[Package]`), for pins without their own.

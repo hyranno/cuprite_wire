@@ -178,7 +178,8 @@ let vdiff = rx.vdiff().unwrap(); // high above +vdiff, low below -vdiff
 - A `Series` model that `[Series Pin Mapping]` puts between the two pins of the pair, such as an
   on-die 100 ohm termination, is part of both the driver and the receiver (`termination()`;
   `with_termination` adds one to a pair made with `new`). It connects the pins outside their
-  packages. `IbisSeries::of_pins(&file, component, pin1, pin2, corner)` / `IbisSeries::new(&model,
+  packages. Several rows between the same pins, whose models are in parallel, are an error.
+  `IbisSeries::of_pins(&file, component, pin1, pin2, corner)` / `IbisSeries::new(&model,
   corner)` (pins `a`, `b`; `XSER1`) is such a model as a part of its own: `[R Series]`,
   `[L Series]` with `[Rl Series]`, and `[C Series]` with `[Lc Series]` and `[Rc Series]`, in
   parallel.

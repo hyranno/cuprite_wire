@@ -51,6 +51,18 @@ pub enum LookupError {
         /// The second pin.
         pin2: String,
     },
+    /// Several rows of `[Series Pin Mapping]` join the pins: their models are in parallel, which
+    /// is not supported.
+    SeveralSeriesPinMappings {
+        /// The component.
+        component: String,
+        /// The first pin.
+        pin1: String,
+        /// The second pin.
+        pin2: String,
+        /// The models or `[Model Selector]`s of the rows, in the order of the file.
+        models: Vec<String>,
+    },
 }
 
 impl fmt::Display for LookupError {
@@ -82,6 +94,17 @@ impl fmt::Display for LookupError {
             } => write!(
                 f,
                 "component `{component}` has no [Series Pin Mapping] between pins `{pin1}` and `{pin2}`"
+            ),
+            LookupError::SeveralSeriesPinMappings {
+                component,
+                pin1,
+                pin2,
+                models,
+            } => write!(
+                f,
+                "component `{component}` has several rows of [Series Pin Mapping] between pins \
+                 `{pin1}` and `{pin2}` (models `{}`), which are not supported",
+                models.join("`, `")
             ),
         }
     }
@@ -144,7 +167,7 @@ impl IbisFile {
     /// `pin2` (in either order), `None` if no row joins them.
     ///
     /// # Errors
-    /// If the row names a model the file does not have.
+    /// If the row names a model the file does not have, or several rows join the pins.
     pub fn series_model<'a>(
         &'a self,
         component: &Component,
@@ -154,6 +177,20 @@ impl IbisFile {
         let Some(mapping) = component.series_pin_mapping(pin1, pin2) else {
             return Ok(None);
         };
+        let models: Vec<String> = component
+            .series_pin_mappings
+            .iter()
+            .filter(|m| m.joins(pin1, pin2))
+            .map(|m| m.model.clone())
+            .collect();
+        if models.len() > 1 {
+            return Err(LookupError::SeveralSeriesPinMappings {
+                component: component.name.clone(),
+                pin1: pin1.to_string(),
+                pin2: pin2.to_string(),
+                models,
+            });
+        }
         self.pin_model(&mapping.model, None)
             .map(Some)
             .map_err(|error| LookupError::Model {
