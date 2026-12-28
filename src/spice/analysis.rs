@@ -780,8 +780,9 @@ impl Dc {
     /// Sweeps the value of `source` from `start` to `stop` by `step`.
     ///
     /// # Panics
-    /// If a value is not finite, `step` is 0, or `step` goes away from `stop` (ngspice would
-    /// write no points).
+    /// If a value is not finite, `step` is 0, `step` goes away from `stop` (ngspice would write no
+    /// points), or `step` is larger than the range (ngspice would write `start` only). With `stop`
+    /// equal to `start`, any step gives the one point.
     #[track_caller]
     pub fn new(source: &Source, start: f64, stop: f64, step: f64) -> Self {
         assert!(
@@ -789,6 +790,13 @@ impl Dc {
                 && step != 0.0
                 && (stop - start) * step >= 0.0,
             "a DC sweep must go from {start} to {stop} by a finite step toward the stop: {step}"
+        );
+        // ngspice takes a point this far beyond the stop as the stop.
+        let tolerance = 1e3 * f64::EPSILON;
+        assert!(
+            start == stop || step.abs() <= (stop - start).abs() + tolerance,
+            "the step {step} of a DC sweep is larger than its range from {start} to {stop}, so \
+             that it would have only the point {start}"
         );
         Dc {
             source: source.element.clone(),
@@ -1527,6 +1535,8 @@ mod tests {
         assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, 0.0))));
         assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, -0.1))));
         assert!(panics(&|| drop(Dc::new(&source, 0.0, f64::NAN, 0.1))));
+        assert!(panics(&|| drop(Dc::new(&source, 0.0, 1.0, 3.0))));
+        assert!(panics(&|| drop(Dc::new(&source, 1.0, 0.0, -1.1))));
         assert!(panics(&|| drop(Ac::decade(0, 1.0, 1e3))));
         assert!(panics(&|| drop(Ac::decade(10, 0.0, 1e3))));
         assert!(panics(&|| drop(Ac::octave(10, f64::NAN, 1e3))));
@@ -1550,6 +1560,8 @@ mod tests {
         drop(Ac::linear(5, 0.0, 10.0));
         drop(Ac::decade(5, 10.0, 10.0));
         drop(Dc::new(&source, 1.0, 0.0, -0.1));
+        drop(Dc::new(&source, 1.0, 1.0, 3.0));
+        drop(Dc::new(&source, 0.0, 0.3, 0.1 + 0.2));
         drop(Tran::new(1e-6, 1e-3).with_start(0.0).with_max_step(1e-7));
     }
 }

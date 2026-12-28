@@ -95,6 +95,8 @@ break the API).
   instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
 - `Ngspice::run` runs at most as many ngspice processes at the same time as there are CPUs, over all threads of
   the process; further runs wait. Tests running in parallel that each ran `Samples` started up to the square of that.
+- **Breaking:** `Dc::new` panics if the step is larger than the range (0 to 1 V by 3 V), of which ngspice computes
+  the start only without a message.
 
 ### Fixed
 
