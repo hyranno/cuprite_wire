@@ -430,6 +430,31 @@ fn test_hash() {
     );
 }
 
+/// The lines are read back as they were written, with characters that Rust and TOML escape differently.
+#[test]
+fn test_hash_toml_names() {
+    let names = [
+        "a\u{3000}b.lib",
+        "\u{e9}\u{301}\u{200b}.lib",
+        "a\"b\\c.lib",
+        "a\tb\u{1}\u{7f}.lib",
+    ];
+    let files = names.map(|name| (name, AMP));
+    let dir = TempDir::new();
+    let mut out = Vec::new();
+    hash(&[dir.write("a.zip", &zip(&files))], true, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let table = toml::de::DeTable::parse(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    let mut read: Vec<String> = (table.get_ref().keys())
+        .map(|name| name.get_ref().to_string())
+        .collect();
+    // An archive may have `\` between the directories.
+    let mut expected = names.map(|name| name.replace('\\', "/"));
+    read.sort();
+    expected.sort();
+    assert_eq!(read, expected);
+}
+
 #[test]
 fn test_args() {
     let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));

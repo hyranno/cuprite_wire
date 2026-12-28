@@ -21,6 +21,7 @@ mod test_util;
 
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     io::{self, BufRead, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -317,7 +318,7 @@ fn hash(files: &[PathBuf], toml: bool, out: &mut dyn Write) -> Result<(), String
             if !(archive && std::mem::take(&mut whole)) {
                 let hash = sha256_hex(bytes);
                 lines.push(if toml {
-                    format!("{name:?} = {hash:?}")
+                    format!("{} = \"{hash}\"", toml_string(name))
                 } else {
                     format!("{name:?} => {hash:?},")
                 });
@@ -332,6 +333,23 @@ fn hash(files: &[PathBuf], toml: bool, out: &mut dyn Write) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// `text` as a string of TOML, whose escapes are not those of Rust.
+fn toml_string(text: &str) -> String {
+    let mut string = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => string.extend(['\\', c]),
+            // C0 and DEL; TOML takes all others as they are.
+            c if c.is_ascii_control() => {
+                let _ = write!(string, "\\u{:04X}", u32::from(c));
+            }
+            c => string.push(c),
+        }
+    }
+    string.push('"');
+    string
 }
 
 /// Copies the footprint libraries of the `declarations` into the directory `to`, or only compares them;
