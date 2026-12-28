@@ -706,6 +706,13 @@ impl Parser<'_> {
             };
             let value = s.single()?;
             let v = parse_number(value).ok_or_else(|| s.invalid(value))?;
+            // The current into the fixture is a voltage divided by it.
+            if lower == "r_fixture" && v <= 0.0 {
+                return Err(Error::new(
+                    s.line,
+                    format!("{} must be positive: {v}", s.name),
+                ));
+            }
             set_once(field, &s, v)?;
         }
         let missing = |what: &str| Error::new(b.line, format!("{} needs {what}", b.keyword));

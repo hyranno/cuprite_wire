@@ -504,6 +504,16 @@ fn test_errors() {
             "[Falling Waveform] needs at least two rows",
         ),
         (
+            "[Model] m\nModel_type Output\n[Rising Waveform]\nR_fixture 0\nV_fixture 0\n0 0\n1n 1\n",
+            5,
+            "R_fixture must be positive: 0",
+        ),
+        (
+            "[Model] m\nModel_type Output\n[Rising Waveform]\nR_fixture -50\nV_fixture 0\n0 0\n1n 1\n",
+            5,
+            "R_fixture must be positive: -50",
+        ),
+        (
             "[Model] m\nModel_type Output\n[Rising Waveform]\nR_fixture 50\nV_fixture 0\n1n 0\n1n 1\n",
             4,
             "the times of [Rising Waveform] must increase: 0.000000001 after 0.000000001",
