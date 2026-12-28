@@ -683,6 +683,32 @@ fn test_errors() {
             5,
             "duplicate [R Series]",
         ),
+        // The scope of the component ends at a [Model Selector].
+        (
+            "[Component] c\n[Pin]\n1 A GND\n2 B GND\n[Model Selector] s\nm one\n[Diff Pin]\n1 2 0.1\n",
+            8,
+            "[Diff Pin] outside of a [Component]",
+        ),
+        (
+            "[Model Selector] s\nm one\n[Ramp]\n",
+            4,
+            "[Ramp] outside of a [Model]",
+        ),
+        (
+            "[Model] m\nModel_type Input\nC_comp_pullup 1p\nC_comp_pullup 1p\n",
+            5,
+            "duplicate C_comp_pullup",
+        ),
+        (
+            "[Model] m\nModel_type Input\n[C Comp Corner]\nOther 1\n",
+            4,
+            "[C Comp Corner] needs C_comp or",
+        ),
+        (
+            "[Model] m\nModel_type Input\n[C Comp Corner]\nC_comp 1p\n[C Comp Corner]\nC_comp 1p\n",
+            6,
+            "duplicate [C Comp Corner]",
+        ),
         ("[Model Selector] s\n", 2, "[Model Selector] has no models"),
         (
             "[Model Selector] s\nm one\n[Model Selector] s\nm two\n",

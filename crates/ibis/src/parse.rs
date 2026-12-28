@@ -46,12 +46,12 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<IbisFile, Error> {
 /// Where the keywords belong.
 #[derive(Clone, Copy)]
 enum Context {
-    /// Before the first component or model.
+    /// Before the first component or model, or after a `[Model Selector]`.
     Top,
     Component(usize),
     Model(usize),
-    /// In a scope that is skipped as a whole ([`SKIPPED_SCOPES`]) or after a `[Model Selector]`,
-    /// where keywords may have the names of model keywords.
+    /// In a scope that is skipped as a whole ([`SKIPPED_SCOPES`]), where keywords may have the
+    /// names of model keywords.
     Skipped,
 }
 
@@ -143,8 +143,8 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     self.model_selectors.push(selector);
-                    // The keywords up to the next component or model belong to neither.
-                    context = Context::Skipped;
+                    // A keyword of a component or a model that follows is out of place.
+                    context = Context::Top;
                 }
                 (_, _) if SKIPPED_SCOPES.contains(&name) => {
                     self.skip(b);
