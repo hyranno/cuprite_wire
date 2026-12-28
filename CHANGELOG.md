@@ -128,6 +128,10 @@ break the API).
   after a `[Model Selector]`, which were skipped (`[Diff Pin]` was then said to be missing).
 - **Breaking:** `IbisFile::series_model`, `IbisSeries::of_pins`, `IbisDiffBuffer` and `ibis_part!` report several rows of
   `[Series Pin Mapping]` between the same pins (`LookupError::SeveralSeriesPinMappings`), of which only the first model was used.
+- **Breaking:** `cargo cuprite hash`, `check-footprints` and `check-board` report `--manifest-path`, which they do not use: a
+  path that does not exist was ignored.
+- **Breaking:** `cargo cuprite hash` fails for an archive that is nested in more than 2 others, after the lines of the other files:
+  it is not opened, which was not told. `add` warns about it, and `fetch` tells it if the model is still missing.
 
 ### Fixed
 
@@ -173,6 +177,14 @@ break the API).
 - Pins shared by all units of a symbol were not connected to the pins at the same place in a unit, nor were pins repeated in
   several units in any but the first, as KiCad connects them.
 - A SPICE library in UTF-16, which ngspice cannot read, is an error that says so, not one about a missing `.subckt`.
+- `cargo cuprite models`, `fetch` and `add` skipped the declarations in a module named `target` (`src/target/mod.rs`) without a
+  message.
+- `cargo cuprite` took an entry of `[env]` in `.cargo/config.toml` as a whole from the nearest file, while cargo merges `value`,
+  `force` and `relative` of all the files: it could look for the models in another directory than the build.
+- `cargo cuprite fetch --yes --help` was an error about `--yes`. `--help` and `--version` work with any option.
+- `cargo cuprite hash --toml` wrote the names of files with some characters, such as an ideographic space, with escapes that
+  are not of TOML.
+- `cargo cuprite footprints` took every `.pretty` off the name of a library `a.pretty.pretty` in the line for `fp-lib-table`.
 
 ## [0.10.0] - 2026-12-27
 

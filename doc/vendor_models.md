@@ -218,7 +218,7 @@ they are looked up. Install it with `cargo install cargo-cuprite`, and run it in
   If none has the declared hash, the command fails and shows the hash of the file with the same
   name: the vendor has probably published a new version, which the author of the part has to check.
 - Only `https://` URLs are downloaded, up to 256 MiB, and zip archives unpacked. Extract other
-  archives yourself and give the directory to `add`.
+  archives, and those nested in more than 2 others, yourself and give the directory to `add`.
 - `CUPRITE_WIRE_MODELS_DIR` may be set in `[env]` of `.cargo/config.toml` (section 2): the command
   reads it there, as cargo sets it only for builds and for the programs it runs.
 - **The declarations are read without compiling the crates**, those of optional dependencies too:
