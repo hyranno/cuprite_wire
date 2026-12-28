@@ -101,6 +101,8 @@ break the API).
   under two names: it was a probe that is always 0.
 - **Breaking:** `DigitalSequence::uart` panics if the sequence is `Low` before the first frame, whose start bit then had
   no edge: a receiver read other bytes. A sequence that is `HiZ` is taken, for a line with a pull-up.
+- `InputCharacteristics::decode` panics with the reason for a negative time (the scale of a DC sweep) and a voltage
+  that is not finite, also where they led to no level change or to the panic of `DigitalSequence::push`.
 
 ### Fixed
 
