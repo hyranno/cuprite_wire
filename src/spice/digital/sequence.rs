@@ -85,16 +85,23 @@ impl DigitalSequence {
     }
 
     /// Appends UART frames (8 data bits, LSB first, no parity, 1 stop bit) sent back to back from
-    /// `start`, at `baud` bits per second. The line should be idle (`High`) before `start`.
+    /// `start`, at `baud` bits per second. The line is idle before `start`: `High`, or `HiZ` with a
+    /// pull-up on it.
     ///
     /// # Panics
-    /// If `baud` is not positive and finite, or `start` is negative, not finite, or before the
+    /// If the sequence is `Low` before a frame (the edge of the first start bit would be missing),
+    /// `baud` is not positive and finite, or `start` is negative, not finite, or before the
     /// last change.
     #[track_caller]
     pub fn uart(mut self, start: f64, baud: f64, bytes: &[u8]) -> Self {
         assert!(
             baud.is_finite() && baud > 0.0,
             "the baud rate must be positive: {baud}"
+        );
+        assert!(
+            bytes.is_empty() || self.final_level() != Level::Low,
+            "the line is Low before the UART frames, so that the first start bit has no edge: \
+             start the sequence with Level::High, or set it before {start} s"
         );
         let bit = 1.0 / baud;
         for (i, byte) in bytes.iter().enumerate() {
@@ -317,6 +324,25 @@ mod tests {
         use Level::{High as H, Low as L};
         assert_eq!(bits, [L, H, L, L, L, L, L, H, L, H]);
         assert_eq!(sequence.final_level(), Level::High);
+    }
+
+    /// Without the edge of the first start bit, a receiver would read other bytes.
+    #[test]
+    #[should_panic(expected = "the line is Low before the UART frames")]
+    fn test_uart_after_low() {
+        let _ = DigitalSequence::new(Level::Low).uart(1.0, 10.0, b"A");
+    }
+
+    #[test]
+    fn test_uart_idle_lines() {
+        // A line with a pull-up, and one that is made idle first.
+        let open = DigitalSequence::new(Level::HiZ).uart(1.0, 10.0, b"A");
+        assert_eq!(open.events()[0], (1.0, Level::Low));
+        let idle = DigitalSequence::new(Level::Low).at(0.5, Level::High);
+        assert_eq!(idle.uart(1.0, 10.0, b"A").events()[1], (1.0, Level::Low));
+        // No frame, no start bit.
+        let low = DigitalSequence::new(Level::Low);
+        assert_eq!(low.clone().uart(1.0, 10.0, b""), low);
     }
 
     #[test]

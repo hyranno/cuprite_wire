@@ -99,6 +99,8 @@ break the API).
   the start only without a message.
 - **Breaking:** `SpiceDeck::voltage_between` is an error (`ProbeError::SameNet`) if both nodes are on one net, also
   under two names: it was a probe that is always 0.
+- **Breaking:** `DigitalSequence::uart` panics if the sequence is `Low` before the first frame, whose start bit then had
+  no edge: a receiver read other bytes. A sequence that is `HiZ` is taken, for a line with a pull-up.
 
 ### Fixed
 
