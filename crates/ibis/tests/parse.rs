@@ -390,6 +390,96 @@ Vds = 1.0
     );
 }
 
+/// `[C Comp Corner]` takes precedence over the `C_comp` and `C_comp_*` of the model.
+#[test]
+fn test_c_comp_corner() {
+    let ibs = parse(
+        "\
+[IBIS Ver] 7.0
+[Model] whole
+Model_type Input
+Vinl = 0.8
+Vinh = 2.0
+C_comp 1p 0.5p 2p
+[C Comp Corner]
+C_comp 7p 9p 5p
+C_comp_pullup 1p 1p 1p
+Other 1
+[Model] parts
+Model_type Input
+Vinl = 0.8
+Vinh = 2.0
+C_comp 1p 0.5p 2p
+[C_comp Corner]
+C_comp_pullup 3p 3.5p NA
+C_comp_pulldown 2p 2.5p NA
+[C Comp Model]
+C_comp_model_mode All
+Number_of_terminals = 2
+1 Buffer_I/O
+2 A_gnd
+[End C Comp Model]
+[END]
+",
+    )
+    .unwrap();
+    let c_comp = |model: &str| ibs.model(model).unwrap().c_comp.unwrap();
+    let whole = c_comp("whole");
+    approx(whole.typ, 7e-12);
+    approx(whole.min.unwrap(), 9e-12);
+    approx(whole.max.unwrap(), 5e-12);
+    let parts = c_comp("parts");
+    approx(parts.typ, 5e-12);
+    approx(parts.min.unwrap(), 6e-12);
+    assert_eq!(parts.max, None);
+    let whole = ibs.model("whole").unwrap();
+    let skipped: Vec<_> = whole.skipped.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(skipped, ["Other"]);
+    assert_eq!(whole.unsupported_keywords(), [] as [&str; 0]);
+    assert_eq!(
+        ibs.model("parts").unwrap().unsupported_keywords(),
+        ["[C Comp Model]"]
+    );
+}
+
+/// Several rows of `[Series Pin Mapping]` between the same pins are models in parallel, of which
+/// one is not enough.
+#[test]
+fn test_series_model_of_two_rows() {
+    let ibs = parse(
+        "\
+[IBIS Ver] 4.0
+[Component] c
+[Pin] signal_name model_name
+1 P GND
+2 N GND
+3 Q GND
+[Series Pin Mapping] pin_2 model_name
+1 2 s1
+2 1 s2
+2 3 s1
+[Model] s1
+Model_type Series
+[R Series] 100
+[Model] s2
+Model_type Series
+[C Series] 1p
+[END]
+",
+    )
+    .unwrap();
+    let c = ibs.component("c").unwrap();
+    let error = ibs.series_model(c, "1", "2").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "component `c` has several rows of [Series Pin Mapping] between pins `1` and `2` \
+         (models `s1`, `s2`), which are not supported"
+    );
+    let model = ibs.series_model(c, "3", "2").unwrap().unwrap();
+    assert_eq!(model.name, "s1");
+    assert_eq!(ibs.series_model(c, "1", "3").unwrap(), None);
+}
+
 /// A UTF-8 byte order mark (written by some Windows editors) is not text before the first keyword.
 #[test]
 fn test_byte_order_mark() {

@@ -119,6 +119,16 @@ compared with KiCad's in the tests.
 - **`C_fixture`.** The current into the fixture is that of `R_fixture` to `V_fixture` plus
   `C_fixture * dV/dt`. Waveforms with `L_fixture`, `R_dut`, `L_dut` or `C_dut` other than 0 are not
   used and listed in `notes()`.
+- **Waveforms without an edge at a corner.** The Min and Max columns may be `NA` in all rows but one. The weights solved
+  from a single point stay at the level they start from, so such a waveform, and one whose times are all 0 or less, is
+  not used and listed in `notes()`; the edge is from the other waveforms or `[Ramp]`.
+- **`[C Comp Corner]` and `[C Comp Model]`.** The specification (checked in version 7.1) lets `[C Comp Corner]`, whose columns
+  are the values at the corners rather than sorted by magnitude, replace every `C_comp*` of `[Model]`: the parser puts it into
+  `Model::c_comp`. `[C Comp Model]` (an IBIS-ISS or Touchstone file) has precedence over it, but requires it,
+  so the simulation takes `[C Comp Corner]` and notes `[C Comp Model]`.
+- **Several rows of `[Series Pin Mapping]` between the same pins.** BIRD 87 allows them, and their models are then in parallel.
+  `IbisFile::series_model` is an error (none of the vendors' files at hand has such rows), not the parser, so that the
+  rest of the file can be used.
 - **Default `Vinl` / `Vinh`.** The specification (checked in versions 4.2, 5.0 and 8.0, the table
   of the `[Model]` types) requires `Vinl` and `Vinh` of `Input`, `I/O` and `I/O_open_*` models and
   assumes 0.8 V and 2.0 V, with a warning of the parser, when they are missing.

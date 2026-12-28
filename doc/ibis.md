@@ -252,8 +252,8 @@ conversion and the design.
 
 ## 9. Not supported
 
-- Keywords of the models: `[Submodel]` (bus hold, dynamic clamps), `[Driver Schedule]`,
-  `[Receiver Thresholds]`, `[External Model]` (so the `*_diff` model types), `Series_switch`
+- Keywords of the models: `[C Comp Model]`, `[Submodel]` (bus hold, dynamic clamps),
+  `[Driver Schedule]`, `[Receiver Thresholds]`, `[External Model]` (so the `*_diff` model types), `Series_switch`
   models and `[Series Current]` / `[Series MOSFET]`.
 - Power-aware simulation: `[ISSO PU]` / `[ISSO PD]`, `[Composite Current]`; the supplies of the
   buffers are ideal sources inside their subcircuits.
@@ -261,7 +261,8 @@ conversion and the design.
   has its own R, L and C.
 - IBIS-AMI.
 
-`IbisBuffer::notes()` lists what applies to a buffer: the submodels (`[Add Submodel]`),
+`IbisBuffer::notes()` lists what applies to a buffer: `[C Comp Model]`, the submodels
+(`[Add Submodel]`),
 `[Driver Schedule]`, `[Receiver Thresholds]`, `[External Model]`, `[Composite Current]`,
 `[ISSO PU]` and `[ISSO PD]` of its model, the waveforms that are not used, the default thresholds
 and `Polarity Inverting` (sections 3 and 4). A test that relies on the whole model can check that
