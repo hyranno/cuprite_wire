@@ -279,8 +279,8 @@ section 6).
   `.subckt`, section 5) and TINA-TI's own formats.
 - Parameters as constructor arguments: `params` are the defaults of the type. Set them for an
   instance with `PartExt::with_spice_params` and the constants of section 1
-  ([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
-  section 3); a parameter the subcircuit does not have is `UnknownSpiceParam` when the SPICE
+  ([`spice_netlist_usage.md`](spice_netlist_usage.md#parameters-of-one-instance),
+  "Parameters of one instance"); a parameter the subcircuit does not have is `UnknownSpiceParam` when the SPICE
   netlist is made.
 - IBIS models are not SPICE libraries: use `ibis_part!`
   ([`ibis_part_macro.md`](ibis_part_macro.md)).
