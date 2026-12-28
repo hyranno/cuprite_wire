@@ -318,6 +318,12 @@ impl<'a> Parser<'a> {
             for (delay, s) in delays.iter_mut().zip(tdelay) {
                 *delay = value(s)?;
             }
+            if pin == inv_pin {
+                return Err(Error::new(
+                    l.line,
+                    format!("{} pairs the pin {pin} with itself", b.keyword),
+                ));
+            }
             for p in [pin, inv_pin] {
                 self.check_pin(c, b, l.line, p)?;
                 if rows.iter().any(|d: &DiffPin| d.pin == p || d.inv_pin == p) {

@@ -559,6 +559,11 @@ fn test_errors() {
             "the pin 1 is in two rows of [Diff Pin]",
         ),
         (
+            "[Component] c\n[Pin]\n1 A GND\n[Diff Pin]\n1 1 0.1\n",
+            6,
+            "[Diff Pin] pairs the pin 1 with itself",
+        ),
+        (
             "[Component] c\n[Pin]\n1 A GND\n2 B GND\n[Diff Pin]\n1 2\n",
             7,
             "a row of [Diff Pin] needs",
