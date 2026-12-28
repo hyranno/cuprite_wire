@@ -45,7 +45,7 @@ Options:
   --dry-run         sweep: only tell what would be removed
 ";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Task {
     Fmt,
     Lint,
@@ -59,7 +59,7 @@ enum Task {
 }
 
 /// The tests reading the KiCad installation that `test` runs.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq)]
 enum KicadTests {
     None,
     Libraries,
@@ -78,8 +78,7 @@ fn main() -> ExitCode {
 
 fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut tasks = Vec::new();
-    let mut kicad = KicadTests::LibrariesAndDemos;
-    let mut dry_run = false;
+    let (mut no_kicad, mut no_kicad_demos, mut dry_run) = (false, false, false);
     for arg in args {
         match arg.as_str() {
             "help" | "-h" | "--help" => {
@@ -96,8 +95,8 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             "schematic" => tasks.push(Task::Schematic),
             "sweep" => tasks.push(Task::Sweep),
             "all" => tasks.extend([Task::Fmt, Task::Lint, Task::Deny, Task::Test]),
-            "--no-kicad" => kicad = KicadTests::None,
-            "--no-kicad-demos" => kicad = kicad.min(KicadTests::Libraries),
+            "--no-kicad" => no_kicad = true,
+            "--no-kicad-demos" => no_kicad_demos = true,
             "--dry-run" => dry_run = true,
             _ => return Err(format!("unknown argument `{arg}`\n\n{USAGE}")),
         }
@@ -105,6 +104,23 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     if tasks.is_empty() {
         return Err(format!("no task given\n\n{USAGE}"));
     }
+    // An option that does nothing may be a mistake, such as a `--dry-run` of a task that has none.
+    for (option, given, task, name) in [
+        ("--no-kicad", no_kicad, Task::Test, "test"),
+        ("--no-kicad-demos", no_kicad_demos, Task::Test, "test"),
+        ("--dry-run", dry_run, Task::Sweep, "sweep"),
+    ] {
+        if given && !tasks.contains(&task) {
+            return Err(format!("{option} is for the task {name}"));
+        }
+    }
+    let kicad = if no_kicad {
+        KicadTests::None
+    } else if no_kicad_demos {
+        KicadTests::Libraries
+    } else {
+        KicadTests::LibrariesAndDemos
+    };
     for task in tasks {
         match task {
             Task::Fmt => cargo("fmt --all --check")?,
