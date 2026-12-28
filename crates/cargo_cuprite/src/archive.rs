@@ -49,7 +49,13 @@ struct Contents<'a, F> {
 impl<F: FnMut(&str, &[u8]) -> Result<(), String>> Contents<'_, F> {
     fn read(&mut self, name: &str, bytes: &[u8], depth: usize) -> Result<(), String> {
         (self.file)(name, bytes)?;
-        if !is_zip(bytes) || depth == MAX_DEPTH {
+        if !is_zip(bytes) {
+            return Ok(());
+        }
+        if depth == MAX_DEPTH {
+            self.unreadable.push(format!(
+                "{name} is in {MAX_DEPTH} archives, one in the other; it was not opened"
+            ));
             return Ok(());
         }
         let mut archive = match ZipArchive::new(Cursor::new(bytes)) {
@@ -129,6 +135,22 @@ mod tests {
             ]
         );
         assert!(unreadable.is_empty());
+    }
+
+    /// An archive nested too deeply is not opened, which is told.
+    #[test]
+    fn test_depth() {
+        let mut bytes = zip(&[("a.lib", b"1")]);
+        for depth in (1..=MAX_DEPTH).rev() {
+            bytes = zip(&[(&format!("{depth}.zip"), &bytes)]);
+        }
+        let (files, unreadable) = listed("0.zip", &bytes);
+        let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["0.zip", "1.zip", "2.zip", "3.zip"]);
+        assert_eq!(
+            unreadable,
+            ["3.zip is in 3 archives, one in the other; it was not opened"]
+        );
     }
 
     #[test]
