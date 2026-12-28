@@ -41,7 +41,8 @@ impl StageSource {
 ///
 /// The output is a voltage source behind `resistance`. Edges are linear from one level to the
 /// other in `rise_time` / `fall_time` (0-100 %, which is 1.25 times the 10-90 % time of a datasheet).
-/// Changes to and from `HiZ` switch the resistance to [`HIZ_RESISTANCE`] and back.
+/// `low` may be above `high`, as at the pins of an RS-232 driver (12 V and -12 V): `rise_time` is
+/// then that of the falling voltage. Changes to and from `HiZ` switch the resistance to [`HIZ_RESISTANCE`] and back.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct OutputCharacteristics {
@@ -83,10 +84,10 @@ impl OutputCharacteristics {
         self
     }
 
-    /// The time an edge from `from` to `to` volts takes: the rise or fall time, scaled by the
-    /// part of the swing it covers.
+    /// The time an edge from `from` to `to` volts takes: the rise time towards `high` or the fall
+    /// time towards `low`, scaled by the part of the swing it covers.
     pub(crate) fn edge_duration(&self, from: f64, to: f64) -> f64 {
-        let edge = if to > from {
+        let edge = if (to > from) == (self.high > self.low) {
             self.rise_time
         } else {
             self.fall_time
@@ -377,6 +378,17 @@ mod tests {
         // From 0.5 V at 2 s to 0 V at 3 s, crossing 0.3 V at 2.4 s.
         assert!((t - 2.4).abs() < 1e-12, "{t}");
         assert!(!input.read(0.4, false) && input.read(0.4, true));
+    }
+
+    /// The rise time is that of the edge to `high`, also where `high` is the lower voltage.
+    #[test]
+    fn test_edge_duration() {
+        let mut output = OutputCharacteristics::cmos(5.0).with_edges(1.0, 4.0);
+        assert_eq!(output.edge_duration(0.0, 5.0), 1.0);
+        assert_eq!(output.edge_duration(5.0, 2.5), 2.0);
+        (output.low, output.high) = (12.0, -12.0);
+        assert_eq!(output.edge_duration(12.0, -12.0), 1.0);
+        assert_eq!(output.edge_duration(-12.0, 0.0), 2.0);
     }
 
     /// Decreasing times are rejected even without a level change between them.

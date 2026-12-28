@@ -410,6 +410,10 @@ Verified with ngspice 44.2:
   `to_spice` warns (`FloatingGnd`).
 - `dac_bridge` ignores a differential output (`[%vd(out ref)]`): its output is relative to the
   ground. cuprite_wire puts unity-gain `E` sources around the bridges instead.
+- `dac_bridge` ignores `t_rise` and `t_fall` if `out_low` is above `out_high`: with `out_low=12
+  out_high=-12 t_rise=0.2u` the output changes in about 1 ns. `DCosim` has the bridge make the negated
+  voltage then, and turns it back with the `E` source after it (`test_simulate_inverted_levels` in
+  `src/spice/xspice/tests.rs`).
 - `d_cosim` takes `NULL` for a missing port vector; an empty vector `[]` is an error
   (`Array connection must have at least one port`). Its model parameters are `simulation`,
   `sim_args`, `lib_args`, `delay`, `queue_size` and `irreversible`.

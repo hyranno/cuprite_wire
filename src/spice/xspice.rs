@@ -27,7 +27,8 @@ use crate::{
 ///
 /// Each input pin has the load of its [`InputCharacteristics`] and an `adc_bridge` at its
 /// thresholds (a voltage between them is the unknown state); each output pin a `dac_bridge` from
-/// `low` to `high` with the edges of its [`OutputCharacteristics`], behind the output resistance.
+/// `low` to `high` with the edges of its [`OutputCharacteristics`], behind the output resistance
+/// (negated and turned back by the source after it if `low` is above `high`, as at an RS-232 pin).
 /// The ports of the library are the inputs and the outputs in the order they are added
 /// (bit 0 is the first input or output). Bidirectional ports and high impedance are not supported.
 ///
@@ -203,17 +204,22 @@ impl DCosim {
         body.push_str(" )\n");
         for (pin, output) in &self.outputs {
             let (digital, analog) = (internal_node(pin, "do"), internal_node(pin, "ao"));
+            // `dac_bridge` ignores its edge times if `out_low` is above `out_high`, so it makes the
+            // negated voltage then. Adding 0 makes -0 a 0.
+            let sign = if output.low < output.high { 1.0 } else { -1.0 };
+            let level = |voltage: f64| spice_number(sign * voltage + 0.0);
             let _ = write!(
                 body,
                 "AO_{pin} [{digital}] [{analog}] dac_{pin}\n\
                  .model dac_{pin} dac_bridge( out_low={} out_high={} out_undef={} t_rise={} t_fall={} )\n",
-                spice_number(output.low),
-                spice_number(output.high),
-                spice_number((output.low + output.high) / 2.0),
+                level(output.low),
+                level(output.high),
+                level((output.low + output.high) / 2.0),
                 spice_number(output.rise_time),
                 spice_number(output.fall_time),
             );
-            body.push_str(&output.stage_lines(pin, 'E', &format!("{analog} 0 1"), None));
+            let drive = format!("{analog} 0 {}", spice_number(sign));
+            body.push_str(&output.stage_lines(pin, 'E', &drive, None));
         }
         hashed_subcircuit("dcosim", &self.pin_names(), &body)
     }

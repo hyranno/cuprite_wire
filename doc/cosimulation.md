@@ -757,7 +757,8 @@ let counter = bench.instantiate_part(Named("counter", counter));
 - Each input has the load of its `InputCharacteristics` and an `adc_bridge` at its thresholds
   (`in_low` = `threshold_low`, `in_high` = `threshold_high`; between them the model sees the unknown
   state, without hysteresis). Each output has a `dac_bridge` from `low` to `high` with the rise and
-  fall times (unknown is the middle), behind the output resistance.
+  fall times (unknown is the middle), behind the output resistance. If `low` is above `high`, as at an
+  RS-232 pin, the bridge makes the negated voltage and `ED_<pin>` turns it back.
 - Voltages are relative to the `gnd` pin: the bridges work against the ground, so they are connected
   through unity-gain sources (`EI_<pin>`, `ED_<pin>`).
 - `with_delay(seconds)` sets the delay of the model's outputs (`delay`, 1 ns by default),

@@ -118,6 +118,8 @@ break the API).
   netlistsvg fails on them too. The guide now uses the skin without the compaction of the layout,
   with which netlist2svg draws them.
 - `Ac::linear` with 2 points computed only the first, as `ac lin 2` of ngspice does without a message.
+- The rise and fall times of an `OutputCharacteristics` whose `low` is above its `high` (an RS-232 output) were
+  exchanged in `DigitalDriver` and `CosimDevice`, and ignored in `DCosim`, whose output was a step.
 
 ## [0.10.0] - 2026-12-27
 

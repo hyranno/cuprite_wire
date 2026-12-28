@@ -169,6 +169,71 @@ fn test_simulate_inverter() {
     }
 }
 
+/// The bridge of an output whose `low` is above its `high` makes the negated voltage, since
+/// `dac_bridge` ignores the edge times otherwise.
+#[test]
+fn test_subcircuit_inverted_levels() {
+    let mut output = OutputCharacteristics::cmos(3.3);
+    (output.low, output.high) = (5.0, 0.0);
+    let (_, text) = DCosim::new(LIBRARY).output("q", output).subcircuit();
+    assert!(
+        text.contains("dac_bridge( out_low=-5 out_high=0 out_undef=-2.5 "),
+        "{text}"
+    );
+    assert!(text.contains("ED_q q#d ref q#ao 0 -1\n"), "{text}");
+}
+
+/// The edges of an RS-232 output, 12 V for `Low` and -12 V for `High`, take their times: the rise
+/// time to `High` and the fall time to `Low`.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "builds code models with gcc, supported on Linux only"
+)]
+fn test_simulate_inverted_levels() {
+    let (_dir, library) = build_library("inverter");
+    let mut output = OutputCharacteristics::cmos(3.3).with_edges(0.4e-6, 0.1e-6);
+    (output.low, output.high) = (12.0, -12.0);
+    let mut bench = CircuitBuilder::new();
+    let driver = bench.instantiate_part(DigitalDriver::new(
+        OutputCharacteristics::cmos(3.3),
+        DigitalSequence::new(Level::Low)
+            .at(2e-6, Level::High)
+            .at(4e-6, Level::Low),
+    ));
+    let inverter = bench.instantiate_part(
+        DCosim::new(&library)
+            .input("a", InputCharacteristics::cmos(3.3))
+            .output("y", output),
+    );
+    let load = bench.instantiate_part(DigitalLoad::new(InputCharacteristics::cmos(3.3)));
+    bench.connect(driver[DigitalDriver::OUT], inverter["a"]);
+    bench.connect(inverter["y"], load[DigitalLoad::IN]);
+    for gnd in [
+        driver[DigitalDriver::GND],
+        inverter[DCosim::GND],
+        load[DigitalLoad::GND],
+    ] {
+        bench.label(gnd, NetLabel::global("GND"));
+    }
+    let deck = deck_of(&bench);
+    let probe = deck.voltage(inverter["y"]).unwrap();
+    let tran = Tran::new(5e-9, 6e-6).with_max_step(5e-9).probe(&probe);
+    let result = deck.analysis(&tran).run().unwrap().result(&tran).unwrap();
+    // The first time after `from` at which the voltage is on the other side of `level`.
+    let y = result.get(&probe).unwrap();
+    let crossing = |from: f64, level: f64| {
+        let start = result.scale().partition_point(|&t| t < from);
+        let i = (start..y.len()).find(|&i| (y[i] > level) != (y[start] > level));
+        result.scale()[i.expect("the output changes")]
+    };
+    // At `High` (-12 V) before 2 us, `Low` until 4 us. Half of the swing, from 6 V to -6 V.
+    let fall = crossing(2e-6, 6.0) - crossing(2e-6, -6.0);
+    let rise = crossing(4e-6, -6.0) - crossing(4e-6, 6.0);
+    assert!((fall - 0.05e-6).abs() < 0.012e-6, "{fall}");
+    assert!((rise - 0.2e-6).abs() < 0.012e-6, "{rise}");
+}
+
 /// A model without inputs, configured by its simulation argument: a 250 kHz oscillator.
 #[test]
 #[cfg_attr(
