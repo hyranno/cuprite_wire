@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    mem::discriminant,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,7 +11,7 @@ use crate::{
     Error,
     deferred::ExternalLibrary,
     resolve::Resolver,
-    spice_lib::{Definition, SpiceLib, strip_comment},
+    spice_lib::{Definition, DefinitionKind, SpiceLib, strip_comment},
 };
 
 /// A library file, the section that is read (`None`: outside the sections) and its path.
@@ -69,37 +70,74 @@ pub(super) fn read_library(
     Ok(libs)
 }
 
+/// Whether two definitions are of one kind, such as two `.model`s, and have the same name.
+fn is_same(a: &Definition, b: &Definition) -> bool {
+    discriminant(&a.kind) == discriminant(&b.kind) && a.name.eq_ignore_ascii_case(&b.name)
+}
+
 /// The definition (in `file`) and the top-level definitions (also `.param` / `.func`) it refers
-/// to by name, each with the file it is in.
+/// to by name, each with the file it is in. A name may be that of a `.model` and of a `.subckt`: which one is
+/// meant is not known, so both are returned. Of several definitions of one kind, it is the one that ngspice
+/// 44.2 uses if they are in one file: the first `.model` and `.subckt`, and the last `.param` and `.func`.
 pub(super) fn dependencies(
     definition: &Definition,
     file: &Path,
     libs: &[LibFile],
 ) -> Vec<(Definition, PathBuf)> {
-    let find_any = |name: &str| {
-        libs.iter().find_map(|(lib, section, path)| {
-            lib.definitions(section.as_deref())
-                .find(|d| d.name.eq_ignore_ascii_case(name))
-                .map(|d| (d.clone(), path.clone()))
-        })
+    let find_all = |name: &str| {
+        let mut found: Vec<(&Definition, &Path)> = Vec::new();
+        for (lib, section, path) in libs {
+            for definition in lib.named(name, section.as_deref()) {
+                let last_counts = matches!(
+                    definition.kind,
+                    DefinitionKind::Param | DefinitionKind::Func
+                );
+                match found.iter_mut().find(|(d, _)| is_same(d, definition)) {
+                    None => found.push((definition, path)),
+                    Some(known) if last_counts && known.1 == path => known.0 = definition,
+                    Some(_) => {}
+                }
+            }
+        }
+        found
     };
     let mut out: Vec<(Definition, PathBuf)> = Vec::new();
     let mut pending = vec![(definition.clone(), file.to_path_buf())];
     while let Some((def, path)) = pending.pop() {
-        if out
-            .iter()
-            .any(|(d, _)| d.name.eq_ignore_ascii_case(&def.name))
-        {
+        if out.iter().any(|(d, _)| is_same(d, &def)) {
             continue;
         }
         for token in referenced_names(&def.text) {
-            if let Some(referenced) = find_any(token) {
-                pending.push(referenced);
-            }
+            let referenced = find_all(token).into_iter();
+            pending.extend(referenced.map(|(d, path)| (d.clone(), path.to_path_buf())));
         }
         out.push((def, path));
     }
     out
+}
+
+/// An error if a copy of `definitions`, the [`dependencies`] of a model, may not be what ngspice would use from the
+/// library: which one of two definitions in different files it uses depends on the places of the `.include`s.
+pub(super) fn check_copied(
+    definitions: &[(Definition, PathBuf)],
+    libs: &[LibFile],
+) -> Result<(), Error> {
+    for (definition, file) in definitions {
+        let other = libs.iter().find(|(lib, section, path)| {
+            path != file
+                && (lib.named(&definition.name, section.as_deref()))
+                    .any(|other| is_same(other, definition) && other.text != definition.text)
+        });
+        if let Some((_, _, other)) = other {
+            return Err(Error::new(format!(
+                "{} is defined differently in {} and {}, so it cannot be copied; use `sim_model: include`",
+                definition.name,
+                file.display(),
+                other.display(),
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Names that a definition may refer to: the words of its text after the keyword and its own name.

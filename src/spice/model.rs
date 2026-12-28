@@ -89,7 +89,9 @@ impl SpiceElement {
             self.models.iter().find_map(|model| match model {
                 ModelSource::Inline {
                     name: own, text, ..
-                } if own.eq_ignore_ascii_case(name) => Some(text.as_str()),
+                } if own.eq_ignore_ascii_case(name) => (SpiceLib::parse(text).ok()?)
+                    .find_model(name, None)
+                    .map(|_| text.as_str()),
                 _ => None,
             })
         })?;
@@ -127,10 +129,15 @@ impl SpiceElement {
                     DefinitionKind::Model { .. } => ModelStatement::parse(&definition.text),
                     _ => None,
                 };
+                let Some(statement) = statement else {
+                    // Another source may have a `.model` of the same name.
+                    reason = Some(format!("{name} is not a `.model`"));
+                    continue;
+                };
                 return Ok(Some(Found {
                     word,
                     name: name.to_string(),
-                    statement: statement.ok_or_else(|| format!("{name} is not a `.model`"))?,
+                    statement,
                     dialect: source.dialect(),
                     included: matches!(source, ModelSource::Include { .. }),
                 }));

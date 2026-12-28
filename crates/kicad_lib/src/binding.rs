@@ -20,7 +20,7 @@ pub(crate) use devices::given_device;
 pub use devices::{DEVICE_NAMES, ModelDevice, model_device};
 pub(crate) use diagnostics::similar_names;
 use diagnostics::{describe_pin, not_found, pin_table, suggestions};
-use library::{LibFile, dependencies, read_library};
+use library::{LibFile, check_copied, dependencies, read_library};
 #[cfg(test)]
 use {diagnostics::normalize, library::MAX_LIBRARY_FILES};
 
@@ -665,6 +665,7 @@ fn bind_read(
             vec![ModelDef::Include(path.clone())]
         }
         ModelMode::Inline => {
+            check_copied(&dependencies, &libs).map_err(|e| (Library, e))?;
             let mut definitions: Vec<Definition> = dependencies
                 .into_iter()
                 .zip(files)
@@ -1311,6 +1312,8 @@ fn check_includes(libs: &[LibFile], dialect: Dialect, mode: ModelMode) -> Result
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::test_util::{fixture_resolver, pairs, strings};
 
@@ -1728,7 +1731,11 @@ suggested from the names (not applied; check them against the datasheet):
         device: Option<&'static str>,
         mode: ModelMode,
     ) -> Result<ElementDef, String> {
-        let dir = std::env::temp_dir().join(format!("cuprite_{test}_{}", std::process::id()));
+        // Another directory each time, since what is read from a path is cached.
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name_of_dir = format!("cuprite_{test}_{}_{count}", std::process::id());
+        let dir = std::env::temp_dir().join(name_of_dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (file, text) in files {
             std::fs::write(dir.join(file), text).unwrap();
@@ -1786,6 +1793,64 @@ suggested from the names (not applied; check them against the datasheet):
             let subckt = bind(Some(SUBCKT_DEVICE), ModelMode::Include).unwrap();
             assert_eq!(subckt.device, 'X');
         }
+    }
+
+    #[test]
+    fn test_copied_definitions_of_one_name() {
+        let copy = |files: &[(&str, &str)]| {
+            bind_files(
+                "copied_names",
+                files,
+                "top",
+                ["a", "b"],
+                None,
+                ModelMode::Inline,
+            )
+        };
+        // The `.model` that the `.subckt` of the same name uses.
+        let element = copy(&[(
+            "top.lib",
+            ".subckt top a b\nD1 a b top\n.ends\n.model top D(Is=1n)\n",
+        )]);
+        // It is ambiguous without a device.
+        assert!(element.unwrap_err().contains("both"));
+        let used =
+            ".subckt top a b\nX1 a b x\n.ends\n.subckt x a b\nD1 a b x\n.ends\n.model x D(Is=1n)\n";
+        let element = copy(&[("top.lib", used)]).unwrap();
+        let texts = copied(&element);
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(texts.contains(&".model x D(Is=1n)\n"), "{texts:?}");
+        // ngspice reads the last of several `.param`s and `.func`s, but the first `.model` and `.subckt`.
+        let twice = "\
+.subckt top a b\nR1 a b {f(r)}\nD1 a b d\nX1 a b x\n.ends
+.param r=1k\n.param r=2k\n.func f(x) {x*1}\n.func f(x) {x*2}
+.model d D(Is=1n)\n.model d D(Is=2n)
+.subckt x a b\nR1 a b 1\n.ends\n.subckt x a b\nR1 a b 2\n.ends\n";
+        let element = copy(&[("top.lib", twice)]).unwrap();
+        let texts = copied(&element);
+        assert_eq!(
+            texts[..4],
+            [
+                ".model d D(Is=1n)\n",
+                ".func f(x) {x*2}\n",
+                ".param r=2k\n",
+                ".subckt top a b\nR1 a b {f(r)}\nD1 a b d\nX1 a b x\n.ends\n"
+            ]
+        );
+        assert_eq!(texts[4], ".subckt x a b\nR1 a b 1\n.ends\n");
+        // In two files, the first and the last depend on the place of the `.include`.
+        let files = |inner| {
+            [
+                (
+                    "top.lib",
+                    ".include \"in.lib\"\n.subckt top a b\nD1 a b d\n.ends\n.model d D(Is=1n)\n",
+                ),
+                ("in.lib", inner),
+            ]
+        };
+        let e = copy(&files(".model d D(Is=2n)\n")).unwrap_err();
+        assert!(e.contains("d is defined differently in"), "{e}");
+        assert!(copy(&files(".model d D(Is=1n)\n")).is_ok());
     }
 
     #[test]

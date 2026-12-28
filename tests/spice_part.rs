@@ -465,6 +465,16 @@ spice_part! {
     }
 }
 
+spice_part! {
+    /// The same `.subckt`, copied with the `.model`.
+    struct WrappedDiodeInline {
+        library: "crates/kicad_lib/tests/fixtures/models/one_name.lib",
+        name: "DWRAP",
+        device: SUBCKT,
+        sim_model: inline,
+    }
+}
+
 /// The current of `part` with 0.3 V on its pins.
 fn current_at_300_mv(part: impl Part, pins: [&str; 2]) -> f64 {
     let part: Box<dyn Part> = Box::new(part);
@@ -486,4 +496,6 @@ fn test_simulate_model_and_subckt_of_one_name() {
     let bare = current_at_300_mv(BareDiode::new(), ["A", "K"]);
     let wrapped = current_at_300_mv(WrappedDiode::new(), ["1", "2"]);
     assert!((wrapped - bare - 0.3e-3).abs() < 1e-9, "{wrapped} {bare}");
+    let inline = current_at_300_mv(WrappedDiodeInline::new(), ["1", "2"]);
+    assert_eq!(inline, wrapped);
 }

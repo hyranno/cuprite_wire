@@ -5,19 +5,44 @@ use std::{
     path::PathBuf,
 };
 
+use cuprite_wire_kicad_lib::spice_lib::SpiceLib;
+
 use crate::{
     error::{CircuitError, CircuitErrorKind, CircuitWarning},
     spice::{ModelSource, SpiceDialect},
     trace::Trace,
 };
 
+/// The name of an inline definition in lowercase, and whether it is a `.model`: ngspice takes a `.model` and a
+/// `.subckt` of the same name.
+pub(super) type ModelKey = (String, bool);
+
+/// The key of the inline definition `text` with the name `name`.
+fn key(name: &str, text: &str) -> ModelKey {
+    let is_model = SpiceLib::parse(text).is_ok_and(|lib| {
+        lib.find_model(name, None).is_some() && lib.find_subckt(name, None).is_none()
+    });
+    (name.to_ascii_lowercase(), is_model)
+}
+
+/// The text of the inline definition in `models` that has the `.model` named `name`.
+pub(super) fn text_of_model<'a>(
+    models: &'a BTreeMap<ModelKey, String>,
+    name: &str,
+) -> Option<&'a str> {
+    let name = name.to_ascii_lowercase();
+    let model = models.get(&(name.clone(), true));
+    model
+        .or_else(|| models.get(&(name, false)))
+        .map(String::as_str)
+}
+
 /// The models used by the elements.
 #[derive(Default)]
 pub(super) struct Models<'a> {
     pub(super) includes: BTreeSet<PathBuf>,
     pub(super) dialects: BTreeSet<(SpiceDialect, bool)>,
-    /// Lowercase name -> inline definition.
-    pub(super) inline: BTreeMap<String, InlineModel<'a>>,
+    pub(super) inline: BTreeMap<ModelKey, InlineModel<'a>>,
     /// Lowercase name of an included model -> its elements with a floating node `GND`.
     pub(super) floating_gnd: BTreeMap<String, CircuitWarning>,
 }
@@ -46,7 +71,7 @@ impl<'a> Models<'a> {
             }
             ModelSource::Inline { name, text, .. } => {
                 let text = text.trim_end().to_string();
-                match self.inline.entry(name.to_ascii_lowercase()) {
+                match self.inline.entry(key(name, &text)) {
                     Entry::Vacant(entry) => {
                         entry.insert(InlineModel {
                             name: name.clone(),

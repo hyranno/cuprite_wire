@@ -135,6 +135,12 @@ break the API).
   rounded to after the start of the next one.
 - The pins of a `Verilator` design and `Port::name` had the names that Verilator gives the ports in C++ where they
   differ from the Verilog source: the port `a__b` was the pin `a___05Fb`, and `delete` was `__SYM__delete`.
+- `sim_model: inline` left out a `.model` with the name of a `.subckt` that the part uses too, and ngspice failed. The
+  models of an element (`ModelSource::inline`) may be a `.model` and a `.subckt` of the same name, which was the error
+  `SpiceModelConflict`.
+- `sim_model: inline` copied the first of several definitions of a `.param` or a `.func`, while ngspice uses the last one
+  of a library. Definitions that differ between two files of a library, where the place of the `.include` decides,
+  are an error.
 
 ## [0.10.0] - 2026-12-27
 
