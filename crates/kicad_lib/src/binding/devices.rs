@@ -75,7 +75,8 @@ pub fn model_device(model_type: &str, text: &str) -> Option<ModelDevice> {
 fn has_pchan(text: &str) -> bool {
     text.lines()
         .filter(|line| !line.trim_start().starts_with('*'))
-        .map(strip_comment)
+        .map(|line| strip_comment(line).trim_start())
+        .map(|line| line.strip_prefix('+').unwrap_or(line))
         .flat_map(|line| line.split(|c: char| c.is_whitespace() || "(),=".contains(c)))
         .filter(|word| !word.is_empty())
         .skip(3)
@@ -107,6 +108,10 @@ mod tests {
         assert_eq!(device(".model a VDMOS(Kp=1)"), Some(("NMOS", 'M', 3)));
         assert_eq!(
             device(".model a VDMOS(Kp=1\n+ PCHAN)"),
+            Some(("PMOS", 'M', 3))
+        );
+        assert_eq!(
+            device(".model a VDMOS(Kp=1\n+pchan Vto=-2)"),
             Some(("PMOS", 'M', 3))
         );
         assert_eq!(device(".model pchan VDMOS NCHAN"), Some(("NMOS", 'M', 3)));
