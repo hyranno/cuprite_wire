@@ -16,9 +16,10 @@ use syn::{
 };
 
 use crate::{
-    escape, external,
+    doc::{escape, where_to_get},
+    external,
     input::{Header, Library, Spans, comma_separated, end, library, parse_keys},
-    library_tokens, where_to_get,
+    library_tokens,
 };
 
 pub struct IbisPartInput {
