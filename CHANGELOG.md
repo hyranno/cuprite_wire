@@ -97,6 +97,8 @@ break the API).
   the process; further runs wait. Tests running in parallel that each ran `Samples` started up to the square of that.
 - **Breaking:** `Dc::new` panics if the step is larger than the range (0 to 1 V by 3 V), of which ngspice computes
   the start only without a message.
+- **Breaking:** `SpiceDeck::voltage_between` is an error (`ProbeError::SameNet`) if both nodes are on one net, also
+  under two names: it was a probe that is always 0.
 
 ### Fixed
 
