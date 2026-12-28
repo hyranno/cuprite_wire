@@ -300,16 +300,13 @@ fn divide(b: f64, a: f64) -> Option<f64> {
     Some(b / a).filter(|q| a != 0.0 && q.is_finite())
 }
 
-/// Solves the weights at each time of the waveforms, so that the buffer drives the current that
-/// flows into each fixture. Where the equations are (nearly) dependent, the weights keep their
-/// previous values.
-fn solve(buffer: &Buffer, waveforms: &[&Waveform], rising: bool, corner: Corner) -> Edge {
-    let curves: Vec<Vec<(f64, f64)>> = waveforms.iter().map(|w| w.curve(corner)).collect();
+/// The times of the points of `curves` from the start of the edge, time 0 (a table may start before
+/// or after it), to the end of the shortest.
+fn edge_times(curves: &[Vec<(f64, f64)>]) -> Vec<f64> {
     let end = curves
         .iter()
         .map(|c| c.last().unwrap().0)
         .fold(f64::INFINITY, f64::min);
-    // From the start of the edge, time 0: a table may start before or after it.
     let mut times: Vec<f64> = curves
         .iter()
         .flatten()
@@ -319,31 +316,49 @@ fn solve(buffer: &Buffer, waveforms: &[&Waveform], rising: bool, corner: Corner)
         .collect();
     times.sort_by(f64::total_cmp);
     times.dedup();
+    times
+}
 
+/// The equation `a·ku + c·kd = b` of the waveform `w` with the points `curve` at `times[i]`, as
+/// `(a, c, b)`.
+fn equation(
+    buffer: &Buffer,
+    w: &Waveform,
+    curve: &[(f64, f64)],
+    times: &[f64],
+    i: usize,
+    corner: Corner,
+) -> (f64, f64, f64) {
+    let v = |i: usize| value_at(curve, times[i]);
+    let (before, after) = (i.saturating_sub(1), (i + 1).min(times.len() - 1));
+    let dv_dt = (v(after) - v(before)) / (times[after] - times[before]);
+    let voltage = v(i);
+    let fixture =
+        (w.v_fixture.get(corner) - voltage) / w.r_fixture - w.c_fixture.unwrap_or(0.0) * dv_dt;
+    let clamps: f64 = buffer.clamps.iter().map(|c| c.current(voltage)).sum();
+    let b = fixture - clamps - buffer.c_comp * dv_dt;
+    let a = buffer.pullup.map_or(0.0, |c| c.current(voltage));
+    let c = buffer.pulldown.map_or(0.0, |c| c.current(voltage));
+    (a, c, b)
+}
+
+/// Solves the weights at each time of the waveforms, so that the buffer drives the current that
+/// flows into each fixture. Where the equations are (nearly) dependent, the weights keep their
+/// previous values.
+fn solve(buffer: &Buffer, waveforms: &[&Waveform], rising: bool, corner: Corner) -> Edge {
+    let curves: Vec<Vec<(f64, f64)>> = waveforms.iter().map(|w| w.curve(corner)).collect();
+    let times = edge_times(&curves);
     // The equation of each waveform at each time: a·ku + c·kd = b.
-    let rows = |k: usize, i: usize| {
-        let w = waveforms[k];
-        let v = |i: usize| value_at(&curves[k], times[i]);
-        let (before, after) = (i.saturating_sub(1), (i + 1).min(times.len() - 1));
-        let dv_dt = (v(after) - v(before)) / (times[after] - times[before]);
-        let voltage = v(i);
-        let fixture =
-            (w.v_fixture.get(corner) - voltage) / w.r_fixture - w.c_fixture.unwrap_or(0.0) * dv_dt;
-        let clamps: f64 = buffer.clamps.iter().map(|c| c.current(voltage)).sum();
-        let b = fixture - clamps - buffer.c_comp * dv_dt;
-        let a = buffer.pullup.map_or(0.0, |c| c.current(voltage));
-        let c = buffer.pulldown.map_or(0.0, |c| c.current(voltage));
-        (a, c, b)
-    };
+    let row = |k: usize, i: usize| equation(buffer, waveforms[k], &curves[k], &times, i, corner);
     let (ku_from, ku_to) = if rising { (0.0, 1.0) } else { (1.0, 0.0) };
     let (has_pu, has_pd) = (buffer.pullup.is_some(), buffer.pulldown.is_some());
     let mut previous = (ku_from, 1.0 - ku_from);
     let mut ku = Vec::with_capacity(times.len());
     let mut kd = Vec::with_capacity(times.len());
     for (i, &t) in times.iter().enumerate() {
-        let first = rows(0, i);
+        let first = row(0, i);
         let solution = match (has_pu, has_pd, waveforms.len()) {
-            (true, true, 2) => solve_pair(first, rows(1, i)),
+            (true, true, 2) => solve_pair(first, row(1, i)),
             // One waveform: ku + kd = 1, that is (a - c)·ku = b - c.
             (true, true, _) => {
                 let (a, c, b) = first;

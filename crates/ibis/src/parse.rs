@@ -104,45 +104,15 @@ impl<'a> Parser<'a> {
                 ("disclaimer", _) => append(&mut self.header.disclaimer, text(b)),
                 ("copyright", _) => append(&mut self.header.copyright, text(b)),
                 ("component", _) => {
-                    let name = args(b)?;
-                    if self.components.iter().any(|c| c.name == name) {
-                        return Err(Error::new(b.line, format!("duplicate [Component] {name}")));
-                    }
-                    self.components.push(Component {
-                        name,
-                        manufacturer: None,
-                        package: Package::default(),
-                        pins: Vec::new(),
-                        diff_pins: Vec::new(),
-                        series_pin_mappings: Vec::new(),
-                    });
+                    self.add_component(b)?;
                     context = Context::Component(self.components.len() - 1);
                 }
                 ("model", _) => {
-                    let model = self.model(b)?;
-                    if self.models.iter().any(|m| m.name == model.name) {
-                        return Err(Error::new(
-                            b.line,
-                            format!("duplicate [Model] {}", model.name),
-                        ));
-                    }
-                    self.models.push(model);
-                    self.c_comp_corner = None;
+                    self.add_model(b)?;
                     context = Context::Model(self.models.len() - 1);
                 }
                 ("model selector", _) => {
-                    let selector = model_selector(b)?;
-                    if self
-                        .model_selectors
-                        .iter()
-                        .any(|s| s.0.name == selector.0.name)
-                    {
-                        return Err(Error::new(
-                            b.line,
-                            format!("duplicate [Model Selector] {}", selector.0.name),
-                        ));
-                    }
-                    self.model_selectors.push(selector);
+                    self.add_model_selector(b)?;
                     // A keyword of a component or a model that follows is out of place.
                     context = Context::Top;
                 }
@@ -187,6 +157,51 @@ impl<'a> Parser<'a> {
                 self.models[m].skipped.extend_from_slice(skipped);
             }
         }
+        Ok(())
+    }
+
+    fn add_component(&mut self, b: &Block) -> Result<(), Error> {
+        let name = args(b)?;
+        if self.components.iter().any(|c| c.name == name) {
+            return Err(Error::new(b.line, format!("duplicate [Component] {name}")));
+        }
+        self.components.push(Component {
+            name,
+            manufacturer: None,
+            package: Package::default(),
+            pins: Vec::new(),
+            diff_pins: Vec::new(),
+            series_pin_mappings: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn add_model(&mut self, b: &Block) -> Result<(), Error> {
+        let model = self.model(b)?;
+        if self.models.iter().any(|m| m.name == model.name) {
+            return Err(Error::new(
+                b.line,
+                format!("duplicate [Model] {}", model.name),
+            ));
+        }
+        self.models.push(model);
+        self.c_comp_corner = None;
+        Ok(())
+    }
+
+    fn add_model_selector(&mut self, b: &'a Block) -> Result<(), Error> {
+        let selector = model_selector(b)?;
+        if self
+            .model_selectors
+            .iter()
+            .any(|s| s.0.name == selector.0.name)
+        {
+            return Err(Error::new(
+                b.line,
+                format!("duplicate [Model Selector] {}", selector.0.name),
+            ));
+        }
+        self.model_selectors.push(selector);
         Ok(())
     }
 
