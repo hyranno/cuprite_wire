@@ -72,7 +72,7 @@ break the API).
 - **Breaking:** the voltage of a part in the stress check counts the pins that its model leaves out (`with_unused_pins`,
   `with_ignored_pins`, `unused` and `ignored` of the macros), if their nets are simulated. An op-amp of 5.5 V on 12 V passed if its
   model has no supply pins. A `StressCheck` may now report such a part.
-- A pin that no line of a `Behavioral` names, such as one misspelled in the lines, is no longer a port of its
+- **Breaking:** a pin that no line of a `Behavioral` names, such as one misspelled in the lines, is no longer a port of its
   subcircuit, and `to_spice` warns if the circuit connects it to a simulated part (`UnusedPinsConnected`).
   `Behavioral::with_ignored_pins` declares those where that is intended. A `Behavioral` whose lines name none
   of its pins panics.
@@ -103,7 +103,7 @@ break the API).
   under two names: it was a probe that is always 0.
 - **Breaking:** `DigitalSequence::uart` panics if the sequence is `Low` before the first frame, whose start bit then had
   no edge: a receiver read other bytes. A sequence that is `HiZ` is taken, for a line with a pull-up.
-- `InputCharacteristics::decode` panics with the reason for a negative time (the scale of a DC sweep) and a voltage
+- **Breaking:** `InputCharacteristics::decode` panics with the reason for a negative time (the scale of a DC sweep) and a voltage
   that is not finite, also where they led to no level change or to the panic of `DigitalSequence::push`.
 - **Breaking:** `DCosim::new`, `with_sim_args` and `with_lib_args` panic for a path or an argument that ngspice does not pass
   on as it is: with an uppercase ASCII letter (`Abc` arrived as `abc`; allowed in paths on Windows and macOS), a space or one of

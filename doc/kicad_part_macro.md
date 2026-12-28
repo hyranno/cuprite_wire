@@ -213,10 +213,10 @@ declaration too; change them with `with_ratings`.
   pads, shields) are an error unless listed in `extra_pads`: an exposed pad that is forgotten is
   left unconnected. A listed pad becomes a pin (ID: its number, or the name given with `pins`) of
   electrical type `passive` (or that given with `pin_types`), which can be connected with
-  `internal_connections` (e.g. to the GND pin) or in the circuit. Pads without a number (paste apertures, holes) are ignored.
-  The netlist then has a pad that is not a pin of the symbol, which a KiCad schematic cannot
-  produce; pcbnew imports it and connects the pad (checked with
-  `tools/check_netlist_import.py tests/golden/kicad_libraries_ep.net`).
+  `internal_connections` (e.g. to the GND pin) or in the circuit. The netlist then has a pad that is
+  not a pin of the symbol, which a KiCad schematic cannot produce; pcbnew imports it and connects
+  the pad (checked with `tools/check_netlist_import.py tests/golden/kicad_libraries_ep.net`). Pads
+  without a number (paste apertures, holes) are ignored.
 - **Hidden `power_in` pins** (in older and third-party libraries; the KiCad 10 libraries have
   none) are connected to the global net named after the pin, as KiCad connects them: the part
   returns them from `Part::global_labels`, and each instance puts `NetLabel::global(<pin name>)`
