@@ -130,6 +130,8 @@ break the API).
   exchanged in `DigitalDriver` and `CosimDevice`, and ignored in `DCosim`, whose output was a step.
 - `DigitalSequence::pwm` panicked for a duty just below 1, such as 0.1 added 10 times, since the end of a pulse was
   rounded to after the start of the next one.
+- The pins of a `Verilator` design and `Port::name` had the names that Verilator gives the ports in C++ where they
+  differ from the Verilog source: the port `a__b` was the pin `a___05Fb`, and `delete` was `__SYM__delete`.
 
 ## [0.10.0] - 2026-12-27
 

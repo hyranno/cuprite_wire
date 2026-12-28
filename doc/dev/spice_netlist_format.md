@@ -693,6 +693,11 @@ Verified with ngspice 44.2:
   verilator_shim.cpp` and links `verilator_shim.o verilated.o verilated_threads.o Vlng__ALL.a` with
   `g++ --shared`. The shim numbers the bits of each port from its most significant bit, inouts after
   the outputs, and sets bits with `1 << n` on `int`, so ports wider than 32 bits do not work.
+- Verilator changes the names of ports in `Vlng.h`: the second of two `_` in a row, a character other than an ASCII
+  letter, digit or `_`, and a digit at the start become `__0` and two hexadecimal digits (`a__b` is
+  `a___05Fb`, `a$b` is `a__024b`, `é` is `__0c3__0a9`), and a keyword of C++ gets the prefix `__SYM__`
+  (`__SYM__delete`, with the warning `SYMRSVDWORD`, an error without `-Wno-fatal` or `-Wno-SYMRSVDWORD`).
+  `read_ports` in `src/spice/xspice/verilator.rs` changes them back.
 - Icarus Verilog through `ivlng.so` does not work with Debian trixie's packages: the `ivlng.so` of
   ngspice 44.2 has no dynamic symbols (`d_cosim` reports `undefined symbol: Cosim_setup`), and the
   `iverilog` 12 package has no `libvvp.so`, which the shim loads.

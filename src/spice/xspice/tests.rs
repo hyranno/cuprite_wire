@@ -571,6 +571,39 @@ fn test_verilator_uppercase_cache_dir() {
     }
 }
 
+/// The pins have the names of the ports in the Verilog source, which Verilator changes in C++. The
+/// shim is compiled with those of C++.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Verilator builds are supported on Linux only"
+)]
+fn test_verilator_encoded_port_names() {
+    let dir = test_dir("names");
+    let source = dir.join("names.v");
+    std::fs::write(
+        &source,
+        "module names(input a__b, input a$b, input delete, output [1:0] y__o);\n  \
+         assign y__o = {a__b & a$b, delete};\nendmodule\n",
+    )
+    .unwrap();
+    let model = Verilator::new([&source])
+        .arg("-Wno-SYMRSVDWORD")
+        .cache_dir(dir.join("cache"))
+        .build()
+        .unwrap();
+    let names: Vec<&str> = model.inputs().iter().map(|port| &*port.name).collect();
+    assert_eq!(names, ["a__b", "a$b", "delete"]);
+    let part = model.part(
+        &InputCharacteristics::cmos(3.3),
+        &OutputCharacteristics::cmos(3.3),
+    );
+    assert_eq!(
+        part.pin_ids(),
+        ["a__b", "a__024b", "delete", "y__o_1", "y__o_0", "gnd"]
+    );
+}
+
 /// A source that is not UTF-8 (a Latin-1 comment) can be built.
 #[test]
 #[cfg_attr(

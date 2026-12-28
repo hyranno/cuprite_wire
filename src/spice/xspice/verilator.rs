@@ -433,13 +433,13 @@ fn inputs_unchanged(dir: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Port {
-    /// Name of the port in the top module.
+    /// Name of the port in the top module, as in the Verilog source.
     pub name: String,
     /// Index of the most significant bit (`7` of `[7:0]`).
     pub msb: u32,
     /// Index of the least significant bit (`0` of `[7:0]`).
     pub lsb: u32,
-    /// The line for `inputs.h` / `outputs.h`: `VL_DATA(8,clk,0,0)`.
+    /// The line for `inputs.h` / `outputs.h`: `VL_DATA(8,clk,0,0)`, with the name in C++.
     macro_line: String,
 }
 
@@ -450,17 +450,53 @@ impl Port {
     }
 
     /// The pins of the port's bits in the order of the `d_cosim` ports: the name for a single
-    /// bit, else `<name>_<bit>` from the most significant bit.
+    /// bit, else `<name>_<bit>` from the most significant bit. A character of the name that a pin
+    /// cannot have is written as Verilator does in C++, `__0` and its code in hexadecimal: the pin of
+    /// the port `a$b` is `a__024b`.
     pub fn pins(&self) -> Vec<String> {
+        let mut name = String::new();
+        for byte in self.name.bytes() {
+            if byte.is_ascii_alphanumeric() || byte == b'_' {
+                name.push(char::from(byte));
+            } else {
+                let _ = write!(name, "__0{byte:02x}");
+            }
+        }
         if self.width() == 1 && self.lsb == 0 {
-            vec![self.name.clone()]
+            vec![name]
         } else {
             (self.lsb..=self.msb)
                 .rev()
-                .map(|bit| format!("{}_{bit}", self.name))
+                .map(|bit| format!("{name}_{bit}"))
                 .collect()
         }
     }
+}
+
+/// The Verilog name of a port from its name in the generated C++. Verilator writes the characters
+/// that C++ identifiers cannot have, a digit at the start and the second of two `_` as `__0` and two
+/// hexadecimal digits (`a__b` as `a___05Fb`), and puts `__SYM__` before a keyword of C++.
+fn verilog_name(cpp: &str) -> String {
+    let mut rest = cpp.strip_prefix("__SYM__").unwrap_or(cpp).as_bytes();
+    let mut name = Vec::new();
+    while let [first, tail @ ..] = rest {
+        let code = match rest {
+            [b'_', b'_', b'0', high, low, ..] => {
+                let digit = |c: u8| char::from(c).to_digit(16);
+                digit(*high).zip(digit(*low))
+            }
+            _ => None,
+        };
+        if let Some((high, low)) = code {
+            name.push((high * 16 + low) as u8);
+            rest = &rest[5..];
+        } else {
+            name.push(*first);
+            rest = tail;
+        }
+    }
+    // The bytes of a character are written one by one.
+    String::from_utf8(name).unwrap_or_else(|_| cpp.to_string())
 }
 
 /// The input and output ports declared in the generated class (`VL_IN8(&clk,0,0);`), in order,
@@ -472,7 +508,8 @@ fn read_ports(header: &str) -> Result<(Vec<Port>, Vec<Port>), VerilatorError> {
         let (list, rest) = if let Some(rest) = line.strip_prefix("VL_INOUT") {
             let name = rest.split(['&', ',']).nth(1).unwrap_or(rest);
             return Err(VerilatorError::Ports(format!(
-                "the inout port {name:?} is not supported"
+                "the inout port {:?} is not supported",
+                verilog_name(name)
             )));
         } else if let Some(rest) = line.strip_prefix("VL_IN") {
             (&mut inputs, rest)
@@ -485,12 +522,12 @@ fn read_ports(header: &str) -> Result<(Vec<Port>, Vec<Port>), VerilatorError> {
             let (size, rest) = rest.split_once("(&")?;
             let args = rest.split_once(')')?.0;
             let mut fields = args.split(',');
-            let name = fields.next()?.trim().to_string();
+            let name = fields.next()?.trim();
             let msb: u32 = fields.next()?.trim().parse().ok()?;
             let lsb: u32 = fields.next()?.trim().parse().ok()?;
             Some(Port {
                 macro_line: format!("VL_DATA({size},{name},{msb},{lsb})"),
-                name,
+                name: verilog_name(name),
                 msb,
                 lsb,
             })
@@ -623,6 +660,38 @@ mod tests {
         assert!(matches!(
             read_ports("VL_IN64(&x,63,0);"),
             Err(VerilatorError::Ports(_))
+        ));
+    }
+
+    /// The names of Verilator 5.032 for the ports `a__b`, `a___c`, ..., as in the Verilog source.
+    #[test]
+    fn test_verilog_name() {
+        for (cpp, verilog) in [
+            ("clk", "clk"),
+            ("_e", "_e"),
+            ("a_5", "a_5"),
+            ("a___05Fb", "a__b"),
+            ("a___05F_c", "a___c"),
+            ("___05F___05Fd", "____d"),
+            ("f___05F", "f__"),
+            ("x___05F05F", "x__05F"),
+            ("a__024b", "a$b"),
+            ("__039z", "9z"),
+            ("__0c3__0a9", "é"),
+            ("__SYM__delete", "delete"),
+        ] {
+            assert_eq!(verilog_name(cpp), verilog);
+        }
+        let header = "VL_IN8(&a___05Fb,1,0);\nVL_IN8(&a__024b,0,0);";
+        let (inputs, _) = read_ports(header).unwrap();
+        assert_eq!(inputs[0].name, "a__b");
+        assert_eq!(inputs[0].macro_line, "VL_DATA(8,a___05Fb,1,0)");
+        assert_eq!(inputs[0].pins(), ["a__b_1", "a__b_0"]);
+        assert_eq!(inputs[1].name, "a$b");
+        assert_eq!(inputs[1].pins(), ["a__024b"]);
+        assert!(matches!(
+            read_ports("VL_INOUT8(&s___05Fa,0,0);"),
+            Err(VerilatorError::Ports(reason)) if reason.contains("\"s__a\"")
         ));
     }
 

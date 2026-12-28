@@ -806,7 +806,8 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
 - A failed step returns `VerilatorError::Command` with the log, and keeps its build directory;
   other errors remove it.
 - Ports are taken in the order of their declaration; a port of several bits gives a pin per bit,
-  `<name>_<bit>` from the most significant bit. `model.inputs()` / `model.outputs()` list them, to
+  `<name>_<bit>` from the most significant bit. A character that a pin name cannot have is written as
+  `__0` and its code (`a__024b` for the port `a$b`). `model.inputs()` / `model.outputs()` list them, to
   build a `DCosim` with other characteristics per pin. Inout ports, ports wider than 32 bits and
   ports whose pins are not valid pin names of the part (`gnd`, `ref`, or a scalar `q_0` next to a
   bus `q`) are not supported (`VerilatorError::Ports`).
