@@ -99,12 +99,23 @@ impl Footprint {
 
 /// The differences between `board` and the board after an import of `netlist`.
 pub fn check(netlist: &Netlist, board: &Board) -> Problems {
-    let mut nets = HashMap::<&str, HashMap<&str, &str>>::new();
-    for node in &netlist.nodes {
-        let nets = nets.entry(&node.reference).or_default();
-        nets.insert(&node.pad, &node.net);
-    }
     let mut problems = Problems::default();
+    let by_path = footprints_by_path(board, &mut problems);
+    let matches = match_components(netlist, &by_path, &mut problems);
+    let renamed = renamed_nets(&matches.placed);
+    let renumbered = report_differences(&matches.placed, &renamed, &mut problems);
+    report_unmatched(board, &matches, &mut problems);
+    // Many, and they say little: they come last.
+    report_new_names(&renumbered, &renamed, &mut problems);
+    problems
+}
+
+/// The footprints by the paths of the components they are linked to. Reports those without one, and
+/// all but the first of those with the same.
+fn footprints_by_path<'a>(
+    board: &'a Board,
+    problems: &mut Problems,
+) -> HashMap<&'a str, &'a Footprint> {
     let mut by_path = HashMap::<&str, &Footprint>::new();
     for footprint in &board.footprints {
         let reference = footprint.reference();
@@ -123,6 +134,32 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
         } else {
             by_path.insert(&footprint.path, footprint);
         }
+    }
+    by_path
+}
+
+/// A component, its footprint, and the nets of its pads in the netlist.
+type Placed<'a> = (&'a Component, &'a Footprint, HashMap<&'a str, &'a str>);
+
+/// The components of a netlist and the footprints of a board that belong together.
+struct Matches<'a> {
+    placed: Vec<Placed<'a>>,
+    /// The components without a footprint.
+    missing: Vec<&'a Component>,
+    /// The paths of the footprints that are linked to a component of the netlist.
+    linked: HashSet<&'a str>,
+}
+
+/// Finds the footprints of the components. Reports components that have several, or should have none.
+fn match_components<'a>(
+    netlist: &'a Netlist,
+    by_path: &HashMap<&'a str, &'a Footprint>,
+    problems: &mut Problems,
+) -> Matches<'a> {
+    let mut nets = HashMap::<&str, HashMap<&str, &str>>::new();
+    for node in &netlist.nodes {
+        let nets = nets.entry(&node.reference).or_default();
+        nets.insert(&node.pad, &node.net);
     }
     let mut linked = HashSet::new();
     let (mut placed, mut missing) = (Vec::new(), Vec::new());
@@ -156,11 +193,24 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
             }
         }
     }
-    let renamed = renamed_nets(&placed);
+    Matches {
+        placed,
+        missing,
+        linked,
+    }
+}
+
+/// Reports what is different in the footprints of the `placed` components, apart from the `renamed`
+/// nets. Returns the old and the new references of those with no other difference.
+fn report_differences<'a>(
+    placed: &[Placed<'a>],
+    renamed: &BTreeMap<&str, &str>,
+    problems: &mut Problems,
+) -> Vec<(&'a str, &'a str)> {
     let mut renumbered = Vec::new();
-    for (component, footprint, nets) in &placed {
-        let differences = differences(component, nets, footprint, &renamed);
-        let (old, new) = (footprint.reference(), &component.reference);
+    for (component, footprint, nets) in placed {
+        let differences = differences(component, nets, footprint, renamed);
+        let (old, new) = (footprint.reference(), component.reference.as_str());
         if !differences.is_empty() {
             let reference = (old != new).then(|| different("the reference", old, new));
             let differences: Vec<String> = reference.into_iter().chain(differences).collect();
@@ -169,11 +219,16 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
             renumbered.push((old, new));
         }
     }
+    renumbered
+}
+
+/// Reports the components without a footprint, and the linked footprints without a component.
+fn report_unmatched(board: &Board, matches: &Matches<'_>, problems: &mut Problems) {
     let mut gone: Vec<&Footprint> = (board.footprints.iter())
-        .filter(|f| !f.path.is_empty() && !linked.contains(f.path.as_str()))
+        .filter(|f| !f.path.is_empty() && !matches.linked.contains(f.path.as_str()))
         .collect();
     let mut relinked = false;
-    for component in missing {
+    for component in &matches.missing {
         let (reference, value) = (&component.reference, &component.value);
         let same = |f: &&Footprint| f.reference() == reference && f.field("Value") == value;
         problems.errors.push(match gone.iter().position(same) {
@@ -200,23 +255,27 @@ pub fn check(netlist: &Netlist, board: &Board) -> Problems {
                 .into(),
         );
     }
-    // Many, and they say little: they come last.
-    if !renumbered.is_empty() || !renamed.is_empty() {
-        problems.errors.push(format!(
-            "only the reference, or an automatic net name, differs (on the board -> in the netlist; \
-             components: {}, nets: {}):",
-            renumbered.len(),
-            renamed.len()
-        ));
-        let components = (renumbered.iter()).map(|(old, new)| format!("  {old} -> {new}"));
-        let nets = (renamed.iter()).map(|(old, new)| format!("  net {old} -> {new}"));
-        problems.errors.extend(components.chain(nets));
-    }
-    problems
 }
 
-/// A component, its footprint, and the nets of its pads in the netlist.
-type Placed<'a> = (&'a Component, &'a Footprint, HashMap<&'a str, &'a str>);
+/// Reports the references and the automatic net names that differ, each as the old and the new one.
+fn report_new_names(
+    renumbered: &[(&str, &str)],
+    renamed: &BTreeMap<&str, &str>,
+    problems: &mut Problems,
+) {
+    if renumbered.is_empty() && renamed.is_empty() {
+        return;
+    }
+    problems.errors.push(format!(
+        "only the reference, or an automatic net name, differs (on the board -> in the netlist; \
+         components: {}, nets: {}):",
+        renumbered.len(),
+        renamed.len()
+    ));
+    let components = (renumbered.iter()).map(|(old, new)| format!("  {old} -> {new}"));
+    let nets = (renamed.iter()).map(|(old, new)| format!("  net {old} -> {new}"));
+    problems.errors.extend(components.chain(nets));
+}
 
 /// The nets of the board, and their names in the netlist, of which only the automatic name differs
 /// (`Net-(R1-Pad2)`), as the pads on them are the same.
