@@ -144,7 +144,11 @@ mod tests {
     #[test]
     fn test_merged_entries() {
         let dir = TempDir::new();
-        let base = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let path = |path: PathBuf| path.to_string_lossy().into_owned();
+        let (near_path, far_path) = (
+            path(dir.path().join("near").join("near")),
+            path(dir.path().join("far")),
+        );
         for (far, near, unset, set) in [
             (
                 r#"{ value = "far", force = true }"#,
@@ -161,20 +165,20 @@ mod tests {
             (
                 r#"{ value = "far", relative = true }"#,
                 r#"{ value = "near" }"#,
-                &base("near/near"),
+                &near_path,
                 "set",
             ),
             (
                 r#"{ value = "far" }"#,
                 "{ relative = true }",
-                &base("far"),
+                &far_path,
                 "set",
             ),
             (
                 r#"{ value = "far", relative = true }"#,
                 "{ force = true }",
-                &base("far"),
-                &base("far"),
+                &far_path,
+                &far_path,
             ),
             (r#"{ value = 1 }"#, r#"{ value = "near" }"#, "near", "set"),
         ] {
