@@ -229,8 +229,8 @@ impl Kind {
 /// weights; a single one gives them with `ku + kd = 1` (or the weight of the only table of an
 /// open drain or source model). The weights are kept between 0 and 1, start and end at the levels
 /// of the edge, and keep their last value where the equations have no solution. Waveforms with
-/// `L_fixture`, `R_dut`, `L_dut` or `C_dut` other than 0 are not used, and listed in
-/// [`Subcircuit::notes`]. An edge without usable waveforms is linear, from `[Ramp]`
+/// `L_fixture`, `R_dut`, `L_dut` or `C_dut` other than 0, and those that have fewer than two points
+/// at the corner or end at time 0 or before, are not used, and listed in [`Subcircuit::notes`]. An edge without usable waveforms is linear, from `[Ramp]`
 /// ([`Edges::from_ramp`]).
 ///
 /// # Errors

@@ -193,6 +193,53 @@ fn test_from_one_waveform() {
     }
 }
 
+/// A waveform whose column of the corner has one value, or ends at the start of the edge, says nothing
+/// about the edge.
+#[test]
+fn test_from_waveform_without_edge() {
+    let [pullup, pulldown] = resistors();
+    let buffer = Buffer {
+        pullup: Some(&pullup),
+        pulldown: Some(&pulldown),
+        clamps: Vec::new(),
+        c_comp: 0.0,
+    };
+    let mut one_row = waveform(50.0, 0.0);
+    one_row.points[0].voltage.min = Some(0.0);
+    let mut before = waveform(50.0, 0.0);
+    before.points.iter_mut().for_each(|p| p.time -= 1e-6);
+
+    let mut notes = Vec::new();
+    let waveforms = [one_row.clone()];
+    assert_eq!(
+        from_waveforms(&buffer, &waveforms, true, Corner::Min, &mut notes),
+        None
+    );
+    assert_eq!(
+        notes,
+        ["[Rising Waveform] 1 is not used: it has fewer than two points at the corner Min"]
+    );
+    // The other corners have the typical column.
+    assert!(from_waveforms(&buffer, &waveforms, true, Corner::Typ, &mut Vec::new()).is_some());
+
+    let mut notes = Vec::new();
+    assert_eq!(
+        from_waveforms(&buffer, &[before], false, Corner::Typ, &mut notes),
+        None
+    );
+    assert_eq!(
+        notes,
+        ["[Falling Waveform] 1 is not used: it ends before the edge starts at time 0"]
+    );
+
+    // Another waveform is used instead.
+    let waveforms = [one_row, waveform(50.0, 3.3)];
+    let edge = from_waveforms(&buffer, &waveforms, true, Corner::Min, &mut Vec::new()).unwrap();
+    let alone =
+        from_waveforms(&buffer, &waveforms[1..], true, Corner::Min, &mut Vec::new()).unwrap();
+    assert_eq!(edge, alone);
+}
+
 #[test]
 fn test_weights_follow_curves() {
     // A rising ku with a delay of 1 and a bend.
