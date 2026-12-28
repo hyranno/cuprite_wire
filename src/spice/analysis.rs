@@ -411,6 +411,7 @@ impl SpiceDeck {
     ///
     /// # Panics
     /// If `volts` is not finite.
+    #[track_caller]
     pub fn initial_condition(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".ic {}={}",
@@ -429,6 +430,7 @@ impl SpiceDeck {
     ///
     /// # Panics
     /// If `volts` is not finite.
+    #[track_caller]
     pub fn nodeset(self, net: impl NetRef, volts: f64) -> Result<Self, ProbeError> {
         let line = format!(
             ".nodeset {}={}",

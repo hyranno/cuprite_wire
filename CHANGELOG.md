@@ -98,6 +98,11 @@ break the API).
 
 ### Fixed
 
+- With `SharedNgspice`, the relative files of `wrdata`, `write` and `wrs2p` after the first line of a string of
+  several lines given to `SpiceDeck::control` were written in the working directory of the process, where
+  `Simulation::table` did not find them. They are now in the run directory, as with the program.
+- The panics of `SpiceDeck::analysis`, `initial_condition` and `nodeset` (an analysis added twice, a voltage that is
+  not finite) pointed inside the library. They now point at the code of the caller.
 - A tolerance on a parameter that the arguments of an element set twice (`r=2k r=3k`) varied the first value, of which
   ngspice takes no notice. It now varies the last one.
 - The warning of ngspice about a parameter that a `.model` does not have was `Warning: Model issue on line 3 :` in

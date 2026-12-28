@@ -105,6 +105,19 @@ fn test_shared_library_runs_dot_analyses() {
     assert_eq!(shared.value("half"), cli.value("half"), "{}", shared.log());
 }
 
+/// The output files of commands given in one string of several lines are in the run directory, not
+/// in the working directory of the process.
+#[test]
+fn test_shared_library_writes_files_of_multi_line_control() {
+    use crate::spice::SharedNgspice;
+    let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)))
+        .control(["op\ntran 10u 2m uic\nwrdata multi_line_control.txt v(\"/OUT\")"]);
+    let simulation = SharedNgspice::default().run(&deck).unwrap();
+    let table = simulation.table("multi_line_control.txt");
+    assert!(table.is_ok(), "{table:?}\n{}", simulation.log());
+    assert!(!std::path::Path::new("multi_line_control.txt").exists());
+}
+
 /// `write` without a file writes `rawspice.raw` in the run directory, not in the working
 /// directory of the process.
 #[test]

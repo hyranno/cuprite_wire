@@ -151,6 +151,7 @@ impl SpiceDeck {
     ///
     /// # Panics
     /// If the deck already has the analysis.
+    #[track_caller]
     pub fn analysis(mut self, analysis: &impl Analysis) -> Self {
         assert!(
             !self.analyses.contains(analysis),
@@ -484,8 +485,21 @@ fn first_word(line: &str) -> &str {
 }
 
 #[cfg(feature = "shared-ngspice")]
-/// `command` with its output file put in `dir`, if it is an output command with a relative file.
-fn output_in<'a>(command: &'a str, dir: &Path) -> Cow<'a, str> {
+/// `commands`, one on each line, with the output files put in `dir` as by [`output_line_in`].
+fn output_in<'a>(commands: &'a str, dir: &Path) -> Cow<'a, str> {
+    if !commands.contains('\n') {
+        return output_line_in(commands, dir);
+    }
+    let lines: Vec<_> = (commands.split('\n'))
+        .map(|line| output_line_in(line, dir))
+        .collect();
+    Cow::Owned(lines.join("\n"))
+}
+
+#[cfg(feature = "shared-ngspice")]
+/// The line `command` with its output file put in `dir`, if it is an output command with a
+/// relative file.
+fn output_line_in<'a>(command: &'a str, dir: &Path) -> Cow<'a, str> {
     let split = |s: &'a str| {
         let s = s.trim_start();
         let end = s.find(char::is_whitespace).unwrap_or(s.len());
@@ -532,5 +546,16 @@ mod tests {
         assert_eq!(output_in(" Write ", dir), "Write /run/dir/rawspice.raw");
         assert_eq!(output_in("wrs2p", dir), "wrs2p");
         assert_eq!(output_in("tran 1u 1m", dir), "tran 1u 1m");
+        // Several commands in one string, each on its line.
+        assert_eq!(
+            output_in(
+                "tran 1u 1m\nwrdata a.txt v(1)\n\nwrite\nwrdata b.txt v(1)\n",
+                dir
+            ),
+            "tran 1u 1m\nwrdata /run/dir/a.txt v(1)\n\nwrite /run/dir/rawspice.raw\n\
+             wrdata /run/dir/b.txt v(1)\n"
+        );
+        // The file of a command is not looked for on the next line.
+        assert_eq!(output_in("wrs2p\nop", dir), "wrs2p\nop");
     }
 }
