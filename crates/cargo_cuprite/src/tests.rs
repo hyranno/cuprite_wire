@@ -430,6 +430,31 @@ fn test_hash() {
     );
 }
 
+/// The lines are read back as they were written, with characters that Rust and TOML escape differently.
+#[test]
+fn test_hash_toml_names() {
+    let names = [
+        "a\u{3000}b.lib",
+        "\u{e9}\u{301}\u{200b}.lib",
+        "a\"b\\c.lib",
+        "a\tb\u{1}\u{7f}.lib",
+    ];
+    let files = names.map(|name| (name, AMP));
+    let dir = TempDir::new();
+    let mut out = Vec::new();
+    hash(&[dir.write("a.zip", &zip(&files))], true, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let table = toml::de::DeTable::parse(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    let mut read: Vec<String> = (table.get_ref().keys())
+        .map(|name| name.get_ref().to_string())
+        .collect();
+    // An archive may have `\` between the directories.
+    let mut expected = names.map(|name| name.replace('\\', "/"));
+    read.sort();
+    expected.sort();
+    assert_eq!(read, expected);
+}
+
 #[test]
 fn test_args() {
     let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
@@ -439,6 +464,10 @@ fn test_args() {
     assert_eq!(action(""), Action::Help);
     assert_eq!(action("cuprite fetch --help"), Action::Help);
     assert_eq!(action("-V"), Action::Version);
+    // Whatever else is given.
+    assert_eq!(action("fetch --yes --help"), Action::Help);
+    assert_eq!(action("hash --toml -V"), Action::Version);
+    assert_eq!(action("hash --manifest-path a --help"), Action::Help);
     let fetch = parse("cuprite fetch --yes a --manifest-path=b/Cargo.toml").unwrap();
     assert_eq!(fetch.manifest, Some("b/Cargo.toml".into()));
     assert_eq!(
@@ -457,6 +486,18 @@ fn test_args() {
         ("cuprite models a", "models takes no names"),
         ("cuprite fetch --all", "unknown option --all"),
         ("cuprite fetch --manifest-path", "--manifest-path needs"),
+        (
+            "hash --manifest-path none a.lib",
+            "--manifest-path is for models, fetch, add and footprints",
+        ),
+        (
+            "check-footprints --manifest-path=none a.net",
+            "--manifest-path is for",
+        ),
+        (
+            "check-board --manifest-path=none a.net b.kicad_pcb",
+            "--manifest-path is for",
+        ),
     ] {
         let message = parse(text).unwrap_err();
         assert!(message.starts_with(expected), "{message}");

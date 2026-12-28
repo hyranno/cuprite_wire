@@ -22,7 +22,10 @@ def check(path, footprint_dir):
     problems = []
     pads_by_ref = {}
     for ref, comp in netlist.components.items():
-        library, name = comp.footprint.split(":", 1)
+        library, colon, name = comp.footprint.partition(":")
+        if not colon:
+            problems.append(f"{ref}: {comp.footprint!r} is not a footprint, Library:Name")
+            continue
         lib_path = footprint_lib_path(library, footprint_dir)
         # FootprintLoad raises for a library that does not exist.
         footprint = pcbnew.FootprintLoad(str(lib_path), name) if lib_path.is_dir() else None

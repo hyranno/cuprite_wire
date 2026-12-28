@@ -9,11 +9,14 @@ use std::{
 
 use toml::de::{DeTable, DeValue};
 
-#[derive(Debug, PartialEq)]
+/// A variable, merged as cargo does: each key is that of the nearest file which has it.
+#[derive(Debug, Default, PartialEq)]
 struct Variable {
-    value: String,
+    /// With the directory it is relative to, if it is `relative`.
+    value: Option<(String, PathBuf)>,
     /// Whether it replaces one that is set already.
-    force: bool,
+    force: Option<bool>,
+    relative: Option<bool>,
 }
 
 /// The variables of `[env]` in the configuration of cargo.
@@ -39,11 +42,16 @@ impl CargoEnv {
             env.add(&text, base)
                 .map_err(|e| format!("{}: {e}", file.display()))?;
         }
-        Ok(env)
+        match env.0.iter().find(|(_, variable)| variable.value.is_none()) {
+            Some((name, _)) => Err(format!(
+                "`env.{name}` in the configuration of cargo has no `value`"
+            )),
+            None => Ok(env),
+        }
     }
 
-    /// Adds the variables of the configuration `text`, except those given nearer. Relative paths are
-    /// relative to `base`.
+    /// Adds what the configuration `text` has of the variables, except what is given nearer. Relative paths
+    /// are relative to `base`.
     fn add(&mut self, text: &str, base: &Path) -> Result<(), String> {
         let config = DeTable::parse(text).map_err(|e| e.to_string())?;
         let Some(env) = config.get_ref().get("env") else {
@@ -52,22 +60,21 @@ impl CargoEnv {
         for (name, entry) in env.get_ref().as_table().ok_or("`env` is not a table")? {
             let name = name.get_ref();
             let entry = entry.get_ref();
-            let flag = |key: &str| {
-                let flag = entry.get(key).and_then(|flag| flag.get_ref().as_bool());
-                flag.unwrap_or(false)
-            };
+            let variable = self.0.entry(name.to_string()).or_default();
+            let flag = |key: &str| entry.get(key).and_then(|flag| flag.get_ref().as_bool());
+            variable.force = variable.force.or_else(|| flag("force"));
+            variable.relative = variable.relative.or_else(|| flag("relative"));
             let value = match entry {
-                DeValue::Table(table) => table.get("value").and_then(|v| v.get_ref().as_str()),
-                value => value.as_str(),
+                DeValue::Table(table) => table.get("value").map(|value| value.get_ref()),
+                value => Some(value),
             };
-            let value = value.ok_or_else(|| format!("`env.{name}` has no string"))?;
-            let value = if flag("relative") {
-                base.join(value).to_string_lossy().into_owned()
-            } else {
-                value.to_string()
-            };
-            let force = flag("force");
-            (self.0.entry(name.to_string())).or_insert(Variable { value, force });
+            if let Some(value) = value
+                && variable.value.is_none()
+            {
+                let value = value.as_str();
+                let value = value.ok_or_else(|| format!("`env.{name}` has no string"))?;
+                variable.value = Some((value.to_string(), base.to_path_buf()));
+            }
         }
         Ok(())
     }
@@ -79,10 +86,18 @@ impl CargoEnv {
 
     /// The variable `name` as the programs cargo runs see it; `set` is its value here.
     fn var(&self, name: &str, set: Option<String>) -> Option<String> {
-        match self.0.get(name) {
-            Some(variable) if variable.force || set.is_none() => Some(variable.value.clone()),
-            _ => set,
+        let Some(variable) = self.0.get(name) else {
+            return set;
+        };
+        if set.is_some() && variable.force != Some(true) {
+            return set;
         }
+        let (value, base) = variable.value.as_ref()?;
+        Some(if variable.relative == Some(true) {
+            base.join(value).to_string_lossy().into_owned()
+        } else {
+            value.clone()
+        })
     }
 }
 
@@ -122,6 +137,68 @@ mod tests {
         assert_eq!(env.var("C", set()).unwrap(), "home");
         assert_eq!(env.var("D", set()), set());
         assert_eq!(env.var("D", None), None);
+    }
+
+    /// Cargo merges `value`, `force` and `relative` one by one, and a path is relative to the file that has the
+    /// `value` (observed with cargo 1.100.1: `cargo run` in `near`).
+    #[test]
+    fn test_merged_entries() {
+        let dir = TempDir::new();
+        let path = |path: PathBuf| path.to_string_lossy().into_owned();
+        let (near_path, far_path) = (
+            path(dir.path().join("near").join("near")),
+            path(dir.path().join("far")),
+        );
+        for (far, near, unset, set) in [
+            (
+                r#"{ value = "far", force = true }"#,
+                r#"{ value = "near" }"#,
+                "near",
+                "near",
+            ),
+            (
+                r#"{ value = "far", force = true }"#,
+                r#"{ value = "near", force = false }"#,
+                "near",
+                "set",
+            ),
+            (
+                r#"{ value = "far", relative = true }"#,
+                r#"{ value = "near" }"#,
+                &near_path,
+                "set",
+            ),
+            (
+                r#"{ value = "far" }"#,
+                "{ relative = true }",
+                &far_path,
+                "set",
+            ),
+            (
+                r#"{ value = "far", relative = true }"#,
+                "{ force = true }",
+                &far_path,
+                &far_path,
+            ),
+            (r#"{ value = 1 }"#, r#"{ value = "near" }"#, "near", "set"),
+        ] {
+            dir.write(
+                ".cargo/config.toml",
+                format!("[env]\nA = {far}\n").as_bytes(),
+            );
+            dir.write(
+                "near/.cargo/config.toml",
+                format!("[env]\nA = {near}\n").as_bytes(),
+            );
+            let env = CargoEnv::read(&dir.path().join("near"), None).unwrap();
+            assert_eq!(env.var("A", None).unwrap(), unset, "{far} {near}");
+            let found = env.var("A", Some("set".into())).unwrap();
+            assert_eq!(found, set, "{far} {near}");
+        }
+        dir.write(".cargo/config.toml", b"");
+        dir.write("near/.cargo/config.toml", b"[env]\nA = { force = true }\n");
+        let error = CargoEnv::read(&dir.path().join("near"), None).unwrap_err();
+        assert!(error.contains("`env.A`"), "{error}");
     }
 
     #[test]

@@ -44,6 +44,7 @@ the mapping cuprite_wire wrote; `${CARGO_MANIFEST_DIR}` in them is this reposito
 
 Usage: python3 tools/compare_kicad_cli_netlist.py [--keep DIR] [--spice] [--library-symbols]
        [--symbol-dir DIR]... NETLIST...
+The exit code is not 0 if a netlist differs, or is skipped because it cannot be compared.
 """
 
 import argparse
@@ -441,22 +442,28 @@ def spice_node_name(net):
 def read_deck(path):
     """Returns (element lines as token lists, inline definitions, {subckt name: ports})."""
     elements, models, subckts, block = [], [], {}, None
+    statements = []  # each with its continuation lines
     for line in Path(path).read_text(encoding="utf-8").splitlines()[1:]:  # the first line is the title
-        tokens = line.split()
-        # Continuation lines ('+') belong to the `.model` lines KiCad writes for built-in models.
-        if not tokens or line.startswith(("*", "+")):
+        if not line.strip() or line.startswith("*"):
             continue
+        if line.startswith("+") and statements:
+            statements[-1].append(line)
+        else:
+            statements.append([line])
+    for lines_of in statements:
+        text = "\n".join(lines_of)
+        tokens = " ".join([lines_of[0], *(line[1:] for line in lines_of[1:])]).split()
         keyword = tokens[0].lower()
         if block is not None:
-            block.append(line)
+            block.append(text)
             if keyword == ".ends":
                 models.append("\n".join(block))
                 block = None
         elif keyword == ".subckt":
-            block = [line]
+            block = [text]
             subckts[tokens[1].lower()] = tokens[2:]
         elif keyword == ".model":
-            models.append(line)
+            models.append(text)
         elif not keyword.startswith("."):
             elements.append(tokens)
     return elements, models, subckts
@@ -717,7 +724,7 @@ def main():
                  **(KICAD10_KNOWN_DIFFERENCES if kicad_version()[0] >= 10 else {})}
         for what, why in known.items():
             print(f"  {what}: {why}")
-    failed = False
+    failed, skipped = False, 0
     try:
         for i, path in enumerate(args.netlists):
             work = root / f"{i}-{Path(path).stem}"
@@ -726,6 +733,7 @@ def main():
                 diff, notes = (compare_spice if args.spice else compare)(path, work, env, args.library_symbols)
             except ValueError as e:
                 print(f"{path}: skipped: {e}")
+                skipped += 1
                 continue
             for line in notes + diff:
                 print(f"{path}: {line}")
@@ -737,7 +745,9 @@ def main():
             print(f"outputs kept in {root}")
         else:
             shutil.rmtree(root, ignore_errors=True)
-    sys.exit(1 if failed else 0)
+    if skipped:
+        print(f"not compared: {skipped} of {len(args.netlists)}")
+    sys.exit(1 if failed or skipped else 0)
 
 
 if __name__ == "__main__":

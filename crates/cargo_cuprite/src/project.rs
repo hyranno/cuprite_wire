@@ -46,7 +46,8 @@ impl Package {
 }
 
 /// Calls `file` for the files in `dir` and the directories in it; for a crate (`sources`), without
-/// hidden directories, those cargo builds in and other crates.
+/// hidden directories, those cargo builds in and other crates. A module may be named `target` as well: cargo
+/// builds in a directory of this name if it has its tag, or if it is beside a `Cargo.toml`.
 pub fn walk(dir: &Path, sources: bool, file: &mut impl FnMut(PathBuf)) -> Result<(), String> {
     let error = |e: std::io::Error| format!("cannot read {}: {e}", dir.display());
     for entry in std::fs::read_dir(dir).map_err(error)? {
@@ -57,7 +58,8 @@ pub fn walk(dir: &Path, sources: bool, file: &mut impl FnMut(PathBuf)) -> Result
         if kind.is_dir() {
             let name = entry.file_name();
             let skipped = name.to_string_lossy().starts_with('.')
-                || name == "target"
+                || (name == "target"
+                    && (path.join("CACHEDIR.TAG").is_file() || dir.join("Cargo.toml").is_file()))
                 || path.join("Cargo.toml").is_file();
             if !(sources && skipped) {
                 walk(&path, sources, file)?;
@@ -332,6 +334,8 @@ mod tests {
             "src/a/b.rs",
             "src/a.txt",
             "src/target/c.rs",
+            "src/a/target/CACHEDIR.TAG",
+            "src/a/target/debug/build/f.rs",
             "src/.hidden/d.rs",
             "src/other/Cargo.toml",
             "src/other/e.rs",
@@ -346,6 +350,13 @@ mod tests {
         };
         let files = package.files().unwrap();
         let files: Vec<String> = files.iter().map(|file| package.relative(file)).collect();
-        assert_eq!(files, ["src/a/b.rs", "src/lib.rs"]);
+        // A module may be named `target`: only a directory cargo builds in is left out.
+        assert_eq!(files, ["src/a/b.rs", "src/lib.rs", "src/target/c.rs"]);
+
+        // In the directory of the crate, also one that was there before cargo, which has no tag then.
+        dir.write("Cargo.toml", b"");
+        dir.write("target/debug/build/g.rs", b"");
+        let sources = [dir.path().to_path_buf()].into();
+        assert_eq!(Package { sources, ..package }.files().unwrap().len(), 3);
     }
 }
