@@ -39,7 +39,6 @@ break the API).
   diode). A part simulated as a single `Q` element is drawn as a transistor if it tells its device
   (`SpiceElement::with_model_device`, or a `.model` written into the deck). `with_schematic_symbols([])` draws
   a box as before.
-
 - `PartExt::with_behavioral` simulates a part by SPICE lines written in place
   (`Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"])`), which needed a `Behavioral` made
   only for its SPICE description. `spice::devices::BehavioralModel` is the model with parameters and ignored
@@ -68,13 +67,17 @@ break the API).
   except for the quantities the new description has a rating of. They were lost, which took the part out of the
   stress check without a message. A `StressCheck` may now report such a part, and its netlist may have the 0 V sources that measure
   its currents.
+- **Breaking:** the voltage of a part in the stress check counts the pins that its model leaves out (`with_unused_pins`,
+  `with_ignored_pins`, `unused` and `ignored` of the macros), if their nets are simulated. An op-amp of 5.5 V on 12 V passed if its
+  model has no supply pins. A `StressCheck` may now report such a part.
 - A pin that no line of a `Behavioral` names, such as one misspelled in the lines, is no longer a port of its
   subcircuit, and `to_spice` warns if the circuit connects it to a simulated part (`UnusedPinsConnected`).
   `Behavioral::with_ignored_pins` declares those where that is intended. A `Behavioral` whose lines name none
   of its pins panics.
 - A pin of a `Behavioral` can be named `GND`, which panicked. If it is not on the ground, it is the error
   `GndPortNotGrounded` of `to_spice`.
-- **Breaking:** the parameters `net`, `p` and `n` of these methods are `impl NetRef` instead of `&str`. Names are
+- **Breaking:** the parameters `net`, `p` and `n` of `SpiceDeck::voltage`, `voltage_between`, `initial_condition` and
+  `nodeset` are `impl NetRef` instead of `&str`. Names are
   given as before (`&str`, `&String`, `String`). An argument converted to an inferred type (`name.into()`,
   `name.as_ref()`), or a reference to a pointer to a `String` (`&Arc<String>`), needs `name.as_str()` or `&*name`;
   and clippy suggests `format!(...)` for `&format!(...)`.
@@ -85,6 +88,8 @@ break the API).
 - **Breaking:** the pins given to `DeviceIo::read`, `rose`, `fell`, `read_bus`, `set`, `set_bus` and `set_voltage` are
   `impl ReadPinRef`, `LevelPinRef` or `DrivenPinRef` instead of `impl PinRef`. All that was taken before is
   still taken; a generic function of your own that passes on an `impl PinRef` needs the trait of the method.
+- **Breaking:** `cosim::PinRef` can no longer be used as `dyn PinRef`. Use a generic parameter, or a `PinIndex` or a
+  `String` for pins of different kinds.
 - **Breaking:** the pins given to `Adc::new`, `Dac::new` and `Pwm::new` have to be `AsRef<str>` or a constant besides
   `Into<String>`, and those given to the methods of `DeviceBench`, `BenchIo`, `BenchResult` and `Board` are generic
   instead of `&str`: a reference to another type that dereferences to `str` needs `&*name` or `name.as_str()`.
@@ -93,6 +98,8 @@ break the API).
 
 ### Fixed
 
+- A tolerance on a parameter that the arguments of an element set twice (`r=2k r=3k`) varied the first value, of which
+  ngspice takes no notice. It now varies the last one.
 - The warning of ngspice about a parameter that a `.model` does not have was `Warning: Model issue on line 3 :` in
   `Simulation::warnings`, without the model and the parameter, which are on the next lines of its output.
 - PNP transistors were drawn with the emitter and the collector exchanged: the skins of the renderers have the arrow of the

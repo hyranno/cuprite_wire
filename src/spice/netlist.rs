@@ -41,7 +41,7 @@ pub use node_name::spice_node_name;
 use values::{TolerancedValue, find_value};
 use warnings::{
     floating_unplaced_units, inner_gnd_warnings, ratings_not_measured, simulated_dnp,
-    tolerance_not_in_transient, unsimulated_value, unused_pins,
+    tolerance_not_in_transient, unmodeled_pins, unsimulated_value, unused_pins,
 };
 
 /// The node name of the ground.
@@ -223,6 +223,8 @@ pub(crate) struct SimulatedPart {
     pub(crate) ratings: Ratings,
     /// The indices of its elements in [`SpiceNetlist::elements`].
     pub(crate) elements: std::ops::Range<usize>,
+    /// The SPICE nodes of the pins that its elements do not have, without those that no element uses.
+    pub(crate) unmodeled_nodes: Vec<String>,
     pub(crate) trace: Trace,
 }
 
@@ -410,7 +412,8 @@ struct Conversion<'a> {
     /// [`SpiceNetlist::instances`].
     instances: BTreeMap<String, Vec<String>>,
     tolerances: Vec<TolerancedValue>,
-    parts: Vec<SimulatedPart>,
+    /// The parts, each with the nets of the pins that its elements do not have.
+    parts: Vec<(SimulatedPart, Vec<usize>)>,
     excluded: Vec<ExcludedPart>,
     unused_pins: Vec<UnusedPins<'a>>,
     models: Models<'a>,
@@ -465,7 +468,10 @@ impl<'a> Conversion<'a> {
             &elements,
             &tolerances,
         ));
-        self.add_part(component, &elements, ratings);
+        let unmodeled = (unmodeled_pins(component, &unused, &ignored).into_iter())
+            .map(&net)
+            .collect();
+        self.add_part(component, &elements, ratings, unmodeled);
         self.add_tolerances(component, &elements, tolerances);
         self.unused_pins.push(UnusedPins {
             component,
@@ -481,8 +487,14 @@ impl<'a> Conversion<'a> {
     }
 
     /// Adds `component` with its `ratings` for the stress check, before the lines of its
-    /// `elements`.
-    fn add_part(&mut self, component: &Component, elements: &[SpiceElement], ratings: Ratings) {
+    /// `elements`. `unmodeled` are the nets of the pins that they do not have.
+    fn add_part(
+        &mut self,
+        component: &Component,
+        elements: &[SpiceElement],
+        ratings: Ratings,
+        unmodeled: Vec<usize>,
+    ) {
         if let Err(reason) = check_ratings(&ratings, elements.iter().map(|e| e.device)) {
             self.errors.push(CircuitError::new(
                 CircuitErrorKind::InvalidRating {
@@ -493,13 +505,15 @@ impl<'a> Conversion<'a> {
             ));
         }
         let first = self.lines.len();
-        self.parts.push(SimulatedPart {
+        let part = SimulatedPart {
             instance: component.instance_path(),
             ref_name: component.ref_name.clone(),
             ratings,
             elements: first..first + elements.len(),
+            unmodeled_nodes: Vec::new(),
             trace: component.trace.clone(),
-        });
+        };
+        self.parts.push((part, unmodeled));
     }
 
     /// Adds the `tolerances` of `component` with the places of the values, before the lines of its
@@ -636,7 +650,7 @@ impl Netlist {
             lines,
             instances,
             mut tolerances,
-            mut parts,
+            parts,
             mut excluded,
             unused_pins,
             models,
@@ -668,6 +682,14 @@ impl Netlist {
             &mut errors,
         );
 
+        let mut parts: Vec<SimulatedPart> = (parts.into_iter())
+            .map(|(part, unmodeled)| SimulatedPart {
+                unmodeled_nodes: (unmodeled.iter())
+                    .filter_map(|net| nodes.get(net).cloned())
+                    .collect(),
+                ..part
+            })
+            .collect();
         let simulated: HashSet<&str> = parts.iter().map(|part| part.instance.as_str()).collect();
         let used_nets = nodes.keys().map(|&net| &self.nets[net]);
         let net_parts = location::parts_of_nets(used_nets, &self.components, &simulated);

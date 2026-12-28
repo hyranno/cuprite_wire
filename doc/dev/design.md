@@ -747,6 +747,9 @@ the text of a `Value` field.
   error `InvalidRating`, since the user gave the elements and not the ratings; a rating given to the instance
   (`with_ratings`) is still an error. The warning has no switch of its own: the elements as lines
   (`with_behavioral`) are an `X` element, which can be measured.
+- **The voltage of a part counts the pins that its model leaves out** (`SimulatedPart::unmodeled_nodes`): a model
+  without the supply pins passed a part of 5.5 V on 12 V, without the warning `UnusedPinsConnected`, which leaves out
+  `power_in` pins. `with_ignored_pins` says that the simulation does not need a pin, not that it stands any voltage.
 - **The parts of `basic` have typical ratings**: a check that knows
   nothing passes everything, and most designs start with such generic parts. The values are those
   of common parts in the package, from their datasheets: thick-film 0603 resistors (Yageo RC0603,

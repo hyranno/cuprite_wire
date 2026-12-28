@@ -288,6 +288,12 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - `.model new ako:old ...` is `Unknown model type ako:old - ignored`.
   - In the PSpice mode, `IF(...)` in a `.model` is translated, and `T_MEASURED` becomes `TNOM`: with `ps` in included files
     only, with `psa` in the deck too. Otherwise the first is a fatal error, and the second an unknown parameter.
+  - The LTspice mode makes a `D` with any of `Ron`, `Roff`, `Vfwd`, `Vrev`, `Rrev`, `Ilimit`, `Revilimit`, `Epsilon` and
+    `Revepsilon` an ideal diode (`.model adi sidiode(...)` in `listing expand`), and the PSpice mode translates
+    `VSWITCH` and `ISWITCH`: with `lta` and `psa` in the deck. With `lt` and `ps`, an element of the deck does not find such a
+    model of an included file (`can't find model`). In the other modes the diode is a plain one, whose parameters are
+    unknown, and the switch is an unknown model type.
+  - The last of several values of a parameter on the element line counts too (`X1 a b s r=2k r=3k`).
 - `LIMIT(x, lo, hi)` is a function of the PSpice mode only. `B1 o 0 V=limit(V(a),0,1)` with 3 V at `a`
   gives 1 V with `psa`, but 0 V without a message in the default mode and with `lt`, or with `ps`
   (which translates included files only) if the line is in the deck. In a `.param` or `{...}`, the
