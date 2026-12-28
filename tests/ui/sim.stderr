@@ -79,3 +79,15 @@ error: `sim` gives a model, so the part cannot be `spice: none` or `spice: exclu
     |
 122 |         spice: none,
     |                ^^^^
+
+error: `sim` has no model; leave it out to use the `Sim.*` fields of the symbol, or write `spice: none` for a part that is not simulated
+   --> tests/ui/sim.rs:132:14
+    |
+132 |         sim: [],
+    |              ^^
+
+error: pin "5" is in `unused` too; an ignored pin may be connected in the circuit, and an unused one may not
+   --> tests/ui/sim.rs:146:28
+    |
+146 |             ignored: ["6", "5"],
+    |                            ^^^

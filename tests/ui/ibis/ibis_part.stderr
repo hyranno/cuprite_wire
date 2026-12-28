@@ -65,3 +65,9 @@ error: `library: "path/to/file.ibs"` is required
    |
 76 |     struct NoLibrary {
    |            ^^^^^^^^^
+
+error: the part has no pins; give them with `pins`, `diff_pins` or `series`
+  --> tests/ui/ibis/ibis_part.rs:82:12
+   |
+82 |     struct NoPins {
+   |            ^^^^^^

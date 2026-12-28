@@ -124,4 +124,28 @@ cuprite_wire::kicad_part! {
     }
 }
 
+// A list without a model.
+cuprite_wire::kicad_part! {
+    struct NoModel {
+        symbol: "test:VSUP",
+        footprint: none,
+        sim: [],
+    }
+}
+
+// A pin that is both not connected and connected.
+cuprite_wire::kicad_part! {
+    struct UnusedAndIgnored {
+        symbol: "test:VSUP",
+        footprint: none,
+        sim: {
+            library: "${TEST_MODELS}/clamp.lib",
+            name: "clamp",
+            pins: { "1" => "A", "2" => "K" },
+            unused: ["3", "4", "5"],
+            ignored: ["6", "5"],
+        },
+    }
+}
+
 fn main() {}

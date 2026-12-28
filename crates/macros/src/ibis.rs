@@ -228,10 +228,19 @@ pub fn expand(input: &mut IbisPartInput, resolver: &mut Resolver) -> TokenStream
         }
     }
     let result = load_ibis_part(&input.options, resolver)
-        .map(|part| generate(&input.header, &input.names, &part))
         .map_err(|error| {
             let span = input.spans.of(error.key, input.header.name.span());
             syn::Error::new(span, error.error.message)
+        })
+        .and_then(|part| {
+            // After the errors of the library and the component, which say more.
+            if part.pins.is_empty() {
+                return Err(syn::Error::new(
+                    input.header.name.span(),
+                    "the part has no pins; give them with `pins`, `diff_pins` or `series`",
+                ));
+            }
+            Ok(generate(&input.header, &input.names, &part))
         });
     crate::output(&input.header, result, resolver)
 }
