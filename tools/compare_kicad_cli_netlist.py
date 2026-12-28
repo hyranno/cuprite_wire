@@ -44,6 +44,7 @@ the mapping cuprite_wire wrote; `${CARGO_MANIFEST_DIR}` in them is this reposito
 
 Usage: python3 tools/compare_kicad_cli_netlist.py [--keep DIR] [--spice] [--library-symbols]
        [--symbol-dir DIR]... NETLIST...
+The exit code is not 0 if a netlist differs, or is skipped because it cannot be compared.
 """
 
 import argparse
@@ -723,7 +724,7 @@ def main():
                  **(KICAD10_KNOWN_DIFFERENCES if kicad_version()[0] >= 10 else {})}
         for what, why in known.items():
             print(f"  {what}: {why}")
-    failed = False
+    failed, skipped = False, 0
     try:
         for i, path in enumerate(args.netlists):
             work = root / f"{i}-{Path(path).stem}"
@@ -732,6 +733,7 @@ def main():
                 diff, notes = (compare_spice if args.spice else compare)(path, work, env, args.library_symbols)
             except ValueError as e:
                 print(f"{path}: skipped: {e}")
+                skipped += 1
                 continue
             for line in notes + diff:
                 print(f"{path}: {line}")
@@ -743,7 +745,9 @@ def main():
             print(f"outputs kept in {root}")
         else:
             shutil.rmtree(root, ignore_errors=True)
-    sys.exit(1 if failed else 0)
+    if skipped:
+        print(f"not compared: {skipped} of {len(args.netlists)}")
+    sys.exit(1 if failed or skipped else 0)
 
 
 if __name__ == "__main__":

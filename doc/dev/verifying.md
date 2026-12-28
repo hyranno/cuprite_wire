@@ -172,7 +172,8 @@ The IPC API of KiCad 9 and 10 has no netlist import; the `ImportNetlist` command
 ## 4. Comparison with Eeschema
 
 `python3 tools/compare_kicad_cli_netlist.py [--keep DIR] NETLIST...` synthesizes a schematic
-equivalent to each netlist, exports it with `kicad-cli`, and compares the result with ours.
+equivalent to each netlist, exports it with `kicad-cli`, and compares the result with ours. It fails if a
+netlist differs or cannot be compared (`skipped`).
 
 - **KiCad netlist** (default): one symbol per component with the pins of its nodes, wires, and a
   global or local label for each named net; unnamed nets are left for KiCad to name. It is exported
