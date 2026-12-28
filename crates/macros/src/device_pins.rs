@@ -25,8 +25,7 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         ));
     }
 
-    let cosim = quote!(::cuprite_wire::spice::cosim);
-    let node = quote!(::cuprite_wire::circuit::Node);
+    let (cosim, node) = (cosim(), node());
     let mut names = Names::default();
     let mut index = 0;
     let (mut node_fields, mut nodes, mut constants, mut adds) =
@@ -34,43 +33,12 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     for field in fields {
         let pin = Pin::of(field)?;
         names.add(&pin)?;
-        let Pin { ident, text, .. } = &pin;
-        let constant = Ident::new(&text.to_ascii_uppercase(), ident.span());
-        let docs = pin.docs();
-        let characteristics = pin.characteristics;
-        let direction = quote!(<#characteristics as #cosim::PinCharacteristics>::Direction);
-        let ids = &pin.ids;
-        let indices = index..index + ids.len();
-        index += ids.len();
-        if pin.is_array {
-            let len = ids.len();
-            node_fields.push(quote!(#(#docs)* #ident: [#node; #len],));
-            nodes.push(quote!(#ident: [#(nodes[#ids]),*],));
-            constants.push(quote! {
-                #(#docs)*
-                pub const #constant: [#cosim::DevicePin<#direction>; #len] =
-                    [#(#cosim::DevicePin::new(#ids, #indices)),*];
-            });
-            adds.push(quote! {
-                for (pin, id) in ::core::iter::Iterator::zip(
-                    ::core::iter::IntoIterator::into_iter(self.#ident),
-                    [#(#ids),*],
-                ) {
-                    device = #cosim::PinCharacteristics::add_to(pin, device, id);
-                }
-            });
-        } else {
-            node_fields.push(quote!(#(#docs)* #ident: #node,));
-            nodes.push(quote!(#ident: #(nodes[#ids])*,));
-            constants.push(quote! {
-                #(#docs)*
-                pub const #constant: #cosim::DevicePin<#direction> =
-                    #(#cosim::DevicePin::new(#ids, #indices))*;
-            });
-            adds.push(quote! {
-                device = #cosim::PinCharacteristics::add_to(self.#ident, device, #(#ids)*);
-            });
-        }
+        let code = pin.code(index);
+        index += pin.ids.len();
+        node_fields.push(code.node_field);
+        nodes.push(code.node);
+        constants.push(code.constant);
+        adds.push(code.add);
     }
 
     let vis = &input.vis;
@@ -122,6 +90,26 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
+fn cosim() -> TokenStream {
+    quote!(::cuprite_wire::spice::cosim)
+}
+
+fn node() -> TokenStream {
+    quote!(::cuprite_wire::circuit::Node)
+}
+
+/// What is generated for a field.
+struct PinCode {
+    /// The field of the struct of the nodes.
+    node_field: TokenStream,
+    /// The value of that field, from `nodes`.
+    node: TokenStream,
+    /// The constant with the name, or the names, of the pins.
+    constant: TokenStream,
+    /// The statement that adds the pins to `device`.
+    add: TokenStream,
+}
+
 /// A field: a pin, or the pins of a bus.
 struct Pin<'a> {
     field: &'a Field,
@@ -162,6 +150,70 @@ impl<'a> Pin<'a> {
             is_array,
             ids,
         })
+    }
+
+    /// The code of the field, whose first pin has the `index` among those of the device.
+    fn code(&self, index: usize) -> PinCode {
+        if self.is_array {
+            self.array_code(index)
+        } else {
+            self.single_code(index)
+        }
+    }
+
+    fn array_code(&self, index: usize) -> PinCode {
+        let (cosim, node) = (cosim(), node());
+        let Pin { ident, ids, .. } = self;
+        let (docs, constant, direction) = (self.docs(), self.constant(), self.direction());
+        let len = ids.len();
+        let indices = index..index + len;
+        PinCode {
+            node_field: quote!(#(#docs)* #ident: [#node; #len],),
+            node: quote!(#ident: [#(nodes[#ids]),*],),
+            constant: quote! {
+                #(#docs)*
+                pub const #constant: [#cosim::DevicePin<#direction>; #len] =
+                    [#(#cosim::DevicePin::new(#ids, #indices)),*];
+            },
+            add: quote! {
+                for (pin, id) in ::core::iter::Iterator::zip(
+                    ::core::iter::IntoIterator::into_iter(self.#ident),
+                    [#(#ids),*],
+                ) {
+                    device = #cosim::PinCharacteristics::add_to(pin, device, id);
+                }
+            },
+        }
+    }
+
+    fn single_code(&self, index: usize) -> PinCode {
+        let (cosim, node) = (cosim(), node());
+        let Pin { ident, text, .. } = self;
+        let (docs, constant, direction) = (self.docs(), self.constant(), self.direction());
+        PinCode {
+            node_field: quote!(#(#docs)* #ident: #node,),
+            node: quote!(#ident: nodes[#text],),
+            constant: quote! {
+                #(#docs)*
+                pub const #constant: #cosim::DevicePin<#direction> =
+                    #cosim::DevicePin::new(#text, #index);
+            },
+            add: quote! {
+                device = #cosim::PinCharacteristics::add_to(self.#ident, device, #text);
+            },
+        }
+    }
+
+    /// The name of the constant.
+    fn constant(&self) -> Ident {
+        Ident::new(&self.text.to_ascii_uppercase(), self.ident.span())
+    }
+
+    /// The type of the direction of each pin.
+    fn direction(&self) -> TokenStream {
+        let cosim = cosim();
+        let characteristics = self.characteristics;
+        quote!(<#characteristics as #cosim::PinCharacteristics>::Direction)
     }
 
     /// The documentation of the field, or what the pin is without one.
