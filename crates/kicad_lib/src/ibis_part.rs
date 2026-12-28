@@ -294,31 +294,8 @@ fn check_pin(
                 .map_err(|e| error(IbisPinField::Pin, e))?;
         }
         IbisPinKind::Series(pin2) => {
-            if option.model.is_some() {
-                return Err(error(
-                    IbisPinField::Model,
-                    Error::new("a series model has no [Model Selector] to choose from"),
-                ));
-            }
-            for (pin, field) in [(&option.pin, IbisPinField::Pin), (pin2, IbisPinField::Pin2)] {
-                if component.pin(pin).is_none() {
-                    let e = LookupError::NoPin {
-                        component: component.name.clone(),
-                        pin: pin.clone(),
-                    };
-                    return Err(error(field, explain(file, component, &e)));
-                }
-            }
-            series = check_series(file, component, &option.pin, pin2)
-                .map_err(|e| error(IbisPinField::Pin, e))?;
-            if series.is_none() {
-                let e = LookupError::NoSeriesPinMapping {
-                    component: component.name.clone(),
-                    pin1: option.pin.clone(),
-                    pin2: pin2.clone(),
-                };
-                return Err(error(IbisPinField::Pin, explain(file, component, &e)));
-            }
+            series = check_series_pin(file, component, option, pin2)
+                .map_err(|(field, e)| error(field, e))?;
         }
     }
     if option.driver
@@ -337,6 +314,41 @@ fn check_pin(
         buffers,
         series,
     })
+}
+
+/// The series model between the pin of `option` and `pin2`, or the field that is wrong.
+fn check_series_pin(
+    file: &IbisFile,
+    component: &Component,
+    option: &IbisPinOption,
+    pin2: &String,
+) -> Result<Option<String>, (IbisPinField, Error)> {
+    if option.model.is_some() {
+        return Err((
+            IbisPinField::Model,
+            Error::new("a series model has no [Model Selector] to choose from"),
+        ));
+    }
+    for (pin, field) in [(&option.pin, IbisPinField::Pin), (pin2, IbisPinField::Pin2)] {
+        if component.pin(pin).is_none() {
+            let e = LookupError::NoPin {
+                component: component.name.clone(),
+                pin: pin.clone(),
+            };
+            return Err((field, explain(file, component, &e)));
+        }
+    }
+    let series =
+        check_series(file, component, &option.pin, pin2).map_err(|e| (IbisPinField::Pin, e))?;
+    if series.is_none() {
+        let e = LookupError::NoSeriesPinMapping {
+            component: component.name.clone(),
+            pin1: option.pin.clone(),
+            pin2: pin2.clone(),
+        };
+        return Err((IbisPinField::Pin, explain(file, component, &e)));
+    }
+    Ok(series)
 }
 
 enum Checked {
