@@ -11,7 +11,7 @@ use crate::{
     Error,
     deferred::ExternalLibrary,
     resolve::Resolver,
-    spice_lib::{Definition, DefinitionKind, SpiceLib, strip_comment},
+    spice_lib::{Definition, DefinitionKind, SpiceLib, strip_comment, uses},
 };
 
 /// A library file that is read.
@@ -153,9 +153,45 @@ pub(super) fn dependencies(
     out
 }
 
+/// An error if the model, the first of its [`dependencies`] `definitions`, is or uses a `.subckt`, `.param` or `.func`
+/// that is defined in an `.if`: ngspice 44.2 applies the condition only to a `.model`.
+///
+/// The dependencies are found by their words alone, so some may not be used. As there would be no way around the
+/// error, only the uses that [`uses`] finds count.
+pub(super) fn check_conditions(
+    definitions: &[(Definition, PathBuf)],
+    libs: &[LibFile],
+) -> Result<(), Error> {
+    let mut reached = vec![0];
+    let mut next = 0;
+    while let Some(&index) = reached.get(next) {
+        next += 1;
+        let (definition, _) = &definitions[index];
+        let is_model = matches!(definition.kind, DefinitionKind::Model { .. });
+        let conditional = libs.iter().find(|lib| {
+            (lib.named(&definition.name))
+                .any(|d| is_same(d, definition) && (lib.conditional || d.conditional))
+        });
+        if let Some(lib) = conditional.filter(|_| !is_model) {
+            return Err(Error::new(format!(
+                "{} is defined in an `.if` of {}, but ngspice ignores the condition for it; define it \
+                 outside the `.if`",
+                definition.name,
+                lib.path.display()
+            )));
+        }
+        for (other, (used, _)) in definitions.iter().enumerate() {
+            if !reached.contains(&other) && uses(definition, used) {
+                reached.push(other);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An error if a copy of `definitions`, the [`dependencies`] of a model, may not be what ngspice would use from the
 /// library: which one of two definitions in different files it uses depends on the places of the `.include`s, and
-/// that of two in an `.if` on the condition. The files included in the body of a `.subckt` are not copied.
+/// that of two `.model`s in an `.if` on the condition ([`check_conditions`] has the others). The files included in the body of a `.subckt` are not copied.
 pub(super) fn check_copied(
     definitions: &[(Definition, PathBuf)],
     libs: &[LibFile],
@@ -173,23 +209,15 @@ pub(super) fn check_copied(
                 .filter(|other| is_same(other, definition))
                 .collect();
             let path = lib.path.display();
-            if others
-                .iter()
-                .any(|other| lib.conditional || other.conditional)
+            if matches!(definition.kind, DefinitionKind::Model { .. })
+                && others
+                    .iter()
+                    .any(|other| lib.conditional || other.conditional)
             {
-                return Err(Error::new(
-                    if matches!(definition.kind, DefinitionKind::Model { .. }) {
-                        format!(
-                            "{name} is defined in an `.if` of {path}, whose condition is not known when it is \
-                         copied; use `sim_model: include`"
-                        )
-                    } else {
-                        format!(
-                            "{name} is defined in an `.if` of {path}, but ngspice ignores the condition for it; \
-                         define it outside the `.if`"
-                        )
-                    },
-                ));
+                return Err(Error::new(format!(
+                    "{name} is defined in an `.if` of {path}, whose condition is not known when it is \
+                     copied; use `sim_model: include`"
+                )));
             }
             if lib.path != *file && others.iter().any(|other| other.text != definition.text) {
                 return Err(Error::new(format!(
