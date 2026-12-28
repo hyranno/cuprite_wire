@@ -6,7 +6,10 @@
 //! built with [`Verilator`]. Unlike `spice::cosim` (Rust models, with the `shared-ngspice`
 //! feature), it runs in the ngspice CLI as well.
 
-use std::{fmt::Write, path::PathBuf};
+use std::{
+    fmt::Write,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     circuit::PartNodes,
@@ -46,21 +49,44 @@ pub struct DCosim {
     outputs: Vec<(String, OutputCharacteristics)>,
 }
 
-/// An argument written as a quoted string of the model.
-#[track_caller]
-fn check_string(what: &str, value: &str) {
-    assert!(
-        !value.contains(|c: char| c == '"' || c.is_control()),
-        "the {what} {value:?} cannot be written in a model (it contains '\"' or a control character)"
-    );
+/// Why ngspice does not pass `value`, written as a quoted string of a `d_cosim` model, on
+/// unchanged: it changes the line to lowercase and splits it into tokens, also within the quotes.
+fn string_problem(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return Some("ngspice leaves out an empty string".into());
+    }
+    value.chars().find_map(|c| match c {
+        'A'..='Z' => Some(format!("ngspice changes {c:?} to lowercase")),
+        ' ' | '"' | '%' | '\'' | '(' | ')' | ',' | '<' | '=' | '>' | '[' | ']' | '{' | '~' => {
+            Some(format!("ngspice does not read {c:?} as a part of it"))
+        }
+        c if c.is_control() => Some(format!("it contains the control character {c:?}")),
+        _ => None,
+    })
 }
 
-/// Collects arguments written as quoted strings of the model, checking each with [`check_string`].
+/// [`string_problem`] of the path of a library.
+fn library_path_problem(path: &Path) -> Option<String> {
+    if path.to_str().is_none() {
+        return Some("it is not UTF-8".into());
+    }
+    let text = spice_path(path);
+    // The file systems there find the file by its name in lowercase.
+    if cfg!(any(windows, target_os = "macos")) {
+        string_problem(&text.to_ascii_lowercase())
+    } else {
+        string_problem(&text)
+    }
+}
+
+/// Collects arguments written as quoted strings of the model, checking each with [`string_problem`].
 #[track_caller]
 fn string_args<S: Into<String>>(what: &str, args: impl IntoIterator<Item = S>) -> Vec<String> {
     let args: Vec<String> = args.into_iter().map(Into::into).collect();
     for arg in &args {
-        check_string(what, arg);
+        if let Some(problem) = string_problem(arg) {
+            panic!("the {what} {arg:?} would not reach the model as it is: {problem}");
+        }
     }
     args
 }
@@ -72,8 +98,11 @@ impl DCosim {
     /// A model in the library at `simulation` (the `simulation` parameter of `d_cosim`).
     ///
     /// # Panics
-    /// If the path is not absolute (ngspice would resolve it against its working directory) or
-    /// cannot be written in a model.
+    /// If the path is not absolute (ngspice would resolve it against its working directory), is not
+    /// UTF-8, or has a character that ngspice does not read as it is: an uppercase ASCII letter,
+    /// which it changes to lowercase (taken on Windows and macOS, whose file systems do not tell
+    /// them apart), a space, a control character or one of ``"%'(),<=>[]{~``. Give the path of a
+    /// link then.
     #[track_caller]
     pub fn new(simulation: impl Into<PathBuf>) -> Self {
         let simulation = simulation.into();
@@ -82,10 +111,13 @@ impl DCosim {
             "the library path {} is not absolute",
             simulation.display()
         );
-        check_string(
-            "library path",
-            simulation.to_str().expect("the library path is UTF-8"),
-        );
+        if let Some(problem) = library_path_problem(&simulation) {
+            panic!(
+                "ngspice cannot load the library {}: {problem}; put the library, or a link to it, at \
+                 another path",
+                simulation.display()
+            );
+        }
         DCosim {
             simulation,
             sim_args: Vec::new(),
@@ -97,6 +129,12 @@ impl DCosim {
     }
 
     /// The arguments of the simulation (`sim_args`), which the library reads in `Cosim_setup`.
+    ///
+    /// # Panics
+    /// If an argument would not reach the library as it is: ngspice changes uppercase ASCII letters
+    /// to lowercase, leaves out an empty string, and splits an argument at a space or one of
+    /// ``"%'(),<=>[]{~``. Pass such a value in another form (e.g. `width:8` for `width=8`), or in a
+    /// file.
     #[track_caller]
     pub fn with_sim_args<S: Into<String>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
         self.sim_args = string_args("simulation argument", args);
@@ -104,6 +142,9 @@ impl DCosim {
     }
 
     /// The arguments of the library's shim (`lib_args`).
+    ///
+    /// # Panics
+    /// As [`DCosim::with_sim_args`].
     #[track_caller]
     pub fn with_lib_args<S: Into<String>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
         self.lib_args = string_args("library argument", args);

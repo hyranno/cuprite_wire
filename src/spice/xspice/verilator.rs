@@ -10,7 +10,7 @@ use std::{
     process::Command,
 };
 
-use super::DCosim;
+use super::{DCosim, library_path_problem};
 use crate::spice::{
     digital::{InputCharacteristics, OutputCharacteristics},
     simulation::output_log,
@@ -93,6 +93,10 @@ impl Verilator {
     /// user's cache directory: `$XDG_CACHE_HOME`, else `$HOME/.cache` (`%LOCALAPPDATA%` on
     /// Windows), else the system temporary directory.
     ///
+    /// ngspice reads the path in a model, so it cannot have every character: on Linux, no uppercase
+    /// ASCII letter, and nowhere a space (see [`DCosim::new`]). Set another directory, or a link, if the
+    /// home directory has one.
+    ///
     /// The libraries built there are loaded into the process, so on Unix it must not be writable
     /// by the group or others, and on Linux it must belong to the user; it is created with mode
     /// `0700`.
@@ -109,17 +113,27 @@ impl Verilator {
     /// # Errors
     /// [`VerilatorError::Command`] if a step of the build fails, [`VerilatorError::Ports`] if the
     /// ports of the top module cannot be used, and [`VerilatorError::Io`] if a file operation
-    /// fails, a program cannot be run, or the cache directory belongs to another user or is
-    /// writable by others.
+    /// fails, a program cannot be run, or the cache directory belongs to another user, is
+    /// writable by others, or has a path from which ngspice cannot load a library.
     ///
     /// When a step fails, its build directory (`build-*` in the cache directory, named by the
     /// error) is kept for inspection and never removed; delete it when done. Successful builds
     /// replace the outdated ones of the same design.
     pub fn build(&self) -> Result<VerilatedModel, VerilatorError> {
         let this = self.absolute()?;
-        create_private_dir(&this.cache_dir)?;
         let dir = this.cache_dir.join(format!("{:016x}", this.key()?));
         let library = dir.join("libmodel.so");
+        if let Some(problem) = library_path_problem(&library) {
+            return Err(VerilatorError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "ngspice cannot load a library from the cache directory {}: {problem}; set \
+                     `cache_dir` to another directory, or to a link to it",
+                    this.cache_dir.display()
+                ),
+            )));
+        }
+        create_private_dir(&this.cache_dir)?;
         if !library.exists() || !inputs_unchanged(&dir) {
             let staging = TempDir::new_in(&this.cache_dir, "build")?;
             match this.build_in(&staging) {

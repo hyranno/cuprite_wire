@@ -763,6 +763,10 @@ let counter = bench.instantiate_part(Named("counter", counter));
   through unity-gain sources (`EI_<pin>`, `ED_<pin>`).
 - `with_delay(seconds)` sets the delay of the model's outputs (`delay`, 1 ns by default),
   `with_lib_args` the arguments of the library's shim (`lib_args`). Paths must be absolute.
+- ngspice changes the arguments and the path of the library, also within quotes: uppercase ASCII letters become
+  lowercase, an empty argument is left out, and a space or one of ``"%'(),<=>[]{~`` splits it. `DCosim` panics
+  for these. Write `width:8` instead of `width=8`, pass the name of a file with the values, or give the path of a
+  link to the library.
 - The model runs at the time points of the analysis and at its input events: a model that changes
   its outputs by itself (an internal clock) does so at the next time point, so give the analysis a
   time step fine enough for it.
@@ -792,7 +796,9 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   cache directory (`$XDG_CACHE_HOME`, else `~/.cache`, else the system temporary directory;
   `cache_dir` to change it). The libraries built there are loaded into the process, so on Unix
   the cache directory is created with mode `0700`, and one that is writable by the group or
-  others, or (on Linux) belongs to another user, is rejected (`VerilatorError::Io`). The files
+  others, or (on Linux) belongs to another user, is rejected (`VerilatorError::Io`). So is one whose
+  path ngspice would change (section 6), such as `/home/Me/.cache`: set `cache_dir` to a path in
+  lowercase, which may be a link. The files
   Verilator read in besides the sources (`` `include ``, `-y`, `-v`, `-f`) are recorded with their
   size and modification time, and a change to them rebuilds the design.
 - Relative paths (the sources, `shim_dir`, `cache_dir` and paths in the arguments) are resolved

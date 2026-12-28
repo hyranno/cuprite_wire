@@ -417,6 +417,16 @@ Verified with ngspice 44.2:
 - `d_cosim` takes `NULL` for a missing port vector; an empty vector `[]` is an error
   (`Array connection must have at least one port`). Its model parameters are `simulation`,
   `sim_args`, `lib_args`, `delay`, `queue_size` and `irreversible`.
+- The strings of a `d_cosim` model (`simulation`, `sim_args`, `lib_args`) do not reach it as they are written,
+  though they are quoted: uppercase ASCII letters become lowercase; an empty string is left out; `%`, `<`,
+  `>`, `~` and `[` are strings of their own (`"a<b"` gives `a`, `<` and `b`); `(`, `)` and mostly `=` and `,` only
+  separate (`"(p)"` gives `p`); and `]` ends the array, with a warning about the rest. The run succeeds with
+  all of these. A space, `{`, `'`, `a,b` and `a=b` with names are errors (`Cannot compute substitute`). The other printable ASCII characters
+  and non-ASCII ones arrive. `DCosim` refuses all that do not (`string_problem` in `src/spice/xspice.rs`; those that
+  arrive are checked by `test_simulate_arguments`).
+- The files of the other code models (`state_file` of `d_state`, `input_file` of `d_source`, `file` of `filesource`
+  and `table2d`) are read with their uppercase letters, spaces and all others but `'`, `=` and `{`, which are
+  errors.
 - A model with `method = Normal` and no inputs is still stepped at every time point, with
   `vtime` set to the time it may advance to.
 

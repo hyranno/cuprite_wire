@@ -103,6 +103,10 @@ break the API).
   no edge: a receiver read other bytes. A sequence that is `HiZ` is taken, for a line with a pull-up.
 - `InputCharacteristics::decode` panics with the reason for a negative time (the scale of a DC sweep) and a voltage
   that is not finite, also where they led to no level change or to the panic of `DigitalSequence::push`.
+- **Breaking:** `DCosim::new`, `with_sim_args` and `with_lib_args` panic for a path or an argument that ngspice does not pass
+  on as it is: with an uppercase ASCII letter (`Abc` arrived as `abc`; allowed in paths on Windows and macOS), a space or one of
+  ``"%'(),<=>[]{~`` (`x=8` arrived as `x` and `8`), or an empty argument, which was left out. Most of these ran without a message.
+  `Verilator::build` returns an error for such a cache directory, from which ngspice could not load the library.
 
 ### Fixed
 

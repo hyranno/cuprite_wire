@@ -111,10 +111,82 @@ fn test_relative_library() {
     let _ = DCosim::new("libx.so");
 }
 
+/// The arguments and paths that ngspice would change are refused, which it mostly does without a
+/// message.
 #[test]
-#[should_panic(expected = "cannot be written in a model")]
-fn test_quote_in_argument() {
-    let _ = DCosim::new(LIBRARY).with_sim_args(["a\"b"]);
+fn test_strings_that_ngspice_changes() {
+    let problem = |make: &dyn Fn() -> DCosim| {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).err()?;
+        Some(panic.downcast_ref::<String>().unwrap().clone())
+    };
+    let sim = |arg: &str| problem(&|| DCosim::new(LIBRARY).with_sim_args(["x", arg]));
+    let lib = |arg: &str| problem(&|| DCosim::new(LIBRARY).with_lib_args(["x", arg]));
+    assert!(sim("Abc").unwrap().contains("'A' to lowercase"));
+    assert!(sim("").unwrap().contains("empty string"));
+    assert!(sim("a\nb").unwrap().contains("control character"));
+    for c in "\"%'(),<=>[]{~ ".chars() {
+        let arg = format!("a{c}b");
+        let message = sim(&arg).unwrap_or_else(|| panic!("{arg:?} is taken"));
+        assert!(
+            message.contains(&format!("does not read {c:?}")),
+            "{message}"
+        );
+        assert_eq!(lib(&arg), Some(message.replace("simulation", "library")));
+    }
+    let path = |dir: &str| problem(&|| DCosim::new(LIBRARY.replace("lib/", dir)));
+    assert_eq!(path("lib/"), None);
+    assert!(path("my lib/").unwrap().contains("a link to it"));
+    assert_eq!(
+        path("Lib/").is_some(),
+        !cfg!(any(windows, target_os = "macos"))
+    );
+}
+
+/// The other arguments reach the model as they are, from a library whose path has them too.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "builds code models with gcc, supported on Linux only"
+)]
+fn test_simulate_arguments() {
+    let (dir, library) = build_library("arguments");
+    let args = [
+        "design.vvp",
+        "1e-6",
+        "-5",
+        "null",
+        "a/b//c",
+        "width:8",
+        "!#$&*+-./",
+        ":;?@\\^_`|}",
+        "é",
+    ];
+    let linked = dir.join("!#$&*+-.:;?@\\^_`|}é");
+    std::fs::create_dir(&linked).unwrap();
+    let linked = linked.join("libarguments.so");
+    std::fs::copy(&library, &linked).unwrap();
+    let mut bench = CircuitBuilder::new();
+    let model = bench.instantiate_part(
+        DCosim::new(&linked)
+            .with_sim_args(args)
+            .with_lib_args(args)
+            .output("q", OutputCharacteristics::cmos(3.3)),
+    );
+    let load = bench.instantiate_part(DigitalLoad::new(InputCharacteristics::cmos(3.3)));
+    bench.connect(model["q"], load[DigitalLoad::IN]);
+    bench.label(model[DCosim::GND], NetLabel::global("GND"));
+    bench.label(load[DigitalLoad::GND], NetLabel::global("GND"));
+    let deck = deck_of(&bench);
+    let tran = Tran::new(1e-6, 2e-6).probe(&deck.voltage(model["q"]).unwrap());
+    let sim = deck.analysis(&tran).run().unwrap();
+    let printed: Vec<&str> = (sim.log().lines())
+        .filter(|line| line.starts_with("sim <") || line.starts_with("lib <"))
+        .collect();
+    let expected: Vec<String> = ["sim", "lib"]
+        .iter()
+        .flat_map(|kind| args.iter().map(move |arg| format!("{kind} <{arg}>")))
+        .collect();
+    assert_eq!(printed, expected, "{}", sim.log());
 }
 
 /// The C inverter between a driver and a load, with the device's `gnd` 1 V above the ground:
@@ -466,6 +538,37 @@ fn test_verilator_missing_program() {
         cfg!(not(target_os = "linux")),
         "{message}"
     );
+}
+
+/// A cache directory whose path ngspice changes is reported before the build; a link to it can be
+/// used.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Verilator builds are supported on Linux only"
+)]
+fn test_verilator_uppercase_cache_dir() {
+    let dir = test_dir("uppercase");
+    let source = write_buffer(&dir);
+    let cache = dir.join("Cache");
+    let build = |cache: &Path| Verilator::new([&source]).cache_dir(cache).build();
+    let message = build(&cache).unwrap_err().to_string();
+    assert!(
+        message.contains("'C' to lowercase") && message.contains("`cache_dir`"),
+        "{message}"
+    );
+    assert!(!cache.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, symlink};
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&cache)
+            .unwrap();
+        let link = dir.join("link");
+        symlink(&cache, &link).unwrap();
+        assert!(build(&link).unwrap().library().starts_with(&link));
+    }
 }
 
 /// A source that is not UTF-8 (a Latin-1 comment) can be built.
