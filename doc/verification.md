@@ -4,9 +4,9 @@ This document explains how to check a circuit in tests: how to measure the wavef
 responses and noise that simulations give and assert on the measurements (sections 1-3), how to
 choose the standard values of parts (section 4), how to give parts tolerances and simulate the
 circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them,
-compare the results with the limits of a specification and run other lists of cases (section 6), how to check that no part is
-stressed beyond its ratings (section 7), and how to review the changes of a netlist with snapshots
-(section 8). The simulations build on test benches and the typed analyses of
+compare the results with the limits of a specification and run other lists of cases (section 6), how
+to check that no part is stressed beyond its ratings (section 7), and how to review the changes of a
+netlist with snapshots (section 8). The simulations build on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 
 These tests check the circuit, not its layout: the parasitics of traces, coupling between parts and
@@ -257,12 +257,13 @@ assert!(band.high.unwrap() > 20e3);
 
 `AcResult::response` and the others fail (`SimulationError::Analysis`) for a probe the analysis
 does not record, for a frequency of 0 (an `Ac::linear` analysis from 0, which has no logarithm:
-start it above 0) and for a value of 0, which has no gain in dB. For the upper limit of a leakage or a
-crosstalk, which ideal models may make exactly 0, `max_transfer(&output, &input)` gives the highest
-`output / input` as a ratio and its frequency, 0 included; an input of 0 is an error there too. If
-every value is 0, the deck has probably no source with an AC value (`IndependentSource::with_ac`): ngspice runs the analysis
-without a warning, and `Simulation::result` logs one. `FrequencyResponse::new`
-makes a response from other values, with the same checks.
+start it above 0) and for a value of 0, which has no gain in dB. For the upper limit of a leakage or
+a crosstalk, which ideal models may make exactly 0, `max_transfer(&output, &input)` gives the
+highest `output / input` as a ratio and its frequency, 0 included; an input of 0 is an error there
+too. If every value is 0, the deck has probably no source with an AC value
+(`IndependentSource::with_ac`): ngspice runs the analysis without a warning, and
+`Simulation::result` logs one. `FrequencyResponse::new` makes a response from other values, with the
+same checks.
 
 ### 2.2 Stability margins
 

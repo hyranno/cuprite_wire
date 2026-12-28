@@ -273,8 +273,8 @@ open there ([`verification.md`](verification.md#15-warnings-of-a-run) section 1.
 
 ### 3.1 Typed analyses and probes
 
-`cuprite_wire::spice::analysis` writes `op`, `tran`, `dc` and `ac` with the vectors to record, and
-reads their results without file or column names:
+`cuprite_wire::spice::analysis` writes `op`, `tran`, `dc`, `ac` and `noise` with the vectors to
+record, and reads their results without file or column names:
 
 ```rust
 use cuprite_wire::spice::analysis::{Ac, Dc, Op, Tran};
@@ -306,15 +306,15 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   error. A name is for the nets inside a subcircuit, given by a label or an alias (section 4.1). A
   node of another circuit, inside a subcircuit, added after `build`, or connected to no part is a
   `ProbeError`.
-- **Probes** come from the deck, which checks the nets: `voltage`, `voltage_between` and
-  `current` (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element
-  uses, the ground alone, a voltage between two nodes of one net, a node with `$` (ngspice reads it as a variable even in quotes) or an
-  unknown voltage source. `Probe::expression()` is the ngspice expression, e.g. for `meas`.
-  `device_parameter` probes a parameter of a device (`p` and `i` of a resistor, `id` of a diode,
-  `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
+- **Probes** come from the deck, which checks the nets: `voltage`, `voltage_between` and `current`
+  (an `IndependentSource` or an `Ammeter`) return `ProbeError` for a net no element uses, the ground
+  alone, a voltage between two nodes of one net, a node with `$` (ngspice reads it as a variable
+  even in quotes) or an unknown voltage source. `Probe::expression()` is the ngspice expression,
+  e.g. for `meas`. `device_parameter` probes a parameter of a device (`p` and `i` of a resistor,
+  `id` of a diode, `ic` of a transistor; `show <element>` in ngspice lists them): the deck writes
   `save all <vectors>` before an analysis with one, as ngspice records them only when saved
-  ([`verification.md`](verification.md#7-ratings-and-stress) section 7 checks the parts against their
-  ratings with them).
+  ([`verification.md`](verification.md#7-ratings-and-stress) section 7 checks the parts against
+  their ratings with them).
 - **The sign of a current**: `current` is the current flowing into the positive pin of the
   voltage source, as ngspice's `i(...)`. For an `IndependentSource` supplying the circuit it is
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
@@ -338,14 +338,14 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - **Analyses**: `Op::new()`; `Tran::new(step, stop)` with `with_start`, `with_max_step` and
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(&vin)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
-  `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records
-  its noise densities without probes ([`verification.md`](verification.md#3-noise) section 3).
-  Add the probes with `probe` or `probes`, then add the analysis to the deck. Invalid values panic
-  when the analysis is made
-  (a step or stop time that is not finite and positive, a start time not before the stop, a DC
-  step going away from the stop, zero AC points or a frequency range that is empty or not
-  finite), rather than when ngspice rejects or ignores them. A deck writes each typed analysis with a `wrdata`
-  of its probes to `analysis<n>.txt`; avoid those names in your own commands.
+  `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records its
+  noise densities without probes ([`verification.md`](verification.md#3-noise) section 3). Add the
+  probes with `probe` or `probes`, then add the analysis to the deck. Invalid values panic when the
+  analysis is made (a step or stop time that is not finite and positive, a start time not before the
+  stop, a DC step going away from the stop or larger than the range, zero AC points or a frequency
+  range that is empty or not finite), rather than when ngspice rejects or ignores them. A deck
+  writes each typed analysis with a `wrdata` of its probes to `analysis<n>.txt`; avoid those names
+  in your own commands.
 - **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`),
   `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
   `interpolate`; `signal` to measure crossings, rise times, averages and more, see

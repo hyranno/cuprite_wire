@@ -24,10 +24,11 @@ is shaped as it is.
   same, and netlist2svg leaves room for the labels, which netlistsvg cuts at the edge.
 
 The output is kept readable by both, so that it does not depend on either. The documentation
-([`doc/schematic.md`](../schematic.md)) recommends netlist2svg with a changed skin; both fail on some
-layouts, netlistsvg on more of them (section 4). The devcontainer installs both, with the versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and
-CI installs the same versions from there. The input is JSON that cuprite_wire writes and a skin from
-the package, so the advisories of the parsers do not apply to untrusted input.
+([`doc/schematic.md`](../schematic.md)) recommends netlist2svg with a changed skin; both fail on
+some layouts, netlistsvg on more of them (section 4). The devcontainer installs both, with the
+versions pinned in its Dockerfile (`SCHEMATIC_RENDERERS`), and CI installs the same versions from
+there. The input is JSON that cuprite_wire writes and a skin from the package, so the advisories of
+the parsers do not apply to untrusted input.
 
 ## 2. How netlistsvg reads the netlist
 
@@ -179,8 +180,9 @@ Of 150 random netlists of 3 to 9 symbols and boxes:
 | netlistsvg 1.0.2 | `"4"` or `"0"` | 107 | 43 `ClassCastException` |
 
 The drawings without the compaction were as wide and 9 % higher (median; sensor_frontend 23 %). So
-the guide ([`doc/schematic.md`](../schematic.md#2-drawing-the-svg) section 2) changes the skin from the start, and `cargo xtask schematic` does the same. The pins of
-boxes stay on both sides, which removed most crossings (section 3).
+the guide ([`doc/schematic.md`](../schematic.md#2-drawing-the-svg) section 2) changes the skin from
+the start, and `cargo xtask schematic` does the same. The pins of boxes stay on both sides, which
+removed most crossings (section 3).
 
 netlist2svg 1.2.1 also fails on some layouts with `Error: Points must be orthogonal` (from
 `removeDummyEdges` in `built/drawModule.js`, which moves the junction of a net with three or more

@@ -124,17 +124,17 @@ The supported model types are:
 
 ## 4. Drivers and receivers
 
-- `IbisDriver::new(buffer, sequence)` (pins `out`, `gnd`; `XDRV1`) plays a `DigitalSequence`.
-  The model's `[Pullup]` and `[Pulldown]` are weighted by two PWL sources that follow the edges of
-  the model (`buffer.edges()`): the weights that reproduce its `[Rising Waveform]` /
+- `IbisDriver::new(buffer, sequence)` (pins `out`, `gnd`; `XDRV1`) plays a `DigitalSequence`. The
+  model's `[Pullup]` and `[Pulldown]` are weighted by two PWL sources that follow the edges of the
+  model (`buffer.edges()`): the weights that reproduce its `[Rising Waveform]` /
   `[Falling Waveform]` in their test fixtures, delay included, as in the IBIS specification and
   KiCad (two waveforms with different `V_fixture` give both weights; one gives them with
-  `ku + kd = 1`). An edge without waveforms switches linearly over the time of `[Ramp]` (its
-  20-80 % time divided by 0.6, as KiCad does). Waveforms with a fixture other than `R_fixture`,
-  `V_fixture` and `C_fixture` (`L_fixture`, `R_dut`, `L_dut`, `C_dut` other than 0), and those
-  with fewer than two values in the column of the corner, are not used and listed in
-  `buffer.notes()`. `HiZ` turns both weights off. A level the model cannot drive
-  (`HiZ` on an `Output`, `High` on an open drain) panics.
+  `ku + kd = 1`). An edge without waveforms switches linearly over the time of `[Ramp]` (its 20-80 %
+  time divided by 0.6, as KiCad does). Waveforms with a fixture other than `R_fixture`, `V_fixture`
+  and `C_fixture` (`L_fixture`, `R_dut`, `L_dut`, `C_dut` other than 0), and those with fewer than
+  two values in the column of the corner or without a time after 0, are not used and listed in
+  `buffer.notes()`. `HiZ` turns both weights off. A level the model cannot drive (`HiZ` on an
+  `Output`, `High` on an open drain) panics.
 - `IbisReceiver::new(buffer)` (pins `in`, `gnd`; `XRX1`) is the package, `C_comp` and the clamps
   (and the termination of a `Terminator`).
 - `buffer.input()` gives `InputCharacteristics` with the model's `Vinl` / `Vinh` (those of
@@ -178,11 +178,11 @@ let vdiff = rx.vdiff().unwrap(); // high above +vdiff, low below -vdiff
 - A `Series` model that `[Series Pin Mapping]` puts between the two pins of the pair, such as an
   on-die 100 ohm termination, is part of both the driver and the receiver (`termination()`;
   `with_termination` adds one to a pair made with `new`). It connects the pins outside their
-  packages. Several rows between the same pins, whose models are in parallel, are an error.
-  `IbisSeries::of_pins(&file, component, pin1, pin2, corner)` / `IbisSeries::new(&model,
-  corner)` (pins `a`, `b`; `XSER1`) is such a model as a part of its own: `[R Series]`,
-  `[L Series]` with `[Rl Series]`, and `[C Series]` with `[Lc Series]` and `[Rc Series]`, in
-  parallel.
+  packages. `IbisSeries::of_pins(&file, component, pin1, pin2, corner)` /
+  `IbisSeries::new(&model, corner)` (pins `a`, `b`; `XSER1`) is such a model as a part of its own:
+  `[R Series]`, `[L Series]` with `[Rl Series]`, and `[C Series]` with `[Lc Series]` and
+  `[Rc Series]`, in parallel. Several rows of `[Series Pin Mapping]` between the same pins are an
+  error: their models would be in parallel, which is not simulated.
 
 ## 6. Traces and terminations
 

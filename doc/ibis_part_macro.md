@@ -97,6 +97,7 @@ has not changed. Errors point at the option concerned:
 | `model` is not a model of the pin's selector | `model` | the models of the selector with their descriptions |
 | the pin is in no `[Diff Pin]` row | the pin | the pairs of the component |
 | no `[Series Pin Mapping]` row joins the pins | the pin | the mappings of the component |
+| several `[Series Pin Mapping]` rows join the pins | the pin | the models of the rows |
 | a model cannot be simulated at a corner | the pin | the model, the corner and the reason (an unsupported type, a missing table) |
 
 ```
