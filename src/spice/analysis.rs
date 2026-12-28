@@ -859,6 +859,10 @@ impl FrequencySweep {
             stop,
         }
     }
+
+    fn is_two_points(&self) -> bool {
+        self.variation == "lin" && self.points == 2
+    }
 }
 
 impl fmt::Display for FrequencySweep {
@@ -908,7 +912,11 @@ impl Ac {
         Ac::new("oct", points, start, stop)
     }
 
-    /// `points` frequencies in all, evenly spaced from `start` to `stop` hertz.
+    /// `points` frequencies in all, evenly spaced from `start` to `stop` hertz (only one if they
+    /// are equal).
+    ///
+    /// For 2 points, ngspice computes 3 and the one in the middle is left out of the [`AcResult`],
+    /// since `ac lin 2` of ngspice computes `start` only. A `meas` after the analysis sees all 3.
     ///
     /// # Panics
     /// If `points` is 0, `start` is negative, or `stop` is not finite or is below `start`.
@@ -925,7 +933,12 @@ impl sealed::Sealed for Ac {
         self.probes.id
     }
     fn command(&self) -> String {
-        format!("ac {}", self.sweep)
+        let mut sweep = self.sweep.clone();
+        if self.sweep.is_two_points() {
+            // `ac lin 2` computes the start only (`noise lin 2` both); `read` drops the middle.
+            sweep.points = 3;
+        }
+        format!("ac {sweep}")
     }
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
@@ -933,7 +946,13 @@ impl sealed::Sealed for Ac {
     fn complex(&self) -> bool {
         true
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> AcResult {
+    fn read(&self, mut columns: Vec<Vec<f64>>) -> AcResult {
+        if self.sweep.is_two_points() {
+            // One row if the start and the stop are the same.
+            for column in columns.iter_mut().filter(|column| column.len() == 3) {
+                column.remove(1);
+            }
+        }
         let mut columns = columns.into_iter();
         let frequency = columns.next().unwrap_or_default();
         let mut values = Vec::new();

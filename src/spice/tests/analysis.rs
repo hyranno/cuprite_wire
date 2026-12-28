@@ -21,6 +21,7 @@ on_each_simulator!(
     typed_result_errors,
     typed_ac_probes,
     typed_ac_phase,
+    typed_two_frequencies,
     typed_transient_phasors,
     typed_transient_thd,
     typed_ac_measurements,
@@ -924,6 +925,36 @@ fn typed_ac_phase(simulator: &dyn Simulator) {
             a.frequency()[i]
         );
     }
+}
+
+/// An analysis at 2 frequencies has both, which `ac lin 2` of ngspice does not.
+fn typed_two_frequencies(simulator: &dyn Simulator) {
+    use crate::spice::analysis::{Ac, Noise};
+    let deck = deck_of(&rc_filter_bench(
+        IndependentSource::voltage(0.0).with_ac(1.0),
+    ));
+    let out = deck.voltage("/OUT").unwrap();
+    let ac = |points, start, stop| Ac::linear(points, start, stop).probe(&out);
+    let analyses = [
+        ac(2, 100.0, 300.0),
+        ac(3, 100.0, 300.0),
+        ac(2, 0.0, 100.0),
+        ac(2, 100.0, 100.0),
+    ];
+    let noise = Noise::linear(&out, &deck.source("V1").unwrap(), 2, 100.0, 300.0);
+    let deck = (analyses.iter()).fold(deck.clone(), |deck, analysis| deck.analysis(analysis));
+    let sim = simulator.run(&deck.analysis(&noise)).unwrap();
+    let results = analyses.map(|analysis| sim.result(&analysis).unwrap());
+    let frequencies = results.each_ref().map(|result| result.frequency());
+    assert_eq!(frequencies[0], [100.0, 300.0]);
+    assert_eq!(frequencies[1], [100.0, 200.0, 300.0]);
+    assert_eq!(frequencies[2], [0.0, 100.0]);
+    assert_eq!(frequencies[3], [100.0]);
+    // The values belong to their frequencies.
+    let [two, three] = [0, 1].map(|i| results[i].get(&out).unwrap());
+    assert_eq!(two, [three[0], three[2]]);
+    assert!(results[0].response(&out).is_ok());
+    assert_eq!(sim.result(&noise).unwrap().frequency(), [100.0, 300.0]);
 }
 
 /// The ratio of the phasors of a transient analysis is the transfer function of the AC analysis:

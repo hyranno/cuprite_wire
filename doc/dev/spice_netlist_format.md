@@ -476,6 +476,11 @@ Verified with ngspice 44.2:
 - `meas` and `wrdata` work on the **current plot** (the last analysis run).
   Running `op` and then `meas ac ...` fails (`measure limited to tran, dc, sp, or ac analysis`);
   measure right after each analysis, or switch with `setplot`.
+- `ac lin 2 100 200` computes 100 Hz only, without a message (`No. of Data Rows : 1`); `ac lin 3` and more
+  are right, and so is `noise lin 2`. `Ac::linear` with 2 points writes `ac lin 3` and leaves out the
+  frequency in the middle. With the same start and stop, `ac lin` computes one point whatever the number.
+- `dc V1 0 1 3`, whose step is larger than the range, computes the start only, without a message.
+  `Dc::new` refuses it.
 - Branch currents are available only for voltage sources (`i(V1)`, vector `v1#branch`).
   To measure a current elsewhere, insert a 0 V source in series.
 - `wrdata` output: a header line (with `wr_vecnames`), then whitespace-separated columns,
