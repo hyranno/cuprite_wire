@@ -121,8 +121,8 @@ The parameters of a built-in model (`Sim.Params` of a diode or a transistor) are
 the element, such as `m` (KiCad 10; its source, read for reference only, `spice_generator.cpp` and
 `sim_model_ngspice_data_*.cpp`). Those of the `.model` with the name of such a one have a `_` at the end in `Sim.Params`:
 `m=2 m_=0.4` of a diode is `m=2` on its line and `m=0.4`, the grading coefficient of the junction, in its `.model`.
-In ngspice 44.2, `m` in the `.model` of an `NMOS` (level 1), a `VDMOS` or an `NPN` is ignored without a message, while `m=3` on the
-line gives three times the current; `area`, `w`, `l`, `nrd` and `temp` work in the `.model` too, where cuprite_wire
+In ngspice 44.2, `m` in a `.model` never multiplies the current, and has no message: it is a grading coefficient (diode,
+`VDMOS`, `NJF`) or ignored (`NMOS` level 1, `NPN`). `m=3` on the line gives three times the current; `area`, `w`, `l`, `nrd` and `temp` work in the `.model` too, where cuprite_wire
 writes them.
 
 KiCad derives the value either from `Sim.Device`/`Sim.Type`/`Sim.Params`, or, without `Sim.*`
