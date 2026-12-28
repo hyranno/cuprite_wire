@@ -238,6 +238,14 @@ pub fn bind(
             }
         }
     }
+    for (index, binding) in bindings.iter().enumerate() {
+        check_left_out(binding).map_err(|e| BindingError {
+            element: index,
+            field: e.field,
+            entry: e.entry,
+            error: e.error,
+        })?;
+    }
     let mut suffixes = BTreeSet::new();
     for (index, binding) in bindings.iter().enumerate() {
         let suffix = &binding.suffix;
@@ -293,6 +301,31 @@ pub fn bind(
         unused_pins: unused,
         ignored_pins: ignored,
     })
+}
+
+/// An error if a pin is in `unused` or `ignored` twice, or in both: an unused pin is one that the circuit does
+/// not connect, and an ignored one may be connected.
+fn check_left_out(binding: &ModelBinding) -> Result<(), FieldError> {
+    use BindingField::{Ignored, Unused};
+    for (field, pins, name) in [
+        (Unused, &binding.unused, "unused"),
+        (Ignored, &binding.ignored, "ignored"),
+    ] {
+        for (i, pin) in pins.iter().enumerate() {
+            if pins[..i].contains(pin) {
+                let message = format!("pin {pin:?} is listed twice in `{name}`");
+                return Err(fail_at(field, i, message));
+            }
+            if field == Ignored && binding.unused.contains(pin) {
+                let message = format!(
+                    "pin {pin:?} is in `unused` too; an ignored pin may be connected in the circuit, and an \
+                     unused one may not"
+                );
+                return Err(fail_at(field, i, message));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Binds `binding`, which is deferred, to its library model when the deck is made: the element with
