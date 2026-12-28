@@ -117,6 +117,14 @@ In cuprite_wire, the `nodes` of a `SpiceElement` are the pin IDs of the part in 
 
 ### 3.3 Values and sources
 
+The parameters of a built-in model (`Sim.Params` of a diode or a transistor) are on the element line if ngspice has them for
+the element, such as `m` (KiCad 10; its source, read for reference only, `spice_generator.cpp` and
+`sim_model_ngspice_data_*.cpp`). Those of the `.model` with the name of such a one have a `_` at the end in `Sim.Params`:
+`m=2 m_=0.4` of a diode is `m=2` on its line and `m=0.4`, the grading coefficient of the junction, in its `.model`.
+In ngspice 44.2, `m` in a `.model` never multiplies the current, and has no message: it is a grading coefficient (diode,
+`VDMOS`, `NJF`) or ignored (`NMOS` level 1, `NPN`). `m=3` on the line gives three times the current; `area`, `w`, `l`, `nrd` and `temp` work in the `.model` too, where cuprite_wire
+writes them.
+
 KiCad derives the value either from `Sim.Device`/`Sim.Type`/`Sim.Params`, or, without `Sim.*`
 fields, from the reference prefix and the `Value` field (`10k`, `100n`, `DC 5`).
 Forms observed in the KiCad 9 output:
@@ -277,6 +285,19 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - Any other name is ignored **without a message**, or is the fatal error `Mismatch: 0 formal but
     1 actual params` if the subcircuit has no parameters. `to_spice` reports both
     (`UnknownSpiceParam`).
+- Names and several definitions (ngspice 44.2, in the deck and in included files):
+  - A `.model` and a `.subckt` may have the same name: `X1 a 0 d4148` takes the `.subckt`, and `D1 a 0 d4148` the
+    `.model`, also inside that `.subckt`. A `.param` and a `.subckt` of the same name are the fatal error
+    `Undefined parameter`.
+  - Of several definitions of one name, the first `.model` and `.subckt` count (the latter with `Warning: redefinition of
+    .subckt s, ignored`), and the last `.param` and `.func`. `sim_model: inline` copies these.
+  - `.if (sel == 1)` ... `.else` ... `.endif` outside the subcircuits chooses a `.model`, but has **no effect** on a `.subckt`,
+    `.param` or `.func`: they count as if the lines of the `.if` were not there, whichever branch they are in.
+    `sim_model: inline` is an error for all of them, as the condition is not evaluated.
+  - The ports of a `.subckt` and the nodes of an `X` line may have parentheses and commas, which separate them like
+    spaces: `.subckt s (a b)`, `(a, b)` and `a(1) b` (three ports). A parameter inside the parentheses is a fatal error.
+  - An `.include` in the body of a `.subckt` is relative to the file it is in, as others.
+  - A file in UTF-16 is the fatal error `UTF-8 syntax error in input deck`.
 - The parameters of a `.model` (ngspice 44.2; to reproduce, `M1 d g 0 m` with `V1 d1 0 5`, `R1 d1 d 1` and `V2 g 0 3`,
   or a diode with a current source, and `op`):
   - The last of several values of a parameter counts, also under another name (`Vt0=2 Vto=1`). After the `)` of a

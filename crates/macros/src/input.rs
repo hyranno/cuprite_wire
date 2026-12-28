@@ -1,7 +1,7 @@
 //! Parsing the input of `kicad_part!` and `spice_part!`.
 
 use cuprite_wire_kicad_lib::{
-    binding::{BindingField, DEVICE_NAMES, DialectOption, LibraryRef, ModelBinding},
+    binding::{BindingField, DEVICE_NAMES, DialectOption, LibraryRef, ModelBinding, SUBCKT_DEVICE},
     deferred::DeferredLibrary,
     part::{CommonOptions, FootprintOption, OptionKey, PartOptions, SpiceOption, SpicePartOptions},
     sim::{
@@ -701,8 +701,9 @@ fn model_key(
                 }
         }
         BindingField::Device => {
-            let device = keyword(content, DEVICE_NAMES)?;
-            binding.device = DEVICE_NAMES.iter().copied().find(|name| *name == device);
+            let devices = [DEVICE_NAMES, &[SUBCKT_DEVICE]].concat();
+            let device = keyword(content, &devices)?;
+            binding.device = devices.into_iter().find(|name| *name == device);
         }
         BindingField::Suffix => binding.suffix = content.parse::<LitStr>()?.value(),
     }

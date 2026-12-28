@@ -80,6 +80,8 @@ pub struct Definition {
     pub section: Option<String>,
     /// The definition contains an encrypted block, which ngspice cannot read.
     pub encrypted: bool,
+    /// The definition is between an `.if` and its `.endif`.
+    pub conditional: bool,
 }
 
 impl Definition {
@@ -111,6 +113,19 @@ impl Definition {
         }
         Some(names)
     }
+
+    /// The first file that the body of a `.subckt` includes, as written.
+    pub fn included_file(&self) -> Option<String> {
+        let mut statements = statements(&self.text).into_iter();
+        statements.find_map(|statement| {
+            let tokens = tokenize(&statement.text);
+            let keyword = tokens.first()?.to_ascii_lowercase();
+            let path = tokens.get(1)?;
+            [".include", ".inc", ".lib"]
+                .contains(&keyword.as_str())
+                .then(|| unquote(path).to_string())
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +146,7 @@ pub enum DefinitionKind {
     Func,
 }
 
-/// A file read by a top-level `.include` / `.inc` / `.lib` line.
+/// A file read by an `.include` / `.inc` / `.lib` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Include {
     /// The file, as written.
@@ -143,6 +158,10 @@ pub struct Include {
     /// `.lib file` without a section: PSpice's include, which ngspice reads only in its PSpice
     /// compatibility mode.
     pub pspice: bool,
+    /// The top-level `.subckt` whose body has the line: what the file defines is only known there.
+    pub subckt: Option<String>,
+    /// The line is between an `.if` and its `.endif`.
+    pub conditional: bool,
 }
 
 /// A hint of the dialect: a construct that only that dialect (of those ngspice emulates) reads.
@@ -223,6 +242,8 @@ struct Parser<'a> {
     section: Option<String>,
     /// Whether the file ends sections with `.endl`.
     has_sections: bool,
+    /// The number of open `.if`s outside the subcircuits.
+    conditions: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -254,17 +275,22 @@ impl<'a> Parser<'a> {
         match keyword.as_str() {
             ".subckt" => self.subckt(statement, &tokens)?,
             ".ends" => self.ends(&tokens)?,
-            _ if !self.open.is_empty() => {}
-            ".model" => self.model(statement, &tokens)?,
-            ".param" => self.param(&tokens)?,
-            ".func" => self.func(statement, &tokens)?,
             ".include" | ".inc" => {
                 let path = tokens
                     .get(1)
                     .ok_or_else(|| format!("`{keyword}` without a file"))?;
                 self.include(path, None, false);
             }
-            ".lib" => self.dot_lib(&tokens, &scope)?,
+            // Not the start of a section.
+            ".lib" if self.open.is_empty() || tokens.len() > 2 || !self.has_sections => {
+                self.dot_lib(&tokens, &scope)?
+            }
+            _ if !self.open.is_empty() => {}
+            keyword if keyword.split('(').next() == Some(".if") => self.conditions += 1,
+            ".endif" => self.conditions = self.conditions.saturating_sub(1),
+            ".model" => self.model(statement, &tokens)?,
+            ".param" => self.param(&tokens)?,
+            ".func" => self.func(statement, &tokens)?,
             ".endl" => {
                 self.section.take().ok_or("`.endl` outside a section")?;
             }
@@ -317,6 +343,7 @@ impl<'a> Parser<'a> {
                 text: join(&lines),
                 section: self.section.clone(),
                 encrypted,
+                conditional: self.conditions > 0,
             });
         }
         Ok(())
@@ -328,12 +355,7 @@ impl<'a> Parser<'a> {
             .get(2)
             .map(|t| t.split('(').next().unwrap_or_default().to_ascii_lowercase())
             .unwrap_or_default();
-        self.lib.push(
-            statement,
-            self.section.clone(),
-            name,
-            DefinitionKind::Model { model_type },
-        );
+        self.push(statement, name, DefinitionKind::Model { model_type });
         Ok(())
     }
 
@@ -351,6 +373,7 @@ impl<'a> Parser<'a> {
                 text: format!(".param {target}={value}\n"),
                 section: self.section.clone(),
                 encrypted: false,
+                conditional: self.conditions > 0,
             });
         }
         Ok(())
@@ -363,9 +386,19 @@ impl<'a> Parser<'a> {
             .filter(|n| !n.is_empty())
             .ok_or("`.func` without a name")?
             .to_string();
-        self.lib
-            .push(statement, self.section.clone(), name, DefinitionKind::Func);
+        self.push(statement, name, DefinitionKind::Func);
         Ok(())
+    }
+
+    fn push(&mut self, statement: &Statement, name: String, kind: DefinitionKind) {
+        self.lib.definitions.push(Definition {
+            name,
+            kind,
+            text: join(statement.own_lines()),
+            section: self.section.clone(),
+            encrypted: false,
+            conditional: self.conditions > 0,
+        });
     }
 
     fn include(&mut self, path: &str, section: Option<String>, pspice: bool) {
@@ -374,6 +407,8 @@ impl<'a> Parser<'a> {
             section,
             within: self.section.clone(),
             pspice,
+            subckt: self.open.first().map(|subckt| subckt.name.clone()),
+            conditional: self.conditions > 0,
         });
     }
 
@@ -414,6 +449,7 @@ impl SpiceLib {
             open: Vec::new(),
             section: None,
             has_sections,
+            conditions: 0,
         };
         for statement in &statements {
             parser
@@ -427,22 +463,6 @@ impl SpiceLib {
             )));
         }
         Ok(parser.lib)
-    }
-
-    fn push(
-        &mut self,
-        statement: &Statement,
-        section: Option<String>,
-        name: String,
-        kind: DefinitionKind,
-    ) {
-        self.definitions.push(Definition {
-            name,
-            kind,
-            text: join(statement.own_lines()),
-            section,
-            encrypted: false,
-        });
     }
 
     fn hint(&mut self, dialect: Dialect, what: &'static str, scope: &HintScope) {
@@ -490,17 +510,26 @@ impl SpiceLib {
     /// The `.subckt` or `.model` named `name` outside any section (case-insensitively, like SPICE).
     #[cfg(test)]
     pub fn find(&self, name: &str) -> Option<&Definition> {
-        self.find_in(name, None)
+        (self.find_subckt(name, None)).or_else(|| self.find_model(name, None))
     }
 
-    /// The `.subckt` or `.model` named `name` in `section` (`None`: outside any section).
-    pub fn find_in(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
-        self.definitions(section).find(|d| {
-            matches!(
-                d.kind,
-                DefinitionKind::Subckt { .. } | DefinitionKind::Model { .. }
-            ) && d.name.eq_ignore_ascii_case(name)
-        })
+    /// The `.subckt` named `name` in `section` (`None`: outside any section). A `.model` may have the same
+    /// name: ngspice tells them apart by the element.
+    pub fn find_subckt(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
+        self.named(name, section)
+            .find(|d| matches!(d.kind, DefinitionKind::Subckt { .. }))
+    }
+
+    /// The `.model` named `name` in `section` (`None`: outside any section).
+    pub fn find_model(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
+        self.named(name, section)
+            .find(|d| matches!(d.kind, DefinitionKind::Model { .. }))
+    }
+
+    /// The definitions of any kind named `name` in `section` (`None`: outside any section).
+    pub fn named(&self, name: &str, section: Option<&str>) -> impl Iterator<Item = &Definition> {
+        self.definitions(section)
+            .filter(move |d| d.name.eq_ignore_ascii_case(name))
     }
 
     /// The definitions in `section` (`None`: outside any section).
@@ -646,12 +675,14 @@ impl Body {
                     open.last_mut().expect("one is left").nested.push(body);
                 }
                 keyword if keyword.starts_with('x') => {
-                    if let Some((subcircuit, nodes)) =
-                        tokens[1..1 + first_param(&tokens[1..])].split_last()
-                    {
+                    let names = &tokens[1..1 + first_param(&tokens[1..])];
+                    let mut nodes: Vec<String> = (names.iter())
+                        .flat_map(|token| node_names(token))
+                        .map(str::to_string)
+                        .collect();
+                    if let Some(subcircuit) = nodes.pop() {
                         let body = open.last_mut().expect("one is always open");
-                        let instance = (first.to_string(), nodes.to_vec(), subcircuit.clone());
-                        body.instances.push(instance);
+                        (body.instances).push((first.to_string(), nodes, subcircuit));
                     }
                 }
                 _ => {}
@@ -1301,6 +1332,12 @@ fn param_assignments(tokens: &[String]) -> Vec<Assignment> {
     assignments
 }
 
+/// The names of the nodes in a token of a `.subckt` or `X` line: ngspice reads parentheses and commas around them
+/// as spaces.
+fn node_names(token: &str) -> impl Iterator<Item = &str> {
+    token.split(['(', ')', ',']).filter(|name| !name.is_empty())
+}
+
 /// Parses the tokens after `.subckt NAME`.
 fn subckt_header(tokens: &[String]) -> DefinitionKind {
     #[derive(PartialEq)]
@@ -1338,7 +1375,7 @@ fn subckt_header(tokens: &[String]) -> DefinitionKind {
             (name.to_string(), value.to_string())
         };
         match part {
-            Part::Ports => ports.push(token.to_string()),
+            Part::Ports => ports.extend(node_names(token).map(str::to_string)),
             Part::Optional => optional_ports.push(pair()),
             Part::Params => params.push(pair()),
         }
@@ -1416,11 +1453,24 @@ fn join(lines: &[&str]) -> String {
 
 /// Decodes a text file: UTF-8, or Windows-1252 if it is not valid UTF-8 (vendor models often
 /// have `µ`, `°` or `Ω` in comments in that encoding).
-pub fn decode(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
+///
+/// # Errors
+///
+/// If it is UTF-16, which ngspice cannot read (`UTF-8 syntax error in input deck`).
+pub fn decode(bytes: Vec<u8>) -> Result<String, Error> {
+    // With a byte order mark, or an ASCII character first.
+    if matches!(
+        bytes.as_slice(),
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] | [0, _, ..] | [_, 0, ..]
+    ) {
+        return Err(Error::new(
+            "the file is UTF-16 text, which ngspice cannot read; save it as UTF-8",
+        ));
+    }
+    Ok(match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(e) => e.into_bytes().iter().map(|&b| windows_1252(b)).collect(),
-    }
+    })
 }
 
 fn windows_1252(byte: u8) -> char {
@@ -1606,6 +1656,18 @@ R1 a b 1k
     }
 
     #[test]
+    fn test_ports_in_parentheses() {
+        for header in ["(a b)", "( a, b )", "(a b) params: k=1", "a,b k=1"] {
+            let lib = SpiceLib::parse(&format!(".subckt s {header}\n.ends\n")).unwrap();
+            assert_eq!(subckt(lib.find("s").unwrap()).0, ["a", "b"], "{header}");
+        }
+        let lib = SpiceLib::parse(".subckt s (a gnd)\n.ends\n.subckt t a b\nX1 (a, b) s\n.ends\n");
+        let found = inner_gnd_ports("t", &lib.unwrap().definitions);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].node.as_str(), found[0].port), ("b", Some(1)));
+    }
+
+    #[test]
     fn test_params_funcs_and_comments() {
         let lib = SpiceLib::parse(
             ".PARAM VREF=1.2 VHYS = {VREF/100}\n.FUNC clamp(x) {min(max(x, 0), 1)}\n\
@@ -1724,13 +1786,17 @@ R1 a b 1k
                     path: "vendor.lib".into(),
                     section: None,
                     within: None,
-                    pspice: true
+                    pspice: true,
+                    subckt: None,
+                    conditional: false,
                 },
                 Include {
                     path: "corner.lib".into(),
                     section: Some("TT".into()),
                     within: None,
-                    pspice: false
+                    pspice: false,
+                    subckt: None,
+                    conditional: false,
                 },
             ]
         );
@@ -1743,7 +1809,7 @@ R1 a b 1k
         assert_eq!(lib.sections, ["TT", "FF"]);
         assert!(lib.find("n").is_none());
         assert!(
-            lib.find_in("N", Some("ff"))
+            lib.find_model("N", Some("ff"))
                 .unwrap()
                 .section
                 .as_deref()
@@ -1982,7 +2048,7 @@ R1 a b 1k
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/models/vsup01.lib"
         );
-        let text = decode(std::fs::read(path).unwrap());
+        let text = decode(std::fs::read(path).unwrap()).unwrap();
         assert!(text.contains("0 \u{b5}s"), "Windows-1252 is decoded");
         let lib = SpiceLib::parse(&text).unwrap();
         let sup = lib.find("vsup01").unwrap();
@@ -2009,7 +2075,7 @@ R1 a b 1k
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/models/vsup_unsupported.lib"
         );
-        let lib = SpiceLib::parse(&decode(std::fs::read(path).unwrap())).unwrap();
+        let lib = SpiceLib::parse(&decode(std::fs::read(path).unwrap()).unwrap()).unwrap();
         assert_eq!(subckt(lib.find("VSUP_DIGITAL").unwrap()).1.len(), 2);
         assert!(lib.find("VSUP_LOCKED").unwrap().encrypted);
     }
@@ -2047,8 +2113,8 @@ a0 [d] clk [q] state1
 
     #[test]
     fn test_decode() {
-        assert_eq!(decode(b"1\xb5F \x80\r\n".to_vec()), "1µF €\r\n");
-        assert_eq!(decode("µ".as_bytes().to_vec()), "µ");
+        assert_eq!(decode(b"1\xb5F \x80\r\n".to_vec()).unwrap(), "1µF €\r\n");
+        assert_eq!(decode("µ".as_bytes().to_vec()).unwrap(), "µ");
         // CRLF line ends are handled by `str::lines`.
         let lib = SpiceLib::parse(".subckt a x y\r\n.ends a\r\n").unwrap();
         assert_eq!(subckt(lib.find("a").unwrap()).0, ["x", "y"]);

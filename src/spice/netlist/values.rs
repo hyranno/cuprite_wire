@@ -1,6 +1,10 @@
 //! The places of the values in the elements of a [`SpiceNetlist`], and the netlist with another value.
 
-use super::{SpiceLine, SpiceNetlist, warnings::transient_waveform};
+use super::{
+    SpiceLine, SpiceNetlist,
+    models::{ModelKey, text_of_model},
+    warnings::transient_waveform,
+};
 use crate::{
     error::{CircuitWarning, CircuitWarningKind, warn},
     spice::{
@@ -114,11 +118,11 @@ impl ValuePlace {
                         (name, text)
                     })
                     .find(|(name, text)| {
-                        let used = netlist.models.get(&name.to_ascii_lowercase());
+                        let used = text_of_model(&netlist.models, name);
                         used.is_none_or(|used| used == text)
                     })
                     .expect("one of the names is free");
-                netlist.models.insert(name.to_ascii_lowercase(), text);
+                (netlist.models).insert((name.to_ascii_lowercase(), true), text);
                 line.args = with_word(&line.args, word, &name);
                 line.original_model = Some(original);
             }
@@ -323,9 +327,9 @@ impl SpiceLine {
     }
 
     /// The `.model` that it names, if it is one of `models`, and the index of its name in the arguments.
-    fn model(&self, models: &BTreeMap<String, String>) -> Option<(usize, ModelStatement)> {
+    fn model(&self, models: &BTreeMap<ModelKey, String>) -> Option<(usize, ModelStatement)> {
         written_model(self.device(), &self.args, |name| {
-            models.get(&name.to_ascii_lowercase()).map(String::as_str)
+            text_of_model(models, name)
         })
     }
 

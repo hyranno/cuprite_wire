@@ -40,7 +40,7 @@ pub(crate) fn written_model<'a>(
 ) -> Option<(usize, ModelStatement)> {
     model_words(device, args).find_map(|(word, name)| {
         let lib = SpiceLib::parse(find(name)?).ok()?;
-        let definition = lib.find_in(name, None)?;
+        let definition = lib.find_model(name, None)?;
         Some((word, ModelStatement::parse(&definition.text)?))
     })
 }
@@ -89,7 +89,9 @@ impl SpiceElement {
             self.models.iter().find_map(|model| match model {
                 ModelSource::Inline {
                     name: own, text, ..
-                } if own.eq_ignore_ascii_case(name) => Some(text.as_str()),
+                } if own.eq_ignore_ascii_case(name) => (SpiceLib::parse(text).ok()?)
+                    .find_model(name, None)
+                    .map(|_| text.as_str()),
                 _ => None,
             })
         })?;
@@ -106,7 +108,9 @@ impl SpiceElement {
                 let definition = match source {
                     ModelSource::Inline { text, .. } => {
                         let lib = SpiceLib::parse(text).map_err(|e| e.message)?;
-                        lib.find_in(name, None).cloned()
+                        (lib.find_model(name, None)
+                            .or_else(|| lib.find_subckt(name, None)))
+                        .cloned()
                     }
                     ModelSource::Include { path, .. } => {
                         match library_definition(path, name, &mut resolver) {
@@ -125,10 +129,15 @@ impl SpiceElement {
                     DefinitionKind::Model { .. } => ModelStatement::parse(&definition.text),
                     _ => None,
                 };
+                let Some(statement) = statement else {
+                    // Another source may have a `.model` of the same name.
+                    reason = Some(format!("{name} is not a `.model`"));
+                    continue;
+                };
                 return Ok(Some(Found {
                     word,
                     name: name.to_string(),
-                    statement: statement.ok_or_else(|| format!("{name} is not a `.model`"))?,
+                    statement,
                     dialect: source.dialect(),
                     included: matches!(source, ModelSource::Include { .. }),
                 }));

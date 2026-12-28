@@ -261,7 +261,7 @@ the same elements):
 | `Sim.Device` `R` `C` `L` | the value, or `Sim.Params` `r=` / `c=` / `l=` |
 | `Sim.Device` `V` `I` with `Sim.Type` `DC` (or none) | `DC <value>`, or `Sim.Params` `dc=`; `AC <ac> <ph>` with `ac=` / `ph=` |
 | `Sim.Device` `V` `I` with `Sim.Type` `SIN` `PULSE` `EXP` `AM` `SFFM` `PWL` | the waveform of `Sim.Params` (`SIN( 0 1 1k )`), as KiCad writes it (see below) |
-| `Sim.Device` `D`, `NPN` `PNP` (Gummel-Poon), `NMOS` `PMOS` (`VDMOS`, `MOS1`), `NJFET` `PJFET` (Shichman-Hodges) | a built-in model `.model __<TypeName>_<hash> <type> <Sim.Params>`, or the `.model` `Sim.Name` of `Sim.Library` |
+| `Sim.Device` `D`, `NPN` `PNP` (Gummel-Poon), `NMOS` `PMOS` (`VDMOS`, `MOS1`), `NJFET` `PJFET` (Shichman-Hodges) | a built-in model `.model __<TypeName>_<hash> <type> <Sim.Params>`, or the `.model` `Sim.Name` of `Sim.Library`. `m`, the number of parallel devices, is written on the element line; `m_` is the `m` of the `.model`, as in KiCad |
 | `Sim.Device` `SUBCKT` with `Sim.Library` and `Sim.Name` | `X` element with the `.subckt` and `Sim.Params` as parameters |
 | `Sim.Device` `IBIS` (KiCad 10) | the driver or receiver of a pin of an IBIS file (feature `ibis`; section 4.2) |
 
@@ -304,7 +304,9 @@ the same elements):
   check the pin mapping against the `.subckt` ports and the model type against `Sim.Device`.
 - `sim_model: include` (default) writes `.include "<absolute path>"` in the deck.
   `sim_model: inline` copies the definition, and the top-level definitions it refers to by name,
-  into the generated code, so the deck does not depend on the library file. **Check the license of
+  into the generated code, so the deck does not depend on the library file. It is an error for a definition in an
+  `.if` of the library, one that two of its files define differently, and a `.subckt` with an `.include` in its
+  body, as the copy might not be what ngspice reads from the library. **Check the license of
   the model library before inlining it** (section 6): vendor models often restrict redistribution.
 - Anything else (other `Sim.Device` / `Sim.Type`, `Sim.Params` with expressions, XSPICE
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or

@@ -122,7 +122,9 @@ impl Models<'_> {
     pub(super) fn misread_limits(&self, lines: &[PendingLine]) -> Vec<CircuitWarning> {
         // With `a`, the mode applies to the deck, not only to the included files.
         let mode = SpiceDialect::ngbehavior(self.dialects.iter().copied());
-        if matches!(mode, Some("psa" | "ltpsa")) || self.inline.contains_key("limit") {
+        if matches!(mode, Some("psa" | "ltpsa"))
+            || self.inline.contains_key(&("limit".to_string(), false))
+        {
             return Vec::new();
         }
         let models = (self.inline.values()).map(|m| (&m.name, &m.text, m.trace));

@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    mem::discriminant,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,11 +11,32 @@ use crate::{
     Error,
     deferred::ExternalLibrary,
     resolve::Resolver,
-    spice_lib::{Definition, SpiceLib, strip_comment},
+    spice_lib::{Definition, DefinitionKind, SpiceLib, strip_comment},
 };
 
-/// A library file, the section that is read (`None`: outside the sections) and its path.
-pub(super) type LibFile = (Arc<SpiceLib>, Option<String>, PathBuf);
+/// A library file that is read.
+pub(super) struct LibFile {
+    pub(super) lib: Arc<SpiceLib>,
+    /// The section that is read (`None`: outside the sections).
+    pub(super) section: Option<String>,
+    pub(super) path: PathBuf,
+    /// The `.subckt` whose body includes the file: what it defines is only known there.
+    pub(super) subckt: Option<String>,
+    /// The `.include` is between an `.if` and its `.endif`.
+    conditional: bool,
+}
+
+impl LibFile {
+    /// The definitions that are read, but not those known only in a `.subckt`.
+    pub(super) fn definitions(&self) -> impl Iterator<Item = &Definition> {
+        (self.lib.definitions(self.section.as_deref())).filter(|_| self.subckt.is_none())
+    }
+
+    /// The [`Self::definitions`] of any kind named `name`.
+    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = &Definition> {
+        (self.definitions()).filter(move |d| d.name.eq_ignore_ascii_case(name))
+    }
+}
 
 /// The most files a library may read with its includes, to stop include loops through paths that
 /// keep growing (`.include sub/self.lib` with `sub` a link to `.`).
@@ -28,12 +50,15 @@ pub(super) fn read_library(
     resolver: &mut Resolver,
 ) -> Result<Vec<LibFile>, Error> {
     let mut libs = Vec::new();
-    let mut queue = vec![(path.to_path_buf(), None::<String>)];
+    let mut queue = vec![(path.to_path_buf(), None::<String>, None::<String>, false)];
     let mut seen = BTreeSet::new();
-    while let Some((file, section)) = queue.pop() {
+    while let Some((file, section, subckt, conditional)) = queue.pop() {
+        let lower = |s: &String| s.to_ascii_lowercase();
         let key = (
             file.clone(),
-            section.as_ref().map(|s| s.to_ascii_lowercase()),
+            section.as_ref().map(lower),
+            subckt.as_ref().map(lower),
+            conditional,
         );
         if !seen.insert(key) {
             continue;
@@ -60,46 +85,122 @@ pub(super) fn read_library(
         // Relative paths are relative to the including file, as in ngspice.
         let mut includes: Vec<_> = lib
             .includes(section.as_deref())
-            .map(|include| (dir.join(&include.path), include.section.clone()))
+            .map(|include| {
+                (
+                    dir.join(&include.path),
+                    include.section.clone(),
+                    subckt.clone().or_else(|| include.subckt.clone()),
+                    conditional || include.conditional,
+                )
+            })
             .collect();
         includes.reverse();
         queue.extend(includes);
-        libs.push((lib, section, file));
+        libs.push(LibFile {
+            lib,
+            section,
+            path: file,
+            subckt,
+            conditional,
+        });
     }
     Ok(libs)
 }
 
+/// Whether two definitions are of one kind, such as two `.model`s, and have the same name.
+fn is_same(a: &Definition, b: &Definition) -> bool {
+    discriminant(&a.kind) == discriminant(&b.kind) && a.name.eq_ignore_ascii_case(&b.name)
+}
+
 /// The definition (in `file`) and the top-level definitions (also `.param` / `.func`) it refers
-/// to by name, each with the file it is in.
+/// to by name, each with the file it is in. A name may be that of a `.model` and of a `.subckt`: which one is
+/// meant is not known, so both are returned. Of several definitions of one kind, it is the one that ngspice
+/// 44.2 uses if they are in one file: the first `.model` and `.subckt`, and the last `.param` and `.func`.
 pub(super) fn dependencies(
     definition: &Definition,
     file: &Path,
     libs: &[LibFile],
 ) -> Vec<(Definition, PathBuf)> {
-    let find_any = |name: &str| {
-        libs.iter().find_map(|(lib, section, path)| {
-            lib.definitions(section.as_deref())
-                .find(|d| d.name.eq_ignore_ascii_case(name))
-                .map(|d| (d.clone(), path.clone()))
-        })
+    let find_all = |name: &str| {
+        let mut found: Vec<(&Definition, &Path)> = Vec::new();
+        for lib in libs {
+            for definition in lib.named(name) {
+                let last_counts = matches!(
+                    definition.kind,
+                    DefinitionKind::Param | DefinitionKind::Func
+                );
+                match found.iter_mut().find(|(d, _)| is_same(d, definition)) {
+                    None => found.push((definition, &lib.path)),
+                    Some(known) if last_counts && known.1 == lib.path => known.0 = definition,
+                    Some(_) => {}
+                }
+            }
+        }
+        found
     };
     let mut out: Vec<(Definition, PathBuf)> = Vec::new();
     let mut pending = vec![(definition.clone(), file.to_path_buf())];
     while let Some((def, path)) = pending.pop() {
-        if out
-            .iter()
-            .any(|(d, _)| d.name.eq_ignore_ascii_case(&def.name))
-        {
+        if out.iter().any(|(d, _)| is_same(d, &def)) {
             continue;
         }
         for token in referenced_names(&def.text) {
-            if let Some(referenced) = find_any(token) {
-                pending.push(referenced);
-            }
+            let referenced = find_all(token).into_iter();
+            pending.extend(referenced.map(|(d, path)| (d.clone(), path.to_path_buf())));
         }
         out.push((def, path));
     }
     out
+}
+
+/// An error if a copy of `definitions`, the [`dependencies`] of a model, may not be what ngspice would use from the
+/// library: which one of two definitions in different files it uses depends on the places of the `.include`s, and
+/// that of two in an `.if` on the condition. The files included in the body of a `.subckt` are not copied.
+pub(super) fn check_copied(
+    definitions: &[(Definition, PathBuf)],
+    libs: &[LibFile],
+) -> Result<(), Error> {
+    for (definition, file) in definitions {
+        let name = &definition.name;
+        if let Some(included) = definition.included_file() {
+            return Err(Error::new(format!(
+                "the subcircuit {name} includes {included:?} in its body, which is not copied; use \
+                 `sim_model: include`"
+            )));
+        }
+        for lib in libs {
+            let others: Vec<_> = (lib.named(name))
+                .filter(|other| is_same(other, definition))
+                .collect();
+            let path = lib.path.display();
+            if others
+                .iter()
+                .any(|other| lib.conditional || other.conditional)
+            {
+                return Err(Error::new(
+                    if matches!(definition.kind, DefinitionKind::Model { .. }) {
+                        format!(
+                            "{name} is defined in an `.if` of {path}, whose condition is not known when it is \
+                         copied; use `sim_model: include`"
+                        )
+                    } else {
+                        format!(
+                            "{name} is defined in an `.if` of {path}, but ngspice ignores the condition for it; \
+                         define it outside the `.if`"
+                        )
+                    },
+                ));
+            }
+            if lib.path != *file && others.iter().any(|other| other.text != definition.text) {
+                return Err(Error::new(format!(
+                    "{name} is defined differently in {} and {path}, so it cannot be copied; use \
+                     `sim_model: include`",
+                    file.display(),
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Names that a definition may refer to: the words of its text after the keyword and its own name.

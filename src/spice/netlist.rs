@@ -37,7 +37,7 @@ mod values;
 mod warnings;
 
 pub(crate) use circuit_nodes::CircuitNodes;
-use models::Models;
+use models::{ModelKey, Models};
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
 use values::{TolerancedValue, find_value};
@@ -118,8 +118,8 @@ pub struct SpiceNetlist {
     includes: BTreeSet<PathBuf>,
     /// Dialects of the models, with whether the model is inline (selecting ngspice's compatibility mode).
     dialects: BTreeSet<(SpiceDialect, bool)>,
-    /// Inline model definitions, by their names in lowercase.
-    models: BTreeMap<String, String>,
+    /// Inline model definitions.
+    models: BTreeMap<ModelKey, String>,
     elements: Vec<SpiceLine>,
     /// SPICE node name of each net used by an element, keyed by the net name.
     nodes: BTreeMap<String, String>,
@@ -595,7 +595,7 @@ impl Netlist {
                 includes: models.includes,
                 dialects: models.dialects,
                 models: (models.inline.into_iter())
-                    .map(|(name, model)| (name, model.text))
+                    .map(|(key, model)| (key, model.text))
                     .collect(),
                 elements: elements.lines,
                 nodes,

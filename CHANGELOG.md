@@ -107,6 +107,16 @@ break the API).
   on as it is: with an uppercase ASCII letter (`Abc` arrived as `abc`; allowed in paths on Windows and macOS), a space or one of
   ``"%'(),<=>[]{~`` (`x=8` arrived as `x` and `8`), or an empty argument, which was left out. Most of these ran without a message.
   `Verilator::build` returns an error for such a cache directory, from which ngspice could not load the library.
+- **Breaking:** `spice_part!` and `kicad_part!` report a library with a `.model` and a `.subckt` of the name given, of
+  which they took the first one without a message: a `.subckt` after its `.model` was simulated as the bare diode.
+  Choose with `device`, which now takes `SUBCKT` too. The `Sim.Device` of a symbol chooses by itself.
+- **Breaking:** `sim_model: inline` is an error for a definition between an `.if` and its `.endif` in the library: the first one
+  was copied whatever the condition is, so a part could have another model than with `sim_model: include`.
+- **Breaking:** the files that the body of a `.subckt` includes are read too: a missing one, and one that `files` of an
+  `external` library does not declare, are errors when the part is compiled, and `sim_model: inline` is an error for such a
+  `.subckt`, whose copy did not find the file. Their PSpice and LTspice constructs count for the dialect.
+- **Breaking:** a parameter given twice in the `Sim.Params` of a symbol (`dc=high dc=low`) is an error for every
+  `Sim.Device`, as it was for sources: the first or the last one counted, depending on the device.
 
 ### Fixed
 
@@ -132,6 +142,19 @@ break the API).
   rounded to after the start of the next one.
 - The pins of a `Verilator` design and `Port::name` had the names that Verilator gives the ports in C++ where they
   differ from the Verilog source: the port `a__b` was the pin `a___05Fb`, and `delete` was `__SYM__delete`.
+- `sim_model: inline` left out a `.model` with the name of a `.subckt` that the part uses too, and ngspice failed. The
+  models of an element (`ModelSource::inline`) may be a `.model` and a `.subckt` of the same name, which was the error
+  `SpiceModelConflict`.
+- `sim_model: inline` copied the first of several definitions of a `.param` or a `.func`, while ngspice uses the last one
+  of a library. Definitions that differ between two files of a library, where the place of the `.include` decides,
+  are an error.
+- The ports of a `.subckt` line with parentheses or commas (`.subckt S1 (a b)`) were read with them, as `(a` and `b)`.
+- The device of a `.model` of a `VDMOS` with `pchan` at the start of a continuation line (`+pchan Vto=-2`) was `NMOS`, so that
+  the correct `device: PMOS` was an error.
+- The parameter `m` in the `Sim.Params` of a built-in diode or transistor, the number of parallel devices, was written into the
+  `.model`, where ngspice ignored it or read it as the grading coefficient of the junction: `m=3` gave a third of the
+  current. It is now on the element line, and `m_` is the grading coefficient, as in KiCad.
+- A SPICE library in UTF-16, which ngspice cannot read, is an error that says so, not one about a missing `.subckt`.
 
 ## [0.10.0] - 2026-12-27
 

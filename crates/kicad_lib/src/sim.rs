@@ -20,8 +20,8 @@ use std::{fmt::Write, path::PathBuf};
 use crate::{
     Error,
     binding::{
-        BindOptions, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins, bind,
-        check_param_value, map_ports, model_device,
+        BindOptions, DEVICE_NAMES, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins,
+        SUBCKT_DEVICE, bind, check_param_value, map_ports, model_device,
     },
     deferred::DeferredLibrary,
     resolve::Resolver,
@@ -359,9 +359,6 @@ fn source_values(
                     names.join(" ")
                 ))
             })?;
-        if values[index].is_some() {
-            return Err(Error::new(format!("Sim.Params {name} is given twice")));
-        }
         values[index] = Some(if names[index] == "pwl" {
             pwl_points(value, letter)?
         } else {
@@ -412,7 +409,8 @@ fn semiconductor(
                     "Sim.Params together with Sim.Library is not supported",
                 ));
             }
-            let bound = library_model(input, library, name, Vec::new(), resolver)?;
+            let sim_device = DEVICE_NAMES.iter().copied().find(|name| name == device);
+            let bound = library_model(input, library, name, sim_device, Vec::new(), resolver)?;
             let info = bound.elements[0].info.as_ref().expect("a library model");
             match (&info.model_type, info.sim_device) {
                 (None, _) => Err(Error::new(format!(
@@ -428,8 +426,18 @@ fn semiconductor(
             let model_type = builtin_model_type(device, fields.sim_type.as_deref())
                 .ok_or_else(|| fields.unsupported_type())?;
             let mut definition = model_type.to_string();
+            let mut multiplier = String::new();
             for (key, value) in &fields.params {
-                let _ = write!(definition, " {key}={}", value::param_to_spice(value));
+                let value = value::param_to_spice(value);
+                if key.eq_ignore_ascii_case("m") {
+                    // The number of parallel devices, which is a parameter of the element: in the `.model`,
+                    // ngspice ignores it, or reads the grading coefficient of a junction.
+                    multiplier = format!(" m={value}");
+                } else {
+                    // KiCad adds a `_` to the parameters of the `.model` that the element has too (`m_`).
+                    let key = key.strip_suffix('_').unwrap_or(key);
+                    let _ = write!(definition, " {key}={value}");
+                }
             }
             let hash = crate::fnv1a(definition.as_bytes());
             let name = format!("{}_{hash:016x}", input.builtin_model_name);
@@ -445,7 +453,7 @@ fn semiconductor(
             Ok(element(
                 model.letter,
                 nodes,
-                Args::Fixed(name),
+                Args::Fixed(name + &multiplier),
                 models,
                 unused,
             ))
@@ -470,7 +478,8 @@ fn subcircuit(
             "Sim.Device SUBCKT needs Sim.Library and Sim.Name",
         ));
     };
-    let bound = library_model(input, library, name, fields.params.clone(), resolver)?;
+    let params = fields.params.clone();
+    let bound = library_model(input, library, name, Some(SUBCKT_DEVICE), params, resolver)?;
     if bound.elements[0].device != 'X' {
         return Err(Error::new(format!(
             "{name:?} in {library:?} is a .model, not a subcircuit"
@@ -560,11 +569,13 @@ fn part_pins(symbol: &Symbol) -> Vec<PartPin> {
 }
 
 /// A library model given by `Sim.Library` and `Sim.Name`, connected with `Sim.Pins` like KiCad:
-/// pins that are not mapped are unused, and without `Sim.Pins` the pins are taken in order.
+/// pins that are not mapped are unused, and without `Sim.Pins` the pins are taken in order. The `device` tells a
+/// `.model` from a `.subckt` of the same name.
 fn library_model(
     input: &SimInput,
     library: &str,
     name: &str,
+    device: Option<&'static str>,
     params: Vec<(String, String)>,
     resolver: &mut Resolver,
 ) -> Result<Elements, Error> {
@@ -575,6 +586,7 @@ fn library_model(
         name: name.to_string(),
         pins,
         params,
+        device,
         ..Default::default()
     };
     let part_pins = part_pins(symbol);
@@ -666,6 +678,10 @@ fn parse_params(text: &str) -> Result<Vec<(String, String)>, Error> {
             return Err(Error::new(format!(
                 "invalid Sim.Params {text:?} (expected name=value)"
             )));
+        }
+        let known = |(known, _): &(String, String)| known.eq_ignore_ascii_case(&name);
+        if params.iter().any(known) {
+            return Err(Error::new(format!("Sim.Params {name} is given twice")));
         }
         let mut value = String::new();
         if chars.peek() == Some(&'"') {
@@ -820,6 +836,42 @@ mod tests {
     }
 
     #[test]
+    fn test_builtin_multiplier() {
+        let element = |device: &str, sim_type: &str, params: &str| {
+            let s = symbol(
+                &props(&[
+                    ("Sim.Device", device),
+                    ("Sim.Type", sim_type),
+                    ("Sim.Params", params),
+                ]),
+                &[("1", "~"), ("2", "~"), ("3", "~"), ("4", "~")]
+                    [..if device == "D" { 2 } else { 4 }],
+            );
+            let def = convert(&s, "Q", Value::Param, &mut fixture_resolver()).unwrap();
+            let (element, _) = single(def);
+            let Args::Fixed(args) = element.args else {
+                panic!("{:?}", element.args)
+            };
+            let [ModelDef::Inline { name, text }] = element.models.as_slice() else {
+                panic!("{:?}", element.models)
+            };
+            let model = text.strip_prefix(&format!(".model {name} ")).unwrap();
+            let args = args.strip_prefix(name).unwrap();
+            (args.to_string(), model.trim_end().to_string())
+        };
+        // The number of parallel devices is a parameter of the element, as KiCad writes it.
+        assert_eq!(
+            element("NMOS", "MOS1", "vto=1 kp=100u M=3"),
+            (" m=3".to_string(), "NMOS vto=1 kp=100u".to_string())
+        );
+        // KiCad's names of the parameters of a `.model` that an element has too end with `_`.
+        assert_eq!(
+            element("D", "", "is=1n m_=0.4 m=2"),
+            (" m=2".to_string(), "D is=1n m=0.4".to_string())
+        );
+    }
+
+    #[test]
     fn test_source_and_errors() {
         let v = symbol(
             &props(&[
@@ -862,6 +914,10 @@ mod tests {
         assert_eq!(
             error(&[("Sim.Device", "D")]),
             "the symbol has 3 pins but the model has 2 (A K); add Sim.Pins"
+        );
+        assert_eq!(
+            error(&[("Sim.Device", "D"), ("Sim.Params", "rs=1 RS=2")]),
+            "Sim.Params RS is given twice"
         );
         assert_eq!(
             error(&[("Sim.Device", "D"), ("Sim.Params", "rs=1;x")]),
