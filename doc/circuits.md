@@ -68,7 +68,7 @@ supertrait), so it cannot borrow data: own it, or share it with `Arc`.
   unsupported format is an error (`KicadUnsupported`, `SpiceUnsupported`). For SPICE, parts that should
   not be simulated are excluded explicitly (`SpicePartInfo::Excluded`), or by the test bench
   (`SpiceOptions::exclude_unsupported`,
-  [`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3).
+  [`spice_netlist_usage.md`](spice_netlist_usage.md#parts-without-a-model), "Parts without a model").
 - A part with several units (e.g. a quad comparator) lists the pins of each unit with
   `unit_pins()`, from unit 1, as a `UnitPins` keyed by the pin's role in the unit
   (`UnitPins::new([("out", "1"), ("in_n", "2"), ("in_p", "3")])`); the instance's nodes are then
@@ -143,7 +143,7 @@ let amp = Lm358Soic::new().with_spice(
 ```
 
 `with_behavioral` takes SPICE lines instead, which may have several elements and nodes of their own
-([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3):
+([`spice_netlist_usage.md`](spice_netlist_usage.md#another-model-for-a-part), "Another model for a part"):
 
 ```rust
 let inductor = Inductor0603::new("10u").with_behavioral(["L1 1 a 10u", "R1 a 2 6.8m"]);
@@ -157,12 +157,12 @@ those of `with_spice`), e.g. the `params:` of a subcircuit model for this instan
 macros have constants for the names (`OpAmpSot23::PARAM_VOS`,
 [`spice_part_macro.md`](spice_part_macro.md#1-options) section 1). A name the
 subcircuit does not have is an error of `to_spice`
-([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts)
-section 3).
+([`spice_netlist_usage.md`](spice_netlist_usage.md#parameters-of-one-instance),
+"Parameters of one instance").
 
 `with_model_params([("Vto", "2.5")])` sets parameters in the `.model` that the SPICE elements name instead, e.g.
 the threshold of a MOSFET at the end of its spread, also if the model is in a library
-([`spice_netlist_usage.md`](spice_netlist_usage.md#3-test-benches-and-simulation-only-parts) section 3).
+([`spice_netlist_usage.md`](spice_netlist_usage.md#parameters-of-one-instance), same section).
 
 The pins cannot be overridden: they are what the part is (its pin ID constants, the checks
 against the symbol and footprint), and a different pin set is a different part.
