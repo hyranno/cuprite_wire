@@ -47,7 +47,7 @@ error: model clamp has the type "d"; use `device: D`, not NPN
 67 |             device: NPN,
    |                     ^^^
 
-error: expected `D` or `NPN` or `PNP` or `NMOS` or `PMOS` or `NJFET` or `PJFET`
+error: expected `D` or `NPN` or `PNP` or `NMOS` or `PMOS` or `NJFET` or `PJFET` or `SUBCKT`
   --> tests/ui/deferred.rs:77:17
    |
 77 |         device: DIODE,

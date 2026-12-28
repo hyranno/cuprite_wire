@@ -107,6 +107,9 @@ break the API).
   on as it is: with an uppercase ASCII letter (`Abc` arrived as `abc`; allowed in paths on Windows and macOS), a space or one of
   ``"%'(),<=>[]{~`` (`x=8` arrived as `x` and `8`), or an empty argument, which was left out. Most of these ran without a message.
   `Verilator::build` returns an error for such a cache directory, from which ngspice could not load the library.
+- **Breaking:** `spice_part!` and `kicad_part!` report a library with a `.model` and a `.subckt` of the name given, of
+  which they took the first one without a message: a `.subckt` after its `.model` was simulated as the bare diode.
+  Choose with `device`, which now takes `SUBCKT` too. The `Sim.Device` of a symbol chooses by itself.
 
 ### Fixed
 

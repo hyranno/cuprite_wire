@@ -490,17 +490,26 @@ impl SpiceLib {
     /// The `.subckt` or `.model` named `name` outside any section (case-insensitively, like SPICE).
     #[cfg(test)]
     pub fn find(&self, name: &str) -> Option<&Definition> {
-        self.find_in(name, None)
+        (self.find_subckt(name, None)).or_else(|| self.find_model(name, None))
     }
 
-    /// The `.subckt` or `.model` named `name` in `section` (`None`: outside any section).
-    pub fn find_in(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
-        self.definitions(section).find(|d| {
-            matches!(
-                d.kind,
-                DefinitionKind::Subckt { .. } | DefinitionKind::Model { .. }
-            ) && d.name.eq_ignore_ascii_case(name)
-        })
+    /// The `.subckt` named `name` in `section` (`None`: outside any section). A `.model` may have the same
+    /// name: ngspice tells them apart by the element.
+    pub fn find_subckt(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
+        self.named(name, section)
+            .find(|d| matches!(d.kind, DefinitionKind::Subckt { .. }))
+    }
+
+    /// The `.model` named `name` in `section` (`None`: outside any section).
+    pub fn find_model(&self, name: &str, section: Option<&str>) -> Option<&Definition> {
+        self.named(name, section)
+            .find(|d| matches!(d.kind, DefinitionKind::Model { .. }))
+    }
+
+    /// The definitions of any kind named `name` in `section` (`None`: outside any section).
+    pub fn named(&self, name: &str, section: Option<&str>) -> impl Iterator<Item = &Definition> {
+        self.definitions(section)
+            .filter(move |d| d.name.eq_ignore_ascii_case(name))
     }
 
     /// The definitions in `section` (`None`: outside any section).
@@ -1743,7 +1752,7 @@ R1 a b 1k
         assert_eq!(lib.sections, ["TT", "FF"]);
         assert!(lib.find("n").is_none());
         assert!(
-            lib.find_in("N", Some("ff"))
+            lib.find_model("N", Some("ff"))
                 .unwrap()
                 .section
                 .as_deref()

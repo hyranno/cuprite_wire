@@ -40,7 +40,7 @@ pub(crate) fn written_model<'a>(
 ) -> Option<(usize, ModelStatement)> {
     model_words(device, args).find_map(|(word, name)| {
         let lib = SpiceLib::parse(find(name)?).ok()?;
-        let definition = lib.find_in(name, None)?;
+        let definition = lib.find_model(name, None)?;
         Some((word, ModelStatement::parse(&definition.text)?))
     })
 }
@@ -106,7 +106,9 @@ impl SpiceElement {
                 let definition = match source {
                     ModelSource::Inline { text, .. } => {
                         let lib = SpiceLib::parse(text).map_err(|e| e.message)?;
-                        lib.find_in(name, None).cloned()
+                        (lib.find_model(name, None)
+                            .or_else(|| lib.find_subckt(name, None)))
+                        .cloned()
                     }
                     ModelSource::Include { path, .. } => {
                         match library_definition(path, name, &mut resolver) {

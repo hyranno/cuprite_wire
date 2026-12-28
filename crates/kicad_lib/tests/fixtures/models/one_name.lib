@@ -1,0 +1,6 @@
+* A .model and a .subckt of the same name: the diode, and the diode with a leakage.
+.MODEL DWRAP D(IS=1n)
+.SUBCKT DWRAP 1 2
+D1 1 2 DWRAP
+R1 1 2 1k
+.ENDS

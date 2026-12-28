@@ -20,8 +20,8 @@ use std::{fmt::Write, path::PathBuf};
 use crate::{
     Error,
     binding::{
-        BindOptions, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins, bind,
-        check_param_value, map_ports, model_device,
+        BindOptions, DEVICE_NAMES, DialectOption, ModelBinding, ModelInfo, PartPin, PartPins,
+        SUBCKT_DEVICE, bind, check_param_value, map_ports, model_device,
     },
     deferred::DeferredLibrary,
     resolve::Resolver,
@@ -412,7 +412,8 @@ fn semiconductor(
                     "Sim.Params together with Sim.Library is not supported",
                 ));
             }
-            let bound = library_model(input, library, name, Vec::new(), resolver)?;
+            let sim_device = DEVICE_NAMES.iter().copied().find(|name| name == device);
+            let bound = library_model(input, library, name, sim_device, Vec::new(), resolver)?;
             let info = bound.elements[0].info.as_ref().expect("a library model");
             match (&info.model_type, info.sim_device) {
                 (None, _) => Err(Error::new(format!(
@@ -470,7 +471,8 @@ fn subcircuit(
             "Sim.Device SUBCKT needs Sim.Library and Sim.Name",
         ));
     };
-    let bound = library_model(input, library, name, fields.params.clone(), resolver)?;
+    let params = fields.params.clone();
+    let bound = library_model(input, library, name, Some(SUBCKT_DEVICE), params, resolver)?;
     if bound.elements[0].device != 'X' {
         return Err(Error::new(format!(
             "{name:?} in {library:?} is a .model, not a subcircuit"
@@ -560,11 +562,13 @@ fn part_pins(symbol: &Symbol) -> Vec<PartPin> {
 }
 
 /// A library model given by `Sim.Library` and `Sim.Name`, connected with `Sim.Pins` like KiCad:
-/// pins that are not mapped are unused, and without `Sim.Pins` the pins are taken in order.
+/// pins that are not mapped are unused, and without `Sim.Pins` the pins are taken in order. The `device` tells a
+/// `.model` from a `.subckt` of the same name.
 fn library_model(
     input: &SimInput,
     library: &str,
     name: &str,
+    device: Option<&'static str>,
     params: Vec<(String, String)>,
     resolver: &mut Resolver,
 ) -> Result<Elements, Error> {
@@ -575,6 +579,7 @@ fn library_model(
         name: name.to_string(),
         pins,
         params,
+        device,
         ..Default::default()
     };
     let part_pins = part_pins(symbol);

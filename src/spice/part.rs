@@ -491,7 +491,7 @@ impl SpiceElement {
                 return None;
             };
             let lib = SpiceLib::parse(text).ok()?;
-            read(lib.find_in(name, None)?)
+            lib.named(name, None).find_map(&read)
         })
     }
 

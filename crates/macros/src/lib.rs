@@ -138,7 +138,7 @@ pub fn kicad_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 /// |---|---|---|
 /// | `library` | the library file, relative to the crate, or `${VAR}/...`; `deferred("${VAR}/...")`, `external { url, page, files: { "name" => "SHA-256" }, entry }` or `external("name")` (declared in `Cargo.toml`) if it may be missing until the SPICE netlist is made | |
 /// | `name` | the `.subckt` or `.model` | |
-/// | `device` | `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`: the device of a `.model`; needed with `deferred` and `external` | that of the model |
+/// | `device` | `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`: the device of a `.model`; needed with `deferred` and `external`. `SUBCKT` for a `.subckt`; one of them is needed if a `.model` and a `.subckt` have the same name | that of the model |
 /// | `ports` | `["IN+", ...]`: the ports of the `.subckt`, which are the pins; needed with `deferred` and `external` | those in the library |
 /// | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names |
 /// | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |

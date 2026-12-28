@@ -49,7 +49,7 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 |---|---|---|
 | `library` | the library file: relative to the crate, absolute, or with `${VAR}` (environment variables); `deferred("${VAR}/...")`, `external { ... }` or `external("name")` if it may be missing ([`vendor_models.md`](vendor_models.md#4-parts-that-work-without-the-model) sections 4 and 5) | required |
 | `name` | the `.subckt` or `.model` (case-insensitive) | required |
-| `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`. An error if the model is another one | that of the model; required for a `.model` with `deferred` or `external` |
+| `device` | the device of a `.model`, as KiCad's `Sim.Device`: `D`, `NPN`, `PNP`, `NMOS`, `PMOS`, `NJFET` or `PJFET`, or `SUBCKT` for a `.subckt`. An error if the model is another one | that of the model; required for a `.model` with `deferred` or `external`, and if the library has a `.model` and a `.subckt` of this name (below) |
 | `ports` | `["IN+", ...]`: the ports of the model, all of them, which are the pins in this order | those in the library; required for a `.subckt` with `deferred` or `external` |
 | `pins` | `{ "IN+" => "in_p", ... }`: pin IDs by port name | the port names, as written in the library |
 | `internal_connections` | `[["a", "b"], ...]`: groups of pin IDs | none |
@@ -59,6 +59,11 @@ the body of the model is not interpreted, ngspice reads it. Files read are track
 | `dialect` | `auto`, `ngspice`, `pspice` or `ltspice` (section 4) | `auto` |
 | `sim_model` | `include` or `inline` (as for `kicad_part!`) | `include` |
 | `ratings` | maximum ratings, as for `kicad_part!` | none |
+
+A library may have a `.model` and a `.subckt` of the same name, such as a diode wrapped with its package:
+ngspice takes the one that the element needs. The macros take neither without `device`: `D`, for example, chooses the
+`.model`, and `SUBCKT` the `.subckt`. With `deferred` and `external`, no `device` means the `.subckt`. The
+`Sim.Device` of a symbol chooses in the same way.
 
 The instantiated part has a field for each port whose pin ID can be one (`u.reset_n`, `u.VDD`, `u.p1` for
 `1`; [`circuits.md`](circuits.md#3-nodes-parts-and-subcircuits) section 3). Rename ports such as `IN+` with

@@ -30,10 +30,13 @@ use crate::{
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, ModelMode},
     spice_lib::{
-        Definition, DefinitionKind, Dialect, DialectHint, FileRef, InnerGndPort, LIMIT,
+        Definition, DefinitionKind, Dialect, DialectHint, FileRef, InnerGndPort, LIMIT, SpiceLib,
         defines_limit, file_refs, floating_gnd_elements, inner_gnd_ports, same_section, spice_path,
     },
 };
+
+/// KiCad's `Sim.Device` of a `.subckt`, which selects it where a `.model` has the same name.
+pub const SUBCKT_DEVICE: &str = "SUBCKT";
 
 /// The dialect of a model: detected from the library, or given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -91,8 +94,8 @@ pub struct ModelBinding {
     /// Parameters of the `.subckt`.
     pub params: Vec<(String, String)>,
     pub dialect: DialectOption,
-    /// KiCad's `Sim.Device` of a `.model` (one of [`DEVICE_NAMES`]), which must be that of the model.
-    /// `None` for a `.subckt`, or if it is not given for a library that is read.
+    /// KiCad's `Sim.Device` of a `.model` (one of [`DEVICE_NAMES`]), which must be that of the model, or
+    /// [`SUBCKT_DEVICE`]. `None` for a `.subckt`, or if it is not given for a library that is read.
     pub device: Option<&'static str>,
     /// Appended to the element name when a part has several elements (`XU1A`).
     pub suffix: String,
@@ -448,7 +451,7 @@ fn bind_unread(
         unreachable!("the pins of a part with a deferred library are given");
     };
     let mapped = || binding.pins.iter().map(|(_, port)| port.as_str());
-    let model = match binding.device {
+    let model = match binding.device.filter(|device| *device != SUBCKT_DEVICE) {
         Some(device) => {
             let device = given_device(device, mapped());
             Model {
@@ -478,7 +481,7 @@ fn bind_unread(
                 device: 'X',
                 ports,
                 model_type: None,
-                sim_device: "SUBCKT",
+                sim_device: SUBCKT_DEVICE,
                 defaults: None,
             }
         }
@@ -607,9 +610,12 @@ fn bind_read(
     let path = library_path(binding, options, resolver).map_err(|e| (Library, e))?;
     let external = deferred.and_then(DeferredLibrary::external);
     let libs = read_library(&path, external, resolver).map_err(|e| (Library, e))?;
-    let (found, file) = find_definition(&binding.name, &path, &libs)?;
+    let (found, file) = find_definition(&binding.name, binding.device, mode, &path, &libs)?;
     let model = model_of(&found)?;
-    check_device(binding.device, &model, mode)?;
+    // The `Sim.*` fields of a symbol are checked by their reader, which names them in its errors.
+    if options.strict {
+        check_device(binding.device, &model, mode)?;
+    }
     let dependencies = dependencies(&found, &file, &libs);
     check_encrypted(&found, &dependencies)?;
     let files = model_files(&found, &dependencies, resolver)?;
@@ -702,7 +708,8 @@ fn bind_read(
     Ok((element, unmapped_pins))
 }
 
-/// The `.subckt` or `.model` named `name` in the library at `path` or the files it includes.
+/// The `.model` named `name` in the library at `path` or the files it includes, or the `.subckt` if there
+/// is no such `.model`.
 ///
 /// # Errors
 ///
@@ -713,25 +720,50 @@ pub fn library_definition(
     resolver: &mut Resolver,
 ) -> Result<Definition, Error> {
     let libs = read_library(path, None, resolver)?;
-    (libs.iter())
-        .find_map(|(lib, section, _)| lib.find_in(name, section.as_deref()))
-        .cloned()
+    let [subckt, model] = find_kinds(name, &libs);
+    (model.or(subckt))
+        .map(|(definition, _)| definition.clone())
         .ok_or_else(|| not_found(name, path, &libs))
 }
 
+/// The `.subckt` and the `.model` named `name` in `libs`, each with the file it is in.
+fn find_kinds<'a>(name: &str, libs: &'a [LibFile]) -> [Option<(&'a Definition, &'a Path)>; 2] {
+    [SpiceLib::find_subckt, SpiceLib::find_model].map(|find| {
+        libs.iter().find_map(|(lib, section, file)| {
+            Some((find(lib, name, section.as_deref())?, file.as_path()))
+        })
+    })
+}
+
 /// The `.subckt` or `.model` named `name` in the library or the files it includes, with the file
-/// it is in.
+/// it is in. The `device` tells which one if there are both; without it, that is an error, except that
+/// a deferred library needs the device of a `.model` anyway.
 fn find_definition(
     name: &str,
+    device: Option<&str>,
+    mode: ModelMode,
     path: &Path,
     libs: &[LibFile],
 ) -> Result<(Definition, PathBuf), FieldError> {
-    libs.iter()
-        .find_map(|(lib, section, file)| {
-            lib.find_in(name, section.as_deref())
-                .map(|d| (d.clone(), file.clone()))
-        })
-        .ok_or_else(|| (BindingField::Name, not_found(name, path, libs)).into())
+    let (definition, file) = match (find_kinds(name, libs), device) {
+        ([Some(subckt), Some(_)], Some(SUBCKT_DEVICE)) => subckt,
+        ([Some(_), Some(model)], Some(_)) => model,
+        ([Some(subckt), Some(_)], None) if mode == ModelMode::Deferred => subckt,
+        ([Some(_), Some((model, _))], None) => {
+            let device = model_of(model).map_or("...", |model| model.sim_device);
+            return Err(fail(
+                BindingField::Name,
+                format!(
+                    "{} has both a .model and a .subckt named {name:?}; choose one: add `device: {device}` for \
+                     the .model, or `device: {SUBCKT_DEVICE}` for the .subckt",
+                    path.display()
+                ),
+            ));
+        }
+        ([Some(found), None] | [None, Some(found)], _) => found,
+        ([None, None], _) => return Err((BindingField::Name, not_found(name, path, libs)).into()),
+    };
+    Ok((definition.clone(), file.to_path_buf()))
 }
 
 /// A file named by a code model, resolved.
@@ -901,7 +933,7 @@ fn model_of(found: &Definition) -> Result<Model, FieldError> {
                 device: 'X',
                 ports: ports.clone(),
                 model_type: None,
-                sim_device: "SUBCKT",
+                sim_device: SUBCKT_DEVICE,
                 defaults: Some(params.clone()),
             })
         }
@@ -924,7 +956,7 @@ fn model_of(found: &Definition) -> Result<Model, FieldError> {
                 defaults: None,
             })
         }
-        _ => unreachable!("find_in returns subcircuits and models"),
+        _ => unreachable!("only subcircuits and models are looked for"),
     }
 }
 
@@ -1684,6 +1716,76 @@ suggested from the names (not applied; check them against the datasheet):
             e.error
         );
         assert!(run(&[ngspice], &symbol_pins(), ModelMode::Inline).is_ok());
+    }
+
+    /// Binds the model `name` of `top.lib`, with the pins `1` and `2` on its ports `ports`, for a library of
+    /// `files` written to a directory of this `test`.
+    fn bind_files(
+        test: &str,
+        files: &[(&str, &str)],
+        name: &str,
+        ports: [&str; 2],
+        device: Option<&'static str>,
+        mode: ModelMode,
+    ) -> Result<ElementDef, String> {
+        let dir = std::env::temp_dir().join(format!("cuprite_{test}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let binding = ModelBinding {
+            library: dir.join("top.lib").to_str().unwrap().into(),
+            name: name.into(),
+            pins: pairs(&[("1", ports[0]), ("2", ports[1])]),
+            device,
+            ..Default::default()
+        };
+        let result = run(&[binding], &symbol_pins()[..2], mode);
+        std::fs::remove_dir_all(&dir).unwrap();
+        match result {
+            Ok(mut elements) => Ok(elements.elements.remove(0)),
+            Err(e) => Err(e.error.message),
+        }
+    }
+
+    /// The texts of the definitions copied for `element`.
+    fn copied(element: &ElementDef) -> Vec<&str> {
+        (element.models.iter())
+            .map(|m| match m {
+                ModelDef::Inline { text, .. } => text.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_model_and_subckt_of_one_name() {
+        const MODEL: &str = ".MODEL D4148 D(Is=1n)\n";
+        const SUBCKT: &str = ".SUBCKT D4148 1 2\nD1 1 2 D4148\nR1 1 2 1k\n.ENDS\n";
+        for text in [format!("{MODEL}{SUBCKT}"), format!("{SUBCKT}{MODEL}")] {
+            let bind = |device, mode| {
+                bind_files(
+                    "one_name",
+                    &[("top.lib", &text)],
+                    "d4148",
+                    ["1", "2"],
+                    device,
+                    mode,
+                )
+            };
+            // Neither is taken silently, whichever is first.
+            let e = bind(None, ModelMode::Include).unwrap_err();
+            assert!(
+                e.contains("both a .model and a .subckt")
+                    && e.contains("`device: D`")
+                    && e.contains("`device: SUBCKT`"),
+                "{e}"
+            );
+            let model = bind(Some("D"), ModelMode::Include).unwrap();
+            assert_eq!(model.device, 'D');
+            let subckt = bind(Some(SUBCKT_DEVICE), ModelMode::Include).unwrap();
+            assert_eq!(subckt.device, 'X');
+        }
     }
 
     #[test]

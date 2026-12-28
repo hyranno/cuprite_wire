@@ -854,13 +854,13 @@ fn given_ports(
             "a deferred MOSFET needs its terminals, as not every type has a bulk terminal: add \
              `ports: [\"D\", \"G\", \"S\"]` for a VDMOS, or `ports: [\"D\", \"G\", \"S\", \"B\"]`",
         ),
-        Some(device) => {
+        Some(device) if device != binding::SUBCKT_DEVICE => {
             let device = binding::given_device(device, []);
             Ok(Some(
                 device.terminals.iter().map(|t| t.to_string()).collect(),
             ))
         }
-        None => {
+        _ => {
             // To copy, if the library is there.
             let info =
                 binding::deferred_model(&options.model, deferred, resolver).map_err(model_error)?;
