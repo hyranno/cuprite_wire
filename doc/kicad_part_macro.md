@@ -304,7 +304,9 @@ the same elements):
   check the pin mapping against the `.subckt` ports and the model type against `Sim.Device`.
 - `sim_model: include` (default) writes `.include "<absolute path>"` in the deck.
   `sim_model: inline` copies the definition, and the top-level definitions it refers to by name,
-  into the generated code, so the deck does not depend on the library file. **Check the license of
+  into the generated code, so the deck does not depend on the library file. It is an error for a definition in an
+  `.if` of the library, one that two of its files define differently, and a `.subckt` with an `.include` in its
+  body, as the copy might not be what ngspice reads from the library. **Check the license of
   the model library before inlining it** (section 6): vendor models often restrict redistribution.
 - Anything else (other `Sim.Device` / `Sim.Type`, `Sim.Params` with expressions, XSPICE
   code models as `Sim.Device`) is a compile error. Choose `spice: none` (not simulated) or

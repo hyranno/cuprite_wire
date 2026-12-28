@@ -80,6 +80,8 @@ pub struct Definition {
     pub section: Option<String>,
     /// The definition contains an encrypted block, which ngspice cannot read.
     pub encrypted: bool,
+    /// The definition is between an `.if` and its `.endif`.
+    pub conditional: bool,
 }
 
 impl Definition {
@@ -111,6 +113,19 @@ impl Definition {
         }
         Some(names)
     }
+
+    /// The first file that the body of a `.subckt` includes, as written.
+    pub fn included_file(&self) -> Option<String> {
+        let mut statements = statements(&self.text).into_iter();
+        statements.find_map(|statement| {
+            let tokens = tokenize(&statement.text);
+            let keyword = tokens.first()?.to_ascii_lowercase();
+            let path = tokens.get(1)?;
+            [".include", ".inc", ".lib"]
+                .contains(&keyword.as_str())
+                .then(|| unquote(path).to_string())
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +146,7 @@ pub enum DefinitionKind {
     Func,
 }
 
-/// A file read by a top-level `.include` / `.inc` / `.lib` line.
+/// A file read by an `.include` / `.inc` / `.lib` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Include {
     /// The file, as written.
@@ -143,6 +158,10 @@ pub struct Include {
     /// `.lib file` without a section: PSpice's include, which ngspice reads only in its PSpice
     /// compatibility mode.
     pub pspice: bool,
+    /// The top-level `.subckt` whose body has the line: what the file defines is only known there.
+    pub subckt: Option<String>,
+    /// The line is between an `.if` and its `.endif`.
+    pub conditional: bool,
 }
 
 /// A hint of the dialect: a construct that only that dialect (of those ngspice emulates) reads.
@@ -223,6 +242,8 @@ struct Parser<'a> {
     section: Option<String>,
     /// Whether the file ends sections with `.endl`.
     has_sections: bool,
+    /// The number of open `.if`s outside the subcircuits.
+    conditions: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -254,17 +275,22 @@ impl<'a> Parser<'a> {
         match keyword.as_str() {
             ".subckt" => self.subckt(statement, &tokens)?,
             ".ends" => self.ends(&tokens)?,
-            _ if !self.open.is_empty() => {}
-            ".model" => self.model(statement, &tokens)?,
-            ".param" => self.param(&tokens)?,
-            ".func" => self.func(statement, &tokens)?,
             ".include" | ".inc" => {
                 let path = tokens
                     .get(1)
                     .ok_or_else(|| format!("`{keyword}` without a file"))?;
                 self.include(path, None, false);
             }
-            ".lib" => self.dot_lib(&tokens, &scope)?,
+            // Not the start of a section.
+            ".lib" if self.open.is_empty() || tokens.len() > 2 || !self.has_sections => {
+                self.dot_lib(&tokens, &scope)?
+            }
+            _ if !self.open.is_empty() => {}
+            keyword if keyword.split('(').next() == Some(".if") => self.conditions += 1,
+            ".endif" => self.conditions = self.conditions.saturating_sub(1),
+            ".model" => self.model(statement, &tokens)?,
+            ".param" => self.param(&tokens)?,
+            ".func" => self.func(statement, &tokens)?,
             ".endl" => {
                 self.section.take().ok_or("`.endl` outside a section")?;
             }
@@ -317,6 +343,7 @@ impl<'a> Parser<'a> {
                 text: join(&lines),
                 section: self.section.clone(),
                 encrypted,
+                conditional: self.conditions > 0,
             });
         }
         Ok(())
@@ -328,12 +355,7 @@ impl<'a> Parser<'a> {
             .get(2)
             .map(|t| t.split('(').next().unwrap_or_default().to_ascii_lowercase())
             .unwrap_or_default();
-        self.lib.push(
-            statement,
-            self.section.clone(),
-            name,
-            DefinitionKind::Model { model_type },
-        );
+        self.push(statement, name, DefinitionKind::Model { model_type });
         Ok(())
     }
 
@@ -351,6 +373,7 @@ impl<'a> Parser<'a> {
                 text: format!(".param {target}={value}\n"),
                 section: self.section.clone(),
                 encrypted: false,
+                conditional: self.conditions > 0,
             });
         }
         Ok(())
@@ -363,9 +386,19 @@ impl<'a> Parser<'a> {
             .filter(|n| !n.is_empty())
             .ok_or("`.func` without a name")?
             .to_string();
-        self.lib
-            .push(statement, self.section.clone(), name, DefinitionKind::Func);
+        self.push(statement, name, DefinitionKind::Func);
         Ok(())
+    }
+
+    fn push(&mut self, statement: &Statement, name: String, kind: DefinitionKind) {
+        self.lib.definitions.push(Definition {
+            name,
+            kind,
+            text: join(statement.own_lines()),
+            section: self.section.clone(),
+            encrypted: false,
+            conditional: self.conditions > 0,
+        });
     }
 
     fn include(&mut self, path: &str, section: Option<String>, pspice: bool) {
@@ -374,6 +407,8 @@ impl<'a> Parser<'a> {
             section,
             within: self.section.clone(),
             pspice,
+            subckt: self.open.first().map(|subckt| subckt.name.clone()),
+            conditional: self.conditions > 0,
         });
     }
 
@@ -414,6 +449,7 @@ impl SpiceLib {
             open: Vec::new(),
             section: None,
             has_sections,
+            conditions: 0,
         };
         for statement in &statements {
             parser
@@ -427,22 +463,6 @@ impl SpiceLib {
             )));
         }
         Ok(parser.lib)
-    }
-
-    fn push(
-        &mut self,
-        statement: &Statement,
-        section: Option<String>,
-        name: String,
-        kind: DefinitionKind,
-    ) {
-        self.definitions.push(Definition {
-            name,
-            kind,
-            text: join(statement.own_lines()),
-            section,
-            encrypted: false,
-        });
     }
 
     fn hint(&mut self, dialect: Dialect, what: &'static str, scope: &HintScope) {
@@ -1733,13 +1753,17 @@ R1 a b 1k
                     path: "vendor.lib".into(),
                     section: None,
                     within: None,
-                    pspice: true
+                    pspice: true,
+                    subckt: None,
+                    conditional: false,
                 },
                 Include {
                     path: "corner.lib".into(),
                     section: Some("TT".into()),
                     within: None,
-                    pspice: false
+                    pspice: false,
+                    subckt: None,
+                    conditional: false,
                 },
             ]
         );

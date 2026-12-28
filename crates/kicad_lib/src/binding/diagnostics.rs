@@ -19,7 +19,7 @@ use crate::{
 pub(super) fn not_found(name: &str, path: &Path, libs: &[LibFile]) -> Error {
     let definitions: Vec<&Definition> = libs
         .iter()
-        .flat_map(|(lib, section, _)| lib.definitions(section.as_deref()))
+        .flat_map(LibFile::definitions)
         .filter(|d| {
             matches!(
                 d.kind,
@@ -58,7 +58,7 @@ pub(super) fn not_found(name: &str, path: &Path, libs: &[LibFile]) -> Error {
             top.join(", ")
         );
     }
-    let encrypted: usize = libs.iter().map(|(lib, _, _)| lib.encrypted_blocks).sum();
+    let encrypted: usize = libs.iter().map(|lib| lib.lib.encrypted_blocks).sum();
     if encrypted > 0 {
         let _ = write!(
             message,
@@ -67,7 +67,7 @@ pub(super) fn not_found(name: &str, path: &Path, libs: &[LibFile]) -> Error {
     }
     let sections: Vec<&str> = libs
         .iter()
-        .flat_map(|(lib, _, _)| lib.sections.iter().map(String::as_str))
+        .flat_map(|lib| lib.lib.sections.iter().map(String::as_str))
         .collect();
     if !sections.is_empty() {
         let _ = write!(

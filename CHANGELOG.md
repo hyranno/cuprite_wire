@@ -110,6 +110,11 @@ break the API).
 - **Breaking:** `spice_part!` and `kicad_part!` report a library with a `.model` and a `.subckt` of the name given, of
   which they took the first one without a message: a `.subckt` after its `.model` was simulated as the bare diode.
   Choose with `device`, which now takes `SUBCKT` too. The `Sim.Device` of a symbol chooses by itself.
+- **Breaking:** `sim_model: inline` is an error for a definition between an `.if` and its `.endif` in the library: the first one
+  was copied whatever the condition is, so a part could have another model than with `sim_model: include`.
+- **Breaking:** the files that the body of a `.subckt` includes are read too: a missing one, and one that `files` of an
+  `external` library does not declare, are errors when the part is compiled, and `sim_model: inline` is an error for such a
+  `.subckt`, whose copy did not find the file. Their PSpice and LTspice constructs count for the dialect.
 
 ### Fixed
 

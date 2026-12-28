@@ -14,8 +14,29 @@ use crate::{
     spice_lib::{Definition, DefinitionKind, SpiceLib, strip_comment},
 };
 
-/// A library file, the section that is read (`None`: outside the sections) and its path.
-pub(super) type LibFile = (Arc<SpiceLib>, Option<String>, PathBuf);
+/// A library file that is read.
+pub(super) struct LibFile {
+    pub(super) lib: Arc<SpiceLib>,
+    /// The section that is read (`None`: outside the sections).
+    pub(super) section: Option<String>,
+    pub(super) path: PathBuf,
+    /// The `.subckt` whose body includes the file: what it defines is only known there.
+    pub(super) subckt: Option<String>,
+    /// The `.include` is between an `.if` and its `.endif`.
+    conditional: bool,
+}
+
+impl LibFile {
+    /// The definitions that are read, but not those known only in a `.subckt`.
+    pub(super) fn definitions(&self) -> impl Iterator<Item = &Definition> {
+        (self.lib.definitions(self.section.as_deref())).filter(|_| self.subckt.is_none())
+    }
+
+    /// The [`Self::definitions`] of any kind named `name`.
+    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = &Definition> {
+        (self.definitions()).filter(move |d| d.name.eq_ignore_ascii_case(name))
+    }
+}
 
 /// The most files a library may read with its includes, to stop include loops through paths that
 /// keep growing (`.include sub/self.lib` with `sub` a link to `.`).
@@ -29,12 +50,15 @@ pub(super) fn read_library(
     resolver: &mut Resolver,
 ) -> Result<Vec<LibFile>, Error> {
     let mut libs = Vec::new();
-    let mut queue = vec![(path.to_path_buf(), None::<String>)];
+    let mut queue = vec![(path.to_path_buf(), None::<String>, None::<String>, false)];
     let mut seen = BTreeSet::new();
-    while let Some((file, section)) = queue.pop() {
+    while let Some((file, section, subckt, conditional)) = queue.pop() {
+        let lower = |s: &String| s.to_ascii_lowercase();
         let key = (
             file.clone(),
-            section.as_ref().map(|s| s.to_ascii_lowercase()),
+            section.as_ref().map(lower),
+            subckt.as_ref().map(lower),
+            conditional,
         );
         if !seen.insert(key) {
             continue;
@@ -61,11 +85,24 @@ pub(super) fn read_library(
         // Relative paths are relative to the including file, as in ngspice.
         let mut includes: Vec<_> = lib
             .includes(section.as_deref())
-            .map(|include| (dir.join(&include.path), include.section.clone()))
+            .map(|include| {
+                (
+                    dir.join(&include.path),
+                    include.section.clone(),
+                    subckt.clone().or_else(|| include.subckt.clone()),
+                    conditional || include.conditional,
+                )
+            })
             .collect();
         includes.reverse();
         queue.extend(includes);
-        libs.push((lib, section, file));
+        libs.push(LibFile {
+            lib,
+            section,
+            path: file,
+            subckt,
+            conditional,
+        });
     }
     Ok(libs)
 }
@@ -86,15 +123,15 @@ pub(super) fn dependencies(
 ) -> Vec<(Definition, PathBuf)> {
     let find_all = |name: &str| {
         let mut found: Vec<(&Definition, &Path)> = Vec::new();
-        for (lib, section, path) in libs {
-            for definition in lib.named(name, section.as_deref()) {
+        for lib in libs {
+            for definition in lib.named(name) {
                 let last_counts = matches!(
                     definition.kind,
                     DefinitionKind::Param | DefinitionKind::Func
                 );
                 match found.iter_mut().find(|(d, _)| is_same(d, definition)) {
-                    None => found.push((definition, path)),
-                    Some(known) if last_counts && known.1 == path => known.0 = definition,
+                    None => found.push((definition, &lib.path)),
+                    Some(known) if last_counts && known.1 == lib.path => known.0 = definition,
                     Some(_) => {}
                 }
             }
@@ -117,24 +154,50 @@ pub(super) fn dependencies(
 }
 
 /// An error if a copy of `definitions`, the [`dependencies`] of a model, may not be what ngspice would use from the
-/// library: which one of two definitions in different files it uses depends on the places of the `.include`s.
+/// library: which one of two definitions in different files it uses depends on the places of the `.include`s, and
+/// that of two in an `.if` on the condition. The files included in the body of a `.subckt` are not copied.
 pub(super) fn check_copied(
     definitions: &[(Definition, PathBuf)],
     libs: &[LibFile],
 ) -> Result<(), Error> {
     for (definition, file) in definitions {
-        let other = libs.iter().find(|(lib, section, path)| {
-            path != file
-                && (lib.named(&definition.name, section.as_deref()))
-                    .any(|other| is_same(other, definition) && other.text != definition.text)
-        });
-        if let Some((_, _, other)) = other {
+        let name = &definition.name;
+        if let Some(included) = definition.included_file() {
             return Err(Error::new(format!(
-                "{} is defined differently in {} and {}, so it cannot be copied; use `sim_model: include`",
-                definition.name,
-                file.display(),
-                other.display(),
+                "the subcircuit {name} includes {included:?} in its body, which is not copied; use \
+                 `sim_model: include`"
             )));
+        }
+        for lib in libs {
+            let others: Vec<_> = (lib.named(name))
+                .filter(|other| is_same(other, definition))
+                .collect();
+            let path = lib.path.display();
+            if others
+                .iter()
+                .any(|other| lib.conditional || other.conditional)
+            {
+                return Err(Error::new(
+                    if matches!(definition.kind, DefinitionKind::Model { .. }) {
+                        format!(
+                            "{name} is defined in an `.if` of {path}, whose condition is not known when it is \
+                         copied; use `sim_model: include`"
+                        )
+                    } else {
+                        format!(
+                            "{name} is defined in an `.if` of {path}, but ngspice ignores the condition for it; \
+                         define it outside the `.if`"
+                        )
+                    },
+                ));
+            }
+            if lib.path != *file && others.iter().any(|other| other.text != definition.text) {
+                return Err(Error::new(format!(
+                    "{name} is defined differently in {} and {path}, so it cannot be copied; use \
+                     `sim_model: include`",
+                    file.display(),
+                )));
+            }
         }
     }
     Ok(())

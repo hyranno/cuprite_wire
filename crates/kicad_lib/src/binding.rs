@@ -30,7 +30,7 @@ use crate::{
     resolve::Resolver,
     sim::{Args, ElementDef, Elements, ModelDef, ModelMode},
     spice_lib::{
-        Definition, DefinitionKind, Dialect, DialectHint, FileRef, InnerGndPort, LIMIT, SpiceLib,
+        Definition, DefinitionKind, Dialect, DialectHint, FileRef, InnerGndPort, LIMIT,
         defines_limit, file_refs, floating_gnd_elements, inner_gnd_ports, same_section, spice_path,
     },
 };
@@ -729,11 +729,16 @@ pub fn library_definition(
 
 /// The `.subckt` and the `.model` named `name` in `libs`, each with the file it is in.
 fn find_kinds<'a>(name: &str, libs: &'a [LibFile]) -> [Option<(&'a Definition, &'a Path)>; 2] {
-    [SpiceLib::find_subckt, SpiceLib::find_model].map(|find| {
-        libs.iter().find_map(|(lib, section, file)| {
-            Some((find(lib, name, section.as_deref())?, file.as_path()))
+    let find = |is_kind: fn(&DefinitionKind) -> bool| {
+        libs.iter().find_map(|lib| {
+            let found = lib.named(name).find(|d| is_kind(&d.kind))?;
+            Some((found, lib.path.as_path()))
         })
-    })
+    };
+    [
+        find(|kind| matches!(kind, DefinitionKind::Subckt { .. })),
+        find(|kind| matches!(kind, DefinitionKind::Model { .. })),
+    ]
 }
 
 /// The `.subckt` or `.model` named `name` in the library or the files it includes, with the file
@@ -1184,20 +1189,22 @@ fn choose_dialect(
     libs: &[LibFile],
     used: &[(Definition, PathBuf)],
 ) -> Result<(Dialect, String), FieldError> {
-    let applies = |hint: &DialectHint, section: Option<&str>, file: &Path| {
-        same_section(hint.section.as_deref(), section)
-            && hint.definition.as_ref().is_none_or(|name| {
-                used.iter()
-                    .any(|(d, path)| path == file && d.name.eq_ignore_ascii_case(name))
-            })
+    let applies = |hint: &DialectHint, lib: &LibFile| {
+        same_section(hint.section.as_deref(), lib.section.as_deref())
+            && match (&lib.subckt, &hint.definition) {
+                // All of the file is in the body of the subcircuit.
+                (Some(name), _) => (used.iter()).any(|(d, _)| d.name.eq_ignore_ascii_case(name)),
+                (None, Some(name)) => (used.iter())
+                    .any(|(d, path)| *path == lib.path && d.name.eq_ignore_ascii_case(name)),
+                (None, None) => true,
+            }
     };
     let hints: Vec<(&Path, &DialectHint)> = libs
         .iter()
-        .flat_map(|(lib, section, file)| {
-            lib.hints
-                .iter()
-                .filter(move |hint| applies(hint, section.as_deref(), file))
-                .map(move |hint| (file.as_path(), hint))
+        .flat_map(|lib| {
+            (lib.lib.hints.iter())
+                .filter(move |hint| applies(hint, lib))
+                .map(move |hint| (lib.path.as_path(), hint))
         })
         .collect();
     let describe = |hints: &[&(&Path, &DialectHint)]| -> String {
@@ -1281,7 +1288,7 @@ fn check_includes(libs: &[LibFile], dialect: Dialect, mode: ModelMode) -> Result
     };
     let includes = libs
         .iter()
-        .flat_map(|(lib, section, _)| lib.includes(section.as_deref()));
+        .flat_map(|lib| lib.lib.includes(lib.section.as_deref()));
     for include in includes {
         if include.pspice && dialect != Dialect::Pspice {
             return Err(fail(
@@ -1315,6 +1322,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::deferred::ExternalLibrary;
     use crate::test_util::{fixture_resolver, pairs, strings};
 
     /// The pins of a TPS3899-like symbol: neither the order nor all names match VSUP01's ports
@@ -1851,6 +1859,88 @@ suggested from the names (not applied; check them against the datasheet):
         let e = copy(&files(".model d D(Is=2n)\n")).unwrap_err();
         assert!(e.contains("d is defined differently in"), "{e}");
         assert!(copy(&files(".model d D(Is=1n)\n")).is_ok());
+    }
+
+    #[test]
+    fn test_conditional_definitions() {
+        let bind = |files: &[(&str, &str)], name, ports, mode| {
+            bind_files("conditional", files, name, ports, None, mode)
+        };
+        let models =
+            ".param sel=2\n.if (sel == 1)\n.model DD D(Is=1f)\n.else\n.model DD D(Is=9n)\n.endif\n";
+        let top = [("top.lib", models)];
+        // ngspice chooses the `.model`; a copy would always be the first one.
+        assert!(bind(&top, "DD", ["A", "K"], ModelMode::Include).is_ok());
+        let e = bind(&top, "DD", ["A", "K"], ModelMode::Inline).unwrap_err();
+        assert!(
+            e.contains("DD is defined in an `.if` of") && e.contains("`sim_model: include`"),
+            "{e}"
+        );
+        // One that is used, with the `.if` around the `.include`.
+        let files = [
+            (
+                "top.lib",
+                ".if(1)\n.include \"d.lib\"\n.endif\n.subckt S a b\nD1 a b DD\n.ends\n",
+            ),
+            ("d.lib", ".model DD D(Is=1f)\n"),
+        ];
+        let e = bind(&files, "S", ["a", "b"], ModelMode::Inline).unwrap_err();
+        assert!(e.contains("DD is defined in an `.if` of"), "{e}");
+        // Those after the `.endif` and in the body of a subcircuit are copied.
+        let after =
+            ".if (1)\n.param x=1\n.endif\n.subckt S a b\n.if (1)\nR1 a b 1k\n.endif\n.ends\n";
+        assert!(bind(&[("top.lib", after)], "S", ["a", "b"], ModelMode::Inline).is_ok());
+        // ngspice applies the condition to no other definition.
+        let param = ".if (1)\n.param x=1\n.endif\n.subckt S a b\nR1 a b {x}\n.ends\n";
+        let e = bind(&[("top.lib", param)], "S", ["a", "b"], ModelMode::Inline).unwrap_err();
+        assert!(e.contains("ngspice ignores the condition"), "{e}");
+    }
+
+    #[test]
+    fn test_include_in_subckt() {
+        let files = [
+            (
+                "top.lib",
+                ".subckt S a b\n.include \"inner.lib\"\n.ends\n.subckt T a b\nR1 a b 1k\n.ends\n",
+            ),
+            (
+                "inner.lib",
+                ".model DD D(Is=1f)\nD1 a b DD\nB1 a b I={IF(V(a)>1,1,0)}\n",
+            ),
+        ];
+        let bind = |files: &[(&str, &str)], name, ports, mode| {
+            bind_files("include_in_subckt", files, name, ports, None, mode)
+        };
+        let included = bind(&files, "S", ["a", "b"], ModelMode::Include).unwrap();
+        assert_eq!(included.dialect, Dialect::Pspice);
+        let e = bind(&files, "S", ["a", "b"], ModelMode::Inline).unwrap_err();
+        assert!(e.contains("S includes \"inner.lib\" in its body"), "{e}");
+        // Another one of the library does not need the file, whose definitions are those of `S`.
+        let other = bind(&files, "T", ["a", "b"], ModelMode::Inline).unwrap();
+        assert_eq!(other.dialect, Dialect::Ngspice);
+        assert!(
+            bind(&files, "DD", ["A", "K"], ModelMode::Include)
+                .unwrap_err()
+                .contains("no .subckt or .model")
+        );
+        // An `external` library must declare it.
+        let dir = std::env::temp_dir().join(format!("cuprite_declared_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let external = ExternalLibrary::new([("top.lib", "0".repeat(64))]);
+        let read = read_library(
+            &dir.join("top.lib"),
+            Some(&external),
+            &mut fixture_resolver(),
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        let e = read.err().unwrap().message;
+        assert!(e.contains("\"inner.lib\", which is not declared"), "{e}");
+        // A missing file is found when the part is compiled.
+        let e = bind(&files[..1], "S", ["a", "b"], ModelMode::Include).unwrap_err();
+        assert!(e.contains("inner.lib"), "{e}");
     }
 
     #[test]
