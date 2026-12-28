@@ -10,6 +10,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 
 - `SpiceDeck::voltage`, `voltage_between`, `initial_condition` and `nodeset` take a node of the circuit as well as
@@ -1325,7 +1327,8 @@ Initial release: describing circuits in Rust, ERC, export to KiCad 9 (pcbnew) an
 simulation with ngspice, and parts generated from KiCad libraries and SPICE models
 (`kicad_part!`, `spice_part!`).
 
-[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/hyranno/cuprite_wire/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/hyranno/cuprite_wire/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/hyranno/cuprite_wire/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/hyranno/cuprite_wire/compare/v0.7.0...v0.8.0
