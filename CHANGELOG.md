@@ -10,6 +10,14 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- The `Display` of a `StressReport` has a note where a voltage or a current is over its limit only at the first
+  points of an analysis with `Tran::with_uic`: this may be a jump from initial values that do not fit together.
+  The check fails as before.
+- The guide to co-simulation tells how to run a firmware written in C with the circuit
+  (`doc/cosimulation.md` section 4.5), and what a short period of `Firmware` costs (section 4.2).
+
 ### Fixed
 
 - A program using `cuprite_wire_web` from crates.io builds for `wasm32-unknown-emscripten`. Cargo stopped with

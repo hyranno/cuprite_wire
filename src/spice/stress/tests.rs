@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    basic::{Capacitor0603, DiodeSod123, Resistor0603},
+    basic::{Capacitor0603, DiodeSod123, Inductor0603, Resistor0603},
     circuit::{CircuitBuilder, Named, Node, PartNodes},
     error::CircuitErrorKind,
     naming::NetLabel,
@@ -706,4 +706,67 @@ fn test_voltage_of_pins_not_in_the_model() {
     assert!(close(voltage(ignored, true), 12.0, 1e-6));
     // The net of the pin has no element, so it has no voltage.
     assert!(voltage(lines(), false).abs() < 1e-3);
+}
+
+/// An inductor without a current in series with 1 A: the current takes the way through `/r1` of 400 Ω
+/// at the first points of an analysis with `uic`. The report still fails, with a note.
+#[test]
+fn test_note_on_the_jump_of_uic() {
+    let mut c = CircuitBuilder::new();
+    let source = c.instantiate_part(Named("iin", IndependentSource::current(1.0)));
+    let rated = |ratings| Resistor0603::new("400").with_ratings(ratings);
+    let r1 = c.instantiate_part(Named("r1", rated(Ratings::new().power(1e3))));
+    let coil = Inductor0603::new("10u")
+        .with_behavioral(["L1 1 a 10u", "R1 a 2 1"])
+        .with_ratings(Ratings::new().current(10.0));
+    let l1 = c.instantiate_part(Named("l1", coil));
+    c.connect(source[IndependentSource::N], r1["1"]);
+    c.connect(r1["1"], l1["1"]);
+    for gnd in [source[IndependentSource::P], r1["2"], l1["2"]] {
+        c.label(gnd, NetLabel::global("GND"));
+    }
+    let netlist = spice_netlist(&c);
+    let report = |tran: Tran, check: StressCheck| {
+        let tran = tran.probes(check.probes());
+        let sim = netlist.clone().deck().analysis(&tran).run().unwrap();
+        check.report(&sim.result(&tran).unwrap()).unwrap()
+    };
+    let check = StressCheck::new(&netlist).unwrap();
+    let tran = || Tran::new(1e-6, 1e-3).with_uic();
+    let note = "\nnote: over the limit only before ";
+
+    let jump = report(tran(), check.clone());
+    let voltage = jump.get("/r1", Quantity::Voltage).unwrap();
+    assert!(!voltage.passed() && voltage.value > 200.0, "{voltage}");
+    assert_eq!(jump.to_string().matches(note).count(), 1, "{jump}");
+
+    // Without these points, or without `uic`, the voltage is that of the circuit.
+    let window = report(tran(), check.clone().window(1e-6..));
+    assert!(window.passed(), "{window}");
+    let settled = report(Tran::new(1e-6, 1e-3), check.clone());
+    assert!(settled.passed(), "{settled}");
+
+    // An excess that lasts has no note.
+    let lasting = report(tran(), check.derating(1e-9));
+    assert!(!lasting.passed());
+    assert!(!lasting.to_string().contains(note), "{lasting}");
+}
+
+/// Only a short excess at the start is a jump.
+#[test]
+fn test_initial_jump_end() {
+    let end = |values: &[f64]| {
+        let mut points: Vec<(f64, f64)> = (values.iter().enumerate())
+            .map(|(i, &value)| (i as f64 * 1e-9, value))
+            .collect();
+        points.push((1e-3, 0.0));
+        let (scale, values) = points.into_iter().unzip();
+        initial_jump_end(&Signal::new(scale, values).unwrap(), 1.0)
+    };
+    assert_eq!(end(&[5.0, 2.0, 0.5, 0.6]), Some(2e-9));
+    assert_eq!(end(&[0.5, 2.0, 0.5]), None);
+    assert_eq!(end(&[5.0, 0.5, 2.0, 0.5]), None);
+    assert_eq!(end(&[5.0; 11]), None);
+    // Few points, but the whole time.
+    assert_eq!(end(&[5.0]), None);
 }

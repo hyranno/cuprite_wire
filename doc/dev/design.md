@@ -274,6 +274,10 @@ a power-on for both. Keeping `Firmware` as it was also kept its
 users working. A third, blocking form with interrupt handlers added to the periodic task is not
 provided: the async runner covers it.
 
+There is no interface for C (a header, a table of functions on the pins of a `Board`): what a firmware in C
+calls is the HAL of its vendor, so its stand-ins remain to be written in any case. The guide shows how to
+connect them ([`cosimulation.md`](../cosimulation.md#45-firmware-written-in-c) section 4.5).
+
 `AsyncFirmware` polls its future at every point, and again at the same point while it is woken:
 
 - **The waits register their wakers**, and all of them are woken at each point. Polling at every
@@ -813,6 +817,12 @@ the text of a `Value` field.
   (an inrush, a turn-off), whose RMS current and average power say nothing about a continuous rating:
   only the test knows what its window covers. An accepted excess is the two selections with a
   `derating` above 1, not a list of exceptions, so that it still has a limit.
+- **A jump at the start of a `uic` analysis is noted, not passed**: initial values that do not fit together (an
+  inductor without a current behind a current source) give points far over the ratings, while a real inrush at time 0
+  looks the same, so only the test can leave them out (`window`). The note is given if the points over
+  the limit are the first ones, at most 10, and at most 1 % of the recorded time: ngspice starts with a small fraction of
+  the time step and at most doubles it, so a jump that decays in nanoseconds has several points (5 above 75 V for 10 µH
+  and 1 A into 400 Ω with a step of 1 µs). Averages and RMS values have none, as they hardly show such a jump.
 - **The check gives probes and reads a result** instead of running the deck itself: it is used
   with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
   analyses and probes of the test in the same run, and the report of a window or an operating

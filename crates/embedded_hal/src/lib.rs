@@ -483,6 +483,13 @@ pub struct Firmware<T, M, F> {
 }
 
 impl<T, M: FnOnce() -> T, F: FnMut(&mut T)> Firmware<T, M, F> {
+    /// The firmware on `board`, whose `step` runs every `period` seconds.
+    ///
+    /// Each step is a time point of ngspice, which takes small time steps again after it, even if the
+    /// firmware does nothing then: a `period` shorter than the firmware needs makes the simulation
+    /// slow. With PWM outputs, a multiple of their period costs the least, as the edges are
+    /// time points anyway.
+    ///
     /// # Panics
     /// If `period` is not positive.
     #[track_caller]

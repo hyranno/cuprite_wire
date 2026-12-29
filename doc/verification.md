@@ -996,6 +996,12 @@ so let it start after the start-up and cover whole periods. The report of an ope
 compares the values at that point. Each point of a `Dc` sweep is an operating point the circuit can
 stay at, so its power and its RMS current are compared at the peak too, and `peak_at` is the swept value.
 
+**The first points of an analysis with `uic`** can jump far above anything the circuit does, if the
+initial values do not fit together: an inductor that starts without a current in series with a current
+source gives hundreds of volts for some nanoseconds. The report still fails, as a real inrush looks the
+same, but has a note where a voltage or a current is over its limit only there. Correct the initial
+conditions, or leave these points out with `window(1e-6..)`.
+
 **A single event**, such as an inrush or a turn-off, has no whole periods. The RMS current and the
 average power over a short window around it are far above those of the continuous load, and cannot be
 compared with a continuous rating. Leave them out of the check of that run, and check them in a run

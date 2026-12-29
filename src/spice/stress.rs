@@ -728,7 +728,12 @@ impl StressCheck {
                     | (Quantity::Voltage | Quantity::Current, _) => peak.value,
                 };
                 let at = Some((peak.at, result.scale_kind()));
-                items.push(self.item(part, quantity, rating, value, peak.value, at));
+                let mut item = self.item(part, quantity, rating, value, peak.value, at);
+                let is_peak = matches!(quantity, Quantity::Voltage | Quantity::Current);
+                if is_peak && result.starts_with_uic() && series.scale().first() == scale.first() {
+                    item.initial_jump_end = initial_jump_end(&series, item.limit);
+                }
+                items.push(item);
             }
         }
         Ok(self.finish(items))
@@ -773,6 +778,7 @@ impl StressCheck {
             scale_kind: peak_at.map(|(_, kind)| kind),
             rating,
             limit: rating * self.derating,
+            initial_jump_end: None,
             trace: part.trace.clone(),
         }
     }
@@ -861,6 +867,22 @@ impl CheckedPart {
     }
 }
 
+/// The time of the first point of `series` within `limit`, if only a few points before it, at the
+/// start and in a small part of the whole time, are over it.
+///
+/// ngspice starts with a small fraction of its time step and at most doubles it from point to point,
+/// so a jump that decays at once still has several points.
+fn initial_jump_end(series: &Signal, limit: f64) -> Option<f64> {
+    const MAX_POINTS: usize = 10;
+    const MAX_FRACTION: f64 = 0.01;
+    let (scale, values) = (series.scale(), series.values());
+    let count = values.iter().take_while(|&&value| value > limit).count();
+    let end = *scale.get(count)?;
+    let is_short = end - scale[0] <= MAX_FRACTION * (scale.last()? - scale[0]);
+    let stays_within = values[count..].iter().all(|&value| value <= limit);
+    ((1..=MAX_POINTS).contains(&count) && is_short && stays_within).then_some(end)
+}
+
 /// A quantity of a part compared with its rating.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -885,6 +907,9 @@ pub struct StressItem {
     pub rating: f64,
     /// The rating times the derating factor.
     pub limit: f64,
+    /// If the peak is over the limit only at the first points of an analysis with `uic`, the time
+    /// of the first point within it ([`initial_jump_end`]).
+    initial_jump_end: Option<f64>,
     /// Where the part was instantiated.
     pub trace: Trace,
 }
@@ -935,7 +960,8 @@ impl fmt::Display for StressItem {
 
 /// The result of a [`StressCheck`]: each rated quantity of each part, and the parts without
 /// ratings. Its `Display` lists the quantities over the limit with where the parts were
-/// instantiated, the parts without ratings, and the number of parts and ratings left out.
+/// instantiated (with a note if a peak is over it only at the first points of an analysis with
+/// `uic`), the parts without ratings, and the number of parts and ratings left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StressReport {
     items: Vec<StressItem>,
@@ -1022,6 +1048,16 @@ impl fmt::Display for StressReport {
         }
         for item in violations {
             write!(f, "\nerror: {item}\n{}", item.trace)?;
+            if let Some(end) = item.initial_jump_end {
+                write!(
+                    f,
+                    "\nnote: over the limit only before {:.4} s, at the first points of an analysis \
+                     with `uic`: this may be a jump from initial values that do not fit together, \
+                     not a stress of the real circuit. If so, correct the initial conditions or \
+                     leave these points out with `StressCheck::window`",
+                    Sig(end)
+                )?;
+            }
         }
         if !self.unrated.is_empty() {
             let parts: Vec<String> = self
