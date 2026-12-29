@@ -92,6 +92,8 @@ RUN \
 # cargo-public-api builds rustdoc JSON, which needs a nightly toolchain.
 # cargo-semver-checks compares the public API with a release for breaking changes.
 # cargo-deny checks the dependencies (`cargo xtask deny`); the same version as the CI workflows.
+# resvg converts the drawings of `cargo xtask schematic` to PNG, to look at them
+# (doc/dev/netlistsvg.md section 4).
 RUN \
   cargo install --locked \
     similarity-rs@0.5.0 \
@@ -99,6 +101,7 @@ RUN \
     cargo-public-api@0.52.0 \
     cargo-semver-checks@0.51.0 \
     cargo-deny@0.22.0 \
+    resvg@0.51.0 \
   && \
   rustup toolchain install nightly --profile minimal && \
   rm -rf "$CARGO_HOME/registry"
