@@ -104,6 +104,15 @@ example's circuit. Node reads a `.js` file as CommonJS outside a package of ES m
 `crates/web/js/package.json` declares one for the crate's scripts, and the test copies the module
 built by Emscripten as `.mjs`.
 
+It also builds a program with `cuprite_wire_web` as it is published (`xtask/src/packaged_web.rs`): it
+packages the crate with `cargo package`, unpacks it in `target/packaged-web/` and builds `panel_check`
+as the program of another workspace, with the build script of `examples/web_backup_supply`. The published
+crate has no `examples/` and `tests/`, and Cargo refuses some instructions of a build script for targets
+the package lacks (`cargo::rustc-link-arg-examples` without an example is an error), which a build in the
+repository does not show. The package is made from a copy of the files git tracks, so a new file has to be
+added to git (`git add`) to be in it. The program uses the `cuprite_wire` of the repository, as the version may
+not be on crates.io yet.
+
 ### 2.2 CI and GitHub Pages
 
 The `wasm` job of the CI workflow runs `cargo xtask wasm`, and the Pages workflow

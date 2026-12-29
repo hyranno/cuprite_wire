@@ -52,8 +52,13 @@ fn main() {
         "--js-library",
         library.to_str().expect("the path of the crate is UTF-8"),
     ];
-    for arg in args {
-        println!("cargo::rustc-link-arg-examples={arg}");
+    // The published crate has no examples, and Cargo refuses the arguments for them there.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    if examples.is_dir() {
+        println!("cargo::rerun-if-changed=examples");
+        for arg in args {
+            println!("cargo::rustc-link-arg-examples={arg}");
+        }
     }
     println!("cargo::metadata=link_args={}", args.join("\t"));
 }

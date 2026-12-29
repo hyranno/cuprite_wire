@@ -10,6 +10,12 @@ break the API).
 
 ## [Unreleased]
 
+### Fixed
+
+- A program using `cuprite_wire_web` from crates.io builds for `wasm32-unknown-emscripten`. Cargo stopped with
+  ``invalid instruction `cargo::rustc-link-arg-examples` ``: the build script gave link arguments for the
+  examples, which the published crate does not have.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added
