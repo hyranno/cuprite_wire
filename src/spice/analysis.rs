@@ -278,6 +278,10 @@ impl Tran {
 
     /// Skips the operating point before the analysis (`uic`): it starts from the initial
     /// conditions of the elements (`IC=`) and of `.ic` directives, and from 0 elsewhere.
+    ///
+    /// Initial values that do not fit together, such as an inductor without a current in series with
+    /// a current source, make voltages or currents jump at the first points, far above those of the
+    /// circuit.
     pub fn with_uic(mut self) -> Self {
         self.uic = true;
         self.probes = self.probes.renew();
@@ -313,7 +317,9 @@ impl sealed::Sealed for Tran {
         &self.probes.probes
     }
     fn read(&self, columns: Vec<Vec<f64>>) -> SweepResult {
+        let from_zero = self.start.unwrap_or(0.0) == 0.0;
         SweepResult::new(SweepScale::Time, self.probes.probes.clone(), columns)
+            .starting_with_uic(self.uic && from_zero)
     }
 }
 

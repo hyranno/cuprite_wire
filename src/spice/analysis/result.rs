@@ -49,6 +49,8 @@ pub(crate) enum SweepScale {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SweepResult {
     scale_kind: SweepScale,
+    /// Whether the first point is the first of a [`Tran`] with `uic`.
+    starts_with_uic: bool,
     probes: Vec<Probe>,
     scale: Vec<f64>,
     values: Vec<Vec<f64>>,
@@ -59,10 +61,23 @@ impl SweepResult {
         let mut columns = columns.into_iter();
         SweepResult {
             scale_kind,
+            starts_with_uic: false,
             probes,
             scale: columns.next().unwrap_or_default(),
             values: columns.collect(),
         }
+    }
+
+    /// Says whether the first point is the first of a [`Tran`] with `uic`.
+    pub(super) fn starting_with_uic(mut self, starts_with_uic: bool) -> Self {
+        self.starts_with_uic = starts_with_uic;
+        self
+    }
+
+    /// Whether the first point is the first of a [`Tran`] with `uic`, which may jump from the
+    /// initial values.
+    pub(crate) fn starts_with_uic(&self) -> bool {
+        self.starts_with_uic
     }
 
     /// What [`Self::scale`] is.

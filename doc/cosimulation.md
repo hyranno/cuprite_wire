@@ -380,7 +380,8 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
 
 A firmware is set up in three steps: a `Board` hands out the pins and buses of the device
 (4.1), a runner makes the firmware's task with a closure and runs it (4.2), and the chips on the
-buses are models of the test (4.3). Section 4.4 runs all this without a circuit.
+buses are models of the test (4.3). Section 4.4 runs all this without a circuit, and section 4.5 a
+firmware written in C.
 
 ### 4.1 The board and its pins
 
@@ -452,6 +453,12 @@ firmware's outputs at the next point.
 waits (`DelayNs`) cannot advance the simulated time from inside a call, so they are not provided:
 write waits as states of the task, or write the firmware as async tasks. Choose it for a control
 loop whose state is to be checked after the run, or kept across the transient analyses.
+
+Make its `period` no shorter than the firmware needs. Each step is a time point of ngspice, which takes
+small time steps again after it, even if the firmware does nothing then. With PWM outputs, take a
+multiple of their period, whose edges are time points anyway. For example, 5 s of an RC filter
+behind a PWM of 100 Hz have 29450 points with a period of 10 ms or any multiple of it, but 46457 with
+1 ms (the tick of many HALs), which takes 1.7 times as long.
 
 **`AsyncFirmware`** runs a firmware written as a future, whose waits are in the simulated time:
 
@@ -670,6 +677,114 @@ edge (2 ns with `cmos`), and the chip has already taken it if the power is lost 
 
 A mock of the bus (e.g. `embedded-hal-mock`) is simpler where only the bytes of the transactions
 matter.
+
+### 4.5 Firmware written in C
+
+A firmware in C runs with the circuit without a change of its control code: build it for the computer
+running the test, with stand-ins for the functions of the vendor's HAL that it calls, and call it from
+the `step` of a `Firmware`. Take this control loop, for the circuit of `pwm_dac_firmware`:
+
+```c
+/* firmware.c */
+#include "hal.h"
+
+static int32_t integral;                       /* 0 at power-on */
+
+void control_init(void) { hal_pwm_set_duty(0); }
+
+void control_step(void) {                      /* called by a timer every 20 us */
+    integral += (1241 - (int32_t)hal_adc_read()) * 20;
+    if (integral < 0) integral = 0;
+    if (integral > 65535) integral = 65535;
+    hal_pwm_set_duty((uint16_t)(integral * 1000LL / 65535));
+}
+```
+
+**The pins** are Rust objects owned by the task, while C calls plain functions. Put a struct between
+them: the stand-ins read and write only the struct, and the step copies it from and to the pins.
+
+```c
+/* hal_host.c, instead of the vendor's HAL */
+#include "hal.h"
+
+struct pins { uint16_t adc, duty; } pins;      /* the same fields as `Pins` in Rust */
+
+uint16_t hal_adc_read(void) { return pins.adc; }
+void hal_pwm_set_duty(uint16_t duty) { pins.duty = duty; }
+```
+
+**The state** of a C firmware is in global variables, so each run needs a copy of its own, or it goes on
+with the values of the run before, and tests in parallel disturb each other. Build a shared library
+(`cc -shared -fPIC -o libfirmware.so firmware.c hal_host.c`), and load a new copy of the file for each
+power-on, here with the crates `libloading` and `tempfile`. Loading the same file twice gives the same
+variables.
+
+```rust
+/// What the C functions and the pins exchange, as `struct pins` in C.
+#[repr(C)]
+struct Pins {
+    adc: u16,
+    duty: u16,
+}
+
+struct CFirmware {
+    pins: *mut Pins,
+    step: unsafe extern "C" fn(),
+    pwm: PwmChannel,
+    adc: AdcPin,
+    // Dropped in this order: the library is closed before its file is removed.
+    _library: Library,
+    _copy: tempfile::TempDir,
+}
+
+impl CFirmware {
+    /// Loads a new copy of the firmware, with its variables as at power-on.
+    fn power_on(library: &Path, pwm: PwmChannel, adc: AdcPin) -> Self {
+        let copy = tempfile::tempdir().unwrap();
+        let path = copy.path().join(library.file_name().unwrap());
+        std::fs::copy(library, &path).unwrap();
+        // SAFETY: the types are those of the C code, and the library stays loaded while they are used.
+        let (library, pins, init, step) = unsafe {
+            let library = Library::new(&path).unwrap();
+            let pins = *library.get::<*mut Pins>("pins").unwrap();
+            let init = *library.get::<unsafe extern "C" fn()>("control_init").unwrap();
+            let step = *library.get::<unsafe extern "C" fn()>("control_step").unwrap();
+            (library, pins, init, step)
+        };
+        let mut firmware = CFirmware { pins, step, pwm, adc, _library: library, _copy: copy };
+        firmware.call(init);
+        firmware
+    }
+
+    /// Gives the inputs to the C code, calls `function`, and sets the outputs.
+    fn call(&mut self, function: unsafe extern "C" fn()) {
+        // SAFETY: only this thread uses this copy of the library, and only here.
+        unsafe {
+            (*self.pins).adc = self.adc.read();
+            function();
+            self.pwm.set_duty_cycle((*self.pins).duty).unwrap();
+        }
+    }
+
+    fn step(&mut self) {
+        self.call(self.step);
+    }
+}
+
+let mut mcu = Firmware::new(&board, 20e-6, move || CFirmware::power_on(library, pwm, adc), CFirmware::step);
+```
+
+- **Interrupts and timers**: `step` stands for the hardware that calls the firmware. Call the handlers
+  from it, in the order of their priorities, and count up there what the HAL counts (its tick).
+- **A function that does not return**, such as a `main` with an endless loop, or that waits in the HAL
+  (`delay_ms`) for a time to pass, hangs the test, since the time goes on only between the steps.
+  Call the function of the loop's body instead, moved out of `main` if it is not one yet.
+- **A bus**: the stand-in has to answer within the call. Give the struct a function pointer and a
+  context for it, through which it reaches the `SpiDevice` or `I2c` in Rust.
+- **Registers** that the firmware writes itself are addresses the computer does not have: define their
+  names as variables of the stand-ins.
+- `int` has 32 bits on the computer too, but pointers have 64 and `long` may: a firmware that keeps an
+  address in a `uint32_t` does not run there.
 
 ## 5. The netlist and the run
 
