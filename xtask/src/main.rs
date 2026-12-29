@@ -5,6 +5,7 @@
 //! `CONTRIBUTING.md` run these tasks.
 
 mod docs;
+mod packaged_web;
 mod sweep;
 
 use std::env;
@@ -29,10 +30,11 @@ Tasks:
   test        Run the tests, including those reading the KiCad libraries and demos (and
               clippy on the targets needing the KiCad libraries)
   all         fmt, lint, deny and test: the checks of the pre-push hook
-  wasm        Build the examples of cuprite_wire_web for wasm32-unknown-emscripten, run their
-              tests in Node and put the page of web_backup_supply together in
-              target/web/web_backup_supply (needs Emscripten; builds libngspice.a with
-              tools/build_ngspice_wasm.sh unless CUPRITE_NGSPICE_WASM_DIR is set)
+  wasm        Build the examples of cuprite_wire_web for wasm32-unknown-emscripten and a program
+              using the crate as it is published, run the tests of the examples in Node and put
+              the page of web_backup_supply together in target/web/web_backup_supply (needs
+              Emscripten; builds libngspice.a with tools/build_ngspice_wasm.sh unless
+              CUPRITE_NGSPICE_WASM_DIR is set)
   schematic   Draw the schematic goldens and the drawings of sensor_frontend with netlist2svg
               and netlistsvg into target/schematic (needs both on PATH, as in the devcontainer)
   sweep       Prune target/ (CARGO_TARGET_DIR if set): remove the build units and incremental
@@ -206,7 +208,7 @@ fn test(kicad: KicadTests) -> Result<(), String> {
 
 /// Builds the example `panel_check` of cuprite_wire_web for WebAssembly and runs
 /// `crates/web/tests/node/panel.test.mjs` with it, with the tests of the JavaScript needing no
-/// module (`client.test.mjs`).
+/// module (`client.test.mjs`). It also builds the example with the packaged crate ([`packaged_web`]).
 fn wasm() -> Result<(), String> {
     let root = workspace_root();
     let ngspice = match env::var_os("CUPRITE_NGSPICE_WASM_DIR") {
@@ -235,6 +237,7 @@ fn wasm() -> Result<(), String> {
         "build --release --target wasm32-unknown-emscripten -p web_backup_supply",
         &envs,
     )?;
+    packaged_web::build(&envs)?;
     let built = target_dir().join("wasm32-unknown-emscripten/release");
     let site = web_example_site(&built)?;
     run_command(
