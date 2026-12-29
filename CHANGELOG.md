@@ -18,6 +18,16 @@ break the API).
 - The guide to co-simulation tells how to run a firmware written in C with the circuit
   (`doc/cosimulation.md` section 4.5), and what a short period of `Firmware` costs (section 4.2).
 
+### Changed
+
+- In schematics, an op-amp with further pins, for the offset, the compensation or the shutdown (`OP07`, `TL071`,
+  `NE5534`), is drawn with the symbol of an op-amp, no longer as a box. Units with another output or power pin, or
+  with a gain or reference pin, stay boxes.
+- In schematics, the pins that a part with a symbol does not have on it are left out if they are left open with
+  `no_connect` or by their type `no_connect`. They were in a box of their own.
+- `Resistor0603`, `Capacitor0603`, `Inductor0603` and `DiodeSod123` of `cuprite_wire::basic` keep their symbols in
+  schematics when their simulation is replaced (`PartExt::with_behavioral`). They became boxes.
+
 ### Fixed
 
 - A program using `cuprite_wire_web` from crates.io builds for `wasm32-unknown-emscripten`. Cargo stopped with
