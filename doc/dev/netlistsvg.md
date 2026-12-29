@@ -197,5 +197,15 @@ the netlist, and the error of the hitboxes is a failure. When a warning appears,
 renderer before working around it.
 
 For netlistsvg, install `netlistsvg@1.0.2` and use `target/schematic/netlistsvg_skin.svg`.
-To get a PNG, any SVG renderer does (for example `resvg`, with a monospace font given by
-`--monospace-family`, since the skin asks for Courier New).
+
+**Looking at a drawing.** The devcontainer has `resvg` to convert an SVG to PNG, for tools that show only
+images. Give it a monospace font that is installed, since the skin asks for Courier New, and a
+background, since the drawing has none:
+
+```sh
+resvg --monospace-family "DejaVu Sans Mono" --background white --zoom 2 \
+    target/schematic/basic_parts.netlist2svg.svg basic_parts.png
+```
+
+Its warnings about `@media` and selectors concern parts of the style sheet of the skin that it does not
+support; the drawing is right without them.
