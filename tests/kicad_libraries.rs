@@ -184,6 +184,38 @@ mod derived {
     kicad_part! { pub struct Tvs { symbol: "Diode:SMAJ5.0CA", spice: none } }
 }
 
+kicad_part! { struct Op07 { symbol: "Amplifier_Operational:OP07", footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", spice: none } }
+kicad_part! { struct Ad620 { symbol: "Amplifier_Instrumentation:AD620", footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", spice: none } }
+kicad_part! { struct Ina180 { symbol: "Amplifier_Current:INA180A1", spice: none } }
+
+/// A single op-amp is drawn as one in spite of its further pins; an instrumentation amplifier and a
+/// current-sense amplifier are boxes.
+#[test]
+fn test_schematic_symbols_of_amplifiers() {
+    let mut c = CircuitBuilder::new();
+    let op07 = c.instantiate_part(Op07);
+    c.no_connect(op07["1"]);
+    c.no_connect(op07["8"]);
+    c.instantiate_part(Ad620);
+    c.instantiate_part(Ina180);
+    let drawing = c.build(&()).to_netlist().unwrap().to_schematic();
+    let drawing = drawing.to_string();
+    for (name, cell_type) in [("U1", "op"), ("U2", "U2"), ("U3", "U3")] {
+        assert_cell_type(&drawing, name, cell_type);
+    }
+}
+
+/// Asserts that the cell `name` of `drawing` is a `cell_type`.
+fn assert_cell_type(drawing: &str, name: &str, cell_type: &str) {
+    let cell = drawing.split(&format!("{name:?}: {{")).nth(1);
+    let cell = cell.unwrap_or_else(|| panic!("no cell {name}: {drawing}"));
+    let shown = cell.split("\"type\": ").nth(1).unwrap();
+    assert!(
+        shown.starts_with(&format!("{cell_type:?}")),
+        "{name}: {drawing}"
+    );
+}
+
 /// Transistors and diodes are drawn as such by what their KiCad symbols are derived from, `Sim.Device`
 /// and the keywords; a dual transistor and a bidirectional TVS diode are boxes.
 #[test]
@@ -230,12 +262,7 @@ fn test_schematic_symbols_of_derived_symbols() {
         ("Q2", "Q2"),
         ("D2", "D2"),
     ] {
-        let cell = drawing.split(&format!("{name:?}: {{")).nth(1).unwrap();
-        let shown = cell.split("\"type\": ").nth(1).unwrap();
-        assert!(
-            shown.starts_with(&format!("{cell_type:?}")),
-            "{name}: {drawing}"
-        );
+        assert_cell_type(&drawing, name, cell_type);
     }
 }
 

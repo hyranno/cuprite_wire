@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::Direction;
 use crate::{
     kicad::{KicadPartInfo, KicadPinInfo},
-    naming::natural_cmp,
+    naming::{natural_cmp, plain_text},
     netlist::Component,
     parts::{PartPins, PinType},
     spice::{ModelDevice, SpicePartInfo},
@@ -385,11 +385,12 @@ fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymb
 }
 
 /// The symbol of a part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library
-/// `Device`, or a variant of it (`C_Polarized`, `D_Zener`). The pads are in the order 1, 2 from the top,
+/// `Device` or of the basic library, or a variant of it (`C_Polarized`, `D_Zener`). The pads are in the
+/// order 1, 2 from the top,
 /// as in KiCad, where the positive pin of a polarized capacitor is 1; a diode has its anode on top.
 fn from_device_library(info: &KicadPartInfo, pins: &PartPins) -> Option<SchematicSymbol> {
     let lib_id = info.lib_source.as_ref()?;
-    if lib_id.library() != "Device" {
+    if !["Device", "cuprite_basic"].contains(&lib_id.library()) {
         return None;
     }
     let mut pins: Vec<_> = (pins.ids().iter())
@@ -414,8 +415,28 @@ fn from_device_library(info: &KicadPartInfo, pins: &PartPins) -> Option<Schemati
     })
 }
 
-/// The op-amps of a part, one for each unit with an input `+`, an input `-` and one output,
-/// besides the supply pins: power inputs named `V+` and `V-`, which are drawn on each of them.
+/// Whether a unit with this pin, besides the inputs and the output, is not to be drawn as an op-amp: another
+/// output or supply, or a pin that sets the gain or the reference of the output, as an instrumentation
+/// amplifier has. An op-amp may have pins for the offset, the compensation or the shutdown.
+fn is_not_of_op_amp(name: &str, pin_type: PinType) -> bool {
+    if matches!(
+        pin_type,
+        PinType::Output | PinType::PowerIn | PinType::PowerOut
+    ) {
+        return true;
+    }
+    let name = plain_text(name).to_ascii_uppercase();
+    let is_resistor = (name.strip_prefix('R'))
+        .is_some_and(|number| number.starts_with(|c: char| c.is_ascii_digit()));
+    is_resistor
+        || ["REF", "VREF", "RG", "GAIN", "GND"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+/// The op-amps of a part, one for each unit with one input `+`, one input `-` and one output,
+/// besides the supply pins: power inputs named `V+` and `V-`, which are drawn on each of them. The unit may
+/// have further pins, but none of [`is_not_of_op_amp`].
 fn op_amps(pins: &[(&str, &str, &KicadPinInfo)]) -> Vec<SchematicSymbol> {
     let supply = |name: &str| {
         pins.iter()
@@ -435,19 +456,24 @@ fn op_amps(pins: &[(&str, &str, &KicadPinInfo)]) -> Vec<SchematicSymbol> {
                 .iter()
                 .filter(|(_, _, pin)| pin.unit == unit)
                 .collect();
-            let [_, _, _] = unit_pins.as_slice() else {
+            // The only pin that is `f`.
+            let single = |f: &dyn Fn(&str, PinType) -> bool| {
+                let mut found = (unit_pins.iter()).filter(|(_, name, pin)| f(name, pin.pin_type));
+                let (id, _, _) = found.next()?;
+                found.next().is_none().then_some(*id)
+            };
+            let non_inverting = single(&|name, t| name == "+" && t == PinType::Input)?;
+            let inverting = single(&|name, t| name == "-" && t == PinType::Input)?;
+            let output = single(&|_, t| t == PinType::Output)?;
+            let mut further = (unit_pins.iter())
+                .filter(|(id, _, _)| ![non_inverting, inverting, output].contains(id));
+            if further.any(|(_, name, pin)| is_not_of_op_amp(name, pin.pin_type)) {
                 return None;
-            };
-            let find = |f: &dyn Fn(&str, PinType) -> bool| {
-                unit_pins
-                    .iter()
-                    .find(|(_, name, pin)| f(name, pin.pin_type))
-                    .map(|(id, _, _)| *id)
-            };
+            }
             Some(SchematicSymbol::OpAmp {
-                non_inverting: find(&|name, t| name == "+" && t == PinType::Input)?.to_string(),
-                inverting: find(&|name, t| name == "-" && t == PinType::Input)?.to_string(),
-                output: find(&|_, t| t == PinType::Output)?.to_string(),
+                non_inverting: non_inverting.to_string(),
+                inverting: inverting.to_string(),
+                output: output.to_string(),
                 positive_supply: positive_supply.map(str::to_string),
                 negative_supply: negative_supply.map(str::to_string),
             })

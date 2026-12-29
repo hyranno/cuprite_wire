@@ -89,6 +89,13 @@ written as cells, and the reasons.
 - **Inferred symbols.**
   - The supplies of an op-amp are looked for in the whole part: `OPAMP_DUAL` of the basic library
     and `LM2904` of KiCad have them in a separate unit, a single op-amp in its only unit.
+  - Most single op-amps have further pins (`OP07`, `TL071`, `NE5534`), and so do instrumentation and current-sense
+    amplifiers, whose `+` and `-` are not the inputs of an op-amp: the output depends on a gain and a
+    reference. In the libraries of KiCad 10, the pins for these are what tells them apart: another output, a power
+    pin besides `V+` and `V-`, or a name (`REF1`, `Ref`, `Rg`, `R1`, `GND`). A list of the names an op-amp
+    may have would be longer (`NULL`, `BAL`, `VOS`, `COMP`, `C/B`, `STRB`, `~{SHDN}`, `~{PD}`, `~{DIS}`, ...). What
+    the rule lets through wrongly still shows its further connected pins, in the box. Comparators with a single
+    output are drawn as op-amps, as in KiCad.
   - A symbol derived from another (`BC547` from `Q_NPN_CBE`) does not tell what it is by its name, and
     KiCad's netlist and `lib_source` carry the derived name. Only `kicad_part!` sees the library, so it
     generates `Part::schematic_symbols` (`crates/kicad_lib/src/part/schematic.rs`), rather than a new
@@ -104,7 +111,8 @@ written as cells, and the reasons.
     parts the simulation does not describe (excluded ones), and only for the library `Device`, whose
     names are known: with KiCad 10, every symbol there named `R`, `C`, `L`, `D` or `Crystal`, or with one of
     these before a `_`, that has two pins is a drawing of that element (`D_TVS` has no `A` and `K`,
-    and stays a box).
+    and stays a box). The library `cuprite_basic` has the same names; without it, a basic part would become a box
+    when its simulation is replaced by one of several elements.
 - The two-terminal symbols are the vertical ones (`_v`), which fit the downward layout.
 - The pins of a box have the pin ID, which is what the code uses, and the name, which is what the
   symbol shows.
@@ -117,6 +125,10 @@ written as cells, and the reasons.
 - **Pins left open.** The skins have no cross either, and a cell of an unknown type is a large box.
   The name of a pin is shown on a box only, so the pins of symbols get a flag (a module port)
   instead. The names of module ports are keys of a JSON object, hence `NC_2`, `NC_3`.
+  The pins on no symbol of a part that has one are left out instead: a box with nothing but open pins
+  says less than it takes room, and would rename the op-amp from `U1` to `U1A`. This depends on the nets, so
+  it is decided where the cells are made and not in the inference, and holds for symbols given by the part too. If
+  no symbol of the part is drawn, its open pins are, as the part would be missing otherwise.
 - The symbols are given by the part rather than by options of `kicad_part!`, so that every kind of
   part has them and an instance can replace them like its other information
   ([`design.md`](design.md#1-part-types-and-instance-overrides) section 1); the parts of the basic

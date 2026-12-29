@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    basic::DualOpAmpSoic8,
+    basic::{Capacitor0603, DiodeSod123, DualOpAmpSoic8, Inductor0603, Resistor0603},
     circuit::{CircuitBuilder, Named, Node},
     kicad::KicadPinInfo,
     parts::PartExt,
@@ -435,6 +435,132 @@ fn test_op_amp() {
         ]
     );
     assert_eq!(u.ports[1].bit, u.ports[2].bit);
+}
+
+/// The pins of a single op-amp with those for the offset (`trim`) and one without a connection (`nc`).
+const TRIMMED_OP_AMP: [(&str, &str, PinType); 8] = [
+    ("trim1", "VOS", PinType::Input),
+    ("in_n", "-", PinType::Input),
+    ("in_p", "+", PinType::Input),
+    ("vee", "V-", PinType::PowerIn),
+    ("nc", "NC", PinType::NoConnect),
+    ("out", "", PinType::Output),
+    ("vcc", "V+", PinType::PowerIn),
+    ("trim2", "VOS", PinType::Input),
+];
+
+/// The names of the ports of the cell `name`.
+fn port_names(schematic: &Schematic, name: &str) -> Vec<String> {
+    (ports(cell(schematic, name)).into_iter())
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// An op-amp may have further pins. Those left open on purpose are not drawn; a box has the others.
+#[test]
+fn test_op_amp_with_further_pins() {
+    let draw = |symbols: Option<SchematicSymbol>,
+                connect: &dyn Fn(&mut CircuitBuilder, &[Node])| {
+        let part = kicad_part("Amplifier_Operational:OP07", &TRIMMED_OP_AMP);
+        let mut circuit = CircuitBuilder::new();
+        let u = match symbols {
+            Some(symbol) => circuit.instantiate_part(part.with_schematic_symbols([symbol])),
+            None => circuit.instantiate_part(part.with_value("OP07")),
+        };
+        connect(&mut circuit, &[u["trim1"], u["trim2"], u["nc"]]);
+        schematic(&circuit)
+    };
+    let given = || SchematicSymbol::op_amp_with_supplies("in_p", "in_n", "out", "vcc", "vee");
+    for symbols in [None, Some(given())] {
+        let open = draw(symbols.clone(), &|circuit, pins| {
+            circuit.no_connect(pins[0]);
+            circuit.no_connect(pins[1]);
+        });
+        assert_eq!(cells(&open), [("X1", "op")]);
+        assert_eq!(port_names(&open, "X1"), ["+", "-", "OUT", "VCC", "VEE"]);
+        assert_eq!(flags(&open), []);
+
+        // Forgotten pins are seen, and those with a mark beside them are not.
+        let forgotten = draw(symbols.clone(), &|circuit, pins| {
+            circuit.no_connect(pins[0]);
+        });
+        assert_eq!(cells(&forgotten), [("X1A", "op"), ("X1B", "X1B")]);
+        assert_eq!(port_names(&forgotten, "X1B"), ["trim2:VOS"]);
+
+        // So are the connected ones, also one that is not to be, and one whose net has a name.
+        let connected = draw(symbols, &|circuit, pins| {
+            let r = circuit.instantiate_part(Resistor("10k"));
+            circuit.connect(r["1"], pins[2]);
+            circuit.no_connect(pins[0]);
+            circuit.label(pins[0], NetLabel::local("TRIM"));
+            circuit.no_connect(pins[1]);
+        });
+        assert_eq!(port_names(&connected, "X1B"), ["trim1:VOS (NC)", "nc:NC"]);
+    }
+}
+
+/// A unit with another output or supply, or a pin for a gain or a reference, is no op-amp.
+#[test]
+fn test_amplifiers_that_are_no_op_amps() {
+    for (name, pin_type, is_op_amp) in [
+        ("~{SHDN}", PinType::Input, true),
+        ("COMP", PinType::Input, true),
+        ("RESET", PinType::Input, true),
+        ("V-", PinType::Passive, true),
+        ("Ref", PinType::Passive, false),
+        ("V_{REF}", PinType::Input, false),
+        ("Rg", PinType::Passive, false),
+        ("R1", PinType::Passive, false),
+        ("GAIN", PinType::Input, false),
+        ("GND", PinType::Input, false),
+        ("VCC", PinType::PowerIn, false),
+        ("~{Q}", PinType::Output, false),
+        ("+", PinType::Input, false),
+    ] {
+        let mut pins = TRIMMED_OP_AMP.to_vec();
+        pins[0] = ("trim1", name, pin_type);
+        let mut circuit = CircuitBuilder::new();
+        circuit.instantiate_part(kicad_part("Amplifier:X", &pins));
+        let expected = if is_op_amp { "op" } else { "X1" };
+        assert_eq!(cells(&schematic(&circuit))[0].1, expected, "{name}");
+    }
+}
+
+/// A part is drawn even if all its placed pins are left open and on no drawn symbol.
+#[test]
+fn test_open_pins_of_a_unit_placed_alone() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.shared_part(DualOpAmpSoic8::new("LM358"));
+    for (_, node) in &circuit.place_unit(&u, 3) {
+        circuit.no_connect(node);
+    }
+    assert_eq!(cells(&schematic(&circuit)), [("U1C", "U1C")]);
+}
+
+/// Another simulation of a basic part does not change its drawing.
+#[test]
+fn test_basic_parts_with_another_simulation() {
+    macro_rules! check {
+        ($part:expr, $cell:literal, $cell_type:literal, [$a:literal, $b:literal]) => {
+            let lines = [concat!("R1 ", $a, " x 1"), concat!("R2 x ", $b, " 1")];
+            let mut circuit = CircuitBuilder::new();
+            let x = circuit.instantiate_part($part);
+            circuit.label(x[$a], NetLabel::local("A"));
+            circuit.label(x[$b], NetLabel::local("B"));
+            let expected = schematic(&circuit);
+            assert_eq!(cells(&expected), [($cell, $cell_type)]);
+
+            let mut circuit = CircuitBuilder::new();
+            let x = circuit.instantiate_part($part.with_behavioral(lines));
+            circuit.label(x[$a], NetLabel::local("A"));
+            circuit.label(x[$b], NetLabel::local("B"));
+            assert_eq!(schematic(&circuit), expected);
+        };
+    }
+    check!(Resistor0603::new("10k"), "R1", "r_v", ["1", "2"]);
+    check!(Capacitor0603::new("100n"), "C1", "c_v", ["1", "2"]);
+    check!(Inductor0603::new("10u"), "L1", "l_v", ["1", "2"]);
+    check!(DiodeSod123::new("1N4148W"), "D1", "d_v", ["a", "k"]);
 }
 
 /// Each unit of a dual op-amp is a cell, with the supplies of the power unit.

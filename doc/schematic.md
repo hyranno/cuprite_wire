@@ -81,9 +81,11 @@ box).
 
 Without symbols given by the part, they are inferred, in this order:
 
-1. **Op-amps** from the KiCad pins: one symbol for each unit whose pins are an input `+`, an input
-   `-` and an output, besides the power input pins `V+` and `V-` of the part, in any unit, which are
-   drawn on each of them.
+1. **Op-amps** from the KiCad pins: one symbol for each unit with one input `+`, one input `-` and one
+   output. The power input pins `V+` and `V-` of the part, in any unit, are drawn on each of them. The unit may
+   have further pins, for the offset, the compensation or the shutdown, but it is a box if one of them is
+   an output or a power pin, or is named like a gain or reference pin of an instrumentation or
+   current-sense amplifier (`REF…`, `VREF…`, `RG…`, `R1`, `GAIN…`, `GND…`).
 2. From the KiCad symbol name and pin names: an **LED** (a name starting with `LED`) or a
    **Schottky diode** (containing `Schottky`) whose pins are `A` and `K`; an **NPN** or **PNP**
    transistor (containing `NPN` / `PNP`) whose pins are `B`, `C` and `E`.
@@ -92,10 +94,11 @@ Without symbols given by the part, they are inferred, in this order:
    element, vertical, its first SPICE node on top (the anode of a diode, the positive terminal of a
    source). Likewise a single **bipolar transistor** (`Q`) with three nodes, if the part tells whether it
    is an NPN or a PNP: with `SpiceElement::with_model_device`, or a `.model` written into the deck.
-4. A part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library `Device`, or a
-   variant of one (`R_US`, `C_Polarized`, `D_Zener`): that symbol, pad 1 on top (left for a crystal), the
-   anode of a diode on top. This is for parts whose simulation does not tell what they are, such as those
-   excluded from it. The symbols have no polarity mark for capacitors and no Zener form.
+4. A part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library `Device` or of
+   `cuprite_wire::basic`, or a variant of one (`R_US`, `C_Polarized`, `D_Zener`): that symbol, pad 1 on top
+   (left for a crystal), the anode of a diode on top. This is for parts whose simulation does not tell what
+   they are, such as those excluded from it or simulated as several elements
+   (`PartExt::with_behavioral`). The symbols have no polarity mark for capacitors and no Zener form.
 
 Most part numbers in KiCad's libraries are symbols derived from another (`BC547` from `Q_NPN_CBE`), whose own
 names tell nothing. `kicad_part!` reads what they are from the library, and the part gives its symbol:
@@ -148,6 +151,9 @@ one, and the symbol has no arrow.
   (`7:PB1 (NC)`), and a flag `NC` (`NC_2`, ...) on a symbol. The flags of different numbers are not connected.
   A pin on a labeled net has the flag of the label instead, and a mark on a net with
   several pins, which ERC reports, is not drawn.
+- Such a pin, and an open pin of the type `no_connect`, **is not drawn** if the part has a symbol and the pin is
+  not on it: an op-amp whose offset pins are left open is the symbol alone. A pin that is open without a mark,
+  or on a labeled net, is in the box, so that a forgotten one is seen.
 - The markup of KiCad in the names of pins and nets is written as plain text: `~{RESET}` as `~RESET`,
   `V_{CCA}` as `VCCA`.
 

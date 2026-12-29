@@ -21,7 +21,8 @@
 //! [`PartExt::with_schematic_symbols`](crate::parts::PartExt::with_schematic_symbols); otherwise
 //! they are inferred:
 //! - op-amps, one for each KiCad unit with an input pin `+`, an input pin `-` and an output pin,
-//!   with the power input pins `V+` and `V-` on each;
+//!   with the power input pins `V+` and `V-` on each; the unit may have further pins, such as those for the
+//!   offset, but no other output or supply, and none for a gain or a reference;
 //! - an LED or Schottky diode with KiCad pins `A` and `K` whose symbol name starts with `LED` or
 //!   contains `Schottky`, an NPN or PNP transistor with pins `B`, `C` and `E` whose symbol name
 //!   contains `NPN` or `PNP`;
@@ -30,15 +31,17 @@
 //!   part tells to be an NPN or a PNP ([`SpiceElement::with_model_device`](crate::spice::SpiceElement::with_model_device),
 //!   or a `.model` written into the deck);
 //! - any other part with two pins whose KiCad symbol is a resistor, capacitor, inductor, crystal or diode of
-//!   the library `Device` (`R`, `C_Polarized`, `D_Zener`, ...), such as one excluded from the
-//!   simulation.
+//!   the library `Device` or of [`crate::basic`] (`R`, `C_Polarized`, `D_Zener`, ...), such as one excluded
+//!   from the simulation or simulated as several elements.
 //!
 //! `kicad_part!` gives the symbols of the transistors and diodes that only the library tells, such as `BC547`,
 //! which is derived from `Q_NPN_CBE`, and `1N4148`.
 //!
 //! A part that is not populated has `DNP` after its reference, and a pin with a
 //! [no-connect mark](crate::circuit::CircuitBuilder::no_connect) has `(NC)` after its name on a box, or
-//! a flag `NC` on a symbol. The markup of KiCad is written as plain text (`~{RESET}` as `~RESET`).
+//! a flag `NC` on a symbol. Of a part with symbols, the pins on none of them that are left open with such a
+//! mark, or by their type `no_connect`, are not drawn. The markup of KiCad is written as plain text
+//! (`~{RESET}` as `~RESET`).
 //!
 //! The nets of power supplies (a global label with a power-like name, or a power pin or
 //! power flag on the net) get a supply or ground symbol at each pin instead of wires. The other
@@ -390,6 +393,8 @@ impl Netlist {
         let mut drawing = Drawing::default();
         // The pins with a no-connect mark that are alone on their net, as in KiCad's netlist.
         let mut no_connects = HashSet::new();
+        // The pins left open on purpose, by a mark or by their type, that no flag or supply is connected to.
+        let mut unused = HashSet::new();
         for net in &self.nets {
             let (nodes, outside): (Vec<_>, Vec<_>) = net
                 .nodes
@@ -399,9 +404,8 @@ impl Netlist {
             if nodes.is_empty() {
                 continue;
             }
-            let no_connect = outside.is_empty()
-                && nodes.len() == 1
-                && net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect);
+            let alone = outside.is_empty() && nodes.len() == 1;
+            let no_connect = alone && net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect);
             if no_connect {
                 no_connects.insert((nodes[0].component, nodes[0].pin_id.as_str()));
             }
@@ -425,6 +429,12 @@ impl Netlist {
                         driven,
                     }
                 });
+                let (component, pin_id) = (nodes[0].component, nodes[0].pin_id.as_str());
+                let is_unused = no_connect
+                    || (alone && self.components[component].pin_type(pin_id) == PinType::NoConnect);
+                if is_unused && flag.is_none() {
+                    unused.insert((component, pin_id));
+                }
                 drawing.add_net(&nodes, flag, no_connect);
             }
         }
@@ -433,7 +443,8 @@ impl Netlist {
             if inside[index] {
                 let bit = |pin_id: &str| drawing.pin_bits.get(&(index, pin_id)).copied();
                 let no_connect = |pin_id: &str| no_connects.contains(&(index, pin_id));
-                cells.extend(component_cells(component, bit, no_connect));
+                let is_unused = |pin_id: &str| unused.contains(&(index, pin_id));
+                cells.extend(component_cells(component, bit, no_connect, is_unused));
             }
         }
         drawing.finish(cells)
@@ -628,11 +639,13 @@ fn box_pins<'a>(component: &'a Component, on_drawn: &BTreeSet<&str>) -> Vec<&'a 
 
 /// The cells of `component`: its symbols, and a box with the pins on none of them. `bit` is the
 /// net of a pin: every placed pin is on one; the others have none, and are left out. `no_connect`
-/// tells the pins that are left open on purpose.
+/// tells the pins with a no-connect mark, `is_unused` those that need not be drawn: a part with a symbol has
+/// no box for them.
 fn component_cells(
     component: &Component,
     bit: impl Fn(&str) -> Option<u32>,
     no_connect: impl Fn(&str) -> bool,
+    is_unused: impl Fn(&str) -> bool,
 ) -> Vec<Cell> {
     let pin_ids = component.pins.ids();
     let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
@@ -649,10 +662,19 @@ fn component_cells(
         .collect();
     let on_symbols: BTreeSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
     let on_drawn: BTreeSet<&str> = drawn.iter().flat_map(|(_, s)| s.pins()).collect();
-    let box_pins = box_pins(component, &on_drawn);
+    let mut box_pins = box_pins(component, &on_drawn);
+    // Without a drawn symbol, the part would be missing from the drawing.
+    if !drawn.is_empty() {
+        box_pins.retain(|pin_id| !is_unused(pin_id));
+    }
     let has_box = symbols.is_empty() || !box_pins.is_empty();
-    // Whether the part has a box with every unit placed.
-    let has_full_box = pin_ids.iter().any(|id| !on_symbols.contains(id.as_str()));
+    // Whether the part has a box with every unit placed, as far as the placed ones tell.
+    let has_full_box = (pin_ids.iter().map(String::as_str))
+        .filter(|id| !on_symbols.contains(id))
+        .any(|id| match is_placed(id) {
+            true => !is_unused(id),
+            false => component.pin_type(id) != PinType::NoConnect,
+        });
     let count = symbols.len() + usize::from(has_box || has_full_box);
     let name = |unit: usize| cell_name(component, unit, count);
     let attributes = vec![("value", component.part.value())];
