@@ -1,6 +1,7 @@
 //! `cargo cuprite`: gets the SPICE and IBIS models the parts of a project declare with `external`, which
-//! may not be distributed with them, copies the footprint libraries of its crates into it, and checks
-//! its netlists. See `doc/vendor_models.md` and `doc/getting_started.md` of `cuprite_wire`.
+//! may not be distributed with them, copies the footprint libraries of its crates into it, checks its
+//! netlists, and prepares the skin for drawing schematics. See `doc/vendor_models.md`,
+//! `doc/getting_started.md` and `doc/schematic.md` of `cuprite_wire`.
 
 #![warn(clippy::format_push_string)]
 
@@ -16,6 +17,7 @@ mod netlist;
 mod problems;
 mod project;
 mod scan;
+mod skin;
 #[cfg(test)]
 mod test_util;
 
@@ -37,7 +39,7 @@ use netlist::Netlist;
 const USAGE: &str = "\
 Gets the SPICE and IBIS models that the parts of a project made with cuprite_wire declare
 (`library: external { ... }`) but do not include, copies the footprint libraries of the crates into
-the project, and checks the netlists for KiCad.
+the project, checks the netlists for KiCad, and prepares the skin for drawing schematics.
 
 Usage: cargo cuprite <command> [options]
 
@@ -59,6 +61,8 @@ Commands:
                          Check that a board (.kicad_pcb) has the footprints, values and nets of the
                          netlist, as after its import into pcbnew, and that the patterns of net
                          classes in its project (.kicad_pro) are for nets of it
+  skin <skin> <output>   Write the analog skin of netlist2svg or netlistsvg (analog.svg in its package) with
+                         the symbols of MOSFETs, and without the compaction that fails for some circuits
 
 Options:
   --manifest-path <path> models, fetch, add, footprints: the Cargo.toml of the project, if it is not
@@ -100,6 +104,10 @@ enum Action {
     CheckBoard {
         netlist: PathBuf,
         board: PathBuf,
+    },
+    Skin {
+        from: PathBuf,
+        to: PathBuf,
     },
 }
 
@@ -176,7 +184,7 @@ impl Args {
             }
         }
         if manifest.is_some()
-            && ["hash", "check-footprints", "check-board"].contains(&command.as_str())
+            && ["hash", "check-footprints", "check-board", "skin"].contains(&command.as_str())
         {
             return Err("--manifest-path is for models, fetch, add and footprints".into());
         }
@@ -206,6 +214,13 @@ impl Args {
                     board: board.into(),
                 },
                 _ => return Err("check-board needs a netlist and a board".into()),
+            },
+            "skin" => match rest.as_slice() {
+                [from, to] => Action::Skin {
+                    from: from.into(),
+                    to: to.into(),
+                },
+                _ => return Err("skin needs the skin of the renderer and a file to write".into()),
             },
             _ => {
                 return Err(format!(
@@ -257,6 +272,14 @@ fn run() -> Result<(), String> {
             let project = project::project(manifest)?;
             warn(&project.skipped_footprints);
             with_warnings(copy_footprints(&project.footprints, &to, check, &mut out))
+        }
+        Action::Skin { from, to } => {
+            let skin = std::fs::read_to_string(&from)
+                .map_err(|error| format!("cannot read {}: {error}", from.display()))?;
+            let skin =
+                skin::changed(&skin).map_err(|error| format!("{}: {error}", from.display()))?;
+            std::fs::write(&to, skin)
+                .map_err(|error| format!("cannot write {}: {error}", to.display()))
         }
         Action::Models => App::new(manifest, &mut out)?.list(),
         Action::Fetch { names, yes } => {

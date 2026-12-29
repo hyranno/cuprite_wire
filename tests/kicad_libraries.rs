@@ -181,6 +181,10 @@ mod derived {
         }
     }
     kicad_part! { pub struct DualNpn { symbol: "Transistor_BJT:BC847BS", spice: none } }
+    kicad_part! { pub struct N2n7002 { symbol: "Transistor_FET:2N7002", spice: none } }
+    kicad_part! { pub struct Ao3401a { symbol: "Transistor_FET:AO3401A", spice: none } }
+    kicad_part! { pub struct Bsc040n08ns5 { symbol: "Transistor_FET:BSC040N08NS5", spice: none } }
+    kicad_part! { pub struct Bf245a { symbol: "Transistor_FET:BF245A", spice: none } }
     kicad_part! { pub struct Tvs { symbol: "Diode:SMAJ5.0CA", spice: none } }
 }
 
@@ -217,7 +221,7 @@ fn assert_cell_type(drawing: &str, name: &str, cell_type: &str) {
 }
 
 /// Transistors and diodes are drawn as such by what their KiCad symbols are derived from, `Sim.Device`
-/// and the keywords; a dual transistor and a bidirectional TVS diode are boxes.
+/// and the keywords; a junction FET, a dual transistor and a bidirectional TVS diode are boxes.
 #[test]
 fn test_schematic_symbols_of_derived_symbols() {
     use derived::*;
@@ -242,6 +246,19 @@ fn test_schematic_symbols_of_derived_symbols() {
     ] {
         assert_eq!(schottky, Some(vec![SchematicSymbol::schottky("2", "1")]));
     }
+    assert_eq!(
+        N2n7002.schematic_symbols(),
+        Some(vec![SchematicSymbol::nmos("3", "1", "2")])
+    );
+    assert_eq!(
+        Ao3401a.schematic_symbols(),
+        Some(vec![SchematicSymbol::pmos("3", "1", "2")])
+    );
+    assert_eq!(
+        Bsc040n08ns5.schematic_symbols(),
+        Some(vec![SchematicSymbol::nmos("5", "4", "1")])
+    );
+    assert_eq!(Bf245a.schematic_symbols(), None);
     assert_eq!(DualNpn.schematic_symbols(), None);
     assert_eq!(Tvs.schematic_symbols(), None);
 

@@ -1,0 +1,22 @@
+{
+  "modules": {
+    "schematic": {
+      "attributes": {"top": 1},
+      "ports": {
+        "HIGH": {"direction": "output", "bits": [10]},
+        "LOW": {"direction": "output", "bits": [11]},
+        "OUT": {"direction": "output", "bits": [12]}
+      },
+      "cells": {
+        "R1": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [2], "B": [10]}, "attributes": {"value": "10k"}},
+        "R2": {"type": "r_v", "port_directions": {"A": "input", "B": "output"}, "connections": {"A": [11], "B": [6]}, "attributes": {"value": "10k"}},
+        "X1": {"type": "q_pmos", "port_directions": {"S": "input", "G": "input", "D": "output"}, "connections": {"S": [3], "G": [10], "D": [12]}, "attributes": {"value": "custom"}},
+        "X2": {"type": "q_nmos", "port_directions": {"D": "input", "G": "input", "S": "output"}, "connections": {"D": [12], "G": [11], "S": [7]}, "attributes": {"value": "custom"}},
+        "#PWR1": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [2]}, "attributes": {"name": "+12V"}},
+        "#PWR2": {"type": "vcc", "port_directions": {"A": "output"}, "connections": {"A": [3]}, "attributes": {"name": "+12V"}},
+        "#PWR3": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [6]}, "attributes": {"name": "GND"}},
+        "#PWR4": {"type": "gnd", "port_directions": {"A": "input"}, "connections": {"A": [7]}, "attributes": {"name": "GND"}}
+      }
+    }
+  }
+}

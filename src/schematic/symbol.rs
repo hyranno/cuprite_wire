@@ -87,6 +87,28 @@ pub enum SchematicSymbol {
         /// The emitter.
         emitter: String,
     },
+    /// An N-channel MOSFET (`q_nmos`): the drain on top, the gate on the left, the source at the bottom.
+    ///
+    /// The skins of the renderers have no symbol of a MOSFET, so it is a box unless
+    /// [`SchematicOptions::mosfet_symbols`](super::SchematicOptions::mosfet_symbols) is set.
+    Nmos {
+        /// The drain.
+        drain: String,
+        /// The gate.
+        gate: String,
+        /// The source.
+        source: String,
+    },
+    /// A P-channel MOSFET (`q_pmos`): the source on top, the gate on the left, the drain at the bottom.
+    /// It is a box where an [N-channel one](SchematicSymbol::Nmos) is.
+    Pmos {
+        /// The drain.
+        drain: String,
+        /// The gate.
+        gate: String,
+        /// The source.
+        source: String,
+    },
     /// An op-amp (`op`): the inputs on the left, the output on the right, the supplies on top
     /// and at the bottom.
     OpAmp {
@@ -191,6 +213,34 @@ impl SchematicSymbol {
         }
     }
 
+    /// An N-channel MOSFET, drawn with
+    /// [`SchematicOptions::mosfet_symbols`](super::SchematicOptions::mosfet_symbols). Of several pads of a
+    /// terminal, give one: the others are left out if they have the same name and are on the same net.
+    pub fn nmos(
+        drain: impl Into<String>,
+        gate: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::Nmos {
+            drain: drain.into(),
+            gate: gate.into(),
+            source: source.into(),
+        }
+    }
+
+    /// A P-channel MOSFET, like [an N-channel one](SchematicSymbol::nmos).
+    pub fn pmos(
+        drain: impl Into<String>,
+        gate: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        SchematicSymbol::Pmos {
+            drain: drain.into(),
+            gate: gate.into(),
+            source: source.into(),
+        }
+    }
+
     /// An op-amp without supply pins (e.g. a unit of a dual op-amp whose supplies are drawn
     /// elsewhere).
     pub fn op_amp(
@@ -239,6 +289,14 @@ impl SchematicSymbol {
         ports.into_iter().map(|(_, pin, _)| pin).collect()
     }
 
+    /// Whether the symbol is one of a MOSFET, which only a skin of `cargo cuprite skin` has.
+    pub(super) fn is_mosfet(&self) -> bool {
+        matches!(
+            self,
+            SchematicSymbol::Nmos { .. } | SchematicSymbol::Pmos { .. }
+        )
+    }
+
     /// The skin type of the symbol.
     pub(super) fn cell_type(&self) -> &'static str {
         match self {
@@ -253,6 +311,8 @@ impl SchematicSymbol {
             SchematicSymbol::CurrentSource { .. } => "i",
             SchematicSymbol::Npn { .. } => "q_npn",
             SchematicSymbol::Pnp { .. } => "q_pnp",
+            SchematicSymbol::Nmos { .. } => "q_nmos",
+            SchematicSymbol::Pmos { .. } => "q_pmos",
             SchematicSymbol::OpAmp { .. } => "op",
         }
     }
@@ -293,6 +353,24 @@ impl SchematicSymbol {
                 ("C", emitter.as_str(), Input),
                 ("B", base, Input),
                 ("E", collector, Output),
+            ],
+            SchematicSymbol::Nmos {
+                drain,
+                gate,
+                source,
+            } => vec![
+                ("D", drain.as_str(), Input),
+                ("G", gate, Input),
+                ("S", source, Output),
+            ],
+            SchematicSymbol::Pmos {
+                drain,
+                gate,
+                source,
+            } => vec![
+                ("S", source.as_str(), Input),
+                ("G", gate, Input),
+                ("D", drain, Output),
             ],
             SchematicSymbol::OpAmp {
                 non_inverting,
@@ -337,8 +415,8 @@ pub(super) fn symbols_of(component: &Component) -> Vec<SchematicSymbol> {
         .collect()
 }
 
-/// The symbols inferred from the KiCad information: op-amps, LEDs, Schottky diodes and
-/// transistors.
+/// The symbols inferred from the KiCad information: op-amps, LEDs, Schottky diodes,
+/// transistors and MOSFETs.
 fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymbol>> {
     let pins: Vec<_> = pins
         .ids()
@@ -358,6 +436,9 @@ fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymb
             .find(|(_, pin_name, _)| *pin_name == name)
             .map(|(id, _, _)| *id)
     };
+    if let Some(mosfet) = mosfet(symbol_name, &pins) {
+        return Some(vec![mosfet]);
+    }
     let symbol = match pins.len() {
         2 => {
             let (anode, cathode) = (pin("A")?, pin("K")?);
@@ -382,6 +463,27 @@ fn from_kicad(info: &KicadPartInfo, pins: &PartPins) -> Option<Vec<SchematicSymb
         _ => return None,
     };
     Some(vec![symbol])
+}
+
+/// The MOSFET of a part whose symbol name contains `NMOS` or `PMOS` (`Q_NMOS_GSD`), with one pin `G` and all
+/// others named `D` or `S`: power MOSFETs have several pads for these. `kicad_part!` tells the MOSFETs with other
+/// names. A depletion-mode MOSFET has another symbol.
+fn mosfet(symbol_name: &str, pins: &[(&str, &str, &KicadPinInfo)]) -> Option<SchematicSymbol> {
+    let first = |name: &str| {
+        let mut named = pins.iter().filter(|(_, pin_name, _)| *pin_name == name);
+        named.next().map(|(id, _, _)| *id)
+    };
+    let (drain, gate, source) = (first("D")?, first("G")?, first("S")?);
+    let count = |names: &[&str]| pins.iter().filter(|(_, n, _)| names.contains(n)).count();
+    if count(&["G"]) != 1 || count(&["D", "G", "S"]) != pins.len() {
+        return None;
+    }
+    match (symbol_name.contains("NMOS"), symbol_name.contains("PMOS")) {
+        _ if symbol_name.contains("Depletion") => None,
+        (true, false) => Some(SchematicSymbol::nmos(drain, gate, source)),
+        (false, true) => Some(SchematicSymbol::pmos(drain, gate, source)),
+        _ => None,
+    }
 }
 
 /// The symbol of a part with two pins whose KiCad symbol is `R`, `C`, `L`, `D` or `Crystal` of the library
@@ -482,7 +584,7 @@ fn op_amps(pins: &[(&str, &str, &KicadPinInfo)]) -> Vec<SchematicSymbol> {
 }
 
 /// The symbol of a part simulated as one element whose nodes are all its pins: a two-terminal element,
-/// or a bipolar transistor whose `.model` the part has.
+/// or a bipolar transistor or MOSFET whose `.model` the part has.
 fn from_spice(component: &Component) -> Option<SchematicSymbol> {
     let Some(SpicePartInfo::Elements { elements, .. }) = component.part.spice() else {
         return None;
@@ -493,10 +595,25 @@ fn from_spice(component: &Component) -> Option<SchematicSymbol> {
     let pins: BTreeSet<&str> = component.pins.ids().iter().map(String::as_str).collect();
     let nodes: BTreeSet<&str> = element.nodes.iter().map(String::as_str).collect();
     let in_terminal_order = element.nodes_by_terminal();
-    if nodes != pins || pins.len() != in_terminal_order.len() {
+    if nodes != pins {
         return None;
     }
     let device = element.device.to_ascii_uppercase();
+    // The bulk of a MOSFET is drawn on its source, so it must be there; a VDMOS has none.
+    if device == 'M'
+        && let [drain, gate, source, bulk @ ..] = in_terminal_order.as_slice()
+        && pins.len() == 3
+        && bulk.iter().all(|bulk| bulk == source)
+    {
+        return match element.model_device()? {
+            ModelDevice::Nmos => Some(SchematicSymbol::nmos(drain, gate, source)),
+            ModelDevice::Pmos => Some(SchematicSymbol::pmos(drain, gate, source)),
+            _ => None,
+        };
+    }
+    if pins.len() != in_terminal_order.len() {
+        return None;
+    }
     let (top, bottom) = match in_terminal_order.as_slice() {
         [top, bottom] => (top, bottom),
         [collector, base, emitter] if device == 'Q' => {

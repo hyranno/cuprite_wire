@@ -113,6 +113,18 @@ written as cells, and the reasons.
     these before a `_`, that has two pins is a drawing of that element (`D_TVS` has no `A` and `K`,
     and stays a box). The library `cuprite_basic` has the same names; without it, a basic part would become a box
     when its simulation is replaced by one of several elements.
+- **MOSFETs.** The skins have no symbol for them, so `cargo cuprite skin` adds `q_nmos` and `q_pmos`
+  (`crates/cargo_cuprite/src/skin_symbols.svg`, drawn for this project) to the skin of the user.
+  - A cell whose type is not in the skin is a box labeled with the type, so with the skin of the package all
+    MOSFETs would be named `q_nmos`, without their references, and `to_schematic` cannot know the skin. Hence the
+    symbols are drawn only with `SchematicOptions::mosfet_symbols`.
+  - The ports are named by the terminals (`D`, `G`, `S`), and `q_pmos` has the source on top.
+  - About 230 of the 600 symbols in `Transistor_FET` (KiCad 10) have several pins `S` or `D`. The symbol has one of
+    them; the others are left out only when they are on its net, compared by net and not by bit, as each
+    pin on a supply has its own.
+  - `kicad_part!` gives the symbol also where the inference has an answer, as the two agree. The description must
+    have `MOS`: the junction FETs of the library are `N-Channel FET` with the same pins. The symbol is one of an
+    enhancement-mode MOSFET, so depletion-mode ones are boxes.
 - The two-terminal symbols are the vertical ones (`_v`), which fit the downward layout.
 - The pins of a box have the pin ID, which is what the code uses, and the name, which is what the
   symbol shows.
@@ -160,7 +172,7 @@ written as cells, and the reasons.
 The tests compare the JSON with golden files (`tests/golden/*_schematic.json`); they do not need
 Node. `cargo xtask schematic` draws the goldens and the drawings of `examples/sensor_frontend/`
 (the board, and `bias`, `preamp` and `filter` alone) with both renderers into
-`target/schematic/<name>.<renderer>.svg`, with the skins changed as below
+`target/schematic/<name>.<renderer>.svg`, with the skins changed by `cargo cuprite skin`
 (`target/schematic/<renderer>_skin.svg`). The renderers validate the JSON against their schema
 (`lib/yosys.schema.json5`), so the task catches output they would reject; it cannot catch a
 dropped port (section 2), so look at the drawings after changing the output. It finds the skins
@@ -192,8 +204,8 @@ Of 150 random netlists of 3 to 9 symbols and boxes:
 | netlistsvg 1.0.2 | `"4"` or `"0"` | 107 | 43 `ClassCastException` |
 
 The drawings without the compaction were as wide and 9 % higher (median; sensor_frontend 23 %). So
-the guide ([`doc/schematic.md`](../schematic.md#2-drawing-the-svg) section 2) changes the skin from
-the start, and `cargo xtask schematic` does the same. The pins of boxes stay on both sides, which
+`cargo cuprite skin` ([`doc/schematic.md`](../schematic.md#2-drawing-the-svg) section 2) turns it off
+from the start, and `cargo xtask schematic` runs the same command. The pins of boxes stay on both sides, which
 removed most crossings (section 3).
 
 netlist2svg 1.2.1 also fails on some layouts with `Error: Points must be orthogonal` (from

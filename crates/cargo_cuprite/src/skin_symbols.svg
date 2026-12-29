@@ -1,0 +1,28 @@
+
+<!-- MOSFETs, added by `cargo cuprite skin` for cuprite_wire -->
+<g s:type="q_nmos" s:width="36" s:height="40" transform="translate(150,350)">
+  <s:alias val="q_nmos"/>
+  <text x="41" y="24" s:attribute="ref" class="$cell_id">X1</text>
+  <path d="M8,10 V30 M12,7 V15 M12,16.5 V23.5 M12,25 V33" class="symbol $cell_id"/>
+  <path d="M0,20 H8 M12,11 H24 M12,29 H24 M24,0 V11 M24,40 V29 M12,20 H24 V29 M24,5 H32 V35 H24" class="$cell_id"/>
+  <path d="m12,20 7,-3 v6 z" style="fill:#000000" class="$cell_id"/>
+  <path d="M28,23 H36 L32,17 Z" style="fill:#000000" class="$cell_id"/>
+  <path d="M28,17 H36" class="$cell_id"/>
+  <g s:x="24" s:y="0" s:pid="D" s:position="top"/>
+  <g s:x="0" s:y="20" s:pid="G" s:position="left"/>
+  <g s:x="24" s:y="40" s:pid="S" s:position="bottom"/>
+</g>
+
+<g s:type="q_pmos" s:width="36" s:height="40" transform="translate(200,350)">
+  <s:alias val="q_pmos"/>
+  <text x="41" y="24" s:attribute="ref" class="$cell_id">X1</text>
+  <path d="M8,10 V30 M12,7 V15 M12,16.5 V23.5 M12,25 V33" class="symbol $cell_id"/>
+  <path d="M0,20 H8 M12,11 H24 M12,29 H24 M24,0 V11 M24,40 V29 M12,20 H24 V11 M24,5 H32 V35 H24" class="$cell_id"/>
+  <path d="m22,20 -7,-3 v6 z" style="fill:#000000" class="$cell_id"/>
+  <path d="M28,23 H36 L32,17 Z" style="fill:#000000" class="$cell_id"/>
+  <path d="M28,17 H36" class="$cell_id"/>
+  <g s:x="24" s:y="0" s:pid="S" s:position="top"/>
+  <g s:x="0" s:y="20" s:pid="G" s:position="left"/>
+  <g s:x="24" s:y="40" s:pid="D" s:position="bottom"/>
+</g>
+<!-- MOSFETs -->
