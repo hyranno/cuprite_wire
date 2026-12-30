@@ -16,7 +16,7 @@ use crate::{
     error::{CircuitError, CircuitErrorKind},
     naming::{
         AUTO_NAME_SEPARATOR, HierPath, NetLabel, NodeLabel, check_instance_name, check_label_name,
-        check_ref_prefix,
+        check_net_class_name, check_ref_prefix,
     },
     parts::{Part, PartInstance, PinType},
     subcircuit::{
@@ -66,6 +66,8 @@ pub(crate) struct NodeInfo {
     /// Simulation aliases attached to the node (including those attached inside subcircuits),
     /// as local labels.
     pub(crate) sim_aliases: Vec<NodeLabel>,
+    /// The net classes given to the node (including those given inside subcircuits).
+    pub(crate) net_classes: Vec<NodeClass>,
     /// The interface values of the subcircuit instances (inside this circuit) the node is
     /// connected to as an interface node.
     pub(crate) interface_ports: Vec<InterfacePort>,
@@ -80,9 +82,18 @@ impl NodeInfo {
             allowances: Vec::new(),
             connections: Vec::new(),
             sim_aliases: Vec::new(),
+            net_classes: Vec::new(),
             interface_ports: Vec::new(),
         }
     }
+}
+
+/// A net class given to a node ([`CircuitBuilder::net_class`]).
+#[derive(Debug, Clone)]
+pub(crate) struct NodeClass {
+    pub(crate) name: String,
+    /// Where it was given.
+    pub(crate) trace: Trace,
 }
 
 /// Nodes carry their creation location and labels, and edges carry the location where they were
@@ -396,6 +407,43 @@ impl<B> CircuitBuilder<B> {
         self.nets[node]
             .sim_aliases
             .push(NodeLabel::new(NetLabel::local(alias), trace));
+    }
+
+    /// Gives the net containing `node` the net class `class` of the KiCad project, which has the width of the
+    /// tracks, the clearance and so on. Like a label, it can be given inside a subcircuit. A net can have
+    /// several classes, as in KiCad.
+    ///
+    /// KiCad does not take the class from the netlist: the project (`.kicad_pro`) of the board must give it to
+    /// the net too, with a pattern. `cargo cuprite check-board` warns if it does not, and prints the pattern. See
+    /// [Net classes](https://github.com/hyranno/cuprite_wire/blob/main/doc/pcbnew.md#41-net-classes).
+    ///
+    /// ```
+    /// # use cuprite_wire::{circuit::CircuitBuilder, naming::NetLabel};
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let vbus = c.add_node();
+    /// const H_PWR: &str = "H_PWR";
+    ///
+    /// c.label(vbus, NetLabel::global("VBUS"));
+    /// c.net_class(vbus, H_PWR);
+    /// ```
+    ///
+    /// The netlist conversion reports a name that is empty, `Default` (the class every net has) or contains a
+    /// comma ([`CircuitErrorKind::InvalidName`]), and warns of a class on a net without part pins
+    /// ([`CircuitWarningKind::NetClassWithoutPins`]).
+    ///
+    /// [`CircuitWarningKind::NetClassWithoutPins`]: crate::error::CircuitWarningKind::NetClassWithoutPins
+    #[track_caller]
+    pub fn net_class(&mut self, node: Node, class: impl Into<String>) {
+        let location = Location::caller();
+        let trace = Trace::new(location);
+        let name = class.into();
+        let is_valid = check_name(&name, check_net_class_name, &trace, &mut self.errors);
+        let Some(node) = self.index_of(node, location) else {
+            return;
+        };
+        if is_valid {
+            self.nets[node].net_classes.push(NodeClass { name, trace });
+        }
     }
 
     /// Marks the net containing `node` as intentionally unconnected (KiCad's no-connect flag).

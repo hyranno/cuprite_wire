@@ -1408,6 +1408,10 @@ Not checked:
   - The patterns of the net classes in the `.kicad_pro` beside the board are compared with the nets, as after
     a change of an instance name one may be for none, and its clearances and widths are no longer checked. It is
     a warning, as a pattern may be there for later. The board itself does not have the patterns.
+  - The net classes of the netlist (`CircuitBuilder::net_class`) are compared with those the project gives, as
+    pcbnew skips the ones in the netlist. A net without a class in the netlist is not compared: many set the
+    classes only in the project. The project is not rewritten, as KiCad overwrites it while it is open; the
+    warning has the pattern to copy. A pattern that this program cannot read may match, and gives no warning.
   - There is no command that rewrites the paths and net names of a board after such a change: an import by
     reference does it, and the zones follow.
   - Written differently by KiCad without a difference: `~` for an empty field, and the net of an unconnected

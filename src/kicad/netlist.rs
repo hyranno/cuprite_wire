@@ -44,6 +44,8 @@ pub(super) struct KicadComponent {
 struct KicadNet {
     code: usize,
     name: String,
+    /// Those other than `Default`.
+    classes: Vec<String>,
     nodes: Vec<KicadNode>,
 }
 
@@ -182,6 +184,7 @@ impl Netlist {
         KicadNet {
             code,
             name: net.name.clone(),
+            classes: net.net_classes.clone(),
             nodes,
         }
     }
@@ -424,10 +427,15 @@ impl KicadComponent {
 
 impl KicadNet {
     fn to_sexpr(&self) -> SExpr {
+        // KiCad writes several in the order of their priority, which only the project has, then of their names.
+        let class = match self.classes.as_slice() {
+            [] => "Default".to_string(),
+            classes => classes.join(","),
+        };
         let mut items = vec![
             SExpr::kv("code", self.code.to_string()),
             SExpr::kv("name", &self.name),
-            SExpr::kv("class", "Default"),
+            SExpr::kv("class", class),
         ];
         items.extend(self.nodes.iter().map(|node| {
             let mut node_items = vec![
@@ -516,6 +524,38 @@ mod tests {
              (description \"A part\")\n"
         ));
         assert_eq!(text.matches("(datasheet").count(), 1);
+    }
+
+    /// A net has the classes given on any of its nodes, also those inside subcircuits.
+    #[test]
+    fn test_net_classes() {
+        #[derive(Debug, Clone)]
+        struct Inner;
+        impl SubcircuitGenerator for Inner {
+            type Options = ();
+            type Interface = [Node; 2];
+            type ProbePoints = ();
+
+            fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, interface: [Node; 2]) {
+                let r = c.instantiate_part(Resistor("1k"));
+                c.net_class(r["1"], "H_PWR");
+                c.connect(r["1"], interface[0]);
+                c.connect(r["2"], interface[1]);
+            }
+        }
+        let mut circuit = CircuitBuilder::new();
+        let inner = circuit.instantiate_subcircuit(Inner);
+        let load = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(load["1"], inner[0]);
+        circuit.label(inner[0], NetLabel::global("VBUS"));
+        circuit.label(load["2"], NetLabel::global("GND"));
+        for class in ["USB", "H_PWR", "24V"] {
+            circuit.net_class(load["1"], class);
+        }
+        let text = export(&circuit).to_string();
+        assert!(text.contains("(name \"VBUS\")\n      (class \"24V,H_PWR,USB\")"));
+        assert!(text.contains("(name \"GND\")\n      (class \"Default\")"));
+        assert_eq!(text.matches("(class \"Default\")").count(), 2);
     }
 
     #[test]

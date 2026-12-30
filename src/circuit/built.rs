@@ -10,7 +10,7 @@ use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 #[cfg(doc)]
 use super::CircuitBuilder;
 use super::{
-    NetGraph, Node, NodeInfo, NodeOwners, References, references::number_parts,
+    NetGraph, Node, NodeClass, NodeInfo, NodeOwners, References, references::number_parts,
     shared::UnitPlacement,
 };
 use crate::{
@@ -139,6 +139,12 @@ impl Outward<'_> {
                 .map(|trace| trace.prepended(self.location))
                 .collect(),
             sim_aliases: node.sim_aliases.iter().map(|l| self.label(l)).collect(),
+            net_classes: (node.net_classes.iter())
+                .map(|class| NodeClass {
+                    name: class.name.clone(),
+                    trace: class.trace.prepended(self.location),
+                })
+                .collect(),
             interface_ports: (node.interface_ports.iter())
                 .map(|port| self.interface_port(port))
                 .collect(),
@@ -259,6 +265,7 @@ impl ExpandedCircuit {
                     outer.labels.extend(inner.labels);
                     outer.marks.extend(inner.marks);
                     outer.sim_aliases.extend(inner.sim_aliases);
+                    outer.net_classes.extend(inner.net_classes);
                     outer.interface_ports.extend(inner.interface_ports);
                     merged_node
                 }

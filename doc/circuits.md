@@ -459,7 +459,7 @@ and a misspelled name is a compile error. The same places take strings, for the 
 | a pin of a co-simulated device | a constant in the model, a field in the circuit: `Mcu::PWM`, `mcu.pwm` ([`cosimulation.md`](cosimulation.md#11-the-pins-of-a-device) section 1.1) | devices whose pins are known only at run time |
 | a parameter of a SPICE model | a constant: `OpAmpSot23::PARAM_VOS` ([`spice_part_macro.md`](spice_part_macro.md#1-options) section 1) | parameters of other elements (`"tc1"` of a resistor), of a `Behavioral`, and those a deferred library does not list in `params` |
 
-Labels, instance names and the metrics of `limits` are strings: they are the names you give. A `Variation` is
+Labels, net classes, instance names and the metrics of `limits` are strings: they are the names you give. A `Variation` is
 keyed by the instance path.
 
 ## 4. Instance names
@@ -568,6 +568,10 @@ the snapshot is updated.
 - A labeled net without any part pin is not written and gives a `LabelOnlyNet` warning.
 - Two different nets with the same name are an error (`DuplicateNetName`).
 
+`circuit.net_class(node, "H_PWR")` gives the net a net class of the KiCad project, for the width of its tracks
+and its clearance, also from inside a subcircuit. The class must be in the project of the board too
+([`pcbnew.md`](pcbnew.md#41-net-classes) section 4.1). It has no effect on the simulation, ERC and schematics.
+
 SPICE node names are derived from these names
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#4-node-names-and-ground) section 4).
 
@@ -586,7 +590,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 
 | Error | Cause |
 |---|---|
-| `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
+| `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a net class (`net_class`) that is empty, `Default`, or contains `,` or a control character; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `InvalidFootprint` | a text given to `with_footprint` that is not `Library:Name` |
 | `InvalidReference` | a reference given to `with_ref` that is not the reference prefix of the part followed by a number, without leading zeros (section 4.1) |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
@@ -611,7 +615,8 @@ Errors specific to a format are listed in
 [`kicad_netlist_usage.md`](kicad_netlist_usage.md#5-errors) section 5 and
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2.
 
-Warnings (`MultipleNetNames`, `LabelOnlyNet`, and those of section 4.1) are kept in
+Warnings (`MultipleNetNames`, `LabelOnlyNet`, `NetClassWithoutPins` for a net class on a net without part
+pins and labels, and those of section 4.1) are kept in
 `Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!`
 (target `cuprite_wire::error`); nothing is printed unless the program installs a logger such as
 `env_logger`. When a conversion fails, `CircuitErrors` keeps

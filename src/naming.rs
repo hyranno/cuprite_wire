@@ -291,6 +291,22 @@ pub(crate) fn check_label_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Checks the name of a net class. KiCad writes several classes of a net with commas between them, and every
+/// net has the class `Default`.
+pub(crate) fn check_net_class_name(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() {
+        Err("net classes must not be empty")
+    } else if name.contains(char::is_control) {
+        Err(CONTROL_CHARACTER)
+    } else if name.contains(',') {
+        Err("a net class must not contain `,`, which separates the classes of a net")
+    } else if name == "Default" {
+        Err("every net has the net class `Default`; leave it out")
+    } else {
+        Ok(())
+    }
+}
+
 /// The last path segment of a type name without generic arguments
 /// (`my_crate::amp::OpAmpStage<f64>` -> `OpAmpStage`).
 pub(crate) fn short_type_name<T: ?Sized>() -> String {

@@ -215,7 +215,7 @@ Skipped by pcbnew. Not needed.
 |---|---|---|
 | `code` | required | Integer >= 1. Nets with code <= 0 are ignored. Must be unique within the file. |
 | `name` | recommended | Net name. If empty, pcbnew assigns a placeholder `N-00000<code>`. |
-| `class` | optional | Net class name. **Skipped by the pcbnew 9 netlist reader** (net classes are determined by pattern assignments in the project settings `.kicad_pro`). We emit `"Default"` for compatibility. |
+| `class` | optional | The net classes, separated by commas (6.4). **Skipped by the netlist reader of pcbnew 9 and 10** (net classes are determined by pattern assignments in the project settings `.kicad_pro`). `"Default"` for a net without one. |
 | `node` | one or more | A connected pin. |
 
 Children of `node`:
@@ -333,6 +333,32 @@ The KiCad 10 libraries have no hidden `power_in` pins outside power symbols (cou
 `symbols/*.kicad_sym`, `extends` resolved; KLC forbids them), and the pins of their power symbols
 (`(power)`) are not hidden. Older and third-party libraries still have them. `kicad_part!` gives
 such a part `Part::global_labels`, a global label on each of these pins.
+
+### 6.4 Net classes
+
+Observed with KiCad 10.0.8: `kicad-cli sch export netlist` on a hand-written schematic with net class directives
+(`netclass_flag`) on its wires and patterns in its `.kicad_pro`, and `GetEffectiveNetClass` on a board loaded
+with such a project ([`verifying.md`](verifying.md#2-footprints-and-pads) section 2). In the project, `HIGH` had
+the priority 1, `AA` and `ZZ` 3, and `LOW` 5:
+
+| Net | `class` |
+|---|---|
+| directives `ZZ` and `AA` | `AA,ZZ` |
+| directives `LOW` and `HIGH` | `HIGH,LOW` |
+| directive `AA`, pattern for `HIGH` | `HIGH,AA` |
+| two patterns, for `AA` and `LOW` | `AA,LOW` |
+| directive or pattern for a class that the project does not have | `NOPE,Default` |
+| directive `Default` | `Default` |
+
+- A net has all the classes of its directives and of **every** pattern that matches it, by priority and then by
+  name. A rule is taken from the first of them that has it.
+- `Default` is added where the others do not have every rule, or where it is given too.
+- `netclass_assignments` of the `.kicad_pro`, which Eeschema writes for the directives, gives classes to nets by
+  name (`"/ONE": ["AA"]`). pcbnew uses it together with the patterns. A text instead of the list is read too.
+- An import of a netlist with other classes into pcbnew changes nothing in the board or its project
+  (`tools/check_netlist_import.py --keep`).
+
+cuprite_wire writes the classes sorted by name, as it does not know the priorities.
 
 ## 7. Minimal form
 

@@ -95,7 +95,7 @@ with the netlists of `kicad-cli sch export netlist`, and look at each difference
 
 It also looks for net classes whose pattern is for no net. The cases of `test_matches` in
 `crates/cargo_cuprite/src/net_classes.rs` give the same result in KiCad 10, except that a pattern the
-Rust crate `regex` cannot read (`(?!...)`) counts as one that may match. To ask KiCad about a pattern
+Rust crate `regex` cannot read (`(?!...)`) counts as one that may match (`Match::Maybe`). To ask KiCad about a pattern
 (one for each run of Python: a new `BOARD()` still has the patterns set before):
 
 ```python

@@ -87,7 +87,8 @@ note in [`circuits.md`](circuits.md#4-instance-names) section 4.
   Components are written subcircuit instance by subcircuit instance, as Eeschema writes them sheet by
   sheet in page order: the root first, then each instance followed by the ones inside it, in
   instantiation order. In each, they are sorted by reference in natural order (`R2` before `R10`).
-- `nets`: `code` (from 1), `name`, `class` (`"Default"`), and `node`s with `ref`, `pin` (the
+- `nets`: `code` (from 1), `name`, `class` (those given with `circuit.net_class`, separated by commas,
+  or `"Default"`; [`pcbnew.md`](pcbnew.md#41-net-classes) section 4.1), and `node`s with `ref`, `pin` (the
   footprint pad number), `pinfunction` (if the pin has a name) and `pintype` (with the suffix
   `+no_connect` for the only pin of a net marked with `circuit.no_connect`, as KiCad writes a pin
   with a no-connect flag; pcbnew then does not report the pad as unconnected). Nets are sorted by
