@@ -610,6 +610,17 @@ Verified with ngspice 44.2:
   each source by the inverse squared gain at the point. Reproduce with `V1 in 0 DC 0 AC 1`,
   `R1 in out 1k`, `C1 out 0 1n` and `noise v(out) V1 dec 2 1 1Meg` (`onoise_total` 1.874e-6, below
   the kT/C of 2.035e-6 since the band stops at 1 MHz).
+- With a last argument `<pts_per_summary>`, the density curves also have the noise of each element at the
+  output, `onoise_r1`, `onoise_rb:r1`, `onoise_q.xu1.q3` for one in a subcircuit, at every
+  `<pts_per_summary>`th frequency only, so 1 keeps all of them. Of an element with several
+  sources of noise there is one more vector for each (`onoise_r1_thermal`, `onoise_r1_1overf`,
+  `onoise_q1_ic`). The squares of the vectors of the elements add up to that of `onoise_spectrum`.
+  - Elements without noise (capacitors, ideal sources) have no vector. `wrdata` with the name of a
+    vector that does not exist writes no file, so the names must be known first; `wrdata <file> all`
+    writes every vector, with the names in the header (and `frequency` twice).
+  - The names do not tell a source of noise from an element: `R1` and `R1_thermal` give two
+    vectors `onoise_r1_thermal`. The names of the elements are in `listing e`, also those inside
+    the models.
 
 ### 6.7 Elements and device parameters
 

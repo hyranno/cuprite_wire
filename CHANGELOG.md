@@ -34,6 +34,9 @@ break the API).
   `"/bias/DIVIDER"`. The points are in no netlist and not in ERC, and nothing can be connected to them.
 - `spice::analysis::AnyNet` holds a node, a probe point or the name of a net, for one list with all of them, such as
   a table of initial conditions.
+- `Noise::by_part` also records the noise of each part: `NoiseByPartResult::contributions` lists the RMS noise at the
+  output and the share of each part within a band, the largest first, and `contribution(&r1, band)` gives that of
+  one part.
 
 ### Changed
 

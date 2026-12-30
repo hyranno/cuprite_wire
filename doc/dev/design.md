@@ -224,6 +224,14 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 - `Noise` takes no probes: ngspice gives the density of the one output and of the input only.
   `NoiseResult` integrates the densities in Rust instead of reading `onoise_total`, so any band can
   be integrated without another run and the result stays on the path of `wrdata`.
+- `Noise::by_part` returns another analysis with another result, rather than a flag of `Noise`: asking a
+  result for the parts that the analysis did not record is a compile error. It is not the default,
+  since the output grows with the number of elements, also of those in the models. The vectors are
+  told apart by the names of the elements in the listing of the expanded circuit
+  ([`spice_netlist_format.md`](spice_netlist_format.md#66-noise) section 6.6), not by the suffixes of
+  the sources of noise, which differ between the models and the versions of ngspice. The sum over the
+  elements is compared with the noise of the output, so that a vector that was not recognized is an
+  error and not a part that is missing.
 - The `Analysis` trait is sealed: the identity, the command and the reading of the columns are
   internal, and new analyses are added in the crate.
 - `Probe::expression()` gives the ngspice expression (`v("/OUT")`, `v("/IN")-v("/OUT")`, `i(V1)`)

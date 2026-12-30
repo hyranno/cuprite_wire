@@ -126,7 +126,7 @@ pub struct SpiceNetlist {
     nodes: BTreeMap<String, String>,
     /// The element names of each component with elements, keyed by its instance path
     /// ([`Component::instance_path`]).
-    instances: BTreeMap<String, Vec<String>>,
+    instances: Arc<BTreeMap<String, Vec<String>>>,
     /// The values with a tolerance, sorted by the instance path.
     tolerances: Vec<TolerancedValue>,
     /// The components with elements, sorted by the instance path.
@@ -155,6 +155,27 @@ pub(crate) struct SimulatedPart {
     /// The SPICE nodes of the pins that its elements do not have, without those that no element uses.
     pub(crate) unmodeled_nodes: Vec<String>,
     pub(crate) trace: Trace,
+}
+
+/// The parts of the elements of a [`SpiceNetlist`], for the results of its runs.
+#[derive(Debug, Clone)]
+pub(crate) struct ElementOwners {
+    /// [`SpiceNetlist::instances`].
+    instances: Arc<BTreeMap<String, Vec<String>>>,
+    pub(crate) circuit_nodes: Uncompared<Arc<CircuitNodes>>,
+}
+
+impl ElementOwners {
+    /// The instance path of the part that `element`, as ngspice names it, belongs to: one of its
+    /// elements (`r1`), or an element inside its model (`q.xu1.q3`).
+    pub(crate) fn instance_of(&self, element: &str) -> Option<&str> {
+        (self.instances.iter())
+            .flat_map(|(instance, elements)| elements.iter().map(move |e| (instance, e)))
+            .filter(|(_, name)| location::belongs_to(element, name))
+            // The name of an element may have a `.`: of `XU1` and `XU1.A`, take the one that says more.
+            .max_by_key(|(_, name)| name.len())
+            .map(|(instance, _)| instance.as_str())
+    }
 }
 
 /// An element of a [`SimulatedPart`].
@@ -608,7 +629,7 @@ impl Netlist {
                     .collect(),
                 elements: elements.lines,
                 nodes,
-                instances,
+                instances: Arc::new(instances),
                 tolerances,
                 parts,
                 warnings,
@@ -963,6 +984,14 @@ impl SpiceNetlist {
     /// The nets and the parts of the nodes of the circuit.
     pub(crate) fn circuit_nodes(&self) -> &Uncompared<Arc<CircuitNodes>> {
         &self.circuit_nodes
+    }
+
+    /// The parts of the elements.
+    pub(crate) fn element_owners(&self) -> ElementOwners {
+        ElementOwners {
+            instances: Arc::clone(&self.instances),
+            circuit_nodes: self.circuit_nodes.clone(),
+        }
     }
 
     /// The name `part` is given by, or its instance path.

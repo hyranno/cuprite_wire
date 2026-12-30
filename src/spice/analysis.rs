@@ -29,7 +29,7 @@ mod result;
 pub use complex::Complex;
 pub(crate) use complex::continuous_phase;
 pub use net::{AnyNet, NetRef};
-pub use noise::{Noise, NoiseResult};
+pub use noise::{Noise, NoiseByPart, NoiseByPartResult, NoiseContribution, NoiseResult};
 pub(crate) use part::sealed::{Given, Sealed as GivenPart};
 pub use part::{PartRef, SourceRef, VoltageSourceRef};
 pub use probe::{Probe, ProbeError, Source};
@@ -38,7 +38,7 @@ pub use result::{AcResult, OpResult, SweepResult};
 
 #[cfg(doc)]
 use crate::spice::SpiceDeck;
-use crate::spice::spice_number;
+use crate::spice::{Simulation, Table, spice_number};
 
 /// A new identity of an analysis, which [`SpiceDeck::analysis`] records with its output file.
 fn next_id() -> u64 {
@@ -49,7 +49,7 @@ fn next_id() -> u64 {
 mod sealed {
     use std::fmt::Write;
 
-    use crate::spice::analysis::Probe;
+    use crate::spice::{Simulation, Table, analysis::Probe};
 
     pub trait Sealed {
         /// Changes whenever the analysis changes, so that a result is read only for the analysis
@@ -98,9 +98,13 @@ mod sealed {
         fn column_count(&self) -> usize {
             1 + self.probes().len() * if self.complex() { 2 } else { 1 }
         }
-        /// The result from the columns written by `wrdata`: the scale and one column per probe
-        /// (two for complex vectors).
-        fn read(&self, columns: Vec<Vec<f64>>) -> <Self as super::Analysis>::Output
+        /// The result from what `wrdata` wrote in the run `sim`: the scale and one column per
+        /// probe (two for complex vectors), or why it cannot be read.
+        fn read(
+            &self,
+            table: Table,
+            sim: &Simulation,
+        ) -> Result<<Self as super::Analysis>::Output, String>
         where
             Self: super::Analysis + Sized;
     }
@@ -190,12 +194,13 @@ impl sealed::Sealed for Op {
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> OpResult {
+    fn read(&self, table: Table, _: &Simulation) -> Result<OpResult, String> {
+        let columns = table.into_columns(self.column_count())?;
         // `wrdata` writes the first vector of the plot as the scale of `op`.
-        OpResult {
+        Ok(OpResult {
             probes: self.probes.probes.clone(),
             values: columns.into_iter().skip(1).map(|c| c[0]).collect(),
-        }
+        })
     }
 }
 
@@ -316,10 +321,12 @@ impl sealed::Sealed for Tran {
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> SweepResult {
+    fn read(&self, table: Table, _: &Simulation) -> Result<SweepResult, String> {
+        let columns = table.into_columns(self.column_count())?;
         let from_zero = self.start.unwrap_or(0.0) == 0.0;
-        SweepResult::new(SweepScale::Time, self.probes.probes.clone(), columns)
-            .starting_with_uic(self.uic && from_zero)
+        let probes = self.probes.probes.clone();
+        Ok(SweepResult::new(SweepScale::Time, probes, columns)
+            .starting_with_uic(self.uic && from_zero))
     }
 }
 
@@ -387,8 +394,10 @@ impl sealed::Sealed for Dc {
     fn probes(&self) -> &[Probe] {
         &self.probes.probes
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> SweepResult {
-        SweepResult::new(SweepScale::SourceValue, self.probes.probes.clone(), columns)
+    fn read(&self, table: Table, _: &Simulation) -> Result<SweepResult, String> {
+        let columns = table.into_columns(self.column_count())?;
+        let probes = self.probes.probes.clone();
+        Ok(SweepResult::new(SweepScale::SourceValue, probes, columns))
     }
 }
 
@@ -515,7 +524,8 @@ impl sealed::Sealed for Ac {
     fn complex(&self) -> bool {
         true
     }
-    fn read(&self, mut columns: Vec<Vec<f64>>) -> AcResult {
+    fn read(&self, table: Table, _: &Simulation) -> Result<AcResult, String> {
+        let mut columns = table.into_columns(self.column_count())?;
         if self.sweep.is_two_points() {
             // One row if the start and the stop are the same.
             for column in columns.iter_mut().filter(|column| column.len() == 3) {
@@ -545,7 +555,7 @@ impl sealed::Sealed for Ac {
                 self.command()
             );
         }
-        result
+        Ok(result)
     }
 }
 
