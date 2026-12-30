@@ -42,6 +42,7 @@ struct LoadBoard;
 impl SubcircuitGenerator for LoadBoard {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
         let r = circuit.instantiate_part(Resistor("4"));
@@ -102,6 +103,7 @@ fn elements_on_boards(simulator: &dyn Simulator) {
     impl SubcircuitGenerator for SupplyBoard {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [out, gnd]: [Node; 2]) {
             let v = c.instantiate_part(Named("v", IndependentSource::voltage(8.0).with_ac(1.0)));
             let r = c.instantiate_part(Named("r", Resistor("4")));

@@ -49,6 +49,7 @@ struct FollowerPorts<T = Node> {
 impl SubcircuitGenerator for Follower {
     type Options = ();
     type Interface = FollowerPorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -240,6 +241,7 @@ struct IsolatedGroundsPorts<T = Node> {
 impl SubcircuitGenerator for IsolatedGrounds {
     type Options = ();
     type Interface = IsolatedGroundsPorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -407,6 +409,7 @@ struct OpenResistor;
 impl SubcircuitGenerator for OpenResistor {
     type Options = ();
     type Interface = [Node; 1];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -821,6 +824,7 @@ struct ComparatorChannelPorts<T = Node> {
 impl SubcircuitGenerator for ComparatorChannel {
     type Options = ();
     type Interface = ComparatorChannelPorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: ComparatorChannelPorts) {
         let u = c.place_unit(&self.comparator, self.unit);
@@ -910,6 +914,7 @@ struct TwoChannels(SharedPart);
 impl SubcircuitGenerator for TwoChannels {
     type Options = ();
     type Interface = [Node; 3];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [a, b, out]: [Node; 3]) {
         for (unit, input) in [(1, a), (2, b)] {
@@ -954,6 +959,7 @@ struct TwoGroundPins {
 impl SubcircuitGenerator for TwoGroundPins {
     type Options = ();
     type Interface = [Node; 3];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vcc, gnd, gnd2]: [Node; 3]) {
         let r = c.instantiate_part(Resistor0603::new("1k"));
@@ -1136,6 +1142,7 @@ struct GroundedUnit(SharedPart);
 impl SubcircuitGenerator for GroundedUnit {
     type Options = ();
     type Interface = [Node; 1];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
         let u = c.place_unit(&self.0, 1);
@@ -1441,6 +1448,7 @@ fn test_nested_ports() {
     impl SubcircuitGenerator for Nested {
         type Options = ();
         type Interface = NestedPorts;
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: NestedPorts) {
             let inner = circuit.instantiate_subcircuit(IsolatedGrounds);

@@ -231,6 +231,7 @@ mod tests {
     impl SubcircuitGenerator for Board {
         type Options = ();
         type Interface = [Node; 3];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 3]) {
             let star = c.add_node();

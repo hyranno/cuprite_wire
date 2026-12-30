@@ -126,6 +126,7 @@ struct AliasedDivider;
 impl crate::subcircuit::SubcircuitGenerator for AliasedDivider {
     type Options = ();
     type Interface = [crate::circuit::Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -426,6 +427,7 @@ fn test_element_names_on_boards() {
     impl SubcircuitGenerator for Board {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, _: [Node; 0]) {
             let r = circuit.instantiate_part(Resistor("1k"));
             circuit.label(r["1"], NetLabel::local("A"));

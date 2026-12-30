@@ -285,12 +285,13 @@ impl<B> CircuitBuilder<B> {
             nets,
             placements,
             boards: Vec::new(),
+            probe_points: HashMap::new(),
             errors,
         };
 
         for instance in subcircuits {
-            let (subcircuit, interface) = instance.generator.generate(options, instance.location);
-            expanded.merge(subcircuit, &interface, &instance);
+            let subcircuit = instance.generator.generate(options, instance.location);
+            expanded.merge(subcircuit, &instance);
         }
         // The units of the shared parts of this circuit can only be placed in it or in the
         // subcircuits inside it, all merged now.
@@ -321,7 +322,7 @@ impl<B> CircuitBuilder<B> {
     /// [`CircuitErrorKind::ForeignNode`] at `location`) if another builder created it. The nodes
     /// a builder had when it was cloned belong to both the builder and the clone; nodes created
     /// afterwards belong to only one of them.
-    fn index_of(&mut self, node: Node, location: Loc) -> Option<NodeIndex> {
+    pub(crate) fn index_of(&mut self, node: Node, location: Loc) -> Option<NodeIndex> {
         let owned = node.builder == self.id
             || self
                 .ancestors
@@ -528,6 +529,18 @@ impl<B> CircuitBuilder<B> {
         self.add_subcircuit(subcircuit, false, Location::caller())
     }
 
+    /// Instantiates a subcircuit like [`instantiate_subcircuit`](Self::instantiate_subcircuit), and
+    /// returns its points to probe ([`ProbePoint`]) besides its interface.
+    ///
+    /// [`ProbePoint`]: crate::subcircuit::ProbePoint
+    #[track_caller]
+    pub fn instantiate_probed<S: IntoSubcircuit<B>>(
+        &mut self,
+        subcircuit: S,
+    ) -> (S::Interface, S::ProbePoints) {
+        self.add_probed(subcircuit, false, Location::caller())
+    }
+
     /// Instantiates a subcircuit as a board of its own, in a circuit of several boards, and
     /// returns its interface like [`instantiate_subcircuit`](Self::instantiate_subcircuit).
     ///
@@ -561,6 +574,7 @@ impl<B> CircuitBuilder<B> {
     /// impl SubcircuitGenerator for Load {
     ///     type Options = ();
     ///     type Interface = [Node; 2];
+    ///     type ProbePoints = ();
     ///
     ///     fn construct_subcircuit(
     ///         &self,
@@ -589,6 +603,33 @@ impl<B> CircuitBuilder<B> {
         self.add_subcircuit(board, true, Location::caller())
     }
 
+    /// Instantiates a board like [`instantiate_board`](Self::instantiate_board), and returns its
+    /// points to probe ([`ProbePoint`]) besides its interface.
+    ///
+    /// [`ProbePoint`]: crate::subcircuit::ProbePoint
+    #[track_caller]
+    pub fn instantiate_probed_board<S: IntoSubcircuit<B>>(
+        &mut self,
+        board: S,
+    ) -> (S::Interface, S::ProbePoints) {
+        self.add_probed(board, true, Location::caller())
+    }
+
+    fn add_probed<S: IntoSubcircuit<B>>(
+        &mut self,
+        subcircuit: S,
+        is_board: bool,
+        location: Loc,
+    ) -> (S::Interface, S::ProbePoints) {
+        let interface = self.add_subcircuit(subcircuit, is_board, location);
+        let points = S::ProbePoints::from_fn(|_| self.add_node_at(location).into());
+        let instance = self.subcircuits.last_mut().expect("just added");
+        instance.probe_points = (points.values().into_iter())
+            .map(|point| point.node().index())
+            .collect();
+        (interface, points)
+    }
+
     fn add_subcircuit<S: IntoSubcircuit<B>>(
         &mut self,
         subcircuit: S,
@@ -615,6 +656,7 @@ impl<B> CircuitBuilder<B> {
             generator: bound.generator,
             interface: interface_nodes(&interface),
             interface_names: S::Interface::names(),
+            probe_points: Vec::new(),
             name,
             is_board,
             location,
@@ -773,6 +815,7 @@ impl<P: IntoPart> IntoPart for Named<'_, P> {
 
 impl<B, S: IntoSubcircuit<B>> IntoSubcircuit<B> for Named<'_, S> {
     type Interface = S::Interface;
+    type ProbePoints = S::ProbePoints;
 
     fn into_named_subcircuit(self) -> (Option<String>, BoundGenerator<B>) {
         (Some(self.0.to_string()), self.1.into_named_subcircuit().1)

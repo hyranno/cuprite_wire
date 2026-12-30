@@ -116,6 +116,7 @@ pub struct BufferedLowPass {
 impl SubcircuitGenerator for BufferedLowPass {
     type Options = ();
     type Interface = Ports;
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: Ports) {
         let r = c.instantiate_part(Named("r", Resistor0603::new(self.r)));

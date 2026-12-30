@@ -563,6 +563,7 @@ mod tests {
     impl SubcircuitGenerator for Inner {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
 
         fn construct_subcircuit(
             &self,
@@ -589,6 +590,7 @@ mod tests {
     impl SubcircuitGenerator for Outer {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
 
         fn construct_subcircuit(
             &self,

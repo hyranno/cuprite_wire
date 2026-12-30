@@ -22,6 +22,7 @@ pub struct Lamp;
 impl SubcircuitGenerator for Lamp {
     type Options = ();
     type Interface = LampPins;
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: LampPins) {
         let j1 = c.instantiate_part(Named("j1", Header1x04::new()));

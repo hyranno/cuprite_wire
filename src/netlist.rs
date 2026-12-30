@@ -545,6 +545,10 @@ impl BuiltCircuit {
             return Err(kept.then_some(PinlessNet { names, marks }));
         }
         nodes.sort();
+        // The nodes that stand for a point on the net.
+        let probe_points = (self.probe_points.iter())
+            .filter(|(_, inner)| group.binary_search(inner).is_ok())
+            .map(|(&outer, _)| outer);
 
         let (name, trace) = match choose_label(&labels) {
             Some(label) => {
@@ -566,6 +570,7 @@ impl BuiltCircuit {
             circuit_nodes: Uncompared(
                 (group.iter().copied())
                     .filter(|node| node.index() < self.node_owners.node_count())
+                    .chain(probe_points)
                     .collect(),
             ),
         })
@@ -993,6 +998,7 @@ mod tests {
     impl SubcircuitGenerator for Divider {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
 
         // Node 0: input (labeled "IN" inside), node 1: output.
         fn construct_subcircuit(

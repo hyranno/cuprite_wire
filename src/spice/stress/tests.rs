@@ -586,6 +586,7 @@ struct RatedStage;
 impl SubcircuitGenerator for RatedStage {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,

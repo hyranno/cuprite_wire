@@ -22,6 +22,7 @@ impl SubcircuitGenerator for Supply {
     type Options = ();
     /// The supply and the ground.
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vout, gnd]: [Node; 2]) {
         let r = c.instantiate_part(Named("r", Resistor0603::new("1k")));
@@ -41,6 +42,7 @@ struct Load;
 impl SubcircuitGenerator for Load {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
         let r = c.instantiate_part(Named("r", Resistor0603::new("2k")));
@@ -171,6 +173,7 @@ struct Nested;
 impl SubcircuitGenerator for Nested {
     type Options = ();
     type Interface = [Node; 0];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
         c.instantiate_subcircuit(Named("inner", Load));
@@ -193,6 +196,7 @@ fn test_global_labels_stay_on_the_board() {
     impl SubcircuitGenerator for Rack {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
             c.instantiate_board(Named("a", Nested));
             c.instantiate_board(Named("b", Nested));
@@ -228,6 +232,7 @@ fn test_label_outside_the_boards_names_the_net() {
     impl SubcircuitGenerator for Bench {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
             c.label(gnd, NetLabel::global("GND"));
         }
@@ -250,6 +255,7 @@ fn test_multiple_names_on_one_board() {
     impl SubcircuitGenerator for TwoNames {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
             let load = c.instantiate_subcircuit(Named("load", Load));
             c.connect(load[0], vin);
@@ -281,6 +287,7 @@ fn test_ground_nets_of_boards() {
     impl SubcircuitGenerator for Ic {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
             let pin = |number, name| KicadPinInfo::new(number, Some(name), PinType::PowerIn);
             let kicad = KicadPartInfo {
@@ -335,6 +342,7 @@ fn test_nested_board() {
     impl SubcircuitGenerator for Outer {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 2]) {
             let inner = c.instantiate_board(Named("inner", Load));
             c.connect(inner[0], ports[0]);
@@ -376,6 +384,7 @@ struct Channel {
 impl SubcircuitGenerator for Channel {
     type Options = ();
     type Interface = [Node; 0];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
         c.place_unit(&self.part, self.unit);
@@ -414,6 +423,7 @@ fn test_shared_part_on_a_board() {
     impl SubcircuitGenerator for Window {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
             let part = c.shared_part(dual_comparator());
             for unit in 1..=2 {
@@ -439,6 +449,7 @@ struct Panel;
 impl SubcircuitGenerator for Panel {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [vin, gnd]: [Node; 2]) {
         let c1 = c.instantiate_part(Capacitor0603::new("100n"));
@@ -507,6 +518,7 @@ fn test_references_of_boards() {
     impl SubcircuitGenerator for Rack {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
             c.instantiate_part(Named("shunt", Resistor0603::new("1m")));
             c.instantiate_board(Named("a/b", Panel));
@@ -610,6 +622,7 @@ fn test_errors_on_a_board() {
     impl SubcircuitGenerator for Twice {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
             c.instantiate_board(Named("inner", Load));
         }
@@ -646,6 +659,7 @@ impl Ports {
 impl SubcircuitGenerator for Ports {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 2]) {
         // Two pins on each, so that the rules about single pins do not apply.
@@ -762,6 +776,7 @@ fn test_pins_of_a_board_port_not_connected() {
     impl SubcircuitGenerator for Grounds {
         type Options = ();
         type Interface = GroundPorts;
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: GroundPorts) {
             for _ in 0..self.0 {
                 let r = c.instantiate_part(Resistor0603::new("1k"));
@@ -823,6 +838,7 @@ fn test_wire_to_a_board_port_without_pins() {
     impl SubcircuitGenerator for Partial {
         type Options = ();
         type Interface = [Node; 3];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 3]) {
             let r = c.instantiate_part(Resistor0603::new("1k"));
             c.connect(r["1"], ports[0]);
@@ -899,6 +915,7 @@ fn test_ports_of_a_board_in_a_subcircuit() {
     impl SubcircuitGenerator for Rack {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: [Node; 2]) {
             let x = c.instantiate_board(Named("x", Ports::new([(0, NetLabel::local("A"))])));
             let inner = c.instantiate_subcircuit(Named("inner", Ports::new([])));
@@ -934,6 +951,7 @@ fn test_no_connect_on_a_board_port() {
     impl SubcircuitGenerator for Aux {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [aux]: [Node; 1]) {
             for _ in 0..self.pins {
                 let r = c.instantiate_part(Resistor0603::new("1k"));

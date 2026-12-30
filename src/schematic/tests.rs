@@ -983,6 +983,7 @@ struct Follower;
 impl SubcircuitGenerator for Follower {
     type Options = ();
     type Interface = FollowerPorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -1172,6 +1173,7 @@ fn test_subcircuit_paths() {
     impl SubcircuitGenerator for Wire {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 2]) {
             circuit.connect(ports[0], ports[1]);
@@ -1207,6 +1209,7 @@ fn test_subcircuit_output_flag() {
     impl SubcircuitGenerator for Buffer {
         type Options = ();
         type Interface = [Node; 2];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 2]) {
             let u = circuit.instantiate_part(OpAmp);
@@ -1259,6 +1262,7 @@ fn test_interface_ports() {
     impl SubcircuitGenerator for Outer {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, ports: [Node; 1]) {
             let inner = circuit.instantiate_subcircuit(Named("inner", Follower));
@@ -1306,6 +1310,7 @@ fn test_supplies_of_boards() {
     impl SubcircuitGenerator for Powered {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [gnd]: [Node; 1]) {
             let r = c.instantiate_part(Named("r", Resistor("1k")));
             c.label(r["1"], NetLabel::global("+5V"));

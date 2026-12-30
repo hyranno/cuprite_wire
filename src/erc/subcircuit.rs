@@ -4,7 +4,7 @@ use super::{ErcReport, ErcSettings};
 use crate::{
     error::CircuitErrors,
     parts::PinType,
-    subcircuit::{Interface, InterfaceWith, SubcircuitGenerator, construct},
+    subcircuit::{Constructed, Interface, InterfaceWith, SubcircuitGenerator, construct},
 };
 
 /// Runs ERC on a subcircuit alone.
@@ -40,7 +40,11 @@ pub fn check_subcircuit<G: SubcircuitGenerator>(
     ports: &InterfaceWith<G, Option<PinType>>,
     settings: &ErcSettings,
 ) -> Result<ErcReport, CircuitErrors> {
-    let (mut circuit, interface) = construct(generator, options, Location::caller());
+    let Constructed {
+        mut circuit,
+        interface,
+        ..
+    } = construct(generator, options, Location::caller());
     let names = <G::Interface as Interface>::names();
     circuit.name_ports(&interface, &names);
     for ((node, name), pin_type) in interface.into_iter().zip(names).zip(ports.values()) {

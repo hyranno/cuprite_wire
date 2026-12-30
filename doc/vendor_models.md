@@ -297,6 +297,7 @@ pub struct Follower<P> {
 impl<P: Part<Pins = Opa189Nodes> + Clone> SubcircuitGenerator for Follower<P> {
     type Options = ();
     type Interface = FollowerPorts;
+    type ProbePoints = ();
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: FollowerPorts) {
         let u = c.instantiate_part(self.op_amp.clone()); // with the fields of an `Opa189`
         // ...

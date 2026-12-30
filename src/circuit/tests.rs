@@ -107,6 +107,7 @@ struct TestSubcircuitGenerator1Pins {
 impl SubcircuitGenerator for TestSubcircuitGenerator1 {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -143,6 +144,7 @@ struct TestSubcircuitGenerator2Pins {
 impl SubcircuitGenerator for TestSubcircuitGenerator2 {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -187,6 +189,7 @@ struct NestedOptionsGenerator;
 impl SubcircuitGenerator for NestedOptionsGenerator {
     type Options = NestedOptions;
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -211,6 +214,7 @@ struct LeafOptionsGenerator;
 impl SubcircuitGenerator for LeafOptionsGenerator {
     type Options = LeafOptions;
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -420,6 +424,7 @@ static TRACED_PART_LINE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
 impl SubcircuitGenerator for TracedSubcircuitGenerator {
     type Options = ();
     type Interface = ();
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -507,6 +512,7 @@ struct LabeledSubcircuitGenerator;
 impl SubcircuitGenerator for LabeledSubcircuitGenerator {
     type Options = ();
     type Interface = [Node; 1];
+    type ProbePoints = ();
 
     // Interface node 0 is labeled "IN" inside; a part pin is labeled "OUT" (local)
     // and "VCC" (global).
@@ -609,6 +615,7 @@ static BAD_NAME_LINES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::n
 impl SubcircuitGenerator for BadNamesGenerator {
     type Options = ();
     type Interface = ();
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -674,6 +681,7 @@ fn test_invalid_ref_prefixes_and_base_names_are_rejected() {
     impl SubcircuitGenerator for Based {
         type Options = ();
         type Interface = ();
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), _: &mut CircuitBuilder<()>, _: ()) {}
         fn base_name(&self) -> String {
             self.0.into()
@@ -708,6 +716,7 @@ struct NamedPartsGenerator {
 impl SubcircuitGenerator for NamedPartsGenerator {
     type Options = ();
     type Interface = ();
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -778,6 +787,7 @@ struct InterfaceGenerator;
 impl SubcircuitGenerator for InterfaceGenerator {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
@@ -800,6 +810,7 @@ fn test_foreign_nodes_are_reported() {
     impl SubcircuitGenerator for UsesOuterNode {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
         fn construct_subcircuit(&self, _: &(), circuit: &mut CircuitBuilder, [inner]: [Node; 1]) {
             circuit.connect(inner, self.0);
             circuit.label(self.0, NetLabel::local("X"));
@@ -915,6 +926,7 @@ struct CrossedGenerator;
 impl SubcircuitGenerator for CrossedGenerator {
     type Options = ();
     type Interface = Crossed;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,

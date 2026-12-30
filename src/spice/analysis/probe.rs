@@ -92,7 +92,8 @@ pub enum ProbeError {
     UnknownNet(String),
     /// The [`Node`](crate::circuit::Node) is of another circuit than the one of the netlist.
     ForeignNode,
-    /// The [`Node`](crate::circuit::Node) is inside a subcircuit of the circuit. Name its net with a label or
+    /// The [`Node`](crate::circuit::Node) is inside a subcircuit of the circuit. Return it from the subcircuit
+    /// as a [`ProbePoint`](crate::subcircuit::ProbePoint), or name its net with a label or
     /// [`CircuitBuilder::sim_alias`](crate::circuit::CircuitBuilder::sim_alias), and give the name.
     NodeInSubcircuit,
     /// The [`Node`](crate::circuit::Node) was added after the circuit was built, or to the original after the clone that
@@ -177,8 +178,9 @@ impl fmt::Display for ProbeError {
             }
             ProbeError::NodeInSubcircuit => write!(
                 f,
-                "the node is inside a subcircuit: name its net with a label or \
-                 `CircuitBuilder::sim_alias`, and give the name, e.g. `/sub/OUT`"
+                "the node is inside a subcircuit: make it one of the `ProbePoints` of the subcircuit, \
+                 or name its net with a label or `CircuitBuilder::sim_alias`, and give the name, \
+                 e.g. `/sub/OUT`"
             ),
             ProbeError::NodeAddedLater => write!(
                 f,

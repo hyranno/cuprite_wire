@@ -40,6 +40,7 @@ pub struct Supply;
 impl SubcircuitGenerator for Supply {
     type Options = ();
     type Interface = SupplyPins;
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, pins: SupplyPins) {
         let j1 = c.instantiate_part(Named("j1", Header1x04::new()));
@@ -88,6 +89,7 @@ struct LampOutput;
 impl SubcircuitGenerator for LampOutput {
     type Options = ();
     type Interface = LampOutputPorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, ports: LampOutputPorts) {
         let j = c.instantiate_part(Named("j", Header1x04::new()));

@@ -28,7 +28,7 @@ mod result;
 
 pub use complex::Complex;
 pub(crate) use complex::continuous_phase;
-pub use net::NetRef;
+pub use net::{AnyNet, NetRef};
 pub use noise::{Noise, NoiseResult};
 pub(crate) use part::sealed::{Given, Sealed as GivenPart};
 pub use part::{PartRef, SourceRef, VoltageSourceRef};

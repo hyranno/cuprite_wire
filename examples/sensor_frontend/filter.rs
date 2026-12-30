@@ -19,6 +19,7 @@ pub struct LowPass;
 impl SubcircuitGenerator for LowPass {
     type Options = ();
     type Interface = StagePorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,
