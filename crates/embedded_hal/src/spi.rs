@@ -189,7 +189,7 @@ impl Board {
     /// An SPI device (`SpiDevice`, with its own chip select) reaching the chip `chip`, whose pins
     /// are those of the [`CosimDevice`](cuprite_wire::spice::cosim::CosimDevice) named `device`,
     /// clocked at `clock` hertz. The clock sets the time an async transaction takes; a blocking
-    /// one takes none.
+    /// one takes none, except in a task of `Board::blocking`.
     /// Several chips may share a device (e.g. a device for a whole analog front end); their
     /// [`SpiChip::step`]s are called in the order of their creation.
     ///
@@ -218,7 +218,8 @@ impl Board {
 
 /// An SPI device of a [`Board`] (`SpiDevice`, and the async `SpiDevice` with the feature
 /// `async`): its transactions go to a chip ([`SpiChip`]). A blocking transaction takes no
-/// simulated time; an async one takes the time of its transfer.
+/// simulated time, except in a task of `Board::blocking`; an async one takes the time of its
+/// transfer.
 #[derive(Debug, Clone)]
 pub struct SpiDeviceHandle {
     pub(crate) handle: Handle,
@@ -254,6 +255,13 @@ impl spi::SpiDevice for SpiDeviceHandle {
     /// the firmware runs.
     #[track_caller]
     fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
+        #[cfg(all(feature = "blocking", not(target_family = "wasm")))]
+        if let Some(result) = self.handle.board().block_on_transfer(
+            async || embedded_hal_async::spi::SpiDevice::transaction(self, operations).await,
+            Ok(()),
+        ) {
+            return result;
+        }
         self.run(operations);
         Ok(())
     }

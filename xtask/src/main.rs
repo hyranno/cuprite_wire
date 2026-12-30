@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 /// The optional features the checks build with (`kicad-libraries` only enables tests).
-const FEATURES: &str = "ibis,shared-ngspice,cuprite_wire_embedded_hal/async";
+const FEATURES: &str = "ibis,shared-ngspice,cuprite_wire_embedded_hal/blocking";
 
 const USAGE: &str = "\
 Usage: cargo xtask <TASK>... [OPTIONS]
@@ -148,6 +148,8 @@ fn lint() -> Result<(), String> {
     ))?;
     // The run above has the optional features; check the crates having some without them too.
     cargo("clippy -p cuprite_wire -p cuprite_wire_embedded_hal --all-targets -- -D warnings")?;
+    // `blocking` includes `async`, which is also used alone.
+    cargo("clippy -p cuprite_wire_embedded_hal --features async --all-targets -- -D warnings")?;
     // Broken intra-doc links and other rustdoc warnings, with and without the optional features
     // (links to items behind a feature break without it).
     let deny_warnings = [("RUSTDOCFLAGS", "-D warnings")];

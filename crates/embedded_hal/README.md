@@ -43,12 +43,17 @@ ADC and DAC channel traits are provided, and `SpiDevice`s and `I2c` buses reachi
 them (`SpiChip`, `I2cChip`), each with the pins of a co-simulated device of its own. `full_duplex` gives
 the model of an SPI chip the bytes on the bus, however the driver splits them into operations.
 
-Blocking waits (`DelayNs`) cannot advance the simulated time from inside a step, so they are not
-provided: write the waits as states of the periodic task, or write the firmware as async tasks.
+Blocking waits (`DelayNs`) cannot advance the simulated time from inside a step: write the waits as
+states of the periodic task, write the firmware as async tasks, or run it on a stack of its own (below).
 With the feature `async`, `AsyncFirmware` runs a firmware written as a future (the body of an
 embassy task, or several joined) against the `embedded-hal-async` 1.0 traits: `Wait` on the
 input pins, `DelayNs` and the async `SpiDevice` and `I2c` wait in the simulated time, and a
 transaction takes the time of its transfer at the bus clock.
+
+With the feature `blocking`, `Board::blocking` runs a firmware that blocks: a driver on the
+`embedded-hal` traits that calls `delay_ms`, or a `main` that never returns, also one in C. It is a
+future for `AsyncFirmware`, on a stack of its own (the crate `corosensei`), so interrupts are async
+tasks joined with it. WebAssembly does not have it.
 
 The same firmware and chips also run without a circuit and without ngspice, on a `DeviceBench` of
 cuprite_wire: fast enough to test the errors and timeouts of a driver, or a power loss at every

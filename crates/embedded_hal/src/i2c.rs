@@ -84,7 +84,8 @@ pub(crate) struct Bus {
 impl Board {
     /// An I2C bus (`I2c`, 7-bit addresses) clocked at `clock` hertz, without chips: put them on it
     /// with [`I2cBusHandle::with_chip`]. The clock sets the time an async transaction takes; a
-    /// blocking one takes none. A transaction to an address without a chip is not acknowledged.
+    /// blocking one takes none, except in a task of `Board::blocking`. A transaction to an address
+    /// without a chip is not acknowledged.
     ///
     /// # Panics
     /// If `clock` is not positive, or a firmware has started running with the board.
@@ -104,7 +105,8 @@ impl Board {
 
 /// An I2C bus of a [`Board`] (`I2c`, and the async `I2c` with the feature `async`): its
 /// transactions go to the chip ([`I2cChip`]) at their address. A blocking transaction takes no
-/// simulated time; an async one takes the time of its transfer.
+/// simulated time, except in a task of `Board::blocking`; an async one takes the time of its
+/// transfer.
 ///
 /// A clone is the same bus, as for the pins.
 #[derive(Debug, Clone)]
@@ -190,6 +192,13 @@ impl i2c::I2c for I2cBusHandle {
         address: SevenBitAddress,
         operations: &mut [Operation<'_>],
     ) -> Result<(), ErrorKind> {
+        #[cfg(all(feature = "blocking", not(target_family = "wasm")))]
+        if let Some(result) = self.handle.board().block_on_transfer(
+            async || embedded_hal_async::i2c::I2c::transaction(self, address, operations).await,
+            Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address)),
+        ) {
+            return result;
+        }
         self.run(address, operations).0
     }
 }

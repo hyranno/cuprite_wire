@@ -289,8 +289,28 @@ step takes zero time / a wait ends when its time comes), so do the times they re
 the steps / at every point) and what a second transient analysis does (keep the task / make the
 future again, since a future cannot go back to time 0). A `Firmware` made again on the same board is
 a power-on for both. Keeping `Firmware` as it was also kept its
-users working. A third, blocking form with interrupt handlers added to the periodic task is not
-provided: the async runner covers it.
+users working. A form with interrupt handlers added to the periodic task is not provided: the async runner covers it.
+
+A firmware that blocks (`Board::blocking`, feature `blocking`) is not a third runner but a future for
+the async one: polling it switches to its stack, and a wait in it that is pending switches back. So the
+waits, the time points, the power-on and `Board::block_on` are those of the async runner, and an interrupt
+is a task joined with it.
+
+- **The stacks are those of `corosensei`**, an optional dependency. Another thread would need no
+  dependency, but the pins of a `Board` are `Rc`s, which cannot be moved to it, and a thread that never
+  ends cannot be cleaned up. `ucontext` is only on Unix, and would be unsafe code of our own.
+  WebAssembly cannot switch stacks: a `compile_error!` says so.
+- **The closure gets what it waits with** (`Blocking`), whose lifetime keeps the delay in the task: a
+  blocking delay used elsewhere, where it could not wait, is a compile error. The SPI and I2C handles
+  exist before the task and are the same as elsewhere, so they find the task that runs through the state of the
+  board (`blocking::Running`, a pointer that is there only while the task runs).
+- **A suspended task is unwound when it is dropped**, or its destructors would not run. This uses a panic, so
+  a second one in a destructor aborts the process, and a wait there would be one. The delays and
+  transactions of a destructor do nothing then: the power is lost.
+- **C code cannot be unwound in general**: an `extern "C" fn` called from it aborts, and so does C code built
+  without unwind tables (both tried on Linux with GCC). It cannot be detected before, so
+  `BlockingTask::leaked` leaks the stack instead, which is safe. It is not the default, as it also leaks
+  what Rust code owns.
 
 There is no interface for C (a header, a table of functions on the pins of a `Board`): what a firmware in C
 calls is the HAL of its vendor, so its stand-ins remain to be written in any case. The guide shows how to

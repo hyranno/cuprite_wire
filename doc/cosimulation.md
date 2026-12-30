@@ -450,8 +450,9 @@ firmware see each other at the same point, but another device with a model of it
 firmware's outputs at the next point.
 
 **`Firmware`** calls `step` as a timer interrupt or the body of a super loop would. Blocking
-waits (`DelayNs`) cannot advance the simulated time from inside a call, so they are not provided:
-write waits as states of the task, or write the firmware as async tasks. Choose it for a control
+waits (`DelayNs`) cannot advance the simulated time from inside a call:
+write waits as states of the task, write the firmware as async tasks, or run it as a firmware that blocks
+(below). Choose it for a control
 loop whose state is to be checked after the run, or kept across the transient analyses.
 
 Make its `period` no shorter than the firmware needs. Each step is a time point of ngspice, which takes
@@ -496,6 +497,39 @@ deck.run_with(DeviceModels::new().with_peers("mcu", &board.peer_devices(), &mut 
 
 `#[embassy_executor::task]`, `Spawner` and an `embassy-time` driver are not supported: pass the
 body of the task, an async fn written against the traits.
+
+**A firmware that blocks** (feature `blocking`) is a driver on the blocking traits that calls `delay_ms`, as
+many published ones do, or a `main` that never returns. `board.blocking(...)` runs it on a stack of its own,
+as a future for `AsyncFirmware` or `block_on` (4.4):
+
+```rust
+let (adc, led, timer) = (board.spi_device("adc", 8e6, AdcModel::new()), board.output_pin(Mcu::LED), board.delay());
+let mut mcu = AsyncFirmware::new(&board, || {
+    let (adc, mut led, mut timer) = (adc.clone(), led.clone(), timer.clone());
+    let main = board.blocking(move |blocking| {
+        let mut driver = Driver::new(adc, blocking.delay()).unwrap();   // calls `delay_ms`
+        loop {
+            led.set_state((driver.measure().unwrap() > LIMIT).into()).unwrap();
+            blocking.delay().delay_ms(10);
+        }
+    });
+    let interrupts = async move { loop { timer.delay_ms(1).await; tick(); } };
+    async { let _: ((), ()) = join(main, interrupts).await; }
+});
+```
+
+- The closure gets a `Blocking` to wait with: `delay()` is a blocking `DelayNs`, `next_point()` waits for the
+  next accepted point, and `wait(future)` for a future, such as an edge (`blocking.wait(button.wait_for_low())`).
+- The blocking transactions on SPI and I2C take the time of the transfer in it, as the async ones do.
+- Interrupts are async tasks joined with it, which run while it waits. They do not interrupt its code
+  between two waits, which takes no time.
+- **A loop that never waits hangs the test**, as the time stands still: put `blocking.next_point()` in a loop
+  that looks at a pin or a flag.
+- The closure owns what it uses, and is made again at each power-on, as the future of an async
+  firmware. The stack of an unfinished task is unwound then, so its destructors run; their delays and
+  transactions do nothing, as the power is lost.
+- The stack has 1 MiB. The feature is for Linux, macOS and Windows on x86-64 and for Linux and macOS on AArch64,
+  among others, not for WebAssembly.
 
 ### 4.3 Chips on SPI and I2C buses
 
@@ -778,13 +812,59 @@ let mut mcu = Firmware::new(&board, 20e-6, move || CFirmware::power_on(library, 
   from it, in the order of their priorities, and count up there what the HAL counts (its tick).
 - **A function that does not return**, such as a `main` with an endless loop, or that waits in the HAL
   (`delay_ms`) for a time to pass, hangs the test, since the time goes on only between the steps.
-  Call the function of the loop's body instead, moved out of `main` if it is not one yet.
+  Call the function of the loop's body instead, moved out of `main` if it is not one yet, or run it as a
+  firmware that blocks (below).
 - **A bus**: the stand-in has to answer within the call. Give the struct a function pointer and a
   context for it, through which it reaches the `SpiDevice` or `I2c` in Rust.
 - **Registers** that the firmware writes itself are addresses the computer does not have: define their
   names as variables of the stand-ins.
 - `int` has 32 bits on the computer too, but pointers have 64 and `long` may: a firmware that keeps an
   address in a `uint32_t` does not run there.
+
+**A `main` that never returns** runs unchanged with `board.blocking` (4.2, feature `blocking`), if the
+stand-ins for the waits of the HAL call back into Rust:
+
+```c
+/* hal_host.c: set before `main` is called */
+struct host { void *context; void (*delay_ms)(void *context, uint32_t ms); } host;
+
+void HAL_Delay(uint32_t ms) { host.delay_ms(host.context, ms); }
+```
+
+```rust
+#[repr(C)]
+struct Host {
+    context: *mut c_void,
+    delay_ms: extern "C" fn(*mut c_void, u32),
+}
+
+/// `context` is the `BlockingDelay` on the stack of the task.
+extern "C" fn delay_ms(context: *mut c_void, ms: u32) {
+    // ... copy the outputs from the struct to the pins ...
+    // SAFETY: only the C code of the task calls this, while the delay is there.
+    unsafe { &mut *context.cast::<BlockingDelay>() }.delay_ms(ms);
+    // ... copy the inputs from the pins to the struct ...
+}
+
+// In the closure of `AsyncFirmware::new`; `host` and `main` are looked up in a library loaded there.
+let task = board.blocking(move |blocking| {
+    let mut delay = blocking.delay();
+    // SAFETY: as above.
+    unsafe {
+        *host = Host { context: (&raw mut delay).cast(), delay_ms };
+        main();
+    }
+}).leaked();
+```
+
+- **`leaked()` is needed for C**: at the end of the run the stack of `main` is suspended in the C code, and to
+  unwind it through an `extern "C" fn`, or through C code built without unwind tables, aborts the process.
+  Leaked, its memory is lost until the test process ends, at every power-on.
+- **Nothing the closure owns is dropped then.** Keep the library and the temporary directory of its copy outside
+  the closure, or the directory stays on the disk: for example in a `Vec` in the test, declared before the firmware.
+- Join the interrupts with it (4.2): an async task that calls their handlers, which run while `main` waits.
+- A loop that waits for a flag of an interrupt without a call of the HAL hangs the test. If it reads the
+  time (`HAL_GetTick`), let its stand-in call `blocking.next_point()` when the time has not changed since the last call.
 
 ## 5. The netlist and the run
 

@@ -246,7 +246,7 @@ impl Board {
     }
 
     /// Waits until the simulated time reaches `deadline`, asking for a time point there.
-    async fn sleep_until(&self, deadline: f64) {
+    pub(crate) async fn sleep_until(&self, deadline: f64) {
         let mut asked = false;
         let start = self.time();
         poll_fn(|context| {
@@ -266,7 +266,11 @@ impl Board {
     /// A transaction of `duration` seconds, carried out at its end by `run`, which returns its result
     /// and when the levels it changed settle. It ends then, so that the firmware does not read the
     /// levels from before it (a data-ready line that the chip has released).
-    async fn transfer<T>(&self, duration: f64, run: impl FnOnce() -> (T, Option<f64>)) -> T {
+    pub(crate) async fn transfer<T>(
+        &self,
+        duration: f64,
+        run: impl FnOnce() -> (T, Option<f64>),
+    ) -> T {
         self.sleep_until(self.time() + duration).await;
         let (result, settled) = run();
         if let Some(settled) = settled {
@@ -278,7 +282,7 @@ impl Board {
 
 impl State {
     /// Waits for the next step: the task of `context` is woken then.
-    fn wait<T>(&mut self, context: &Context<'_>) -> Poll<T> {
+    pub(crate) fn wait<T>(&mut self, context: &Context<'_>) -> Poll<T> {
         let waker = context.waker();
         if !self.waiting.iter().any(|other| other.will_wake(waker)) {
             self.waiting.push(waker.clone());
@@ -399,7 +403,7 @@ impl Wait for OpenDrainPinHandle {
 
 impl SpiDeviceHandle {
     /// The time of a transaction: its words at the clock (8 bits each) and its delays.
-    fn duration(&self, operations: &[Operation<'_, u8>]) -> f64 {
+    pub(crate) fn duration(&self, operations: &[Operation<'_, u8>]) -> f64 {
         let word = 8.0 / self.clock;
         operations
             .iter()
@@ -433,7 +437,7 @@ impl spi::SpiDevice for SpiDeviceHandle {
 impl I2cBusHandle {
     /// The time of a transaction: 9 bits per byte at the clock (the acknowledge included), with an
     /// address byte at the start and wherever the direction changes (a repeated start).
-    fn duration(&self, operations: &[i2c::Operation<'_>]) -> f64 {
+    pub(crate) fn duration(&self, operations: &[i2c::Operation<'_>]) -> f64 {
         let mut bytes = 0;
         let mut reading = None;
         for operation in operations.iter() {
