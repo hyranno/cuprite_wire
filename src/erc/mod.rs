@@ -688,6 +688,8 @@ impl Netlist {
                 }
                 // A warning of the SPICE netlist, about the units that MissingUnit reports.
                 CircuitWarningKind::UnplacedUnitPinsFloating { .. } => continue,
+                // About the layout, not about the connections.
+                CircuitWarningKind::NetClassWithoutPins { .. } => continue,
                 // About the references, not about the connections.
                 CircuitWarningKind::ReferencesWithoutPart { .. }
                 | CircuitWarningKind::AutomaticNamesChanged { .. }

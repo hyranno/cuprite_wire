@@ -868,6 +868,15 @@ pub enum CircuitWarningKind {
         /// Names of the net.
         names: Vec<String>,
     },
+    /// A net without a label has a net class ([`CircuitBuilder::net_class`]) but no part pin, so it does not
+    /// appear in the netlist and the class has no effect. (With a label, it is a
+    /// [`CircuitWarningKind::LabelOnlyNet`].)
+    ///
+    /// [`CircuitBuilder::net_class`]: crate::circuit::CircuitBuilder::net_class
+    NetClassWithoutPins {
+        /// The net classes of the net.
+        classes: Vec<String>,
+    },
     /// The references given to
     /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references) have instance
     /// paths without a part: it was removed, or it or a subcircuit around it was renamed. New parts do not
@@ -1041,6 +1050,13 @@ impl fmt::Display for CircuitWarningKind {
             }
             CircuitWarningKind::LabelOnlyNet { names } => {
                 write!(f, "net {} has no part pins", quoted_list(names))
+            }
+            CircuitWarningKind::NetClassWithoutPins { classes } => {
+                write!(
+                    f,
+                    "the net with the net class {} has no part pins",
+                    quoted_list(classes)
+                )
             }
             CircuitWarningKind::ReferencesWithoutPart { references } => {
                 let references: Vec<_> = (references.iter())

@@ -42,6 +42,10 @@ break the API).
 - `CircuitBuilder::allow_board_names` allows the names that boards give one net
   (`c.allow_board_names(node, ["LCD_SCL", "SCL"])`). `erc_allow` with `ErcRule::BoardNetNamesDiffer` allows any
   names, so that it hides swapped wires.
+- `CircuitBuilder::net_class` gives a net a net class of the KiCad project (`c.net_class(vbus, "H_PWR")`). It is in
+  the netlist, in snapshots (`class H_PWR`) and in `NetlistDiff::changed_classes`. pcbnew does not take the classes
+  from a netlist: `cargo cuprite check-board` warns if the project of the board does not give the net the class,
+  with the pattern to add, or gives it another one. The outputs of circuits without net classes do not change.
 
 ### Changed
 

@@ -7,6 +7,12 @@ const NETLIST: &str = r#"(export (version "E")
     (comp (ref "R1") (value "1k") (footprint "Std:R") (sheetpath (names "/") (tstamps "/")) (tstamps "a")))
   (nets (net (code "1") (name "A") (node (ref "R1") (pin "1")))))"#;
 
+/// [`NETLIST`] whose net has a net class.
+const CLASS_NETLIST: &str = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "1k") (footprint "Std:R") (sheetpath (names "/") (tstamps "/")) (tstamps "a")))
+  (nets (net (code "1") (name "A") (class "HV") (node (ref "R1") (pin "1")))))"#;
+
 /// The macros find the libraries of KiCad with `[env]` of `.cargo/config.toml`, and so does the check.
 #[test]
 fn test_footprint_dir_of_cargo_config() {
@@ -55,6 +61,7 @@ fn test_check_board() {
         {"netclass": "Used", "pattern": "A"}, {"netclass": "HV", "pattern": "/supply/*"}]}}"#;
     for (name, content) in [
         ("a.net", NETLIST),
+        ("class.net", CLASS_NETLIST),
         ("same.kicad_pcb", &board("1k")),
         ("other.kicad_pcb", &board("2k")),
         ("other.kicad_pro", project),
@@ -65,9 +72,9 @@ fn test_check_board() {
     ] {
         std::fs::write(dir.join(name), content).unwrap();
     }
-    let run = |board: &str| {
+    let check = |netlist: &str, board: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_cargo-cuprite"))
-            .args(["cuprite", "check-board", "a.net", board])
+            .args(["cuprite", "check-board", netlist, board])
             .current_dir(&dir)
             .output()
             .unwrap();
@@ -78,6 +85,7 @@ fn test_check_board() {
             text(&output.stderr),
         )
     };
+    let run = |board: &str| check("a.net", board);
     let same = |board: &str| format!("{board}: the board is that of the netlist\n");
     let unused = |project: &str| {
         format!(
@@ -107,4 +115,12 @@ fn test_check_board() {
         error.starts_with("warning: ") && error.contains("not a KiCad project"),
         "{error}"
     );
+    // Net classes of the netlist that the project does not have.
+    let (success, _, error) = check("class.net", "same.kicad_pcb");
+    assert!(success);
+    assert!(error.contains("there is no project"), "{error}");
+    let (success, _, error) = check("class.net", "classes.kicad_pcb");
+    assert!(success);
+    let pattern = r#"Add the pattern {"netclass":"HV","pattern":"A"}"#;
+    assert!(error.contains(pattern), "{error}");
 }

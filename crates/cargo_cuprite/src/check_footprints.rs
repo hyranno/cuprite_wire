@@ -193,6 +193,7 @@ mod tests {
                     ..Component::default()
                 })
                 .collect(),
+            net_classes: Vec::new(),
             nodes: (components.iter())
                 .flat_map(|(reference, _, pads)| {
                     pads.iter().map(|pad| Node {

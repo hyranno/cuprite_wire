@@ -59,8 +59,8 @@ Commands:
                          the pads the netlists use
   check-board <netlist> <board>
                          Check that a board (.kicad_pcb) has the footprints, values and nets of the
-                         netlist, as after its import into pcbnew, and that the patterns of net
-                         classes in its project (.kicad_pro) are for nets of it
+                         netlist, as after its import into pcbnew, and that its project (.kicad_pro)
+                         gives the nets the net classes of the netlist, by patterns for nets of it
   skin <skin> <output>   Write the analog skin of netlist2svg or netlistsvg (analog.svg in its package) with
                          the symbols of MOSFETs, and without the compaction that fails for some circuits
 
@@ -522,13 +522,18 @@ fn check_board(
         .map(|message| format!("{name}: {message}"))
         .collect();
     match net_classes::read(path) {
-        Ok(assignments) => {
+        Ok(Some(project)) => {
             let nets = netlist.nodes.iter().map(|node| node.net.as_str()).collect();
-            let project = path.with_extension("kicad_pro");
-            let unused = net_classes::unused(&assignments, &nets);
+            let file = path.with_extension("kicad_pro");
+            let messages = net_classes::check(&project, &nets, &netlist.net_classes);
             warnings
-                .extend((unused.iter()).map(|message| format!("{}: {message}", project.display())));
+                .extend((messages.iter()).map(|message| format!("{}: {message}", file.display())));
         }
+        Ok(None) if !netlist.net_classes.is_empty() => warnings.push(format!(
+            "{name}: there is no project (.kicad_pro) beside the board, so its nets do not have the net classes of \
+             the netlist"
+        )),
+        Ok(None) => {}
         Err(message) => warnings.push(message),
     }
     let result = if problems.errors.is_empty() {

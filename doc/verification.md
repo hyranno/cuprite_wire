@@ -1085,8 +1085,8 @@ for (sample, report) in results.iter() {
 
 The tests above check what a circuit does; a snapshot shows what it is. `Netlist::snapshot()`
 writes the netlist as a normalized text: one block for each component, by instance path, with its
-reference, value, footprint, symbol, flags and fields, and one block for each net with the pins
-on it, one per line. Nothing in it depends on UUIDs or on the order the circuit was described in,
+reference, value, footprint, symbol, flags and fields, and one block for each net with its net
+classes (`class H_PWR`, if it has any) and the pins on it, one per line. Nothing in it depends on UUIDs or on the order the circuit was described in,
 and a pin is named by the instance path of its component, not by its reference, which shifts when
 a part is added. Committed next to the code, the snapshot turns the `git diff` of a pull request
 into a review of the circuit change: a changed value is one line, a moved pin a line out of one
@@ -1153,9 +1153,9 @@ section 4.1).
 |---|---|
 | `Netlist::snapshot()` | the `NetlistSnapshot` of the netlist; `Display` writes the text |
 | `NetlistSnapshot::parse(text)` (`FromStr`) | reads the text (`SnapshotParseError` with the line); blank lines and `#` comments are ignored, `\r\n` is accepted |
-| `components`, `nets`, `component(path)`, `net(name)`, `net_of(&pin)` | the content: `SnapshotComponent { path, ref_name, properties }`, `SnapshotNet { name, pins }`, `PinRef { component, pin }` |
+| `components`, `nets`, `component(path)`, `net(name)`, `net_of(&pin)` | the content: `SnapshotComponent { path, ref_name, properties }`, `SnapshotNet { name, classes, pins }`, `PinRef { component, pin }` |
 | `assert_matches(path)` | panics with the difference if the file differs (compared by content, not by text: the order of the properties does not matter), is missing or cannot be read; with `CUPRITE_WIRE_UPDATE_SNAPSHOTS` set (not `0`) writes the file instead |
-| `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `moved_pins` (`PinMove` with the old and new net); `renumbered()`, the changes with another reference; `is_empty()`; `Display` writes the summary above |
+| `old.diff(&new)` | the `NetlistDiff`: `added`, `removed`, `changed` (`ComponentChange` with the old and new reference and the `PropertyChange`s), `renamed_nets`, `added_nets`, `removed_nets`, `changed_classes` (`NetClassChange` with the old and new net classes), `moved_pins` (`PinMove` with the old and new net); `renumbered()`, the changes with another reference; `is_empty()`; `Display` writes the summary above |
 
 Components are matched by instance path. Nets are matched first by their pins (a net with the same
 pins under another name is renamed: an unnamed net `Net-(R1-Pad2)` whose reference shifted, or a

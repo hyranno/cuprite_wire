@@ -91,6 +91,35 @@ properties, or make it a part of the circuit, as a mounting hole can be
 The placement and the tracks are not checked; `kicad-cli pcb drc` does that. The board must be saved by
 KiCad 8 or newer.
 
+### 4.1 Net classes
+
+The width of the tracks and the clearance of a net are those of its net class. Give the class in the code:
+
+```rust
+circuit.net_class(vbus, "H_PWR");
+```
+
+This writes it into the netlist, but pcbnew does not take it from there: the nets get their classes from the
+project (`.kicad_pro`). There, in File > Board Setup > Design Rules > Net Classes, add the class `H_PWR` with its
+rules, and a pattern that gives it to the net. `check-board` compares the two for the nets that have a class in
+the code, and warns if
+
+- the project does not give a net the class of the netlist. The warning has the pattern to add, as it is written in
+  `netclass_patterns` of the `.kicad_pro` (edit the file only while the project is closed in KiCad):
+
+  ```text
+  warning: my_board.kicad_pro: the net "VBUS" has the net class "H_PWR" in the netlist, but not in the project: its rules have no effect on the net. Add the pattern {"netclass":"H_PWR","pattern":"VBUS"}
+  ```
+
+- the project gives such a net another class too,
+- the project has no class with the name, as after a typing mistake, or
+- a pattern of the project is for no net of the netlist (section 5).
+
+A net can have several classes. For each rule, KiCad takes the class with the highest priority that has it. One
+pattern may be for many nets (`/heater/*`): `check-board` only looks at which classes the nets get. Label the
+nets you give a class: the automatic name of a net (`Net-(R1-Pad2)`) changes with the references, and the pattern
+is then for another net or none.
+
 ## 5. After renaming an instance
 
 If the name of an instance or of a subcircuit changed, the footprints of its parts are no longer found by

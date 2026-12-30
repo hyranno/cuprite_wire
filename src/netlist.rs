@@ -299,6 +299,11 @@ pub struct Net {
     ///
     /// [`CircuitBuilder::sim_alias`]: crate::circuit::CircuitBuilder::sim_alias
     pub sim_aliases: Vec<NodeLabel>,
+    /// The net classes of the net ([`CircuitBuilder::net_class`]), sorted, each once. Empty for a net that has
+    /// only the class `Default`. Only the KiCad netlist and the [snapshot] have them.
+    ///
+    /// [`CircuitBuilder::net_class`]: crate::circuit::CircuitBuilder::net_class
+    pub net_classes: Vec<String>,
     /// The interface values of subcircuit instances the net is connected to, in the order of the
     /// nodes they are on: the names the subcircuits give the net.
     pub interface_ports: Vec<InterfacePort>,
@@ -527,6 +532,12 @@ impl BuiltCircuit {
             .iter()
             .flat_map(|&node| self.nets[node].sim_aliases.iter().cloned())
             .collect();
+        let classes = || group.iter().flat_map(|&node| &self.nets[node].net_classes);
+        let net_classes: Vec<String> = (classes().map(|class| &class.name))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .cloned()
+            .collect();
         let interface_ports: Vec<InterfacePort> = group
             .iter()
             .flat_map(|&node| self.nets[node].interface_ports.iter().cloned())
@@ -537,6 +548,13 @@ impl BuiltCircuit {
                 warnings.push(CircuitWarning::new(
                     CircuitWarningKind::LabelOnlyNet {
                         names: names.clone(),
+                    },
+                    first.trace.clone(),
+                ));
+            } else if let Some(first) = classes().next() {
+                warnings.push(CircuitWarning::new(
+                    CircuitWarningKind::NetClassWithoutPins {
+                        classes: net_classes,
                     },
                     first.trace.clone(),
                 ));
@@ -566,6 +584,7 @@ impl BuiltCircuit {
             labels: labels.into_iter().cloned().collect(),
             marks,
             sim_aliases,
+            net_classes,
             interface_ports,
             circuit_nodes: Uncompared(
                 (group.iter().copied())
@@ -1111,6 +1130,47 @@ mod tests {
         ];
         assert_eq!(names(&[1, 2]), all);
         assert_eq!(names(&[]), all);
+    }
+
+    #[test]
+    fn test_net_class_without_pins_is_warned() {
+        let warnings = |label: bool| {
+            let mut circuit = CircuitBuilder::<()>::new();
+            circuit.instantiate_part(Resistor("1k"));
+            let node = circuit.add_node();
+            circuit.net_class(node, "HV");
+            if label {
+                circuit.label(node, NetLabel::global("VBUS"));
+            }
+            let warnings = circuit.build(&()).to_netlist().unwrap().warnings;
+            let kinds = warnings.into_iter().map(|warning| warning.kind);
+            kinds.collect::<Vec<_>>()
+        };
+        let classes = vec!["HV".into()];
+        assert_eq!(
+            warnings(false),
+            [CircuitWarningKind::NetClassWithoutPins { classes }]
+        );
+        let names = vec!["VBUS".into()];
+        assert_eq!(warnings(true), [CircuitWarningKind::LabelOnlyNet { names }]);
+    }
+
+    #[test]
+    fn test_invalid_net_classes() {
+        let mut circuit = CircuitBuilder::<()>::new();
+        let r = circuit.instantiate_part(Resistor("1k"));
+        let invalid = ["", "A,B", "Default", "A\nB"];
+        for class in invalid {
+            circuit.net_class(r["1"], class);
+        }
+        let errors = circuit.build(&()).to_netlist().unwrap_err().errors;
+        let names: Vec<_> = (errors.iter())
+            .map(|error| match &error.kind {
+                CircuitErrorKind::InvalidName { name, .. } => name.as_str(),
+                kind => panic!("{kind:?}"),
+            })
+            .collect();
+        assert_eq!(names, invalid);
     }
 
     #[test]

@@ -120,6 +120,43 @@ fn test_parse_errors() {
 }
 
 #[test]
+fn test_net_classes() {
+    let with_classes = |input: &[&str], output: &[&str]| {
+        let mut circuit = CircuitBuilder::new();
+        let r = circuit.instantiate_part(Named("r", Resistor("10k")));
+        circuit.label(r["1"], NetLabel::local("IN"));
+        circuit.label(r["2"], NetLabel::local("OUT"));
+        for (pin, classes) in [("1", input), ("2", output)] {
+            for class in classes {
+                circuit.net_class(r[pin], *class);
+            }
+        }
+        snapshot(&circuit)
+    };
+    let old = with_classes(&["HV"], &[]);
+    let new = with_classes(&[], &["USB D", "HV"]);
+    let text = new.to_string();
+    let block = "net /OUT\n  class HV\n  class \"USB D\"\n  /r 2\n";
+    assert!(text.contains(block), "{text}");
+    assert_eq!(NetlistSnapshot::parse(&text).unwrap(), new);
+    let twice = text.replace("\"USB D\"", "HV");
+    let error = NetlistSnapshot::parse(&twice).unwrap_err().to_string();
+    assert!(
+        error.ends_with("the net class `HV` is given twice"),
+        "{error}"
+    );
+
+    assert!(new.diff(&new).is_empty());
+    assert_eq!(
+        old.diff(&new).to_string(),
+        "~ net /IN class: HV -> (none)\n~ net /OUT class: (none) -> HV, \"USB D\""
+    );
+    let added = NetlistSnapshot::default().diff(&old);
+    assert_eq!(added.changed_classes.len(), 1);
+    assert_eq!(added.changed_classes[0].net, "/IN");
+}
+
+#[test]
 fn test_same_circuit() {
     let diff = snapshot(&rc_filter()).diff(&snapshot(&rc_filter()));
     assert!(diff.is_empty());

@@ -5,13 +5,15 @@ use std::path::Path;
 
 use cuprite_wire_kicad_lib::sexpr::{self, Sexpr};
 
-use crate::read_as;
+use crate::{net_classes, read_as};
 
 /// What the checks need of a netlist.
 #[derive(Debug, PartialEq)]
 pub struct Netlist {
     pub components: Vec<Component>,
     pub nodes: Vec<Node>,
+    /// The nets with net classes other than `Default`, with these classes.
+    pub net_classes: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -57,9 +59,17 @@ impl Netlist {
         let components = (section("components")?.children("comp"))
             .map(component)
             .collect::<Result<_, String>>()?;
-        let mut nodes = Vec::new();
+        let (mut nodes, mut net_classes) = (Vec::new(), Vec::new());
         for net in section("nets")?.children("net") {
             let name = text_of(net, "name")?;
+            let classes = text_of(net, "class").unwrap_or_default().split(',');
+            let classes: Vec<String> = classes
+                .filter(|class| !["", net_classes::DEFAULT].contains(class))
+                .map(String::from)
+                .collect();
+            if !classes.is_empty() {
+                net_classes.push((name.into(), classes));
+            }
             for node in net.children("node") {
                 nodes.push(Node {
                     reference: text_of(node, "ref")?.into(),
@@ -68,7 +78,11 @@ impl Netlist {
                 });
             }
         }
-        Ok(Netlist { components, nodes })
+        Ok(Netlist {
+            components,
+            nodes,
+            net_classes,
+        })
     }
 }
 
@@ -121,7 +135,8 @@ mod tests {
                      (sheetpath (names "/s/") (tstamps "/a/")) (tstamps "b" "c")))
                  (nets
                    (net (code "1") (name "/a \"b\"") (class "Default")
-                     (node (ref "R1") (pin "2") (pintype "passive")))))"#,
+                     (node (ref "R1") (pin "2") (pintype "passive")))
+                   (net (code "2") (name "B") (class "HV,USB,Default"))))"#,
         );
         let expected = Netlist {
             components: vec![Component {
@@ -138,6 +153,7 @@ mod tests {
                 pad: "2".into(),
                 net: "/a \"b\"".into(),
             }],
+            net_classes: vec![("B".into(), vec!["HV".into(), "USB".into()])],
         };
         assert_eq!(netlist, Ok(expected));
     }

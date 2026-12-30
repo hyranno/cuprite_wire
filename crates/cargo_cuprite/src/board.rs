@@ -421,6 +421,7 @@ mod tests {
                 },
             ],
             nodes: vec![node("1", "A"), node("2", "B")],
+            net_classes: Vec::new(),
         }
     }
 
@@ -529,6 +530,7 @@ mod tests {
                 node("R3", "unconnected-(R3-Pad1)"),
                 node("R4", "/A"),
             ],
+            net_classes: Vec::new(),
         };
         let errors = |nets: [&str; 4]| {
             let footprints: String = (nets.iter().enumerate())

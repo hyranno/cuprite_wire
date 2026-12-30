@@ -2,7 +2,7 @@
 //!
 //! A [`NetlistSnapshot`] is a normalized text form of a [`Netlist`]: one block for each component
 //! (its instance path, reference, value, footprint, flags and fields) and one for each net (its
-//! name and the pins on it, one per line). Components are keyed by instance path, not by
+//! name, its net classes and the pins on it, one per line). Components are keyed by instance path, not by
 //! reference, and nothing depends on UUIDs or on the order the circuit was described in, so a
 //! snapshot committed next to the code turns a `git diff` into a review of the circuit change:
 //!
@@ -19,7 +19,7 @@
 //! ```
 //!
 //! [`NetlistSnapshot::diff`] compares two snapshots as a [`NetlistDiff`]: the components added,
-//! removed or changed, the nets renamed, added or removed, and the pins that moved to another net.
+//! removed or changed, the nets renamed, added, removed or of other net classes, and the pins that moved to another net.
 //! [`NetlistSnapshot::assert_matches`] makes a test fail when the netlist no longer matches a
 //! committed snapshot, with that difference as the message, and rewrites the file instead when
 //! the environment variable `CUPRITE_WIRE_UPDATE_SNAPSHOTS` is set.
@@ -38,6 +38,9 @@ use crate::{kicad::part::non_empty, naming::natural_cmp, netlist::Netlist};
 
 /// The first line of a snapshot: the format and its version.
 const HEADER: &str = "# cuprite_wire netlist snapshot 1";
+
+/// The first text of the line of a net class.
+const CLASS: &str = "class";
 
 /// The environment variable that makes [`NetlistSnapshot::assert_matches`] rewrite the file.
 pub const UPDATE_ENV: &str = "CUPRITE_WIRE_UPDATE_SNAPSHOTS";
@@ -88,6 +91,8 @@ impl SnapshotComponent {
 pub struct SnapshotNet {
     /// The net name.
     pub name: String,
+    /// The net classes ([`Net::net_classes`](crate::netlist::Net::net_classes)), sorted.
+    pub classes: Vec<String>,
     /// The pins on the net, sorted.
     pub pins: Vec<PinRef>,
 }
@@ -193,6 +198,7 @@ impl Netlist {
             .iter()
             .map(|net| SnapshotNet {
                 name: net.name.clone(),
+                classes: net.net_classes.clone(),
                 pins: net
                     .nodes
                     .iter()
@@ -216,6 +222,7 @@ impl NetlistSnapshot {
     fn sorted(mut components: Vec<SnapshotComponent>, mut nets: Vec<SnapshotNet>) -> Self {
         components.sort_by(|a, b| name_cmp(&a.path, &b.path));
         for net in &mut nets {
+            net.classes.sort();
             net.pins.sort();
         }
         nets.sort_by(|a, b| name_cmp(&a.name, &b.name));
@@ -227,8 +234,8 @@ impl NetlistSnapshot {
     ///
     /// # Errors
     /// The first line is not the header of this version of the format, a line is not a
-    /// component, a net, a property or a pin, a text is not closed, or a component, a property of
-    /// a component, a net or a pin is given twice.
+    /// component, a net, a property, a net class or a pin, a text is not closed, or a component, a
+    /// property of a component, a net, a class of a net or a pin is given twice.
     pub fn parse(text: &str) -> Result<Self, SnapshotParseError> {
         let mut lines = text.lines().enumerate().map(|(i, line)| (i + 1, line));
         let first = lines.next().map(|(_, line)| line.trim_end());
@@ -275,6 +282,7 @@ impl NetlistSnapshot {
                         &mut block,
                         Block::Net(SnapshotNet {
                             name: name.clone(),
+                            classes: Vec::new(),
                             pins: Vec::new(),
                         }),
                     ));
@@ -285,6 +293,13 @@ impl NetlistSnapshot {
                     }
                     let value = value.first().cloned().unwrap_or_default();
                     component.properties.push((key.clone(), value));
+                }
+                // Not a pin: the path of a component starts with `/`.
+                (true, Block::Net(net), [keyword, class]) if keyword == CLASS => {
+                    if net.classes.contains(class) {
+                        return Err(error(format!("the net class `{class}` is given twice")));
+                    }
+                    net.classes.push(class.clone());
                 }
                 (true, Block::Net(net), [component, pin]) => {
                     net.pins.push(PinRef::new(component.clone(), pin.clone()));
@@ -437,6 +452,9 @@ impl fmt::Display for NetlistSnapshot {
         for net in &self.nets {
             writeln!(f)?;
             writeln!(f, "net {}", Token(&net.name))?;
+            for class in &net.classes {
+                writeln!(f, "  {CLASS} {}", Token(class))?;
+            }
             for pin in &net.pins {
                 writeln!(f, "  {pin}")?;
             }
@@ -574,6 +592,8 @@ pub struct NetlistDiff {
     pub added_nets: Vec<String>,
     /// The names of the nets only in the old snapshot.
     pub removed_nets: Vec<String>,
+    /// The nets whose net classes changed, and the added nets with classes.
+    pub changed_classes: Vec<NetClassChange>,
     /// The pins whose net changed (other than by a rename), including the pins of added and
     /// removed components.
     pub moved_pins: Vec<PinMove>,
@@ -603,6 +623,18 @@ pub struct PropertyChange {
     pub old: Option<String>,
     /// The new value, `None` if the property was removed.
     pub new: Option<String>,
+}
+
+/// A net whose net classes changed, in a [`NetlistDiff`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NetClassChange {
+    /// The name of the net in the new snapshot.
+    pub net: String,
+    /// The old net classes, empty for `Default` and for an added net.
+    pub old: Vec<String>,
+    /// The new net classes, empty for `Default`.
+    pub new: Vec<String>,
 }
 
 /// A pin whose net changed, in a [`NetlistDiff`].
@@ -661,6 +693,20 @@ impl NetlistDiff {
             .filter(|i| !matched_new.contains(i))
             .map(|i| new.nets[i].name.clone())
             .collect();
+
+        let old_nets: HashMap<usize, &SnapshotNet> = (matched.iter().zip(&old.nets))
+            .filter_map(|(new_index, net)| Some(((*new_index)?, net)))
+            .collect();
+        for (i, net) in new.nets.iter().enumerate() {
+            let old_classes = old_nets.get(&i).map_or(&[][..], |old| &old.classes);
+            if *old_classes != *net.classes {
+                diff.changed_classes.push(NetClassChange {
+                    net: net.name.clone(),
+                    old: old_classes.to_vec(),
+                    new: net.classes.clone(),
+                });
+            }
+        }
 
         // The net of each pin, as indices into the nets of each snapshot.
         let index = |snapshot: &NetlistSnapshot| -> BTreeMap<PinRef, usize> {
@@ -940,6 +986,21 @@ impl NetlistDiff {
         }
         for name in &self.removed_nets {
             writeln!(f, "- net {}", Token(name))?;
+        }
+        for change in &self.changed_classes {
+            let classes = |classes: &[String]| match classes {
+                [] => "(none)".to_string(),
+                classes => (classes.iter().map(|class| Token(class).to_string()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            writeln!(
+                f,
+                "~ net {} {CLASS}: {} -> {}",
+                Token(&change.net),
+                classes(&change.old),
+                classes(&change.new)
+            )?;
         }
         let listed: BTreeSet<&str> = self
             .added
