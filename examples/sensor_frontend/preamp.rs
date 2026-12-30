@@ -128,19 +128,24 @@ mod tests {
 
     /// The noise referred to the input is the thermal noise of the gain resistors in parallel
     /// (100k || 10k = 9.09k): sqrt(4 k T R) = 12.3 nV/sqrt(Hz) at 27 °C. The coupling capacitor
-    /// shorts the noise of the bias resistor above the high-pass corner.
+    /// shorts the noise of the bias resistor above the high-pass corner. Most of the noise is that
+    /// of the resistor to the reference, since the gain amplifies it and not that of the feedback.
     #[test]
     fn input_noise() {
         let (bench, input, output) = bench_with_input(IndependentSource::voltage(0.0).with_ac(1.0));
         let deck = bench.deck();
         let out = deck.voltage(output).unwrap();
-        let noise = Noise::decade(&out, &deck.source(&input).unwrap(), 10, 10.0, 100e3);
+        let noise = Noise::decade(&out, &deck.source(&input).unwrap(), 10, 10.0, 100e3).by_part();
         let result = run(&deck.analysis(&noise)).result(&noise).unwrap();
-        let density = result.input_density_at(1e3).unwrap();
+        let density = result.total().input_density_at(1e3).unwrap();
         assert_near("input noise (nV/sqrt(Hz))", density * 1e9, 12.3, 0.5);
         // At the output, in the band the filter passes: 11 x 12.3 nV x sqrt(1.1 kHz) = 4.5 uV.
-        let rms = result.integrated_output(10.0..1.1e3).unwrap();
+        let rms = result.total().integrated_output(10.0..1.1e3).unwrap();
         assert_near("output noise (uV rms)", rms * 1e6, 4.5, 0.3);
+        // 10^2 x 10k of the resistor to the reference, to 100k of the feedback: 10 of 11 parts.
+        let largest = &result.contributions(10.0..1.1e3).unwrap()[0];
+        assert_eq!(largest.instance, "/preamp/r_ground");
+        assert_near("share of r_ground", largest.share, 10.0 / 11.0, 0.01);
     }
 
     /// The gain at 1 kHz stays within 11 ± 2 %, and the noise referred to the input below

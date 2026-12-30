@@ -2,8 +2,12 @@
 
 use std::ops::RangeBounds;
 
+mod by_part;
+
+pub use by_part::{NoiseByPart, NoiseByPartResult, NoiseContribution};
+
 use crate::spice::{
-    SimulationError,
+    Simulation, SimulationError, Table,
     analysis::{Analysis, FrequencySweep, Probe, Source, next_id, sealed},
     measure::range_within,
     simulation::within_rounding,
@@ -23,6 +27,8 @@ use crate::spice::{
 /// ngspice writes the density curves and the integrated noise as two plots; the deck goes back to
 /// the curves to record them (`setplot previous`), so commands after the analysis see that plot.
 /// [`NoiseResult`] integrates the curves itself.
+///
+/// For the parts that the noise comes from, see [`Noise::by_part`].
 ///
 /// [`SpiceDeck::voltage`]: crate::spice::SpiceDeck::voltage
 /// [`SpiceDeck::temperature`]: crate::spice::SpiceDeck::temperature
@@ -96,6 +102,15 @@ impl Noise {
     pub fn linear(output: &Probe, input: &Source, points: u32, start: f64, stop: f64) -> Self {
         Noise::new(output, input, "lin", points, start, stop)
     }
+
+    /// The same analysis that also records the noise of each part, to tell which part makes the
+    /// most ([`NoiseByPartResult::contributions`]).
+    ///
+    /// It is another analysis: add the returned one to the deck. ngspice writes some vectors for
+    /// each element with noise, so the output of a large circuit is large.
+    pub fn by_part(self) -> NoiseByPart {
+        NoiseByPart::new(self)
+    }
 }
 
 impl sealed::Sealed for Noise {
@@ -119,14 +134,14 @@ impl sealed::Sealed for Noise {
     fn column_count(&self) -> usize {
         3
     }
-    fn read(&self, columns: Vec<Vec<f64>>) -> NoiseResult {
-        let mut columns = columns.into_iter();
+    fn read(&self, table: Table, _: &Simulation) -> Result<NoiseResult, String> {
+        let mut columns = table.into_columns(self.column_count())?.into_iter();
         let mut next = || columns.next().unwrap_or_default();
-        NoiseResult {
+        Ok(NoiseResult {
             frequency: next(),
             output: next(),
             input: next(),
-        }
+        })
     }
 }
 
@@ -251,15 +266,23 @@ fn integrate(
     density: &[f64],
     range: impl RangeBounds<f64>,
 ) -> Result<f64, SimulationError> {
+    let s: Vec<f64> = density.iter().map(|d| d * d).collect();
+    Ok(integrate_power(f, &s, &range)?.sqrt())
+}
+
+/// The integral of the density squared `s` over `range`.
+fn integrate_power(
+    f: &[f64],
+    s: &[f64],
+    range: &impl RangeBounds<f64>,
+) -> Result<f64, SimulationError> {
     let (first, last) = (f[0], f[f.len() - 1]);
-    let (from, to) = range_within(&range, first, last, "analysis", |from, to| {
+    let (from, to) = range_within(range, first, last, "analysis", |from, to| {
         format!("the band {from} to {to} Hz of the noise from {first} to {last} Hz")
     })?;
-    let s: Vec<f64> = density.iter().map(|d| d * d).collect();
-    let power: f64 = (0..f.len() - 1)
-        .map(|i| segment_integral(f, &s, i, from.max(f[i]), to.min(f[i + 1])))
-        .sum();
-    Ok(power.sqrt())
+    Ok((0..f.len() - 1)
+        .map(|i| segment_integral(f, s, i, from.max(f[i]), to.min(f[i + 1])))
+        .sum())
 }
 
 #[cfg(test)]

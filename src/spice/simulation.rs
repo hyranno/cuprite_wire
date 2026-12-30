@@ -12,6 +12,7 @@ use crate::spice::{
     analysis::Analysis,
     deck::AnalysisFiles,
     location::locate,
+    netlist::ElementOwners,
     retry,
     run_limit::{RUNS, max_runs},
     switches,
@@ -200,6 +201,7 @@ pub(crate) fn finish_run(
         warnings,
         warning_nodes,
         analyses: deck.analyses().clone(),
+        owners: deck.netlist().element_owners(),
         retry_options: None,
     })
 }
@@ -340,6 +342,8 @@ pub struct Simulation {
     warning_nodes: Vec<NodeLocation>,
     /// The typed analyses of the deck.
     analyses: AnalysisFiles,
+    /// The parts of the elements of the deck.
+    owners: ElementOwners,
     /// The options of the retry that gave the result.
     retry_options: Option<SimOptions>,
 }
@@ -438,21 +442,23 @@ impl Simulation {
             SimulationError::Analysis(format!("{}: {reason}", analysis.command()))
         })?;
         let table = self.table(file)?;
-        let expected = analysis.column_count();
-        let reason = if table.columns.len() != expected {
-            format!(
-                "{} columns for {expected} (the scale and the probes)",
-                table.columns.len()
-            )
-        } else if table.columns[0].is_empty() {
-            "no rows".into()
-        } else {
-            return Ok(analysis.read(table.columns));
-        };
-        Err(SimulationError::Table {
+        (analysis.read(table, self)).map_err(|reason| SimulationError::Table {
             file: file.to_string(),
             reason,
         })
+    }
+
+    /// The parts of the elements of the deck.
+    pub(crate) fn owners(&self) -> &ElementOwners {
+        &self.owners
+    }
+
+    /// The names of the elements of the circuit with its models expanded, as ngspice writes them
+    /// (`r1`, `q.xu1.q3`): only for a deck with one of [`switches::ANALYSES`], which lists them.
+    pub(crate) fn expanded_elements(&self) -> io::Result<Vec<String>> {
+        let listing = fs::read(self.dir.join(switches::LISTING_FILE))?;
+        let listing = String::from_utf8_lossy(&listing);
+        Ok(switches::elements(&listing).map(str::to_string).collect())
     }
 
     /// A value printed as `name = value` (by `meas` or `print`), matched case-insensitively.
@@ -520,9 +526,34 @@ impl Table {
         Ok(Table { names, columns })
     }
 
+    /// The columns, if there are `expected` of them, with rows.
+    pub(crate) fn into_columns(self, expected: usize) -> Result<Vec<Vec<f64>>, String> {
+        if self.columns.len() != expected {
+            return Err(format!(
+                "{} columns for {expected} (the scale and the probes)",
+                self.columns.len()
+            ));
+        }
+        self.check_rows()?;
+        Ok(self.columns)
+    }
+
+    /// An error if the table has only its header.
+    pub(crate) fn check_rows(&self) -> Result<(), String> {
+        if self.scale().is_empty() {
+            return Err("no rows".into());
+        }
+        Ok(())
+    }
+
     /// Vector names as written in the header (e.g. `frequency`, `vdb("/out")`).
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+
+    /// The columns with their names in the header, which may be there more than once.
+    pub(crate) fn named_columns(&self) -> impl Iterator<Item = (&str, &[f64])> {
+        (self.names.iter().map(String::as_str)).zip(self.columns.iter().map(Vec::as_slice))
     }
 
     /// The scale (first column).
@@ -707,6 +738,7 @@ mod tests {
             warnings: log_warnings(log),
             warning_nodes: Vec::new(),
             analyses: AnalysisFiles::default(),
+            owners: deck_of(&rc_filter()).netlist().element_owners(),
             retry_options: None,
         }
     }

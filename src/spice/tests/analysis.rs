@@ -4,7 +4,9 @@ use super::rc_filter_bench;
 use crate::{
     circuit::{CircuitBuilder, Named, Node},
     naming::NetLabel,
-    spice::{Ammeter, IndependentSource, Simulator, SpiceElement, SpicePartInfo, Waveform},
+    spice::{
+        Ammeter, IndependentSource, ModelSource, Simulator, SpiceElement, SpicePartInfo, Waveform,
+    },
     subcircuit::SubcircuitGenerator,
     test_parts::{CustomPart, RcStage, Resistor, deck_of, simulation_error_message},
 };
@@ -26,6 +28,8 @@ on_each_simulator!(
     typed_transient_thd,
     typed_ac_measurements,
     typed_noise,
+    noise_by_part,
+    noise_of_parts_with_similar_names,
     single_pulse_and_step,
     short_edge_late_in_an_analysis,
     noise_input_without_ac,
@@ -414,6 +418,113 @@ fn typed_noise(simulator: &dyn Simulator) {
 
     let across = sim.result(&across).unwrap();
     near("across", across.output_density()[0], at(1.0), 1e-4);
+}
+
+/// 10 kΩ as two resistors, one of them in a subcircuit of the model.
+const LOAD_MODEL: &str = ".SUBCKT LOAD A B
+R1 A B 20k
+X1 A B INNER
+.ENDS LOAD
+.SUBCKT INNER A B
+R1 A B 20k
+.ENDS INNER
+";
+
+/// Each resistor at a node adds the noise current √(4kT/R), so its share of the noise power is
+/// that of its conductance, also for the sum of those in a model.
+fn noise_by_part(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+    let series = circuit.instantiate_part(Resistor("10k"));
+    let load = circuit.instantiate_part(Named(
+        "load",
+        CustomPart {
+            ref_prefix: "U",
+            spice: Some(SpicePartInfo::element(
+                SpiceElement::new('X', ["1", "2"], "LOAD")
+                    .with_model(ModelSource::inline("LOAD", LOAD_MODEL)),
+            )),
+            ..CustomPart::valid()
+        },
+    ));
+    circuit.connect(v.p, series["1"]);
+    circuit.connect(series["2"], load["1"]);
+    circuit.label(load["1"], NetLabel::local("OUT"));
+    circuit.connect(load["2"], v.n);
+    circuit.label(v.n, NetLabel::global("GND"));
+    let deck = deck_of(&circuit);
+    let out = deck.voltage("/OUT").unwrap();
+    let source = deck.source(&v).unwrap();
+    let plain = Noise::decade(&out, &source, 5, 10.0, 1e3);
+    let noise = plain.clone().by_part();
+    let deck = deck
+        // Not a part of the circuit.
+        .directive("Rextra /OUT 0 5k")
+        .analysis(&plain)
+        .analysis(&noise);
+    let sim = simulator.run(&deck).unwrap();
+    let result = sim.result(&noise).unwrap();
+    assert_eq!(result.total(), &sim.result(&plain).unwrap());
+
+    let band = 20.0..500.0;
+    let contributions = result.contributions(band.clone()).unwrap();
+    let parts: Vec<_> = contributions.iter().map(|c| c.instance.as_str()).collect();
+    assert_eq!(parts[0], "rextra");
+    let near = |actual: f64, expected: f64| {
+        assert!((actual / expected - 1.0).abs() < 1e-4, "{contributions:?}");
+    };
+    near(contributions[0].share, 0.5);
+    let total = result.total().integrated_output(band.clone()).unwrap();
+    near(contributions[0].rms, total * 0.5_f64.sqrt());
+    assert_eq!(contributions.len(), 3);
+    for part in [
+        result.contribution(&series, band.clone()),
+        result.contribution(&load, band.clone()),
+        result.contribution("/load", band.clone()),
+    ] {
+        near(part.unwrap().share, 0.25);
+    }
+    assert!(contributions[0].to_string().ends_with(" V (50.0 %)"));
+
+    let error = result.contribution(&v, band.clone()).unwrap_err();
+    assert!(
+        error.to_string().contains(
+            "\"/V#1\" has no source of noise in its model, or is not a part of the circuit; the \
+             parts with noise are: [/R#1, /load, rextra]"
+        ),
+        "{error}"
+    );
+    assert!(result.contribution("/lod", band).is_err());
+    assert!(result.contributions(1.0..500.0).is_err());
+}
+
+/// ngspice writes the thermal noise of `R1` as `onoise_r1_thermal`, which looks like the noise of an
+/// element `R1_thermal`.
+fn noise_of_parts_with_similar_names(simulator: &dyn Simulator) {
+    use crate::spice::analysis::Noise;
+    let run = |other: &str| {
+        let mut circuit = CircuitBuilder::new();
+        let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+        let top = circuit.instantiate_part(Resistor("1k"));
+        circuit.connect(v.p, top["1"]);
+        circuit.label(top["2"], NetLabel::local("OUT"));
+        circuit.label(v.n, NetLabel::global("GND"));
+        let deck = deck_of(&circuit).directive(format!("{other} /OUT 0 3k"));
+        assert!(deck.to_string().contains("\nR1 "), "{deck}");
+        let out = deck.voltage(top["2"]).unwrap();
+        let noise = Noise::linear(&out, &deck.source(&v).unwrap(), 2, 1.0, 10.0).by_part();
+        let sim = simulator.run(&deck.analysis(&noise)).unwrap();
+        let result = sim.result(&noise)?;
+        Ok::<_, crate::spice::SimulationError>(result.contribution(&top, ..)?.share)
+    };
+    let share = run("R1_A").unwrap();
+    assert!((share - 0.75).abs() < 1e-6, "{share}");
+    let error = run("R1_thermal").unwrap_err().to_string();
+    assert!(
+        error.contains("two vectors onoise_r1_thermal") && error.contains("rename one"),
+        "{error}"
+    );
 }
 
 /// The input source of a noise analysis needs an AC value.

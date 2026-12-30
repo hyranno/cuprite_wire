@@ -46,16 +46,21 @@ pub(crate) fn warning(dir: &Path, analyses: &[&str]) -> Option<String> {
 /// The names of the switches (`S` and `W` elements) in a listing of ngspice (`    12 : su1 a b c 0
 /// model`), those in a subcircuit with its instance path (`s.xu2.s1`).
 fn switches(listing: &str) -> Vec<&str> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let (number, element) = line.split_once(':')?;
-            // The first line is the title.
-            let is_element = number.trim().parse::<u32>().is_ok_and(|number| number > 1);
-            element.split_whitespace().next().filter(|_| is_element)
-        })
+    elements(listing)
         .filter(|name| name.starts_with(['s', 'S', 'w', 'W']))
         .collect()
+}
+
+/// The names of the elements in a listing of ngspice, those in a subcircuit with its instance path.
+pub(crate) fn elements(listing: &str) -> impl Iterator<Item = &str> {
+    listing.lines().filter_map(|line| {
+        let (number, element) = line.split_once(':')?;
+        // The first line is the title.
+        let is_element = number.trim().parse::<u32>().is_ok_and(|number| number > 1);
+        let name = element.split_whitespace().next().filter(|_| is_element)?;
+        // Not a directive, such as a `.model`.
+        (!name.starts_with('.')).then_some(name)
+    })
 }
 
 #[cfg(test)]

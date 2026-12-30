@@ -343,7 +343,8 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   `with_uic`; `Dc::new(&source, start, stop, step)` sweeping a source from `deck.source(&vin)`;
   `Ac::decade`, `Ac::octave` and `Ac::linear(points, start, stop)`;
   `Noise::decade(&output, &source, points, start, stop)` (and `octave`, `linear`), which records its
-  noise densities without probes ([`verification.md`](verification.md#3-noise) section 3). Add the
+  noise densities without probes, with `by_part()` also those of each part
+  ([`verification.md`](verification.md#3-noise) section 3). Add the
   probes with `probe` or `probes`, then add the analysis to the deck. Invalid values panic when the
   analysis is made (a step or stop time that is not finite and positive, a start time not before the
   stop, a DC step going away from the stop or larger than the range, zero AC points or a frequency
@@ -357,7 +358,7 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   values with `re`, `im`, `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and
   `group_delay`; `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
   [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or `NoiseResult` for
-  `Noise`. The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or
+  `Noise` (`NoiseByPartResult` with `by_part()`). The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or
   an analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
   not record. Adding the same analysis to a deck twice panics.
 - Mix them with string commands: `meas`, `let`/`print` and other commands stay in `control`. A

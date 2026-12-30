@@ -24,7 +24,7 @@ uses each section (`cargo test --example sensor_frontend`):
 |---|---|
 | 1. Waveforms | `filter::tests::step_response`: the final value and the overshoot of a step; `preamp::tests::distortion`: the THD of a sine |
 | 2. Frequency responses | `preamp::tests::gain_and_high_pass`, `filter::tests::frequency_response`: gains and -3 dB corners |
-| 3. Noise | `preamp::tests::input_noise`: the input-referred density and the output noise in the pass band |
+| 3. Noise | `preamp::tests::input_noise`: the input-referred density, the output noise in the pass band and the part that makes most of it |
 | 4. Standard values | `tests::board_values`: every resistor and capacitor of the board is in E12 |
 | 5.1 Absolute tolerances | `bias::tests::reference_over_tolerances`: the reference over its divider and the offset voltage of its op-amp |
 | 6.1 Worst corners | `filter::tests::cutoff_over_tolerances`: the cutoff over 1 % resistors and 5 % capacitors, against random samples |
@@ -432,6 +432,36 @@ two differ a little where the noise of elements with different slopes meets (les
 per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
 one analysis. The whole-band kT/C
 noise of an RC low-pass needs the analysis to run from well below to well above its corner.
+
+### 3.1 The noise of each part
+
+`Noise::by_part` makes an analysis that also records which part the noise comes from:
+
+```rust
+let noise = Noise::decade(&out, &deck.source(&vin)?, 20, 1.0, 1e6).by_part();
+let result = deck.analysis(&noise).run()?.result(&noise)?;
+
+let audio = result.total().integrated_output(20.0..20e3)?;   // as above
+for contribution in result.contributions(20.0..20e3)? {
+    println!("{contribution}");                              // /amp: 1.200e-6 V (64.0 %)
+}
+assert!(result.contribution(&r_load, 20.0..20e3)?.share < 0.1);
+```
+
+- `contributions(band)` lists the parts by their instance path, the largest first, each with its RMS
+  noise at the output (`rms`) and its share of the noise power (`share`). The shares add up to 1; the
+  RMS values add up as the root of the sum of their squares, so halving the noise of a part with a
+  share of 20 % lowers the total by 8 % only.
+- `contribution(part, band)` is the one of a part, given as what `instantiate_part` returned (`&r`) or by
+  its instance path. A part without a source of noise in its model is an error: the noise of an op-amp
+  whose model has none is unknown, not 0. **Look for such parts in the list**: the noise of the
+  circuit is too low by what they would add.
+- A part has the noise of its whole model and of all its units. An element added with
+  `SpiceDeck::directive` is listed by its name in ngspice (`rextra`).
+- Which mechanism makes the noise of a part (thermal, 1/f) is not told; compare a band at low
+  frequencies with one at high frequencies.
+- ngspice writes some vectors for each element, also for those in the models, so use it to look for
+  the source of the noise rather than for every sample of a tolerance analysis.
 
 ## 4. Standard values
 
