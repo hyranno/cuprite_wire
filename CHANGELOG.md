@@ -46,6 +46,10 @@ break the API).
   the netlist, in snapshots (`class H_PWR`) and in `NetlistDiff::changed_classes`. pcbnew does not take the classes
   from a netlist: `cargo cuprite check-board` warns if the project of the board does not give the net the class,
   with the pattern to add, or gives it another one. The outputs of circuits without net classes do not change.
+- `Board::blocking` of `cuprite_wire_embedded_hal` (new feature `blocking`) runs a firmware that blocks: a driver on
+  the blocking traits of `embedded-hal` that calls `delay_ms`, or a `main` that never returns, also one in C. It is a
+  future on a stack of its own, for `AsyncFirmware` and `Board::block_on`, and its delays and transactions take
+  simulated time. The feature adds the dependency `corosensei`, and is not for WebAssembly.
 
 ### Changed
 

@@ -25,12 +25,21 @@ use embedded_hal::{digital, pwm};
 
 #[cfg(feature = "async")]
 mod asynch;
+#[cfg(all(feature = "blocking", target_family = "wasm"))]
+compile_error!(
+    "the feature `blocking` runs the firmware on a stack of its own, which WebAssembly does not \
+     have: use `AsyncFirmware` or `Firmware` there"
+);
+#[cfg(all(feature = "blocking", not(target_family = "wasm")))]
+mod blocking;
 mod chip;
 mod i2c;
 mod spi;
 
 #[cfg(feature = "async")]
 pub use asynch::{AsyncFirmware, Delay};
+#[cfg(all(feature = "blocking", not(target_family = "wasm")))]
+pub use blocking::{Blocking, BlockingDelay, BlockingTask};
 pub use i2c::{I2cBusHandle, I2cChip};
 pub use spi::{SpiChip, SpiDeviceHandle, full_duplex};
 
@@ -83,6 +92,9 @@ struct State {
     /// Whether the future may be woken without end ([`Board::allow_busy_loops`]).
     #[cfg(feature = "async")]
     busy_loops_allowed: bool,
+    /// The blocking task that runs now ([`Board::blocking`]).
+    #[cfg(all(feature = "blocking", not(target_family = "wasm")))]
+    blocking: blocking::Running,
 }
 
 /// A pin of the device, looked up by name once per transient analysis.
@@ -473,7 +485,8 @@ fn check_bits(bits: u32) {
 ///
 /// `AsyncFirmware` (feature `async`) runs a firmware written as a future instead: it runs whenever
 /// a wait of it ends, its waits and SPI and I2C transactions take simulated time, and it starts
-/// over in each transient analysis.
+/// over in each transient analysis. `Board::blocking` (feature `blocking`) makes such a future of a
+/// firmware that blocks, in `DelayNs` or in a `main` that never returns.
 pub struct Firmware<T, M, F> {
     board: Board,
     timer: Periodic,
