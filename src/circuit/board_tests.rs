@@ -1085,3 +1085,105 @@ fn test_allowed_board_rules() {
     }
     netlist(&c).erc(&ErcSettings::default()).assert_clean();
 }
+
+/// Of the wires with an allowance of the names that differ, swapped ones are still reported.
+#[test]
+fn test_allowed_board_names() {
+    /// The board `lcd` (`LCD_SCL`, `LCD_SDA`) on the board `mcu` (`SCL`, `SDA`), whose pins `wires` are
+    /// connected to those of `lcd`.
+    fn display(wires: [usize; 2]) -> Netlist {
+        let mut c = CircuitBuilder::new();
+        let mut board = |name: &str, labels: [&str; 2]| {
+            let labels = labels.map(NetLabel::global).into_iter().enumerate();
+            c.instantiate_board(Named(name, Ports::new(labels)))
+        };
+        let lcd = board("lcd", ["LCD_SCL", "LCD_SDA"]);
+        let mcu = board("mcu", ["SCL", "SDA"]);
+        for (lcd, wire) in lcd.into_iter().zip(wires) {
+            c.connect(lcd, mcu[wire]);
+        }
+        c.allow_board_names(lcd[0], ["LCD_SCL", "SCL"]);
+        c.allow_board_names(lcd[1], ["LCD_SDA", "SDA"]);
+        netlist(&c)
+    }
+    let report = display([0, 1]).erc(&ErcSettings::default());
+    report.assert_clean();
+    assert_eq!(report.unused_allowances, []);
+
+    let report = display([1, 0]).erc(&ErcSettings::default());
+    let kinds: Vec<_> = report.violations.iter().map(|v| v.kind().clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            names_differ("lcd:LCD_SCL", &["lcd:LCD_SCL", "mcu:SDA"]),
+            names_differ("lcd:LCD_SDA", &["lcd:LCD_SDA", "mcu:SCL"]),
+        ]
+    );
+    let [unused, _] = report.unused_allowances.as_slice() else {
+        panic!("{:?}", report.unused_allowances);
+    };
+    assert_eq!(unused.rule, ErcRule::BoardNetNamesDiffer);
+    assert_eq!(unused.board_names, ["LCD_SCL", "SCL"]);
+    let message = unused.to_string();
+    assert!(
+        message.starts_with(
+            "net \"lcd:LCD_SCL\": BoardNetNamesDiffer is allowed for the names \"LCD_SCL\", \"SCL\", \
+             but the boards do not differ in these alone\n"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn test_names_that_allow_boards_to_differ() {
+    let global = |name: &str| NetLabel::global(name);
+    let local = |name: &str| NetLabel::local(name);
+    let violations = |labels: [&[NetLabel]; 3], names: &[&str]| {
+        let (mut c, node) = wired_boards(labels);
+        c.allow_board_names(node, names.iter().copied());
+        board_violations(&c).len()
+    };
+    let (a, b, d) = (global("A"), local("B"), global("D"));
+    // Local or global, without the path; each of three boards needs a name of the list.
+    let boards = [
+        std::slice::from_ref(&a),
+        std::slice::from_ref(&b),
+        std::slice::from_ref(&d),
+    ];
+    assert_eq!(violations(boards, &["A", "B", "D"]), 0);
+    assert_eq!(violations(boards, &["A", "B"]), 1);
+    assert_eq!(violations(boards, &["A", "/b1/B", "D"]), 1);
+    // One of the names of a board is enough, as the message has only one.
+    let names = [a.clone(), local("X")];
+    assert_eq!(violations([&names, boards[1], &[]], &["A", "B"]), 0);
+
+    // Two allowances do not add up, and one that is used with `erc_allow` counts as used.
+    let (mut c, node) = wired_boards(boards);
+    c.allow_board_names(node, ["A", "B"]);
+    c.allow_board_names(node, ["B", "D"]);
+    assert_eq!(board_violations(&c).len(), 1);
+    c.erc_allow(node, ErcRule::BoardNetNamesDiffer);
+    c.allow_board_names(node, ["A", "B", "D"]);
+    let report = netlist(&c).erc(&ErcSettings::default());
+    report.assert_clean();
+    assert_eq!(report.unused_allowances.len(), 2);
+}
+
+#[test]
+fn test_wrong_board_names() {
+    let errors = |names: &[&str]| -> Vec<String> {
+        let (mut c, node) = wired_boards([&[NetLabel::global("A")], &[NetLabel::global("B")]]);
+        c.allow_board_names(node, names.iter().copied());
+        let errors = c.build(&()).to_netlist().unwrap_err();
+        errors
+            .errors
+            .iter()
+            .map(|error| error.kind.to_string())
+            .collect()
+    };
+    let few = "`allow_board_names` needs the different names that the boards give the net, at least two, \
+               but is given";
+    assert_eq!(errors(&[]), [format!("{few} []")]);
+    assert_eq!(errors(&["A", "A"]), [format!("{few} [\"A\", \"A\"]")]);
+    assert_eq!(errors(&["A", ""]).len(), 1);
+}

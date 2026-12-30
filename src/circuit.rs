@@ -438,6 +438,44 @@ impl<B> CircuitBuilder<B> {
         self.mark(node, ErcMark::Allow(rule));
     }
 
+    /// Allows the boards on the net containing `node` to name it differently, with `names`: ERC does
+    /// not report [`ErcRule::BoardNetNamesDiffer`] if each of the names it would report is one of these.
+    /// Any other name is reported, unlike with [`erc_allow`](Self::erc_allow): of two wires with an
+    /// allowance each, swapped ones are found.
+    ///
+    /// The names are those of the labels on the boards, without the path (`SCL` for `/mcu/i2c/SCL`).
+    /// An allowance that excluded nothing is in
+    /// [`ErcReport::unused_allowances`](crate::erc::ErcReport::unused_allowances).
+    ///
+    /// ```
+    /// # use cuprite_wire::circuit::CircuitBuilder;
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let [scl, sda] = [c.add_node(), c.add_node()];
+    /// c.allow_board_names(scl, ["LCD_SCL", "SCL"]);
+    /// c.allow_board_names(sda, ["LCD_SDA", "SDA"]);
+    /// ```
+    ///
+    /// Reported by the netlist conversion: fewer than two different names, which allow nothing
+    /// ([`CircuitErrorKind::TooFewBoardNames`]), and a name that cannot be that of a label.
+    #[track_caller]
+    pub fn allow_board_names<N: Into<String>>(
+        &mut self,
+        node: Node,
+        names: impl IntoIterator<Item = N>,
+    ) {
+        let trace = Trace::new(Location::caller());
+        let names: Vec<String> = names.into_iter().map(Into::into).collect();
+        for name in &names {
+            check_name(name, check_label_name, &trace, &mut self.errors);
+        }
+        if names.iter().all(|name| *name == names[0]) {
+            let problem = CircuitErrorKind::TooFewBoardNames { names };
+            self.errors.push(CircuitError::new(problem, trace));
+            return;
+        }
+        self.mark(node, ErcMark::AllowBoardNames(names));
+    }
+
     /// Leaves the violations of `rule` about the pin `pin` of a part out of ERC, e.g.
     /// [`ErcRule::PinToPin`] for an unused output that is grounded on purpose. The other pins of
     /// the net are still checked.

@@ -177,8 +177,14 @@ Mark what is intended in the circuit around the boards:
 ```rust
 circuit.no_connect(supply.aux);                                        // not used in this product
 circuit.connect(mcu.tx, gps.rx);
-circuit.erc_allow(mcu.tx, ErcRule::BoardNetNamesDiffer);               // TX to RX
+circuit.allow_board_names(mcu.tx, ["TX", "RX"]);
+circuit.allow_board_names(display.scl, ["LCD_SCL", "SCL"]);
 ```
+
+`allow_board_names` allows the names listed, as the labels have them (without the path): the net is not
+reported if each of the names in the message is one of them. Swapped wires, such as `LCD_SCL` to `SDA`, still
+are, which `erc_allow` with `BoardNetNamesDiffer` would hide. TX wired to TX has one name and is not reported;
+`ErcReport::unused_allowances` (section 4) tells that the allowance was not used.
 
 A `no_connect` attached outside a board is about its interface, so the net may have several pins on
 the board (no `NoConnectConnected`), which are still checked for a driver.
@@ -210,6 +216,7 @@ marks attached inside a subcircuit stay on the nets of the circuit that instanti
 | `circuit.power_flag(node)` | `PWR_FLAG` | a virtual `power_out` pin named `PWR_FLAG` |
 | `circuit.virtual_pin(node, pin_type, name)` | - | a pin outside the circuit, e.g. what a connector brings in |
 | `circuit.erc_allow(node, rule)` | excluded ERC marker | the violations of `rule` on the net are not reported |
+| `circuit.allow_board_names(node, names)` | - | boards may name the net differently, with these names (section 3) |
 | `circuit.erc_allow_pin(pin, rule)` | excluded ERC marker | the violations of `rule` about the pin of a part are not reported |
 
 As in KiCad, a supply that enters the board through a connector (a `passive` pin) needs a
@@ -248,7 +255,7 @@ circuit.erc_allow_pin(pmic.lsout1, ErcRule::PinToPin);
   (`AllowanceNotOnPin`), such as an interface node.
 - Pins that count as one (section 3, the pins connected inside a part) are allowed together.
 
-An allowance of either kind that excluded nothing is not a violation: a subcircuit may need it
+An allowance of any kind that excluded nothing is not a violation: a subcircuit may need it
 when checked alone but not on the board, or the other way around. `ErcReport::unused_allowances`
 lists them, to find those that are not needed any more:
 

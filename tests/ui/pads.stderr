@@ -1,0 +1,17 @@
+error: the symbol has no pin "SH"
+ --> tests/ui/pads.rs:6:41
+  |
+6 |         pads: { "1" => "2", "2" => "1", "SH" => "9" },
+  |                                         ^^^^^^^^^^^
+
+error: footprint test:SOIC-8-EP has no pad "S1"
+  --> tests/ui/pads.rs:15:17
+   |
+15 |         pads: { "1" => "S1" },
+   |                 ^^^^^^^^^^^
+
+error: the pins "1" and "2" would both have the pad "2"
+  --> tests/ui/pads.rs:24:17
+   |
+24 |         pads: { "1" => "2" },
+   |                 ^^^^^^^^^^

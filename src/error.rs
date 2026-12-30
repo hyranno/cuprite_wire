@@ -130,6 +130,12 @@ pub enum CircuitErrorKind {
         /// The rule to allow.
         rule: ErcRule,
     },
+    /// [`CircuitBuilder::allow_board_names`](crate::circuit::CircuitBuilder::allow_board_names) is
+    /// given fewer than two different names: boards that name a net differently have at least two.
+    TooFewBoardNames {
+        /// The names given.
+        names: Vec<String>,
+    },
     /// A unit of a shared part ([`CircuitBuilder::shared_part`]) is placed more than once
     /// ([`CircuitBuilder::place_unit`]). The second placement is ignored.
     ///
@@ -544,6 +550,13 @@ impl fmt::Display for CircuitErrorKind {
                 write!(
                     f,
                     "the ERC rule {rule:?} is not about pins, so it cannot be allowed for one (use `erc_allow` for a rule about nets, or `ErcSettings`)"
+                )
+            }
+            CircuitErrorKind::TooFewBoardNames { names } => {
+                write!(
+                    f,
+                    "`allow_board_names` needs the different names that the boards give the net, at least two, but is given [{}]",
+                    quoted_list(names)
                 )
             }
             CircuitErrorKind::PinCountMismatch { first, second } => {
@@ -1130,7 +1143,8 @@ impl fmt::Display for CircuitWarningKind {
     }
 }
 
-fn quoted_list(names: &[String]) -> String {
+/// The names in quotes, separated by commas.
+pub(crate) fn quoted_list(names: &[String]) -> String {
     names
         .iter()
         .map(|name| format!("{name:?}"))

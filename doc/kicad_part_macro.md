@@ -45,6 +45,7 @@ once.
 | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin (or extra pad) number | the pin numbers |
 | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs connected inside the part | stacked pins only |
 | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins of the part | none |
+| `pads` | `{ "SH" => "S1" }`: the pads of pins, by pin number, where the footprint has other numbers than the symbol (section 3) | the pin numbers |
 | `footprint_pads` | `["1", "2"]`: the pad numbers of a footprint whose file is not there (section 3) | those in the file |
 | `unit_pins` | `{ "1" => "out", ... }`: role names of pins in their unit, by pin number, as in `pins` (section 3) | the pin IDs |
 | `pin_types` | `{ "8" => power_out, ... }`: electrical types where those of the symbol are wrong, by pin number, as in `pins` (section 3) | the symbol's types |
@@ -217,6 +218,25 @@ declaration too; change them with `with_ratings`.
   not a pin of the symbol, which a KiCad schematic cannot produce; pcbnew imports it and connects
   the pad (checked with `tools/check_netlist_import.py tests/golden/kicad_libraries_ep.net`). Pads
   without a number (paste apertures, holes) are ignored.
+- **A footprint with other pad numbers than the symbol**, such as one made for an older library or a
+  transistor in a package with another pin order, needs no copy of the symbol: `pads` gives the pins their pads.
+
+  ```rust
+  kicad_part! {
+      pub struct UsbC {
+          symbol: "Connector:USB_C_Receptacle_USB2.0_16P",   // the shield is the pin SH
+          footprint: "MyLib:USB_C_Receptacle",               // and the pad S1
+          pads: { "SH" => "S1" },
+      }
+  }
+  ```
+
+  The pins keep their IDs, and the other options and the model (`Sim.Pins`) still take the numbers of the
+  symbol. Only the netlist has the pads (also in automatic net names), and the generated documentation lists the
+  pins with their numbers in the symbol. Pins may be swapped (`{ "1" => "2", "2" => "1" }`). A pin or a pad that
+  does not exist, two pins on one pad, and a pin whose pad has its number anyway are errors. The pads of a stacked
+  pin notation are given one by one; duplicate pins (above) stay on one pad. A KiCad schematic has no such option:
+  its netlist for the same symbol has the numbers of the symbol, so a comparison with it reports these pins.
 - **Hidden `power_in` pins** (in older and third-party libraries; the KiCad 10 libraries have
   none) are connected to the global net named after the pin, as KiCad connects them: the part
   returns them from `Part::global_labels`, and each instance puts `NetLabel::global(<pin name>)`

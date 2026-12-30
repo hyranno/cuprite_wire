@@ -3,11 +3,12 @@
 use std::{collections::HashSet, fmt};
 
 use super::{
-    ErcPin, ErcRule, ErcSettings, ErcViolation, ErcViolationKind, NodeMark, PinAllowance, Severity,
-    notes::Place, rules::NetFinding,
+    ErcMark, ErcPin, ErcRule, ErcSettings, ErcViolation, ErcViolationKind, NodeMark, PinAllowance,
+    Severity, notes::Place, rules::NetFinding,
 };
 use crate::{
-    error::{Diagnostic, write_lines},
+    error::{Diagnostic, quoted_list, write_lines},
+    naming::NodeLabel,
     netlist::Net,
     trace::Trace,
 };
@@ -24,6 +25,9 @@ pub struct UnusedAllowance {
     /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)) and not
     /// for the net ([`CircuitBuilder::erc_allow`](crate::circuit::CircuitBuilder::erc_allow)).
     pub pin: Option<ErcPin>,
+    /// The names, if only these are allowed
+    /// ([`CircuitBuilder::allow_board_names`](crate::circuit::CircuitBuilder::allow_board_names)).
+    pub board_names: Vec<String>,
     /// Where the rule was allowed.
     pub trace: Trace,
 }
@@ -34,13 +38,22 @@ impl fmt::Display for UnusedAllowance {
             rule,
             net,
             pin,
+            board_names,
             trace,
         } = self;
         write!(f, "net {net:?}: {rule:?} is allowed")?;
         if let Some(pin) = pin {
             write!(f, " for {pin}")?;
         }
-        write!(f, " but not violated")?;
+        if board_names.is_empty() {
+            write!(f, " but not violated")?;
+        } else {
+            write!(
+                f,
+                " for the names {}, but the boards do not differ in these alone",
+                quoted_list(board_names)
+            )?;
+        }
         if !trace.0.is_empty() {
             write!(f, "\n{trace}")?;
         }
@@ -54,12 +67,13 @@ impl fmt::Display for UnusedAllowance {
 pub struct ErcReport {
     /// The reported violations, errors and warnings alike.
     pub violations: Vec<ErcViolation>,
-    /// The allowances ([`CircuitBuilder::erc_allow`] and [`CircuitBuilder::erc_allow_pin`]) that
-    /// excluded nothing. They are not violations, and `Display` leaves them out: a subcircuit may
+    /// The allowances ([`CircuitBuilder::erc_allow`], [`CircuitBuilder::erc_allow_pin`] and
+    /// [`CircuitBuilder::allow_board_names`]) that excluded nothing. They are not violations, and `Display` leaves them out: a subcircuit may
     /// need an allowance only when it is checked alone, or only on the board.
     ///
     /// [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
     /// [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin
+    /// [`CircuitBuilder::allow_board_names`]: crate::circuit::CircuitBuilder::allow_board_names
     pub unused_allowances: Vec<UnusedAllowance>,
 }
 
@@ -129,6 +143,27 @@ impl Reporter<'_> {
         for mark in marks.iter().filter(|mark| mark.allows(rule)) {
             self.used_marks.insert(std::ptr::from_ref(mark));
             allowed = true;
+        }
+        allowed
+    }
+
+    /// Whether the names of `signals`, the names that boards without a name in common give a net, are
+    /// allowed by its `marks`: one mark has a name of each. Records the use of the marks.
+    pub(super) fn allows_board_names(
+        &mut self,
+        marks: &[NodeMark],
+        signals: &[Vec<&NodeLabel>],
+    ) -> bool {
+        let mut allowed = false;
+        for mark in marks {
+            let ErcMark::AllowBoardNames(names) = &mark.mark else {
+                continue;
+            };
+            let has_name = |label: &&NodeLabel| names.iter().any(|name| name == label.label.name());
+            if signals.iter().all(|labels| labels.iter().any(has_name)) {
+                self.used_marks.insert(std::ptr::from_ref(mark));
+                allowed = true;
+            }
         }
         allowed
     }

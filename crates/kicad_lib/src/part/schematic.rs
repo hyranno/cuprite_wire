@@ -228,6 +228,7 @@ mod tests {
             .map(|pin| PinDef {
                 id: pin.number.clone(),
                 pad: pin.number.clone(),
+                symbol_pin: None,
                 name: pin.name.clone(),
                 electrical_type: ElectricalType::Passive,
                 symbol_type: None,

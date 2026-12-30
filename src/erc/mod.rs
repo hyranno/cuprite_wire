@@ -6,7 +6,8 @@
 //! for the schematic items KiCad uses: a no-connect flag ([`CircuitBuilder::no_connect`]), a
 //! `PWR_FLAG` ([`CircuitBuilder::power_flag`]), and pins outside the circuit
 //! ([`CircuitBuilder::virtual_pin`]). A violation is excluded on one net with
-//! [`CircuitBuilder::erc_allow`], and on one pin with [`CircuitBuilder::erc_allow_pin`].
+//! [`CircuitBuilder::erc_allow`], and on one pin with [`CircuitBuilder::erc_allow_pin`]. Names that
+//! boards give one net are allowed with [`CircuitBuilder::allow_board_names`].
 //! [`check_subcircuit`] checks a subcircuit alone.
 //!
 //! See the guide [Electrical rules check](https://github.com/hyranno/cuprite_wire/blob/main/doc/erc.md).
@@ -16,6 +17,7 @@
 //! [`CircuitBuilder::virtual_pin`]: crate::circuit::CircuitBuilder::virtual_pin
 //! [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
 //! [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin
+//! [`CircuitBuilder::allow_board_names`]: crate::circuit::CircuitBuilder::allow_board_names
 
 mod boards;
 mod dc_path;
@@ -59,6 +61,9 @@ pub enum ErcMark {
     },
     /// The violations of the rule on this net are not reported (like an excluded KiCad ERC marker).
     Allow(ErcRule),
+    /// The boards on this net may name it differently, with these names
+    /// ([`CircuitBuilder::allow_board_names`](crate::circuit::CircuitBuilder::allow_board_names)).
+    AllowBoardNames(Vec<String>),
 }
 
 /// A mark with the location where it was attached.
@@ -294,7 +299,7 @@ impl ErcSettings {
 impl Netlist {
     /// Checks the netlist. Its warnings are included in the report (as [`ErcRule::MultipleNetNames`]
     /// and [`ErcRule::LabelOnlyNet`]). The violations of the rules allowed for a net
-    /// ([`ErcMark::Allow`]) or a pin
+    /// ([`ErcMark::Allow`], [`ErcMark::AllowBoardNames`]) or a pin
     /// ([`CircuitBuilder::erc_allow_pin`](crate::circuit::CircuitBuilder::erc_allow_pin)) are left out.
     pub fn erc(&self, settings: &ErcSettings) -> ErcReport {
         let mut report = Reporter {
@@ -323,14 +328,21 @@ impl Netlist {
         let of_marks = |net: &str, marks: &[NodeMark]| -> Vec<UnusedAllowance> {
             (marks.iter())
                 .filter(|mark| !report.used_marks.contains(&std::ptr::from_ref(*mark)))
-                .filter_map(|mark| match mark.mark {
-                    ErcMark::Allow(rule) => Some(UnusedAllowance {
+                .filter_map(|mark| {
+                    let (rule, board_names) = match &mark.mark {
+                        ErcMark::Allow(rule) => (*rule, Vec::new()),
+                        ErcMark::AllowBoardNames(names) => {
+                            (ErcRule::BoardNetNamesDiffer, names.clone())
+                        }
+                        ErcMark::NoConnect | ErcMark::VirtualPin { .. } => return None,
+                    };
+                    Some(UnusedAllowance {
                         rule,
                         net: net.to_string(),
                         pin: None,
+                        board_names,
                         trace: mark.trace.clone(),
-                    }),
-                    _ => None,
+                    })
                 })
                 .collect()
         };
@@ -344,6 +356,7 @@ impl Netlist {
                     rule: allowance.rule,
                     net: net.name.clone(),
                     pin: Some(self.erc_pin(node)),
+                    board_names: Vec::new(),
                     trace: allowance.trace.clone(),
                 }));
             }
@@ -610,7 +623,7 @@ impl Netlist {
             .flat_map(|net| net.marks.iter().map(move |mark| (net, mark)))
         {
             let (rule, kind) = match &mark.mark {
-                ErcMark::Allow(_) => continue,
+                ErcMark::Allow(_) | ErcMark::AllowBoardNames(_) => continue,
                 ErcMark::NoConnect => (
                     ErcRule::NoConnectDangling,
                     ErcViolationKind::NoConnectDangling,
