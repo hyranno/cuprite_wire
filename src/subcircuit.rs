@@ -290,6 +290,16 @@ pub trait SubcircuitGenerator: Debug + Clone {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
+/// Connecting something to a point does not compile:
+///
+/// ```compile_fail,E0308
+/// # use cuprite_wire::{circuit::CircuitBuilder, subcircuit::ProbePoint};
+/// # let mut c = CircuitBuilder::<()>::new();
+/// # let node = c.add_node();
+/// # let point: ProbePoint = c.add_node().into();
+/// c.connect(node, point);
+/// ```
+///
 /// A subcircuit inside another passes its points on as a field of those of the other
 /// (`struct AmpProbes<T = ProbePoint> { bias: BiasProbes<T>, .. }`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

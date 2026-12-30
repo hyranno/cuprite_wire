@@ -57,17 +57,3 @@ error[E0609]: no field `out` on type `IndependentSourceNodes`
   |                              ^^^ unknown field
   |
   = note: available fields are: `p`, `n`
-
-error[E0308]: mismatched types
-  --> tests/ui/net_ref.rs:19:21
-   |
-19 |     c.connect(node, point);
-   |       -------       ^^^^^ expected `Node`, found `ProbePoint`
-   |       |
-   |       arguments to this method are incorrect
-   |
-note: method defined here
-  --> src/circuit.rs
-   |
-   |     pub fn connect(&mut self, a: Node, b: Node) {
-   |            ^^^^^^^
