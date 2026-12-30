@@ -12,6 +12,8 @@ fn quoted<'a>(text: &'a str, start: &str) -> Vec<&'a str> {
 
 #[test]
 fn test_mosfet_symbols() {
+    let options = cuprite_wire::schematic::SchematicOptions::new();
+    options.mosfet_symbols(SYMBOLS).unwrap();
     for cell_type in ["q_nmos", "q_pmos"] {
         let symbol = SYMBOLS
             .split("</g>\n")

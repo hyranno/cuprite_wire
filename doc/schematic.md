@@ -116,15 +116,17 @@ A transistor or diode with more pins (a second collector, a dual transistor) is 
 
 ### MOSFETs
 
-The skins of the renderers have no symbol of a MOSFET, so MOSFETs are boxes, unless you ask for symbols and draw
-the SVG with the skin of `cargo cuprite skin` (section 2):
+The skins of the renderers have no symbol of a MOSFET, so MOSFETs are boxes, unless you give the skin made by
+`cargo cuprite skin` (section 2), which has them:
 
 ```rust
-let options = SchematicOptions::new().mosfet_symbols();
+let skin = std::fs::read_to_string("analog.svg")?;
+let options = SchematicOptions::new().mosfet_symbols(&skin)?;
 std::fs::write("board.json", netlist.to_schematic_with(&options)?.to_string())?;
 ```
 
-With another skin, such MOSFETs are boxes labeled `q_nmos` or `q_pmos`, **without their references**.
+A skin without the symbols is an error (`MissingSkinSymbolsError`). Give the renderer the same file: with a skin
+without them, it would draw boxes labeled `q_nmos` or `q_pmos`, without the references of the MOSFETs.
 
 The drain of an N-channel MOSFET and the source of a P-channel one are on top, and the body diode is drawn. These
 parts are MOSFETs:

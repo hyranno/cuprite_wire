@@ -89,8 +89,8 @@ pub enum SchematicSymbol {
     },
     /// An N-channel MOSFET (`q_nmos`): the drain on top, the gate on the left, the source at the bottom.
     ///
-    /// The skins of the renderers have no symbol of a MOSFET, so it is a box unless
-    /// [`SchematicOptions::mosfet_symbols`](super::SchematicOptions::mosfet_symbols) is set.
+    /// The skins of the renderers have no symbol of a MOSFET, so it is a box unless a
+    /// skin with one is given to [`SchematicOptions::mosfet_symbols`](super::SchematicOptions::mosfet_symbols).
     Nmos {
         /// The drain.
         drain: String,
@@ -124,6 +124,9 @@ pub enum SchematicSymbol {
         negative_supply: Option<String>,
     },
 }
+
+/// The skin types of the MOSFETs.
+pub(super) const MOSFET_TYPES: [&str; 2] = ["q_nmos", "q_pmos"];
 
 impl SchematicSymbol {
     /// A resistor between `top` and `bottom`.

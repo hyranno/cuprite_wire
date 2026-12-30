@@ -18,8 +18,9 @@ break the API).
 - The guide to co-simulation tells how to run a firmware written in C with the circuit
   (`doc/cosimulation.md` section 4.5), and what a short period of `Firmware` costs (section 4.2).
 - Schematics can have symbols of MOSFETs: `SchematicOptions::mosfet_symbols` draws them, inferred from the KiCad
-  symbol or the simulation, or given with `SchematicSymbol::nmos` and `pmos`. They need a skin made by the new
-  command `cargo cuprite skin`; without the option, MOSFETs are boxes as before.
+  symbol or the simulation, or given with `SchematicSymbol::nmos` and `pmos`. It takes the skin the SVG is
+  drawn with, made by the new command `cargo cuprite skin`, and fails if the skin lacks the symbols. Without the
+  option, MOSFETs are boxes as before.
 - `cargo cuprite skin` makes the skin for the drawings from the one of netlist2svg or netlistsvg. It replaces the
   `sed` command of the guide.
 

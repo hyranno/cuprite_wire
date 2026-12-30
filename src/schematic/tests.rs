@@ -295,8 +295,22 @@ fn test_golden_two_sided_box() {
 /// The drawing of `circuit` with the symbols of MOSFETs.
 fn with_mosfets(circuit: &CircuitBuilder) -> Schematic {
     let netlist = circuit.build(&()).to_netlist().unwrap();
-    let options = SchematicOptions::new().mosfet_symbols();
+    let skin = r#"<s:alias val="q_nmos"/><s:alias val="q_pmos"/>"#;
+    let options = SchematicOptions::new().mosfet_symbols(skin).unwrap();
     netlist.to_schematic_with(&options).unwrap()
+}
+
+/// A skin without the symbols, which would draw the MOSFETs without their references, is an error.
+#[test]
+fn test_skin_without_mosfets() {
+    let missing = |skin: &str| {
+        let error = SchematicOptions::new().mosfet_symbols(skin).unwrap_err();
+        assert!(error.to_string().contains("cargo cuprite skin"), "{error}");
+        error.missing
+    };
+    let npn = r#"<s:alias val="q_npn"/>"#;
+    assert_eq!(missing(npn), ["q_nmos", "q_pmos"]);
+    assert_eq!(missing(r#"<s:alias val="q_nmos"/>"#), ["q_pmos"]);
 }
 
 /// The pins of a power MOSFET with three pads for the source.

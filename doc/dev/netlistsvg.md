@@ -117,7 +117,9 @@ written as cells, and the reasons.
   (`crates/cargo_cuprite/src/skin_symbols.svg`, drawn for this project) to the skin of the user.
   - A cell whose type is not in the skin is a box labeled with the type, so with the skin of the package all
     MOSFETs would be named `q_nmos`, without their references, and `to_schematic` cannot know the skin. Hence the
-    symbols are drawn only with `SchematicOptions::mosfet_symbols`.
+    symbols are drawn only with `SchematicOptions::mosfet_symbols`, which takes the text of the skin and fails
+    if it lacks them. A flag would leave the mistake to the documentation, and a warning could not tell the
+    right skin from a wrong one.
   - The ports are named by the terminals (`D`, `G`, `S`), and `q_pmos` has the source on top.
   - About 230 of the 600 symbols in `Transistor_FET` (KiCad 10) have several pins `S` or `D`. The symbol has one of
     them; the others are left out only when they are on its net, compared by net and not by bit, as each

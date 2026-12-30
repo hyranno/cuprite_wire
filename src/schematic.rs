@@ -98,11 +98,8 @@ pub struct SchematicOptions {
     /// left out). `None` (or `/`) draws the whole circuit. A path the circuit does not have is an
     /// [`UnknownSubcircuitError`].
     pub subcircuit: Option<String>,
-    /// Whether to draw MOSFETs with symbols ([`SchematicSymbol::Nmos`], [`SchematicSymbol::Pmos`]) rather than as
-    /// boxes. The skins of the renderers have no such symbols: draw the SVG with a skin made by
-    /// `cargo cuprite skin`. With another one the MOSFETs are boxes labeled `q_nmos` or `q_pmos`, **without their
-    /// references**.
-    pub mosfet_symbols: bool,
+    /// Whether to draw MOSFETs with symbols: set with a skin that has them.
+    mosfet_symbols: bool,
 }
 
 impl SchematicOptions {
@@ -118,12 +115,23 @@ impl SchematicOptions {
         self
     }
 
-    /// Draws MOSFETs with symbols, for a skin made by `cargo cuprite skin` (see
-    /// [`SchematicOptions::mosfet_symbols`]).
-    #[must_use]
-    pub fn mosfet_symbols(mut self) -> Self {
+    /// Draws MOSFETs with symbols ([`SchematicSymbol::Nmos`], [`SchematicSymbol::Pmos`]) rather than as boxes.
+    ///
+    /// `skin` is the text of the skin the SVG is drawn with. The skins of the renderers have no such symbols;
+    /// `cargo cuprite skin` makes one that has. Give the renderer the same skin: with one without the symbols it
+    /// draws the MOSFETs as boxes labeled `q_nmos` or `q_pmos`, without their references.
+    ///
+    /// # Errors
+    /// `skin` does not have the symbols.
+    pub fn mosfet_symbols(mut self, skin: &str) -> Result<Self, MissingSkinSymbolsError> {
+        let missing: Vec<&'static str> = (symbol::MOSFET_TYPES.into_iter())
+            .filter(|name| !skin.contains(&format!("val=\"{name}\"")))
+            .collect();
+        if !missing.is_empty() {
+            return Err(MissingSkinSymbolsError { missing });
+        }
         self.mosfet_symbols = true;
-        self
+        Ok(self)
     }
 
     /// The path of the drawn subcircuit, `/…/` (`/` for the whole circuit).
@@ -138,6 +146,26 @@ impl SchematicOptions {
         }
     }
 }
+
+/// The skin given to [`SchematicOptions::mosfet_symbols`] does not have the symbols of MOSFETs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MissingSkinSymbolsError {
+    /// The types of the symbols the skin does not have (`q_nmos`, `q_pmos`).
+    pub missing: Vec<&'static str>,
+}
+
+impl fmt::Display for MissingSkinSymbolsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the skin has no symbol {}: make one with `cargo cuprite skin <skin> <output>`, and draw with it",
+            self.missing.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for MissingSkinSymbolsError {}
 
 /// [`SchematicOptions::subcircuit`] is not a subcircuit instance of the circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
