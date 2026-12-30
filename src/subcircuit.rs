@@ -193,14 +193,19 @@ pub trait SubcircuitGenerator: Debug + Clone {
     type Options;
     /// The nodes the circuit around the subcircuit connects to.
     type Interface: Interface;
+    /// The points inside the subcircuit that tests probe: a struct deriving
+    /// [`Interface`](derive@Interface) with `T = ProbePoint`, or an array ([`ProbePoint`]). Use `()` if
+    /// there are none.
+    type ProbePoints: Interface<ProbePoint>;
 
     /// Adds the contents of the subcircuit to `circuit`, which has only the nodes of `interface`.
+    /// Returns the points to probe; nothing if they are `()`.
     fn construct_subcircuit(
         &self,
         options: &Self::Options,
         circuit: &mut CircuitBuilder<Self::Options>,
         interface: Self::Interface,
-    );
+    ) -> Self::ProbePoints;
 
     /// Base of automatic instance names (`<base name>#<n>`).
     /// Defaults to the type name without the module path and generic arguments.
@@ -223,6 +228,85 @@ pub trait SubcircuitGenerator: Debug + Clone {
     }
 }
 
+/// A point inside a subcircuit that tests probe, made from the [`Node`] in the subcircuit
+/// (`node.into()`) and declared as one of its [`SubcircuitGenerator::ProbePoints`].
+/// [`CircuitBuilder::instantiate_probed`] returns the points.
+///
+/// It is given to the probes and the initial conditions of a
+/// [`SpiceDeck`](crate::spice::SpiceDeck) like a node, but nothing can be connected to it: it is not a
+/// port, and is not in the KiCad netlist or ERC.
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::{Capacitor0603, Resistor0603},
+///     circuit::{CircuitBuilder, Node},
+///     naming::NetLabel,
+///     spice::IndependentSource,
+///     subcircuit::{Interface, ProbePoint, SubcircuitGenerator},
+/// };
+///
+/// /// Two RC low-passes in series.
+/// #[derive(Debug, Clone)]
+/// struct TwoPoles;
+///
+/// #[derive(Interface)]
+/// struct TwoPolesProbes<T = ProbePoint> {
+///     middle: T,
+/// }
+///
+/// impl SubcircuitGenerator for TwoPoles {
+///     type Options = ();
+///     type Interface = [Node; 3];
+///     type ProbePoints = TwoPolesProbes;
+///
+///     fn construct_subcircuit(
+///         &self,
+///         _options: &(),
+///         c: &mut CircuitBuilder,
+///         [input, output, gnd]: [Node; 3],
+///     ) -> TwoPolesProbes {
+///         let middle = c.add_node();
+///         for (from, to) in [(input, middle), (middle, output)] {
+///             let r = c.instantiate_part(Resistor0603::new("1k"));
+///             let cap = c.instantiate_part(Capacitor0603::new("1u"));
+///             c.connect(r.p1, from);
+///             c.connect(r.p2, to);
+///             c.connect(cap.p1, to);
+///             c.connect(cap.p2, gnd);
+///         }
+///         TwoPolesProbes { middle: middle.into() }
+///     }
+/// }
+///
+/// let mut c = CircuitBuilder::new();
+/// let ([input, _, gnd], points) = c.instantiate_probed(TwoPoles);
+/// let vin = c.instantiate_part(IndependentSource::voltage(5.0));
+/// c.connect(vin.p, input);
+/// c.connect(vin.n, gnd);
+/// c.label(gnd, NetLabel::global("GND"));
+/// let deck = c.build(&()).to_netlist()?.to_spice()?.deck();
+/// let middle = deck.voltage(points.middle)?;
+/// let deck = deck.initial_condition(points.middle, 5.0)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// A subcircuit inside another passes its points on as a field of those of the other
+/// (`struct AmpProbes<T = ProbePoint> { bias: BiasProbes<T>, .. }`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProbePoint(Node);
+
+impl ProbePoint {
+    pub(crate) fn node(self) -> Node {
+        self.0
+    }
+}
+
+impl From<Node> for ProbePoint {
+    fn from(node: Node) -> Self {
+        ProbePoint(node)
+    }
+}
+
 /// The nodes of `interface` in order.
 pub(crate) fn interface_nodes(interface: &impl Interface) -> Vec<NodeIndex> {
     interface
@@ -232,24 +316,40 @@ pub(crate) fn interface_nodes(interface: &impl Interface) -> Vec<NodeIndex> {
         .collect()
 }
 
+/// A subcircuit constructed by its generator.
+pub(crate) struct Constructed<C> {
+    pub(crate) circuit: C,
+    /// The interface nodes in order.
+    pub(crate) interface: Vec<Node>,
+    /// The nodes of the probe points in order. `None` for a node of another circuit, reported as an
+    /// error.
+    pub(crate) probe_points: Vec<Option<NodeIndex>>,
+}
+
 /// Creates a circuit with the interface nodes of `generator`, traced to `location`, and
-/// constructs the subcircuit in it. Returns it with its interface nodes in order.
+/// constructs the subcircuit in it.
 pub(crate) fn construct<G: SubcircuitGenerator>(
     generator: &G,
     options: &G::Options,
     location: Loc,
-) -> (CircuitBuilder<G::Options>, Vec<Node>) {
+) -> Constructed<CircuitBuilder<G::Options>> {
     let mut circuit = CircuitBuilder::new();
-    let interface = G::Interface::from_fn(|_| circuit.add_node_at(location));
-    let nodes = interface.values().into_iter().copied().collect();
-    generator.construct_subcircuit(options, &mut circuit, interface);
-    (circuit, nodes)
+    let ports = G::Interface::from_fn(|_| circuit.add_node_at(location));
+    let interface = ports.values().into_iter().copied().collect();
+    let points = generator.construct_subcircuit(options, &mut circuit, ports);
+    let probe_points = (points.values().into_iter())
+        .map(|point| circuit.index_of(point.node(), location))
+        .collect();
+    Constructed {
+        circuit,
+        interface,
+        probe_points,
+    }
 }
 
 pub(crate) trait ErasedSubcircuitGenerator<B>: Debug + DynClone {
-    /// Generates the subcircuit for an instance at `location`. Returns it with its interface
-    /// nodes in order.
-    fn generate(&self, options: &B, location: Loc) -> (ExpandedCircuit, Vec<NodeIndex>);
+    /// Generates the subcircuit for an instance at `location`.
+    fn generate(&self, options: &B, location: Loc) -> Constructed<ExpandedCircuit>;
 }
 dyn_clone::clone_trait_object!(<B> ErasedSubcircuitGenerator<B>);
 
@@ -285,11 +385,14 @@ where
     G: SubcircuitGenerator + 'static,
     F: Fn(&B) -> G::Options + Clone + 'static,
 {
-    fn generate(&self, options: &B, location: Loc) -> (ExpandedCircuit, Vec<NodeIndex>) {
+    fn generate(&self, options: &B, location: Loc) -> Constructed<ExpandedCircuit> {
         let options = (self.options_for_generator)(options);
-        let (circuit, interface) = construct(&self.generator, &options, location);
-        let interface = interface.into_iter().map(Node::index).collect();
-        (circuit.expand(&options), interface)
+        let constructed = construct(&self.generator, &options, location);
+        Constructed {
+            circuit: constructed.circuit.expand(&options),
+            interface: constructed.interface,
+            probe_points: constructed.probe_points,
+        }
     }
 }
 
@@ -329,6 +432,8 @@ impl<B> BoundGenerator<B> {
 pub trait IntoSubcircuit<B> {
     /// The interface of the subcircuit.
     type Interface: Interface;
+    /// The points inside the subcircuit to probe.
+    type ProbePoints: Interface<ProbePoint>;
 
     /// The explicit instance name, if any, and the bound generator.
     #[doc(hidden)]
@@ -341,6 +446,7 @@ where
     G: SubcircuitGenerator<Options = B> + 'static,
 {
     type Interface = G::Interface;
+    type ProbePoints = G::ProbePoints;
 
     fn into_named_subcircuit(self) -> (Option<String>, BoundGenerator<B>) {
         (None, BoundGenerator::new(self, B::clone))
@@ -370,6 +476,7 @@ where
     F: Fn(&B) -> G::Options + Clone + 'static,
 {
     type Interface = G::Interface;
+    type ProbePoints = G::ProbePoints;
 
     fn into_named_subcircuit(self) -> (Option<String>, BoundGenerator<B>) {
         (
@@ -388,6 +495,9 @@ pub(crate) struct SubcircuitInstance<B = ()> {
     pub(crate) interface: Vec<NodeIndex>,
     /// The names of the interface values ([`Interface::names`]), in the order of `interface`.
     pub(crate) interface_names: Vec<String>,
+    /// The nodes in the circuit around the instance that stand for its probe points, in order. They
+    /// are connected to nothing. Empty if it was instantiated without them.
+    pub(crate) probe_points: Vec<NodeIndex>,
     /// Explicit or automatic instance name.
     pub(crate) name: String,
     /// Whether the subcircuit is a board
@@ -403,6 +513,7 @@ impl<B> Clone for SubcircuitInstance<B> {
             generator: dyn_clone::clone_box(&*self.generator),
             interface: self.interface.clone(),
             interface_names: self.interface_names.clone(),
+            probe_points: self.probe_points.clone(),
             name: self.name.clone(),
             is_board: self.is_board,
             location: self.location,

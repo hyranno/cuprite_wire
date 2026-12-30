@@ -8,13 +8,13 @@ error[E0277]: `IndependentSourceNodes` is not a net to probe
   |
   = help: the trait `AsRef<str>` is not implemented for `IndependentSourceNodes`
   = note: give a node, such as a pin of a part (`amp.out`), or the name of a net (`"/OUT"`)
-help: the following other types implement trait `NetRef`
- --> src/spice/analysis/net.rs
-  |
-  | impl NetRef for Node {}
-  | ^^^^^^^^^^^^^^^^^^^^ `Node`
-  | impl NetRef for &Node {}
-  | ^^^^^^^^^^^^^^^^^^^^^ `&Node`
+  = help: the following other types implement trait `NetRef`:
+            &AnyNet
+            &Node
+            &ProbePoint
+            AnyNet
+            Node
+            ProbePoint
   = note: required for `IndependentSourceNodes` to implement `NetRef`
 note: required by a bound in `analysis::probe::<impl SpiceDeck>::voltage`
  --> src/spice/analysis/probe.rs
@@ -34,13 +34,13 @@ error[E0277]: `{integer}` is not a net to probe
   |
   = help: the trait `AsRef<str>` is not implemented for `{integer}`
   = note: give a node, such as a pin of a part (`amp.out`), or the name of a net (`"/OUT"`)
-help: the following other types implement trait `NetRef`
- --> src/spice/analysis/net.rs
-  |
-  | impl NetRef for Node {}
-  | ^^^^^^^^^^^^^^^^^^^^ `Node`
-  | impl NetRef for &Node {}
-  | ^^^^^^^^^^^^^^^^^^^^^ `&Node`
+  = help: the following other types implement trait `NetRef`:
+            &AnyNet
+            &Node
+            &ProbePoint
+            AnyNet
+            Node
+            ProbePoint
   = note: required for `{integer}` to implement `NetRef`
 note: required by a bound in `analysis::probe::<impl SpiceDeck>::voltage_between`
  --> src/spice/analysis/probe.rs
@@ -57,3 +57,17 @@ error[E0609]: no field `out` on type `IndependentSourceNodes`
   |                              ^^^ unknown field
   |
   = note: available fields are: `p`, `n`
+
+error[E0308]: mismatched types
+  --> tests/ui/net_ref.rs:19:21
+   |
+19 |     c.connect(node, point);
+   |       -------       ^^^^^ expected `Node`, found `ProbePoint`
+   |       |
+   |       arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/circuit.rs
+   |
+   |     pub fn connect(&mut self, a: Node, b: Node) {
+   |            ^^^^^^^

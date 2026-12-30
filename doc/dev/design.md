@@ -95,8 +95,8 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   ngspice error after it.
 - **A net is given by a node or by name** (`NetRef`, sealed like `cosim::PinRef`; the policy is in
   [`CONTRIBUTING.md`](../../CONTRIBUTING.md#names-are-types-before-they-are-strings)). Labels made only for a
-  test had to be repeated as strings, and a typo appeared at run time. The names stay: the nets inside a
-  subcircuit have no node outside it. How a `Node` finds its net:
+  test had to be repeated as strings, and a typo appeared at run time. The names stay, for the nets inside a
+  subcircuit that it does not return. How a `Node` finds its net:
   - The nodes of the outermost circuit are the first ones of the built circuit, since a subcircuit's are
     added after them. So the index of a `Node` stays valid, if its builder is the one built or an
     ancestor it was cloned from, and it was there then (`NodeOwners`). `build` expands a clone, so
@@ -110,6 +110,16 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   - Another index is never tried instead: the errors tell a node of another circuit, one inside a
     subcircuit, one added later and one without parts apart, as each is fixed differently. A
     node inside a subcircuit cannot be supported: every `build` runs its generator again, with a new builder.
+- **A net inside a subcircuit is given by a `ProbePoint`** that the generator returns
+  (`SubcircuitGenerator::ProbePoints`).
+  - The generator runs only in `build`, so `instantiate_probed` makes a node of the outer circuit to stand for each
+    point, and `build` records which inner node it is (`ExpandedCircuit::probe_points`). No edge connects them:
+    nets are ordered by their first node, and one without a label takes its trace from it, so an edge would change
+    the outputs. The node is added to `Net::circuit_nodes` instead, and is then found as any other.
+  - It is a type of its own, not a `Node`, so that a test point cannot become part of the wiring.
+  - `ProbePoints` is a type of `SubcircuitGenerator` itself, though each generator without points has to write
+    `type ProbePoints = ();` (stable Rust has no defaults of associated types). A second trait for generators
+    with points would be nearly the same, and the errors for a missing implementation would name the wrong one.
 - **A part is given by the nodes `instantiate_part` returned, or by name** (`PartRef`; `VoltageSourceRef` for
   `current` and `SourceRef` for `source`). It is found by the node of its first pin, as `erc_allow_pin` finds a pin,
   so the types of the nodes need no identity of the part.

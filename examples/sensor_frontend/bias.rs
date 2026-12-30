@@ -5,7 +5,7 @@ use cuprite_wire::{
     circuit::{CircuitBuilder, Named, Node},
     parts::PartExt,
     spice::variation::Tolerance,
-    subcircuit::{Interface, SubcircuitGenerator},
+    subcircuit::{Interface, ProbePoint, SubcircuitGenerator},
 };
 
 use crate::parts::RrioOpAmp;
@@ -23,16 +23,24 @@ pub struct MidSupplyPorts<T = Node> {
     pub vref: T,
 }
 
+/// The points inside [`MidSupply`] that its tests probe.
+#[derive(Interface)]
+pub struct MidSupplyProbes<T = ProbePoint> {
+    /// The filtered divider, before the buffer.
+    pub divider: T,
+}
+
 impl SubcircuitGenerator for MidSupply {
     type Options = ();
     type Interface = MidSupplyPorts;
+    type ProbePoints = MidSupplyProbes;
 
     fn construct_subcircuit(
         &self,
         _options: &(),
         c: &mut CircuitBuilder,
         interface: Self::Interface,
-    ) {
+    ) -> MidSupplyProbes {
         let MidSupplyPorts { vcc, gnd, vref } = interface;
         let divider = || Resistor0603::new("100k").with_tolerance(Tolerance::percent(1.0));
         let upper = c.instantiate_part(Named("r_upper", divider()));
@@ -59,6 +67,9 @@ impl SubcircuitGenerator for MidSupply {
         c.connect(gnd, amp.vee);
         c.connect(vcc, decoupling.p1);
         c.connect(gnd, decoupling.p2);
+        MidSupplyProbes {
+            divider: filter.p1.into(),
+        }
     }
 }
 
@@ -89,12 +100,10 @@ mod tests {
             .assert_clean();
     }
 
-    /// The reference on `supply`, and its output.
-    fn bench(supply: IndependentSource) -> (Bench, Node) {
+    /// The reference on `supply`, its output, and the points inside it.
+    fn bench(supply: IndependentSource) -> (Bench, Node, MidSupplyProbes) {
         let mut bench = Bench::new(supply);
-        let ports = bench
-            .circuit
-            .instantiate_subcircuit(Named("bias", MidSupply));
+        let (ports, points) = bench.circuit.instantiate_probed(Named("bias", MidSupply));
         bench.circuit.connect(ports.vcc, bench.vcc);
         bench.circuit.connect(ports.gnd, bench.gnd);
         // A 1 mA load at 2.5 V, as if other stages were biased from the reference.
@@ -103,7 +112,7 @@ mod tests {
             .instantiate_part(Named("load", Resistor0603::new("2.5k")));
         bench.circuit.connect(load.p1, ports.vref);
         bench.circuit.connect(load.p2, bench.gnd);
-        (bench, ports.vref)
+        (bench, ports.vref, points)
     }
 
     /// After power-up the reference settles at half the supply, also under load.
@@ -115,7 +124,7 @@ mod tests {
         for supply in [3.3, 5.0] {
             // The supply ramps up in 1 ms.
             let ramp = Waveform::Pwl(vec![(0.0, 0.0), (1e-3, supply)]);
-            let (bench, output) = bench(IndependentSource::voltage(0.0).with_waveform(ramp));
+            let (bench, output, _) = bench(IndependentSource::voltage(0.0).with_waveform(ramp));
             // The divider's filter settles with a time constant of 50 ms.
             let deck = bench.deck();
             let vref = deck.voltage(output).unwrap();
@@ -126,11 +135,30 @@ mod tests {
         }
     }
 
+    /// The filter keeps a step of the supply off the reference: 1 ms after one of 0.5 V, the reference
+    /// has moved by 5 mV (0.25 V x 1 ms / 50 ms).
+    #[test]
+    fn supply_step() {
+        let step = Waveform::Pwl(vec![(0.0, 5.0), (1e-3, 5.0), (1.001e-3, 5.5)]);
+        let (bench, output, points) = bench(IndependentSource::voltage(5.0).with_waveform(step));
+        let deck = bench.deck();
+        let (vref, divider) = (
+            deck.voltage(output).unwrap(),
+            deck.voltage(points.divider).unwrap(),
+        );
+        let tran = Tran::new(10e-6, 2e-3).probe(&vref).probe(&divider);
+        let result = run(&deck.analysis(&tran)).result(&tran).unwrap();
+        for probe in [&vref, &divider] {
+            let last = *result.get(probe).unwrap().last().unwrap();
+            assert_near("after the step", last, 2.505, 0.5e-3);
+        }
+    }
+
     /// On 5 V the reference is within 2.5 V ± 30 mV: 25 mV from the 1 % of the divider
     /// (5 V x 99 / 200 = 2.475 V) and 5 mV from the offset of the op-amp.
     #[test]
     fn reference_over_tolerances() {
-        let (bench, output) = bench(IndependentSource::voltage(5.0));
+        let (bench, output, _) = bench(IndependentSource::voltage(5.0));
         let netlist = bench.netlist();
         let results = Samples::corners(&netlist)
             .run(&netlist, |deck| {

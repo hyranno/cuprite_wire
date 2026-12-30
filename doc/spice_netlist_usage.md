@@ -305,7 +305,9 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 - **Nets** are given to `voltage` and `voltage_between` as a node or by name. A node is a pin of a part
   (`amp.out`), a node of `add_node`, or one of the interface of a subcircuit (`filter.output`), of the
   `CircuitBuilder` the deck was built from: the net needs no label, and a misspelled pin is a compile
-  error. A name is for the nets inside a subcircuit, given by a label or an alias (section 4.1). A
+  error. A net inside a subcircuit is given by one of its probe points, or by the name that a label or an
+  alias gives it (section 4.1). `AnyNet` holds any of them, for one list of them all:
+  `let initial: [(AnyNet, f64); 2] = [(amp.out.into(), 4.3), ("/amp/INT".into(), 0.5)];`. A
   node of another circuit, inside a subcircuit, added after `build`, or connected to no part is a
   `ProbeError`.
 - **Probes** come from the deck, which checks the nets: `voltage`, `voltage_between` and `current`
@@ -667,11 +669,41 @@ with the nets of similar names, e.g. `/AGND` for `AGND`.
 (`deck.netlist().node("/OUT")`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
 
-### 4.1 Simulation aliases
+### 4.1 Nets inside a subcircuit
 
-To refer to a net inside a subcircuit without a label on the board (the node of an integrator's
-capacitor for `initial_condition`, the input of an ADC for a probe), give it a simulation alias in
-the subcircuit:
+The tests of a circuit also need nets inside a subcircuit: the node of an integrator's capacitor for
+`initial_condition`, the input of an ADC for a probe. The subcircuit declares them as its `ProbePoints`, a
+struct like its interface, and returns them:
+
+```rust
+#[derive(Interface)]
+pub struct LoopProbes<T = ProbePoint> {
+    /// The inverting input of the integrator.
+    pub inn: T,
+}
+
+impl SubcircuitGenerator for CurrentLoop {
+    type Options = ();
+    type Interface = LoopPorts;
+    type ProbePoints = LoopProbes;
+    fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: LoopPorts) -> LoopProbes {
+        // ...
+        LoopProbes { inn: c_int.p1.into() }
+    }
+}
+
+// ... in the test:
+let (ports, points) = circuit.instantiate_probed(Named("cc", CurrentLoop));
+let inn = deck.voltage(points.inn)?;
+let deck = deck.initial_condition(points.inn, 0.005)?;
+```
+
+`instantiate_probed` returns the points besides the interface (`instantiate_probed_board` for a board);
+`instantiate_subcircuit` returns the interface alone. A misspelled point is a compile error, and so is
+connecting something to a point. The points change nothing in the netlists and ERC. A subcircuit passes on the
+points of one inside it as a field of its own (`struct BoardProbes<T = ProbePoint> { cc: LoopProbes<T> }`).
+
+**By name.** For a single test, or a net deep inside, a simulation alias in the subcircuit is shorter:
 
 ```rust
 circuit.sim_alias(c_int.p1, "INN_A");       // in the subcircuit instance `cc`

@@ -199,6 +199,7 @@ struct Attenuator {
 impl SubcircuitGenerator for Attenuator {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [input, gnd]: [Node; 2]) {
         let top = c.instantiate_part(Resistor0603::new("1k"));
@@ -218,6 +219,7 @@ struct Nested(Attenuator);
 impl SubcircuitGenerator for Nested {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [input, gnd]: [Node; 2]) {
         let inner = c.instantiate_subcircuit(Named("inner", self.0.clone()));

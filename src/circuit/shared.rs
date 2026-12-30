@@ -194,6 +194,7 @@ impl<B> CircuitBuilder<B> {
     /// impl SubcircuitGenerator for Channel {
     ///     type Options = ();
     ///     type Interface = [cuprite_wire::circuit::Node; 2];
+    ///     type ProbePoints = ();
     ///
     ///     fn construct_subcircuit(
     ///         &self,
@@ -501,6 +502,7 @@ mod tests {
     impl SubcircuitGenerator for Channel {
         type Options = ();
         type Interface = [Node; 0];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, _: [Node; 0]) {
             let u = c.place_unit(&self.part, self.unit);
@@ -588,6 +590,7 @@ mod tests {
     impl SubcircuitGenerator for Window {
         type Options = ();
         type Interface = [Node; 1];
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _options: &(), c: &mut CircuitBuilder, [input]: [Node; 1]) {
             let u = c.shared_part(dual_comparator());

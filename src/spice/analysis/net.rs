@@ -3,15 +3,18 @@
 use super::ProbeError;
 #[cfg(doc)]
 use crate::spice::SpiceDeck;
-use crate::{circuit::Node, spice::SpiceNetlist};
+use crate::{circuit::Node, spice::SpiceNetlist, subcircuit::ProbePoint};
 
 /// A net given to the probes of a [`SpiceDeck`]:
 ///
 /// - a [`Node`] of the circuit that was built, such as the pin of a part (`amp.out`), or a node that
 ///   [`CircuitBuilder::add_node`] or [`CircuitBuilder::instantiate_subcircuit`] returned. The net
 ///   needs no label, and a misspelled pin is a compile error.
+/// - a [`ProbePoint`] of a subcircuit, for a net inside it.
 /// - its name (`&str`, `String`, anything `AsRef<str>`), as in [`SpiceNetlist::node`]: for a net
 ///   inside a subcircuit, by a label or an alias ([`CircuitBuilder::sim_alias`]).
+///
+/// To put several of them in one list, make them an [`AnyNet`].
 ///
 /// A node must be one of the outermost circuit when it was built. Others are errors
 /// ([`ProbeError`]), never another net.
@@ -52,9 +55,72 @@ pub trait NetRef: sealed::Sealed {}
 impl<T: AsRef<str>> NetRef for T {}
 impl NetRef for Node {}
 impl NetRef for &Node {}
+impl NetRef for ProbePoint {}
+impl NetRef for &ProbePoint {}
+impl NetRef for AnyNet {}
+impl NetRef for &AnyNet {}
+
+/// Any [`NetRef`], for a list with nodes, probe points and names:
+///
+/// ```
+/// # use cuprite_wire::{
+/// #     basic::Resistor0603,
+/// #     circuit::CircuitBuilder,
+/// #     naming::NetLabel,
+/// #     spice::{IndependentSource, analysis::AnyNet},
+/// # };
+/// # let mut c = CircuitBuilder::<()>::new();
+/// # let vin = c.instantiate_part(IndependentSource::voltage(5.0));
+/// # let load = c.instantiate_part(Resistor0603::new("1k"));
+/// # c.connect(vin.p, load.p1);
+/// # c.connect(load.p2, vin.n);
+/// # c.label(vin.p, NetLabel::local("IN"));
+/// # c.label(vin.n, NetLabel::global("GND"));
+/// # let mut deck = c.build(&()).to_netlist()?.to_spice()?.deck();
+/// let initial: [(AnyNet, f64); 2] = [(load.p1.into(), 5.0), ("/IN".into(), 5.0)];
+/// for (net, volts) in initial {
+///     deck = deck.initial_condition(net, volts)?;
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AnyNet(Net);
+
+/// What an [`AnyNet`] is. Not its public form: its variants would make the compiler write the full paths of
+/// the types with the same names in errors.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Net {
+    Node(Node),
+    Point(ProbePoint),
+    Name(String),
+}
+
+impl From<Node> for AnyNet {
+    fn from(node: Node) -> Self {
+        AnyNet(Net::Node(node))
+    }
+}
+
+impl From<ProbePoint> for AnyNet {
+    fn from(point: ProbePoint) -> Self {
+        AnyNet(Net::Point(point))
+    }
+}
+
+impl From<&str> for AnyNet {
+    fn from(name: &str) -> Self {
+        AnyNet(Net::Name(name.to_string()))
+    }
+}
+
+impl From<String> for AnyNet {
+    fn from(name: String) -> Self {
+        AnyNet(Net::Name(name))
+    }
+}
 
 mod sealed {
-    use super::{Node, ProbeError, SpiceNetlist};
+    use super::{AnyNet, Net, Node, ProbeError, ProbePoint, SpiceNetlist};
 
     pub trait Sealed {
         /// The names of the net and of its SPICE node in `netlist`.
@@ -92,6 +158,46 @@ mod sealed {
             netlist: &'a SpiceNetlist,
         ) -> Result<(&'a str, &'a str), ProbeError> {
             netlist.find_node(**self)
+        }
+    }
+
+    impl Sealed for ProbePoint {
+        fn find_in<'a>(
+            &'a self,
+            netlist: &'a SpiceNetlist,
+        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist.find_node(self.node())
+        }
+    }
+
+    impl Sealed for &ProbePoint {
+        fn find_in<'a>(
+            &'a self,
+            netlist: &'a SpiceNetlist,
+        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist.find_node(self.node())
+        }
+    }
+
+    impl Sealed for AnyNet {
+        fn find_in<'a>(
+            &'a self,
+            netlist: &'a SpiceNetlist,
+        ) -> Result<(&'a str, &'a str), ProbeError> {
+            match &self.0 {
+                Net::Node(node) => node.find_in(netlist),
+                Net::Point(point) => point.find_in(netlist),
+                Net::Name(name) => name.find_in(netlist),
+            }
+        }
+    }
+
+    impl Sealed for &AnyNet {
+        fn find_in<'a>(
+            &'a self,
+            netlist: &'a SpiceNetlist,
+        ) -> Result<(&'a str, &'a str), ProbeError> {
+            (**self).find_in(netlist)
         }
     }
 }

@@ -10,14 +10,15 @@ use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 #[cfg(doc)]
 use super::CircuitBuilder;
 use super::{
-    NetGraph, NodeInfo, NodeOwners, References, references::number_parts, shared::UnitPlacement,
+    NetGraph, Node, NodeInfo, NodeOwners, References, references::number_parts,
+    shared::UnitPlacement,
 };
 use crate::{
     erc::{ErcMark, NodeMark, PinAllowance},
     error::{CircuitError, CircuitErrorKind, CircuitWarning},
     naming::{HierPath, NetLabel, NodeLabel},
     parts::PartInstance,
-    subcircuit::{InterfacePort, SubcircuitInstance},
+    subcircuit::{Constructed, InterfacePort, SubcircuitInstance},
     trace::{Loc, Trace},
 };
 
@@ -30,6 +31,9 @@ pub(crate) struct ExpandedCircuit {
     /// The boards in this circuit.
     pub(super) boards: Vec<Board>,
     pub(super) node_owners: NodeOwners,
+    /// The node inside a subcircuit that each node standing for a probe point is, of the instances in
+    /// this circuit. There is no edge between them: the points must not change the netlist.
+    pub(super) probe_points: HashMap<NodeIndex, NodeIndex>,
     pub(super) errors: Vec<CircuitError>,
 }
 
@@ -158,14 +162,18 @@ impl Outward<'_> {
 }
 
 impl ExpandedCircuit {
-    /// Merges an expanded subcircuit generated for `instance`, whose interface nodes are
-    /// `interface` (in the order of `instance.interface`).
+    /// Merges the subcircuit generated for `instance`.
     pub(super) fn merge<B>(
         &mut self,
-        mut other: ExpandedCircuit,
-        interface: &[NodeIndex],
+        subcircuit: Constructed<ExpandedCircuit>,
         instance: &SubcircuitInstance<B>,
     ) {
+        let Constructed {
+            circuit: mut other,
+            interface,
+            probe_points,
+        } = subcircuit;
+        let interface: Vec<_> = interface.into_iter().map(Node::index).collect();
         let location = instance.location;
         let name = instance.name.as_str();
         let outward = Outward {
@@ -179,7 +187,7 @@ impl ExpandedCircuit {
             HashMap::new()
         };
         let names = instance.interface_names.iter();
-        for ((&outer, port_name), inner) in instance.interface.iter().zip(names).zip(interface) {
+        for ((&outer, port_name), inner) in instance.interface.iter().zip(names).zip(&interface) {
             self.nets[outer].interface_ports.push(InterfacePort {
                 instance: HierPath::default().prepended(name),
                 name: port_name.clone(),
@@ -190,6 +198,13 @@ impl ExpandedCircuit {
             .zip(instance.interface.iter().copied())
             .collect();
         let index_map = self.merge_nets(&other.nets, &outer_node, outward);
+
+        for (&outer, inner) in instance.probe_points.iter().zip(probe_points) {
+            // The point may be one that the subcircuit got from an instance inside it.
+            let inner = inner.map(|inner| *other.probe_points.get(&inner).unwrap_or(&inner));
+            self.probe_points
+                .extend(inner.map(|inner| (outer, index_map[&inner])));
+        }
 
         self.node_owners.add_subcircuit(other.node_owners);
         let parts = other.parts.into_iter();
@@ -294,6 +309,7 @@ impl From<ExpandedCircuit> for BuiltCircuit {
             nets: expanded.nets,
             boards: expanded.boards,
             node_owners: Arc::new(expanded.node_owners),
+            probe_points: expanded.probe_points,
             errors: expanded.errors,
             warnings,
         }
@@ -309,8 +325,10 @@ pub struct BuiltCircuit {
     pub(crate) ref_names: Vec<String>,
     pub(crate) nets: NetGraph,
     pub(super) boards: Vec<Board>,
-    /// Which [`Node`](super::Node)s are those of this circuit.
+    /// Which [`Node`]s are those of this circuit.
     pub(crate) node_owners: Arc<NodeOwners>,
+    /// As [`ExpandedCircuit::probe_points`].
+    pub(crate) probe_points: HashMap<NodeIndex, NodeIndex>,
     /// Errors found while describing the circuit (reported by the netlist conversion).
     pub(crate) errors: Vec<CircuitError>,
     /// Warnings about the references given to the circuit (reported by the netlist conversion).
@@ -338,6 +356,7 @@ impl BuiltCircuit {
     /// # impl SubcircuitGenerator for Load {
     /// #     type Options = ();
     /// #     type Interface = [Node; 2];
+    /// #     type ProbePoints = ();
     /// #     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [a, b]: [Node; 2]) {
     /// #         let r = c.instantiate_part(Resistor0603::new("1k"));
     /// #         c.connect(r.p1, a);

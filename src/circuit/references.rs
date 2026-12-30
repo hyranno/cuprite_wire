@@ -383,6 +383,7 @@ mod tests {
     impl SubcircuitGenerator for Pair {
         type Options = ();
         type Interface = ();
+        type ProbePoints = ();
 
         fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, (): ()) {
             c.instantiate_part(Named("a", Resistor("1k")));

@@ -296,6 +296,7 @@ struct LoadBoard;
 impl SubcircuitGenerator for LoadBoard {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,

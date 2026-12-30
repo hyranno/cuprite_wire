@@ -28,9 +28,17 @@ break the API).
 - `SpiceNetlist::with_changed_by` sets a value or a parameter of a part relative to the one it has
   (`netlist.with_changed_by(&q1, Parameter::Named("Vto".into()), |vto| vto + 1.0)?`), so that the test needs no copy
   of the value in the library.
+- A subcircuit can return the points inside it that tests probe, as a struct (`SubcircuitGenerator::ProbePoints`, of
+  `ProbePoint`s). `CircuitBuilder::instantiate_probed` and `instantiate_probed_board` give them to the test, for
+  `deck.voltage(points.divider)` and `initial_condition`: a misspelled point is a compile error, unlike the name
+  `"/bias/DIVIDER"`. The points are in no netlist and not in ERC, and nothing can be connected to them.
+- `spice::analysis::AnyNet` holds a node, a probe point or the name of a net, for one list with all of them, such as
+  a table of initial conditions.
 
 ### Changed
 
+- **Breaking:** `SubcircuitGenerator` has the associated type `ProbePoints`. Add `type ProbePoints = ();` to each
+  implementation; nothing else changes.
 - `SpiceNetlist::with_changed` also changes a parameter of a `.model` in a library, in a copy of the model for this
   part. It was an error unless the part had a copy already.
 - In schematics, an op-amp with further pins, for the offset, the compensation or the shutdown (`OP07`, `TL071`,

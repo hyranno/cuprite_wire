@@ -33,6 +33,7 @@ impl Default for Preamp {
 impl SubcircuitGenerator for Preamp {
     type Options = ();
     type Interface = StagePorts;
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,

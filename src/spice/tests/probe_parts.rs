@@ -190,6 +190,7 @@ struct Load {
 impl SubcircuitGenerator for Load {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, [p, n]: [Node; 2]) {
         let r = c.instantiate_part(Named("r", Resistor0603::new("1k")));

@@ -40,6 +40,7 @@ pub struct RcStage;
 impl SubcircuitGenerator for RcStage {
     type Options = ();
     type Interface = [Node; 2];
+    type ProbePoints = ();
 
     fn construct_subcircuit(
         &self,

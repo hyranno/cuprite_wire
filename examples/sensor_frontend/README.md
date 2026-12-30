@@ -36,7 +36,7 @@ prints it with the place in the source and writes no netlist, e.g. without the p
 
 ```text
 error: net "+5V": U1.vcc (power_in) is not driven by any power_out pin (add a `power_flag` if it is powered from outside)
-  at examples/sensor_frontend/bias.rs:46:21
+  at examples/sensor_frontend/bias.rs:54:21
   in subcircuit instantiated at examples/sensor_frontend/main.rs:55:22
 ```
 
@@ -114,7 +114,7 @@ not a field. In a board where such parts must be told apart, give them a field
 
 | Subcircuit | ERC (`check_subcircuit`) | Simulation |
 |---|---|---|
-| `bias` | supply ports `power_out`, VREF read as `input` | power-up transient: VREF settles at half of 3.3 V and 5 V, under a 1 mA load; operating point: VREF within 2.5 V ± 30 mV over the corners of its 1 % divider and the ±5 mV offset of the op-amp |
+| `bias` | supply ports `power_out`, VREF read as `input` | power-up transient: VREF settles at half of 3.3 V and 5 V, under a 1 mA load; operating point: VREF within 2.5 V ± 30 mV over the corners of its 1 % divider and the ±5 mV offset of the op-amp; a step of the supply: VREF follows the filtered divider, a probe point inside the subcircuit |
 | `preamp` | input and VREF driven (`output`) | AC: gain 20.8 dB and high-pass corner 1.6 Hz; noise: 12.3 nV/√Hz at the input; a report of the limits, the gain within 11 ± 2 % and the input noise below 14 nV/√Hz, over the corners of its 1 % resistors, random samples and -40 °C to 85 °C; transient: 110 mV out for 10 mV in, clipping at the rails, the distortion (THD) without and with clipping, and no part over 90 % of its ratings while clipping |
 | `filter` | input and VREF driven (`output`) | AC: 0 dB pass band, -3 dB at 1.12 kHz, < -38 dB at 10 kHz; the corner within 1 kHz to 1.25 kHz over its 1 % resistors and 5 % capacitors, from the worst corners and random samples; step response: final value and 5.7 % overshoot |
 | board (`main.rs`) | the whole board, clean | (the connector is not simulated); every R and C value in E12; the netlist matches `board.snapshot` |
