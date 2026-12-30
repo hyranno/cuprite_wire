@@ -29,8 +29,8 @@ mod units;
 pub use params::ParamConstant;
 use params::param_constants;
 use pins::{
-    PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, pin_constants,
-    pin_fields, rename_pins, symbol_internal_connections, symbol_part_pins,
+    PinIds, PinKeys, check_internal_connections, correct_pin_types, global_labels, move_pads,
+    pin_constants, pin_fields, rename_pins, symbol_internal_connections, symbol_part_pins,
 };
 pub use schematic::SchematicSymbolDef;
 use schematic::schematic_symbol;
@@ -82,6 +82,8 @@ pub struct PartOptions {
     pub footprint: FootprintOption,
     /// Footprint pads without a symbol pin that become pins of the part.
     pub extra_pads: Vec<String>,
+    /// The pads of the pins whose number is not that of their pad, by pin number.
+    pub pads: Vec<(String, String)>,
     /// The pad numbers of a footprint whose file is not there, which the symbol is checked against.
     pub footprint_pads: Option<Vec<String>>,
     pub spice: SpiceOption,
@@ -119,6 +121,7 @@ pub enum OptionKey {
     Ports,
     InternalConnections,
     ExtraPads,
+    Pads,
     FootprintPads,
     UnitPins,
     PinTypes,
@@ -180,6 +183,8 @@ pub struct PinDef {
     pub id: String,
     /// Footprint pad number (the port name for parts made from a SPICE model).
     pub pad: String,
+    /// The number of the pin in the symbol, if `pads` gave it another pad.
+    pub symbol_pin: Option<String>,
     pub name: Option<String>,
     pub electrical_type: ElectricalType,
     /// The type in the symbol, if `pin_types` replaced it.
@@ -307,6 +312,8 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     let pin_constants = pin_constants(&common.pins, &spice)?;
     let param_constants = param_constants(&spice, &common.pins, &pin_constants)?;
     let schematic_symbol = schematic_symbol(&symbol_id, &symbol, &pins, &spice);
+    // Last: all of the above finds the pins by their numbers in the symbol.
+    move_pads(&mut pins, &options.pads);
     Ok(PartDef {
         kicad: Some(kicad_def(symbol_id, &symbol, footprint, fields)),
         ref_prefix,
@@ -587,6 +594,12 @@ fn footprint(
             if !options.extra_pads.is_empty() {
                 return err(ExtraPads, "extra pads need a footprint");
             }
+            if !options.pads.is_empty() {
+                return err(
+                    OptionKey::Pads,
+                    "the pads are those of a footprint, but the part has none (`footprint: none`)",
+                );
+            }
             if options.footprint_pads.is_some() {
                 return err(
                     OptionKey::FootprintPads,
@@ -603,37 +616,47 @@ fn footprint(
             .footprint(id.library(), id.name())
             .map_err(at(Footprint))?,
     };
-    check_pads(&id, &pads, symbol, &options.extra_pads)?;
+    check_pads(&id, &pads, symbol, options)?;
     Ok(Some(id))
 }
 
-/// An error unless the pads of the footprint `id` are those of the pins of the symbol and
-/// `extra_pads`.
+/// An error unless the pads of the footprint `id` are those of the pins of the symbol, some of them
+/// given by `pads`, and `extra_pads`.
 fn check_pads(
     id: &LibId,
-    pads: &crate::footprint::Footprint,
+    pads: &Footprint,
     symbol: &Symbol,
-    extra_pads: &[String],
+    options: &PartOptions,
 ) -> Result<(), PartError> {
     use OptionKey::{ExtraPads, Footprint};
-    let symbol_pads: BTreeSet<&str> = symbol
-        .pins
-        .iter()
-        .flat_map(|pin| &pin.pads)
-        .map(String::as_str)
-        .collect();
-    let missing: Vec<&str> = symbol
-        .pins
-        .iter()
-        .flat_map(|pin| &pin.pads)
-        .map(String::as_str)
-        .filter(|pad| !pads.has_pad(pad))
+    let extra_pads = &options.extra_pads;
+    let pin_numbers = || (symbol.pins.iter().flat_map(|pin| &pin.pads)).map(String::as_str);
+    check_moved_pads(id, pads, &pin_numbers().collect(), &options.pads)?;
+    let pad_of = |number| moved_pad(&options.pads, number).unwrap_or(number);
+    let symbol_pads: BTreeSet<&str> = pin_numbers().map(pad_of).collect();
+    let missing: Vec<&str> = pin_numbers()
+        .filter(|number| !pads.has_pad(pad_of(number)))
         .collect();
     if !missing.is_empty() {
+        let is_free = |pad: &String| {
+            !symbol_pads.contains(pad.as_str()) && !extra_pads.iter().any(|extra| extra == pad)
+        };
+        let free: Vec<&str> = (pads.pad_numbers.iter())
+            .filter(|pad| is_free(pad))
+            .map(String::as_str)
+            .collect();
+        let hint = if free.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; it has pads without a symbol pin: {} (`pads` gives a pin a pad with another number)",
+                free.join(", ")
+            )
+        };
         return err(
             Footprint,
             format!(
-                "footprint {id} has no pads for the symbol pins {}",
+                "footprint {id} has no pads for the symbol pins {}{hint}",
                 missing.join(", ")
             ),
         );
@@ -642,6 +665,13 @@ fn check_pads(
         let error = |message| err_at(ExtraPads, i, message);
         if symbol_pads.contains(pad.as_str()) {
             return error(format!("pad {pad:?} is a pin of the symbol"));
+        }
+        if let Some(moved) = moved_pad(&options.pads, pad) {
+            // Both would have the pin ID `pad`.
+            return error(format!(
+                "pad {pad:?} has the number of a symbol pin, which `pads` gives the pad {moved:?}: \
+                 this needs a symbol with other pin numbers"
+            ));
         }
         if !pads.has_pad(pad) {
             return error(format!("footprint {id} has no pad {pad:?}"));
@@ -665,6 +695,45 @@ fn check_pads(
                 unlisted.join(", ")
             ),
         );
+    }
+    Ok(())
+}
+
+/// The pad that `moved` (the option `pads`) gives the pin `number`.
+fn moved_pad<'a>(moved: &'a [(String, String)], number: &str) -> Option<&'a str> {
+    (moved.iter())
+        .find(|(pin, _)| pin == number)
+        .map(|(_, pad)| pad.as_str())
+}
+
+/// Checks the option `pads` (`moved`) of a symbol with the pins `numbers`: each entry gives a pin another
+/// pad of the footprint `id`, which no other pin has.
+fn check_moved_pads(
+    id: &LibId,
+    pads: &Footprint,
+    numbers: &BTreeSet<&str>,
+    moved: &[(String, String)],
+) -> Result<(), PartError> {
+    for (i, (number, pad)) in moved.iter().enumerate() {
+        let error = |message| err_at(OptionKey::Pads, i, message);
+        if !numbers.contains(number.as_str()) {
+            return error(format!("the symbol has no pin {number:?}"));
+        }
+        if number == pad {
+            return error(format!(
+                "pin {number:?} has the pad with its number anyway: remove the entry"
+            ));
+        }
+        if !pads.has_pad(pad) {
+            return error(format!("footprint {id} has no pad {pad:?}"));
+        }
+        let other = (numbers.iter())
+            .find(|&&other| other != number && moved_pad(moved, other).unwrap_or(other) == pad);
+        if let Some(other) = other {
+            return error(format!(
+                "the pins {number:?} and {other:?} would both have the pad {pad:?}"
+            ));
+        }
     }
     Ok(())
 }
@@ -782,6 +851,7 @@ pub fn load_spice_part(
         .map(|port| PinDef {
             id: port.clone(),
             pad: port.clone(),
+            symbol_pin: None,
             name: None,
             electrical_type: ElectricalType::Passive,
             symbol_type: None,
@@ -1229,6 +1299,172 @@ mod tests {
             error(&[("1", PowerOut), ("1", PowerIn)]),
             (Some(1), "pin \"1\" is given a type twice".into())
         );
+    }
+
+    /// `pads` gives pins other pads. The pins keep their IDs, and all else is found by the numbers of the
+    /// symbol, as the model here.
+    #[test]
+    fn test_pads_option() {
+        let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            let owned = |&(a, b): &(&str, &str)| (a.to_string(), b.to_string());
+            pairs.iter().map(owned).collect()
+        };
+        let load = |symbol: &str, footprint: &str, moved: &[(&str, &str)]| {
+            let mut opts = options(symbol, footprint);
+            opts.pads = pairs(moved);
+            load_part(&opts, &mut resolver()).unwrap()
+        };
+        for symbol in ["test:SIM_AMP", "test:STACKED_AMP", "test:HIDDEN_PWR_GATE"] {
+            let plain = load(symbol, "test:SOT-23-6", &[]);
+            // A cycle of three.
+            let mut moved = load(
+                symbol,
+                "test:SOT-23-6",
+                &[("1", "2"), ("2", "5"), ("5", "1")],
+            );
+            for (pin, before) in moved.pins.iter_mut().zip(&plain.pins) {
+                let pad = match before.pad.as_str() {
+                    "1" => Some("2"),
+                    "2" => Some("5"),
+                    "5" => Some("1"),
+                    _ => None,
+                };
+                assert_eq!(pin.pad, pad.unwrap_or(&before.pad), "{symbol}");
+                assert_eq!(pin.symbol_pin, pad.map(|_| before.pad.clone()));
+                (pin.pad, pin.symbol_pin) = (before.pad.clone(), None);
+            }
+            assert_eq!(moved, plain, "{symbol}");
+        }
+        // The pads of a stacked pin notation (`[4,6]`) are given one by one.
+        let part = load(
+            "test:STACKED_AMP",
+            "test:SOT-23-6",
+            &[("4", "6"), ("6", "4")],
+        );
+        let pad = |id: &str| {
+            part.pins
+                .iter()
+                .find(|pin| pin.id == id)
+                .unwrap()
+                .pad
+                .as_str()
+        };
+        assert_eq!([pad("4"), pad("6")], ["6", "4"]);
+
+        // The footprint file is not needed, and the pads without a pin are told.
+        let mut opts = options("test:R", "vendor:SECRET");
+        opts.common.value = Some(Value::Param);
+        opts.footprint_pads = Some(strings(&["1", "K"]));
+        let e = load_part(&opts, &mut resolver()).unwrap_err();
+        assert_eq!(e.key, OptionKey::Footprint);
+        assert_eq!(
+            e.error.message,
+            "footprint vendor:SECRET has no pads for the symbol pins 2; it has pads without a symbol \
+             pin: K (`pads` gives a pin a pad with another number)"
+        );
+        opts.pads = pairs(&[("2", "K")]);
+        assert_eq!(load_part(&opts, &mut resolver()).unwrap().pins[1].pad, "K");
+    }
+
+    /// All the pins with the same number are on the pad given for it.
+    #[test]
+    fn test_pads_of_duplicate_pins() {
+        let mut opts = options("test:DUP_AMP", "vendor:DUP");
+        let numbers: BTreeSet<String> = {
+            let mut resolver = resolver();
+            let lib = resolver.symbol_lib("test").unwrap();
+            let symbol = lib.symbol("DUP_AMP").unwrap();
+            symbol
+                .pins
+                .iter()
+                .flat_map(|pin| pin.pads.clone())
+                .collect()
+        };
+        let part = {
+            opts.footprint_pads = Some(numbers.iter().cloned().collect());
+            load_part(&opts, &mut resolver()).unwrap()
+        };
+        let duplicate = part.pins.iter().find(|pin| pin.id.ends_with("#2")).unwrap();
+        let number = duplicate.pad.clone();
+        let count = part.pins.iter().filter(|pin| pin.pad == number).count();
+        opts.footprint_pads = Some(
+            (numbers.iter())
+                .map(|n| if *n == number { "EP".into() } else { n.clone() })
+                .collect(),
+        );
+        opts.pads = vec![(number, "EP".into())];
+        let moved = load_part(&opts, &mut resolver()).unwrap();
+        assert!(count > 1);
+        assert_eq!(
+            moved.pins.iter().filter(|pin| pin.pad == "EP").count(),
+            count
+        );
+        assert_eq!(moved.internal_connections, part.internal_connections);
+        assert_eq!(moved.spice, part.spice);
+    }
+
+    #[test]
+    fn test_pads_errors() {
+        let error = |moved: &[(&str, &str)], extra: &[&str]| {
+            let mut opts = options("test:DUAL_AMP", "test:SOIC-8-EP");
+            opts.pads = (moved.iter())
+                .map(|&(pin, pad)| (pin.to_string(), pad.to_string()))
+                .collect();
+            opts.extra_pads = strings(extra);
+            let e = load_part(&opts, &mut resolver()).unwrap_err();
+            (e.key, e.entry, e.error.message)
+        };
+        use OptionKey::{ExtraPads, Footprint, Pads};
+        let swap = ("1", "2");
+        for (moved, entry, message) in [
+            (
+                &[swap, ("2", "1"), ("10", "9")][..],
+                2,
+                "the symbol has no pin \"10\"",
+            ),
+            // An extra pad is no pin of the symbol.
+            (&[("9", "1")], 0, "the symbol has no pin \"9\""),
+            (
+                &[("1", "1")],
+                0,
+                "pin \"1\" has the pad with its number anyway: remove the entry",
+            ),
+            (
+                &[("1", "S1")],
+                0,
+                "footprint test:SOIC-8-EP has no pad \"S1\"",
+            ),
+            (
+                &[swap],
+                0,
+                "the pins \"1\" and \"2\" would both have the pad \"2\"",
+            ),
+        ] {
+            assert_eq!(
+                error(moved, &["9"]),
+                (Pads, Some(entry), message.to_string())
+            );
+        }
+        // The pad of pin 1 is free, and that of the extra pad is not.
+        let (key, _, message) = error(&[("1", "9")], &[]);
+        assert_eq!(key, Footprint);
+        assert!(message.contains("without a symbol pin: 1"), "{message}");
+        assert_eq!(
+            error(&[("1", "9")], &["9"]),
+            (
+                ExtraPads,
+                Some(0),
+                "pad \"9\" is a pin of the symbol".into()
+            )
+        );
+        let (key, entry, message) = error(&[("1", "9")], &["1"]);
+        assert_eq!((key, entry), (ExtraPads, Some(0)));
+        assert!(message.contains("gives the pad \"9\""), "{message}");
+
+        let mut opts = options("test:R", "");
+        opts.footprint = FootprintOption::None;
+        opts.pads = vec![("1".into(), "2".into())];
+        assert_eq!(load_part(&opts, &mut resolver()).unwrap_err().key, Pads);
     }
 
     #[test]

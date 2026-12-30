@@ -67,6 +67,19 @@ kicad_part! {
 }
 
 kicad_part! {
+    /// The dual amplifier with two pads swapped.
+    struct DualAmpPads {
+        symbol: "test:DUAL_AMP",
+        footprint: "test:SOIC-8-EP",
+        pins: { "1" => "out_a" },
+        extra_pads: ["9"],
+        pads: { "1" => "2", "2" => "1" },
+        symbol_dir: "crates/kicad_lib/tests/fixtures/symbols",
+        footprint_dir: "crates/kicad_lib/tests/fixtures/footprints",
+    }
+}
+
+kicad_part! {
     /// Pin IDs that are a keyword, and that cannot be a field.
     struct OddIds {
         symbol: "test:DUAL_AMP",
@@ -143,6 +156,23 @@ fn test_pin_types() {
     let netlist = circuit.build(&()).to_netlist().unwrap();
     let kicad = netlist.to_kicad().unwrap().to_string();
     assert!(kicad.contains(r#"(pintype "power_out")"#), "{kicad}");
+}
+
+/// The netlist has the pads given by `pads`, and the pins keep their IDs.
+#[test]
+fn test_pads() {
+    let mut circuit = CircuitBuilder::new();
+    let u = circuit.instantiate_part(DualAmpPads);
+    circuit.label(u.out_a, NetLabel::global("OUT"));
+    circuit.label(u.p2, NetLabel::global("IN"));
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let kicad = netlist.to_kicad().unwrap().to_string();
+    let pad_of = |net: &str| {
+        let (_, net) = kicad.split_once(&format!("(name \"{net}\")")).unwrap();
+        let (_, pin) = net.split_once("(pin \"").unwrap();
+        pin.split_once('"').unwrap().0.to_string()
+    };
+    assert_eq!([pad_of("OUT"), pad_of("IN")], ["2", "1"], "{kicad}");
 }
 
 kicad_part! {

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{OptionKey, PartError, PinDef, UnitDef, err, err_at};
+use super::{OptionKey, PartError, PinDef, UnitDef, err, err_at, moved_pad};
 use crate::{
     sim::{self, Elements, SpiceDef},
     symbol::{ElectricalType, Symbol},
@@ -368,6 +368,7 @@ pub(super) fn symbol_part_pins(
             pin.pads.iter().map(|pad| PinDef {
                 id: pad.clone(),
                 pad: pad.clone(),
+                symbol_pin: None,
                 name: pin.name.clone(),
                 electrical_type: pin.electrical_type,
                 symbol_type: None,
@@ -378,6 +379,7 @@ pub(super) fn symbol_part_pins(
     pins.extend(extra_pads.iter().map(|pad| PinDef {
         id: pad.clone(),
         pad: pad.clone(),
+        symbol_pin: None,
         name: None,
         electrical_type: ElectricalType::Passive,
         symbol_type: None,
@@ -417,6 +419,16 @@ pub(super) fn correct_pin_types(
         pin.symbol_type = Some(std::mem::replace(&mut pin.electrical_type, *pin_type));
     }
     Ok(())
+}
+
+/// Gives the pins the pads of `moved` (pad by pin number), all the pins with a number the same one. Their
+/// IDs stay.
+pub(super) fn move_pads(pins: &mut [PinDef], moved: &[(String, String)]) {
+    for pin in pins {
+        if let Some(pad) = moved_pad(moved, &pin.pad) {
+            pin.symbol_pin = Some(std::mem::replace(&mut pin.pad, pad.to_string()));
+        }
+    }
 }
 
 /// The pins of [`symbol_part_pins`] connected to global nets, as `(pin ID, net name)`: those of

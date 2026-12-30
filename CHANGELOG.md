@@ -37,6 +37,11 @@ break the API).
 - `Noise::by_part` also records the noise of each part: `NoiseByPartResult::contributions` lists the RMS noise at the
   output and the share of each part within a band, the largest first, and `contribution(&r1, band)` gives that of
   one part.
+- `pads` of `kicad_part!` gives pins the pads of a footprint that has other numbers than the symbol
+  (`pads: { "SH" => "S1" }`), such as a footprint made for an older library. The pins keep their IDs.
+- `CircuitBuilder::allow_board_names` allows the names that boards give one net
+  (`c.allow_board_names(node, ["LCD_SCL", "SCL"])`). `erc_allow` with `ErcRule::BoardNetNamesDiffer` allows any
+  names, so that it hides swapped wires.
 
 ### Changed
 

@@ -123,7 +123,15 @@ impl Netlist {
             let [(_, trace), others @ ..] = names.as_slice() else {
                 continue;
             };
-            if others.is_empty() || report.is_allowed(&net.marks, ErcRule::BoardNetNamesDiffer) {
+            if others.is_empty() {
+                continue;
+            }
+            // Both are asked, so that the allowances of both kinds count as used.
+            let allowed = [
+                report.is_allowed(&net.marks, ErcRule::BoardNetNamesDiffer),
+                report.allows_board_names(&net.marks, &signals),
+            ];
+            if allowed.contains(&true) {
                 continue;
             }
             let kind = ErcViolationKind::BoardNetNamesDiffer {

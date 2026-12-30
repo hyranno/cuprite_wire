@@ -1093,6 +1093,9 @@ Not checked:
   net, not at connectors or cables, so it works for any way of connecting boards. It is a warning,
   since some wires join different names on purpose (`TX` to `RX`), and silent about a board without
   a name for the net, since most of those would be correct.
+- **`allow_board_names` needs one listed name of each board, not all of them.** The message has one name for the
+  boards that share one, and a board may have more, from its subcircuits: a list copied from the message has
+  to be enough. The rule itself also takes any name in common.
 - **`BoardPortNotConnected` needs the nets of the board alone**: a wire between two interface nodes
   of one board is a connection, but two nodes connected on the board are not, and the whole
   circuit has one net in both cases. `InterfacePort::board_net` records the difference when the
@@ -1160,6 +1163,9 @@ Not checked:
   each. Rejected: taking only the first pin (ERC would not see the types of the others), and a list of
   pins in `KicadPinInfo` (every user of it would have to handle the list for a rare case). The ID of
   the second is `6#2`, because `6_2` may be a real pad number, and the names may be empty or equal.
+- **`pads` of `kicad_part!` is applied last** (`move_pads`). The models, units, stacked pins and hidden pins are
+  all found by the numbers of the symbol, so that swapped pads cannot mix them up. The pin ID stays the number
+  of the symbol too: it is what the other options and the drawing of the symbol show.
 - **The macros are function-like** (`kicad_part! { ... }`), not attributes on a struct: the fields of
   the struct depend on the options (`value: param` adds one), which an attribute would need more rules
   for.

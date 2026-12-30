@@ -193,6 +193,18 @@ impl PartDoc<'_> {
                 corrected.join(", ")
             ));
         }
+        let moved: Vec<String> = (part.pins.iter())
+            .filter_map(|pin| {
+                let number = pin.symbol_pin.as_deref()?;
+                Some(format!("`{}` ({})", escape(&pin.id), escape(number)))
+            })
+            .collect();
+        if !moved.is_empty() {
+            self.paragraph(format!(
+                "Pins whose pad is given by `pads`, with their number in the symbol: {}.",
+                moved.join(", ")
+            ));
+        }
         if !part.global_labels.is_empty() {
             let labels: Vec<String> = part
                 .global_labels
@@ -354,6 +366,7 @@ mod tests {
             pins: vec![PinDef {
                 id: "a|b".into(),
                 pad: "1|2".into(),
+                symbol_pin: Some("3|4".into()),
                 name: Some("c|d".into()),
                 electrical_type: ElectricalType::PowerIn,
                 symbol_type: Some(ElectricalType::Passive),
@@ -370,13 +383,17 @@ mod tests {
             units: Vec::new(),
         };
         let lines = doc_lines(&part);
-        let [.., row, _, corrected] = lines.as_slice() else {
+        let [.., row, _, corrected, _, moved] = lines.as_slice() else {
             panic!("{lines:?}");
         };
         assert_eq!(row, r" | `a\|b` | 1\|2 | `c\|d` | power_in | - |");
         assert_eq!(
             corrected,
             r" Pins whose type is given by `pin_types`, with that of the symbol: `a\|b` (passive)."
+        );
+        assert_eq!(
+            moved,
+            r" Pins whose pad is given by `pads`, with their number in the symbol: `a\|b` (3\|4)."
         );
     }
 
@@ -387,6 +404,7 @@ mod tests {
         let pin = |id: &str, unit| PinDef {
             id: id.into(),
             pad: id.into(),
+            symbol_pin: None,
             name: None,
             electrical_type: ElectricalType::Passive,
             symbol_type: None,

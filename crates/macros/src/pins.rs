@@ -204,6 +204,7 @@ mod tests {
         PinDef {
             id: id.into(),
             pad: pad.into(),
+            symbol_pin: None,
             name: name.map(Into::into),
             electrical_type: ElectricalType::Passive,
             symbol_type: None,
