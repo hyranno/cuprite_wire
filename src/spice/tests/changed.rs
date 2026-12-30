@@ -1,4 +1,4 @@
-//! Values set for a simulation ([`SpiceNetlist::with_changed`]).
+//! Values set for a simulation ([`SpiceNetlist::with_changed`], [`SpiceNetlist::with_changed_by`]).
 
 use crate::{
     basic::{OpAmpSot23, Resistor0603},
@@ -10,6 +10,7 @@ use crate::{
         IndependentSource, ModelSource, Ngspice, SpiceElement, SpiceNetlist, SpicePartInfo,
         Waveform,
         analysis::{Op, ProbeError},
+        temp_dir::TempDir,
         variation::{Adjustment, ChangeError, Parameter, Samples, Tolerance, Variation},
     },
     test_parts::{CustomPart, RcStage, Resistor, spice_netlist},
@@ -161,6 +162,70 @@ fn test_every_element() {
         error.ends_with("those that can be changed are: value"),
         "{error}"
     );
+}
+
+/// The new value is made from that of each element.
+#[test]
+fn test_changed_by() {
+    let part = CustomPart::valid().with_spice(SpicePartInfo::elements([
+        element('R', "1k").with_suffix("A"),
+        element('R', "2.2k").with_suffix("B"),
+    ]));
+    let changed = netlist_of(part)
+        .with_changed_by("/part", Parameter::Value, |r| 1.5 * r)
+        .unwrap();
+    assert_eq!(line(&changed, "RX1A"), "RX1A A 0 1500");
+    assert_eq!(line(&changed, "RX1B"), "RX1B A 0 3300");
+
+    let netlist = netlist_of(Resistor("1k"));
+    let error = |change: fn(f64) -> f64| {
+        (netlist.with_changed_by("/part", Parameter::Value, change))
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        error(|r| r - 2e3),
+        "the value of /part cannot be changed to -1000: the value of an R, C or L element must be \
+         positive"
+    );
+    assert_eq!(
+        error(|r| r / 0.0),
+        "the value of /part cannot be changed to inf: it must be finite"
+    );
+}
+
+/// A parameter that is not set starts from its default in the `.subckt`, in the deck or in a library.
+#[test]
+fn test_changed_by_from_default() {
+    let change = |netlist: &SpiceNetlist, name: &str| {
+        netlist.with_changed_by("/part", named(name), |value| 2.0 * value + 1.0)
+    };
+    let inline = netlist_of(subcircuit("load tc=3"));
+    let changed = change(&change(&inline, "R").unwrap(), "tc").unwrap();
+    assert_eq!(line(&changed, "X1"), "X1 A 0 load tc=7 r=2001");
+
+    let dir = TempDir::new("changed_default").unwrap();
+    let path = dir.join("load.lib");
+    let text = ".subckt load a b params: r=1k s={2*r}\n.param t=5\nR1 a b {r+s+t}\n.ends\n";
+    std::fs::write(&path, text).unwrap();
+    let library = |params: &[&str]| {
+        let element = element('X', "load").with_model(ModelSource::include(&path));
+        let element = element.with_declared_params(params.iter().copied());
+        netlist_of(CustomPart::valid().with_spice(SpicePartInfo::element(element)))
+    };
+    let netlist = library(&["r", "s", "t", "u"]);
+    assert_eq!(
+        line(&change(&netlist, "r").unwrap(), "X1"),
+        "X1 A 0 load r=2001"
+    );
+    assert_eq!(
+        line(&change(&netlist, "t").unwrap(), "X1"),
+        "X1 A 0 load t=11"
+    );
+    let error = change(&netlist, "s").unwrap_err().to_string();
+    assert!(error.contains("\"{2*r}\" is not a number"), "{error}");
+    let error = change(&netlist, "u").unwrap_err().to_string();
+    assert!(error.contains("default of its subcircuit"), "{error}");
 }
 
 /// The tolerance is one of the new value.

@@ -1,6 +1,6 @@
 //! Running a closure over a list of cases in parallel.
 //!
-//! [`run_cases`] is for cases that are not samples of the tolerances of one netlist
+//! [`run_cases`] and [`run_cases_named`] are for cases that are not samples of the tolerances of one netlist
 //! ([`Samples`](crate::spice::variation::Samples)): loads, supply voltages, the time of a fault, or anything
 //! else the circuit or its test bench is built from.
 
@@ -20,7 +20,8 @@ use std::{
 /// limited over the whole process ([`Ngspice::run`](crate::spice::Ngspice::run)). No cases give no
 /// results.
 ///
-/// The [`Debug`] text of a case tells which one failed: a tuple with a `&str` gives it a name.
+/// The [`Debug`] text of a case tells which one failed: a tuple with a `&str` gives it a name. For cases
+/// without `Debug`, such as those with closures or parts, use [`run_cases_named`].
 ///
 /// ```
 /// # fn simulate(load: f64) -> Result<f64, String> { Ok(5.0 - 0.1 * load) }
@@ -48,10 +49,53 @@ where
     E: Send,
     F: Fn(&C) -> Result<T, E> + Sync,
 {
+    run_cases_named(cases, |case| format!("{case:?}"), run)
+}
+
+/// [`run_cases`] with the name of a case from `name` instead of its [`Debug`] text, which the case then
+/// does not need: it may have closures or parts.
+///
+/// ```
+/// # fn simulate(load: f64) -> Result<f64, String> { Ok(5.0 - 0.1 * load) }
+/// use cuprite_wire::spice::run_cases_named;
+///
+/// struct Case {
+///     name: &'static str,
+///     load: fn(f64) -> f64,
+/// }
+/// let cases = [
+///     Case { name: "constant current", load: |_| 3.0 },
+///     Case { name: "resistor", load: |supply| supply / 4.0 },
+/// ];
+/// let outputs = run_cases_named(&cases, |case| case.name, |case| simulate((case.load)(12.0)))?;
+/// assert_eq!(outputs.len(), 2);
+/// # Ok::<_, Box<dyn std::error::Error>>(())
+/// ```
+///
+/// `name` is called only for a case that failed.
+///
+/// # Errors
+/// As [`run_cases`].
+///
+/// # Panics
+/// As [`run_cases`].
+#[track_caller]
+pub fn run_cases_named<'a, C, N, T, E, F>(
+    cases: &'a [C],
+    name: impl Fn(&'a C) -> N,
+    run: F,
+) -> Result<Vec<T>, CaseError<E>>
+where
+    C: Sync,
+    N: fmt::Display,
+    T: Send,
+    E: Send,
+    F: Fn(&C) -> Result<T, E> + Sync,
+{
     match run_indexed(cases.len(), None, |index| run(&cases[index])) {
         Ok(results) => Ok(results),
         Err((index, failure)) => {
-            let case = format!("{:?}", cases[index]);
+            let case = name(&cases[index]).to_string();
             match failure {
                 Failure::Error(error) => Err(CaseError { index, case, error }),
                 Failure::Panic(message) => panic!("case #{index} `{case}` panicked: {message}"),
@@ -60,13 +104,13 @@ where
     }
 }
 
-/// A case [`run_cases`] failed on, with the error of its closure.
+/// A case [`run_cases`] or [`run_cases_named`] failed on, with the error of its closure.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CaseError<E> {
     /// The index of the case in the list.
     pub index: usize,
-    /// The [`Debug`] text of the case.
+    /// The [`Debug`] text of the case, or its name from [`run_cases_named`].
     pub case: String,
     /// The error of the closure.
     pub error: E,
@@ -231,6 +275,41 @@ mod tests {
             assert!(*load < 1.0, "{} V", 4.4);
             Ok(())
         });
+    }
+
+    /// Cases without `Debug`, named by a borrowed and by an owned text.
+    #[test]
+    fn test_named() {
+        struct Case {
+            name: String,
+            load: Box<dyn Fn() -> f64 + Sync>,
+        }
+        let case = |name: &str, load: f64| Case {
+            name: name.into(),
+            load: Box::new(move || load),
+        };
+        let cases = [case("no load", 0.0), case("full load", 3.0)];
+        let loads = run_cases_named(&cases, |case| &case.name, |case| Ok::<_, ()>((case.load)()));
+        assert_eq!(loads.unwrap(), [0.0, 3.0]);
+        let run = |case: &Case| {
+            if (case.load)() > 1.0 {
+                Err("too low")
+            } else {
+                Ok(())
+            }
+        };
+        let error = run_cases_named(&cases, |case| case.name.to_uppercase(), run).unwrap_err();
+        assert_eq!(error.to_string(), "case #1 `FULL LOAD` failed: too low");
+    }
+
+    #[test]
+    #[should_panic(expected = "case #0 `full load` panicked: 4.4 V")]
+    fn test_named_panic() {
+        let _ = run_cases_named(
+            &[()],
+            |()| "full load",
+            |()| -> Result<(), ()> { panic!("4.4 V") },
+        );
     }
 
     #[test]

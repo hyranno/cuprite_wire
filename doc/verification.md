@@ -624,13 +624,24 @@ let corners = Samples::corners(&netlist);
 |---|---|
 | any value a part may have, for the worst case or a yield | a `Tolerance`, with `vary` or `Samples` (section 6) |
 | a certain other value: an alternative part, a mistake in a document, a sweep of a parameter | `with_changed` |
+| a value relative to the one the part has: a threshold 1 V higher, twice the leakage | `with_changed_by` |
 
 The value is found as for a tolerance, and every element of the part gets it. A parameter of a
-subcircuit that keeps its default is added to the element. One of a `.model` is changed for this part alone
-if the model is in the deck, which that of a library is only with a `with_model_params` or a tolerance on one of its
-parameters. A tolerance stays and applies to the
+subcircuit that keeps its default is added to the element. One of a `.model` is changed for this part alone, in a
+copy of the model, also if it is in a library. A tolerance stays and applies to the
 new value: `Samples::corners` above takes ±1 % of 56 kΩ if the part has 1 %. The value is a number,
 not a text: `56e3`, not `"56k"`.
+
+`with_changed_by` takes a closure from the present value to the new one. The test then follows the library, where
+a number copied from it would stay as it is when the library changes:
+
+```rust
+// The threshold of the model + 1 V.
+let high = netlist.with_changed_by(&q1, Parameter::Named("Vto".into()), |vto| vto + 1.0)?;
+```
+
+Each element of the part gets the new value of its own one, and a parameter of a subcircuit that is not set starts
+from its default in the `.subckt`. A parameter that the `.model` does not set has no known value, which is an error.
 
 A part that is not there, a value or parameter that the part does not have (the error lists those that
 can be changed), and 0 or a negative number for an `R`, `C` or `L` element are errors (`ChangeError`). For a
@@ -847,7 +858,8 @@ for ((name, ..), output) in cases.iter().zip(&outputs) {
 ```
 
 The results are in the order of the cases. A case is any type with `Debug`, whose text tells which one
-failed; a tuple with a `&str` gives it a name. As with `Samples::run`, the first failing case (by index) is
+failed; a tuple with a `&str` gives it a name. For cases without `Debug`, such as those with closures or parts,
+`run_cases_named(&cases, |case| case.name, |case| ...)` takes a closure that names them. As with `Samples::run`, the first failing case (by index) is
 returned with its error (`CaseError`), the cases left are not started, and a panic is raised again with the
 case in its message:
 

@@ -8,15 +8,20 @@ use super::{
 use crate::{
     error::{CircuitWarning, CircuitWarningKind, warn},
     spice::{
+        ModelSource,
         analysis::PartRef,
-        model::{copy_name, sets_param, with_word, written_model},
+        model::{copy_name, find_model, sets_param, with_word, written_model},
         spice_number,
         value::parse_spice_number,
         variation::{Adjustment, ChangeError, Parameter, Tolerance, Toleranced},
     },
 };
-use cuprite_wire_kicad_lib::spice_lib::ModelStatement;
-use std::collections::BTreeMap;
+use cuprite_wire_kicad_lib::{
+    binding::library_subckt,
+    resolve::Resolver,
+    spice_lib::{ModelStatement, SpiceLib, instance_args},
+};
+use std::{collections::BTreeMap, ops::Range, path::PathBuf};
 
 /// A value with a tolerance and where it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,25 +111,7 @@ impl ValuePlace {
                 let (word, model) = (line.model(&netlist.models))
                     .expect("the place was found in the model, and its copies stay in the deck");
                 let model = model.with_param(parameter, &spice_number(value));
-                let original = (line.original_model.take()).unwrap_or_else(|| {
-                    let name = line.args.split_whitespace().nth(word);
-                    name.expect("the word names the model").to_string()
-                });
-                // Another name if a different model has it, as it is only a hash.
-                let (name, text) = (0..=u8::MAX)
-                    .map(|attempt| {
-                        let name = copy_name(&original, &model, attempt);
-                        let text = model.with_name(&name).text().to_string();
-                        (name, text)
-                    })
-                    .find(|(name, text)| {
-                        let used = text_of_model(&netlist.models, name);
-                        used.is_none_or(|used| used == text)
-                    })
-                    .expect("one of the names is free");
-                (netlist.models).insert((name.to_ascii_lowercase(), true), text);
-                line.args = with_word(&line.args, word, &name);
-                line.original_model = Some(original);
+                netlist.name_model(self.element, word, &model);
             }
         }
     }
@@ -145,6 +132,15 @@ enum NoPlace {
     NoParameter(char, String),
     /// The text is not a number.
     NotANumber(Parameter, String),
+    /// The parameter keeps the default of the subcircuit, which is not known.
+    UnknownDefault,
+}
+
+/// What [`SpiceNetlist::change`] sets a value to.
+enum NewValue<'a> {
+    Number(f64),
+    /// A function of the value that it has.
+    Of(&'a dyn Fn(f64) -> f64),
 }
 
 impl NoPlace {
@@ -168,6 +164,7 @@ impl NoPlace {
             NoPlace::NotANumber(parameter, text) => {
                 format!("the {parameter} {text:?} is not a number, so it cannot be varied")
             }
+            NoPlace::UnknownDefault => "its default is not known".to_string(),
         }
     }
 
@@ -189,6 +186,11 @@ impl NoPlace {
             ),
             NoPlace::NotANumber(_, text) => {
                 format!("{text:?} is not a number, so it cannot be changed")
+            }
+            NoPlace::UnknownDefault => {
+                "it keeps the default of its subcircuit, which is not known (set it with \
+                 `PartExt::with_spice_params`, or to a number with `SpiceNetlist::with_changed`)"
+                    .to_string()
             }
         }
     }
@@ -335,34 +337,70 @@ impl SpiceLine {
 
     /// Where to write `parameter` of this element, which has the index `index`: its place in the
     /// arguments, in its `model`, or after the arguments for a parameter of the subcircuit that keeps its
-    /// default.
+    /// default, whose nominal value is then `None`.
     fn place_to_change(
         &self,
         index: usize,
         model: Option<&ModelStatement>,
         parameter: &Parameter,
-    ) -> Result<ValuePlace, NoPlace> {
+    ) -> Result<(ValuePlace, Option<f64>), NoPlace> {
         let missing = match locate(index, self.device(), &self.args, model, parameter) {
             Err(NoPlace::NoParameter(_, name)) => name,
-            found => return found,
+            found => {
+                return found.map(|place| {
+                    let nominal = place.nominal;
+                    (place, Some(nominal))
+                });
+            }
         };
         let known =
             (self.known_params.iter().flatten()).find(|known| known.eq_ignore_ascii_case(&missing));
         // Set in a form that `locate` does not read (`a = 1`, `PARAMS:a=1`).
         let is_set = sets_param(&self.args, &missing);
         match known {
-            Some(name) if !is_set => Ok(ValuePlace {
-                element: index,
-                target: Target::Argument {
-                    token: self.args.split_whitespace().count(),
-                    prefix: format!("{name}="),
-                },
-                // Only the new value is used.
-                nominal: 0.0,
-                keeps_sign: false,
-            }),
+            Some(name) if !is_set => {
+                let place = ValuePlace {
+                    element: index,
+                    target: Target::Argument {
+                        token: self.args.split_whitespace().count(),
+                        prefix: format!("{name}="),
+                    },
+                    // Only the new value is used.
+                    nominal: 0.0,
+                    keeps_sign: false,
+                };
+                Ok((place, None))
+            }
             _ => Err(NoPlace::NoParameter(self.device(), missing)),
         }
+    }
+
+    /// The default of the parameter `name` of the subcircuit that it names, defined in `models` or in one of its
+    /// libraries.
+    fn default_of_param(
+        &self,
+        models: &BTreeMap<ModelKey, String>,
+        name: &str,
+    ) -> Result<f64, NoPlace> {
+        let read = || {
+            let (subcircuit, _) = instance_args(&self.args)?;
+            if let Some(text) = models.get(&(subcircuit.to_ascii_lowercase(), false)) {
+                let lib = SpiceLib::parse(text).ok()?;
+                return lib.find_subckt(&subcircuit, None)?.default_of_param(name);
+            }
+            let mut resolver = Resolver::new(PathBuf::new(), |name| std::env::var(name).ok());
+            let definition = self.libraries.iter().find_map(|library| match library {
+                ModelSource::Include { path, .. } => {
+                    library_subckt(path, &subcircuit, &mut resolver).ok()
+                }
+                ModelSource::Inline { .. } => None,
+            })?;
+            definition.default_of_param(name)
+        };
+        let text = read().ok_or(NoPlace::UnknownDefault)?;
+        parse_spice_number(&text)
+            .filter(|default| default.is_finite())
+            .ok_or_else(|| NoPlace::NotANumber(Parameter::Named(name.to_string()), text))
     }
 
     /// The parameters that may be in the arguments of this element or in its `model`, whether they can be
@@ -389,8 +427,8 @@ impl SpiceNetlist {
     /// ([`PartRef`]). The value is found as for a tolerance
     /// ([`PartExt::with_tolerance`](crate::parts::PartExt::with_tolerance)): every element of the
     /// part gets it. A parameter of a subcircuit that keeps its default is added to the element. One of a
-    /// `.model` written into the deck is changed in a copy of it; for that of a library, set the parameter with
-    /// [`PartExt::with_model_params`](crate::parts::PartExt::with_model_params), which copies it.
+    /// `.model` is changed in a copy of it, also if the model is in a library, which is then read.
+    /// [`SpiceNetlist::with_changed_by`] sets a value relative to the one it has.
     ///
     /// ```
     /// use cuprite_wire::{
@@ -418,7 +456,8 @@ impl SpiceNetlist {
     ///
     /// # Errors
     /// - If there is no such part, or it is not simulated.
-    /// - If an element of the part has no such value or parameter, or it is not a number.
+    /// - If an element of the part has no such value or parameter, it is not a number, or the library of
+    ///   its `.model` cannot be read.
     /// - If `value` is not finite, or not positive for an `R`, `C` or `L` element.
     /// - If the tolerance of the value does not fit the new one (an absolute one that would reach 0
     ///   at an `R`, `C` or `L` element, one in percent of 0).
@@ -428,48 +467,91 @@ impl SpiceNetlist {
         parameter: Parameter,
         value: f64,
     ) -> Result<SpiceNetlist, ChangeError> {
+        self.change(part, parameter, NewValue::Number(value))
+    }
+
+    /// The netlist with `parameter` of `part` set to what `change` gives for the value it has: a difference
+    /// (`|vto| vto + 1.0`) or a ratio (`|r| 1.1 * r`). As [`SpiceNetlist::with_changed`] otherwise. The test
+    /// needs no copy of the value of a library, which would stay as it is when the library changes.
+    ///
+    /// ```
+    /// use cuprite_wire::{
+    ///     basic::Resistor0603,
+    ///     circuit::CircuitBuilder,
+    ///     naming::NetLabel,
+    ///     spice::variation::Parameter,
+    /// };
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// let r = c.instantiate_part(Resistor0603::new("2k"));
+    /// c.label(r.p1, NetLabel::global("IN"));
+    /// c.label(r.p2, NetLabel::global("GND"));
+    /// let netlist = c.build(&()).to_netlist()?.to_spice()?;
+    ///
+    /// let changed = netlist.with_changed_by(&r, Parameter::Value, |r| 1.5 * r)?;
+    /// assert!(changed.to_string().contains("R1 IN 0 3000\n"));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// Each element of the part gets the new value of its own one. A parameter of a subcircuit that is not set
+    /// starts from its default in the `.subckt`.
+    ///
+    /// # Errors
+    /// Those of [`SpiceNetlist::with_changed`], for the value `change` gives, and if the default of a
+    /// parameter of a subcircuit is not known or not a number.
+    pub fn with_changed_by(
+        &self,
+        part: impl PartRef,
+        parameter: Parameter,
+        change: impl Fn(f64) -> f64,
+    ) -> Result<SpiceNetlist, ChangeError> {
+        self.change(part, parameter, NewValue::Of(&change))
+    }
+
+    /// [`SpiceNetlist::with_changed`] and [`SpiceNetlist::with_changed_by`].
+    fn change(
+        &self,
+        part: impl PartRef,
+        parameter: Parameter,
+        new: NewValue<'_>,
+    ) -> Result<SpiceNetlist, ChangeError> {
         let name = self.part_name(&part).map_err(ChangeError::Part)?;
         let Some(part) = self.parts.iter().find(|part| part.instance == name) else {
             return Err(self.unknown_part(name));
         };
         let elements = part.elements.clone();
-        let invalid = |reason| ChangeError::InvalidValue {
+        let invalid = |value, reason| ChangeError::InvalidValue {
             instance: part.instance.clone(),
             parameter: parameter.clone(),
             value,
             reason,
         };
-        let mut places = Vec::new();
-        for index in elements.clone() {
-            let line = &self.elements[index];
-            let model = line.model(&self.models).map(|(_, model)| model);
-            match line.place_to_change(index, model.as_ref(), &parameter) {
-                Ok(place) => places.push(ValuePlace {
-                    nominal: value,
-                    ..place
-                }),
-                Err(reason) => {
-                    return Err(ChangeError::NoValue {
-                        instance: part.instance.clone(),
-                        parameter,
-                        reason: reason.for_change(),
-                        candidates: self.changeable(elements),
-                    });
-                }
+        let mut netlist = self.clone();
+        let places = (netlist.copy_library_models(elements.clone(), &parameter))
+            .and_then(|()| {
+                (elements.clone())
+                    .map(|index| netlist.changed_place(index, &parameter, &new))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(NoPlace::for_change)
+            })
+            .map_err(|reason| ChangeError::NoValue {
+                instance: part.instance.clone(),
+                parameter: parameter.clone(),
+                reason,
+                candidates: netlist.changeable(elements.clone()),
+            })?;
+        for place in &places {
+            let value = place.nominal;
+            if !value.is_finite() {
+                return Err(invalid(value, "it must be finite".to_string()));
+            }
+            if value <= 0.0 && place.keeps_sign {
+                let reason = "the value of an R, C or L element must be positive";
+                return Err(invalid(value, reason.to_string()));
             }
         }
-        if !value.is_finite() {
-            return Err(invalid("it must be finite".to_string()));
-        }
-        if value <= 0.0 && places.iter().any(|place| place.keeps_sign) {
-            return Err(invalid(
-                "the value of an R, C or L element must be positive".to_string(),
-            ));
-        }
-
-        let mut netlist = self.clone();
         for place in &places {
-            place.write(value, &mut netlist);
+            place.write(place.nominal, &mut netlist);
         }
         let toleranced = netlist.tolerances.iter_mut().find(|toleranced| {
             let item = &toleranced.item;
@@ -479,7 +561,8 @@ impl SpiceNetlist {
             let tolerance = toleranced.item.tolerance;
             for place in &places {
                 place.check_tolerance(&tolerance).map_err(|reason| {
-                    invalid(format!("with its tolerance of {tolerance}, it is {reason}"))
+                    let reason = format!("with its tolerance of {tolerance}, it is {reason}");
+                    invalid(place.nominal, reason)
                 })?;
             }
             toleranced.places = places;
@@ -502,6 +585,79 @@ impl SpiceNetlist {
             }
         }
         Ok(netlist)
+    }
+
+    /// Where to write `parameter` of the element at `index`, with the `new` value as the nominal one.
+    fn changed_place(
+        &self,
+        index: usize,
+        parameter: &Parameter,
+        new: &NewValue<'_>,
+    ) -> Result<ValuePlace, NoPlace> {
+        let line = &self.elements[index];
+        let model = line.model(&self.models).map(|(_, model)| model);
+        let (place, nominal) = line.place_to_change(index, model.as_ref(), parameter)?;
+        let nominal = match (new, nominal, parameter) {
+            (NewValue::Number(value), ..) => *value,
+            (NewValue::Of(change), Some(nominal), _) => change(nominal),
+            (NewValue::Of(change), None, Parameter::Named(name)) => {
+                change(line.default_of_param(&self.models, name)?)
+            }
+            (NewValue::Of(_), None, Parameter::Value) => return Err(NoPlace::UnknownDefault),
+        };
+        Ok(ValuePlace { nominal, ..place })
+    }
+
+    /// Writes copies of the `.model`s of the `elements` that are in libraries into the deck, for those whose
+    /// arguments do not have `parameter`. The error is why one cannot be read.
+    fn copy_library_models(
+        &mut self,
+        elements: Range<usize>,
+        parameter: &Parameter,
+    ) -> Result<(), String> {
+        for index in elements {
+            let line = &self.elements[index];
+            if line.libraries.is_empty()
+                || line.model(&self.models).is_some()
+                || line.place_to_change(index, None, parameter).is_ok()
+            {
+                continue;
+            }
+            let found = match find_model(line.device(), &line.args, &line.libraries) {
+                Ok(Some(found)) => found,
+                Ok(None) => continue,
+                Err(reason) => return Err(format!("its `.model` cannot be read: {reason}")),
+            };
+            self.dialects
+                .insert((found.dialect_of_copy(&found.statement), true));
+            self.name_model(index, found.word, &found.statement);
+        }
+        Ok(())
+    }
+
+    /// Writes `model` into the deck, a changed copy of the one named by the word `word` of the arguments of the
+    /// element at `index`, which then names the copy.
+    fn name_model(&mut self, index: usize, word: usize, model: &ModelStatement) {
+        let line = &mut self.elements[index];
+        let original = (line.original_model.take()).unwrap_or_else(|| {
+            let name = line.args.split_whitespace().nth(word);
+            name.expect("the word names the model").to_string()
+        });
+        // Another name if a different model has it, as it is only a hash.
+        let (name, text) = (0..=u8::MAX)
+            .map(|attempt| {
+                let name = copy_name(&original, model, attempt);
+                let text = model.with_name(&name).text().to_string();
+                (name, text)
+            })
+            .find(|(name, text)| {
+                let used = text_of_model(&self.models, name);
+                used.is_none_or(|used| used == text)
+            })
+            .expect("one of the names is free");
+        self.models.insert((name.to_ascii_lowercase(), true), text);
+        line.args = with_word(&line.args, word, &name);
+        line.original_model = Some(original);
     }
 
     /// The error for `name`, which is no instance path of a simulated part, with those it may be meant
@@ -530,7 +686,7 @@ impl SpiceNetlist {
     }
 
     /// The values that can be changed in all the elements at `elements`, those of one part.
-    fn changeable(&self, elements: std::ops::Range<usize>) -> Vec<Parameter> {
+    fn changeable(&self, elements: Range<usize>) -> Vec<Parameter> {
         let mut changeable: Vec<Parameter> = Vec::new();
         let lines: Vec<(usize, &SpiceLine, Option<ModelStatement>)> = elements
             .map(|index| {

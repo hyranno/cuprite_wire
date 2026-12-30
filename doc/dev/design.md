@@ -618,6 +618,10 @@ the text of a `Value` field.
   It returns an error instead of panicking, as the lookups by a part do (`ProbeError`). It takes a
   number and no text, so that a value that is not a number is a compile error, and `1M` (1 MΩ on a part,
   1 mΩ in SPICE) cannot be misread.
+- **A relative change takes a closure (`with_changed_by`)**, not a type for a difference and a ratio: it needs no
+  new type and can do both. `with_model_params` has no such form, as the model is only read when the SPICE netlist is
+  made. The default of a parameter of a subcircuit is read from its `.subckt`; one that is not a number, or is
+  not known, is an error rather than 0.
 - **`SpiceNetlist` keeps the known parameters of the subcircuit of each element**, only for `with_changed`: one that
   keeps its default is not in the element line, and adding a name that the subcircuit does not have would
   simulate the default without a message. Parameters of other devices are only changed, not added, as no list of
@@ -626,7 +630,9 @@ the text of a `Value` field.
   made: other parts name the same model, and that of a library is in a file that is only included. ngspice has no
   shorter way (`.model new ako:2N7002 ...` is an unknown model type in 44.2).
   - The library is read only for a part that needs a copy, so that all others convert without it as before.
-    `with_changed` therefore finds only the models in the deck.
+    `with_changed` reads it when it does not find the parameter in the deck, for which each element keeps the
+    paths of its libraries, and puts an unchanged copy of the model into the deck first. The change then takes the
+    same way as for the other models, and leaves that copy unused.
   - The name of the copy is the original name and a hash of its text: parts with the same values share one, and
     snapshots of netlists do not change with the order of the parts. The hash is written out (FNV-1a), as
     that of the standard library may change between versions of Rust. Each change starts from the original name, so
@@ -661,8 +667,9 @@ the text of a `Value` field.
   caller with the sample, since the message of a panic on a scoped thread would not say which
   sample it was.
 - **`run_cases` is the same runner without samples** (`run_indexed` in `src/spice/cases.rs`): threads, order,
-  failures and panics are the same. A case needs `Debug` rather than a name, since a failure must tell which case it
-  was, and a tuple with a `&str` gives a name without another function. It returns a plain `Vec`: the
+  failures and panics are the same. A case needs `Debug`, since a failure must tell which case it
+  was, and a tuple with a `&str` gives a name without another function. `run_cases_named` is for those that cannot
+  have it (closures, parts); a tuple with a name does not help them, as all its fields need `Debug`. It returns a plain `Vec`: the
   cases have no common structure to compare by.
 - **The number of ngspice processes is limited in `Ngspice::run`** (`src/spice/run_limit.rs`), not in the
   runners: `cargo test` runs tests in parallel, each of which may run samples, so a limit for each

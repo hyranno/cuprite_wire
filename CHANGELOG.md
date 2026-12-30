@@ -23,9 +23,16 @@ break the API).
   option, MOSFETs are boxes as before.
 - `cargo cuprite skin` makes the skin for the drawings from the one of netlist2svg or netlistsvg. It replaces the
   `sed` command of the guide.
+- `spice::run_cases_named` is `run_cases` with a closure that names a case, which then needs no `Debug`: cases may
+  have closures or parts.
+- `SpiceNetlist::with_changed_by` sets a value or a parameter of a part relative to the one it has
+  (`netlist.with_changed_by(&q1, Parameter::Named("Vto".into()), |vto| vto + 1.0)?`), so that the test needs no copy
+  of the value in the library.
 
 ### Changed
 
+- `SpiceNetlist::with_changed` also changes a parameter of a `.model` in a library, in a copy of the model for this
+  part. It was an error unless the part had a copy already.
 - In schematics, an op-amp with further pins, for the offset, the compensation or the shutdown (`OP07`, `TL071`,
   `NE5534`), is drawn with the symbol of an op-amp, no longer as a box. Units with another output or power pin, or
   with a gain or reference pin, stay boxes.

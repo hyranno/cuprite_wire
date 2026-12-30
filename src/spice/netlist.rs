@@ -17,7 +17,8 @@ use crate::{
     naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
     spice::{
-        NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem,
+        ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
+        SpiceProblem,
         analysis::{GivenPart, ProbeError},
         library,
         location::{self, NodePart},
@@ -172,6 +173,8 @@ struct SpiceLine {
     args: String,
     /// [`SpiceElement::original_model`].
     original_model: Option<String>,
+    /// The included libraries of its models ([`ModelSource::Include`]).
+    libraries: Vec<ModelSource>,
     /// The parameters that `args` may set, if it is an instance of a subcircuit whose parameters
     /// are known.
     known_params: Option<Vec<String>>,
@@ -201,6 +204,8 @@ struct PendingLine<'a> {
     args: String,
     /// [`SpiceLine::original_model`].
     original_model: Option<String>,
+    /// [`SpiceLine::libraries`].
+    libraries: Vec<ModelSource>,
     /// [`SpiceLine::known_params`].
     known_params: Option<Vec<String>>,
     /// The pins on ports named `GND`.
@@ -464,6 +469,10 @@ impl<'a> Conversion<'a> {
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
                 original_model: element.original_model.clone(),
+                libraries: (element.models.iter())
+                    .filter(|model| matches!(model, ModelSource::Include { .. }))
+                    .cloned()
+                    .collect(),
                 known_params: element.known_params(),
                 gnd_ports: gnd_ports(component, element, &net),
                 inner_gnd: (element.inner_gnd_ports().into_iter())
@@ -804,6 +813,7 @@ impl Elements {
                 nodes: line_nodes,
                 args: line.args,
                 original_model: line.original_model,
+                libraries: line.libraries,
                 known_params: line.known_params,
                 terminals,
             };
