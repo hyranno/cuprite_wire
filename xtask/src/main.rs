@@ -321,13 +321,6 @@ const KNOWN_RENDERER_BUGS: [(&str, &str); 2] = [
     ("netlistsvg", "java.lang.ClassCastException"),
 ];
 
-/// What `schematic` changes in the skins, as `doc/schematic.md` section 2 does with `sed`: with the
-/// compaction, netlist2svg fails on some boxes with pins on both sides.
-const SKIN_COMPACTION: [&str; 2] = [
-    "postCompaction.strategy=\"4\"",
-    "postCompaction.strategy=\"0\"",
-];
-
 /// The subcircuit instances of sensor_frontend `schematic` draws alone, besides the whole board.
 const SENSOR_FRONTEND_SUBCIRCUITS: [&str; 3] = ["bias", "preamp", "filter"];
 
@@ -343,7 +336,7 @@ fn schematic() -> Result<(), String> {
         .iter()
         .map(|(program, skin)| {
             let skin = package_dir(program)?.join(skin);
-            Ok((*program, skin_without_compaction(program, &skin, &out)?))
+            Ok((*program, changed_skin(program, &skin, &out)?))
         })
         .collect::<Result<Vec<_>, String>>()?;
 
@@ -433,21 +426,14 @@ fn schematic() -> Result<(), String> {
     Ok(())
 }
 
-/// Writes `skin` of `program` without the compaction ([`SKIN_COMPACTION`]) into `out`, and returns its path.
-fn skin_without_compaction(program: &str, skin: &Path, out: &Path) -> Result<PathBuf, String> {
-    let text = fs::read_to_string(skin)
-        .map_err(|error| format!("cannot read {}: {error}", skin.display()))?;
-    let [compaction, without] = SKIN_COMPACTION;
-    if !text.contains(compaction) {
-        return Err(format!(
-            "{} has no {compaction}: check what the skin of this version needs \
-             (doc/dev/netlistsvg.md section 4)",
-            skin.display()
-        ));
-    }
+/// Writes `skin` of `program`, changed with `cargo cuprite skin` as `doc/schematic.md` section 2 does, into
+/// `out`, and returns its path.
+fn changed_skin(program: &str, skin: &Path, out: &Path) -> Result<PathBuf, String> {
     let path = out.join(format!("{program}_skin.svg"));
-    fs::write(&path, text.replace(compaction, without))
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    let mut command = Command::new(cargo_program());
+    command.args(["run", "-q", "-p", "cargo-cuprite", "--", "skin"]);
+    command.arg(skin).arg(&path);
+    command_output(&mut command)?;
     Ok(path)
 }
 

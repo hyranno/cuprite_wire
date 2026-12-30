@@ -34,6 +34,10 @@
 //!   the library `Device` or of [`crate::basic`] (`R`, `C_Polarized`, `D_Zener`, ...), such as one excluded
 //!   from the simulation or simulated as several elements.
 //!
+//! A MOSFET is drawn with a symbol only with [`SchematicOptions::mosfet_symbols`], as the skins of the renderers
+//! have none; it is inferred likewise, from pins `D`, `G` and `S` and a symbol name with `NMOS` or `PMOS`, or from
+//! its simulation.
+//!
 //! `kicad_part!` gives the symbols of the transistors and diodes that only the library tells, such as `BC547`,
 //! which is derived from `Q_NPN_CBE`, and `1N4148`.
 //!
@@ -94,6 +98,8 @@ pub struct SchematicOptions {
     /// left out). `None` (or `/`) draws the whole circuit. A path the circuit does not have is an
     /// [`UnknownSubcircuitError`].
     pub subcircuit: Option<String>,
+    /// Whether to draw MOSFETs with symbols: set with a skin that has them.
+    mosfet_symbols: bool,
 }
 
 impl SchematicOptions {
@@ -109,6 +115,25 @@ impl SchematicOptions {
         self
     }
 
+    /// Draws MOSFETs with symbols ([`SchematicSymbol::Nmos`], [`SchematicSymbol::Pmos`]) rather than as boxes.
+    ///
+    /// `skin` is the text of the skin the SVG is drawn with. The skins of the renderers have no such symbols;
+    /// `cargo cuprite skin` makes one that has. Give the renderer the same skin: with one without the symbols it
+    /// draws the MOSFETs as boxes labeled `q_nmos` or `q_pmos`, without their references.
+    ///
+    /// # Errors
+    /// `skin` does not have the symbols.
+    pub fn mosfet_symbols(mut self, skin: &str) -> Result<Self, MissingSkinSymbolsError> {
+        let missing: Vec<&'static str> = (symbol::MOSFET_TYPES.into_iter())
+            .filter(|name| !skin.contains(&format!("val=\"{name}\"")))
+            .collect();
+        if !missing.is_empty() {
+            return Err(MissingSkinSymbolsError { missing });
+        }
+        self.mosfet_symbols = true;
+        Ok(self)
+    }
+
     /// The path of the drawn subcircuit, `/…/` (`/` for the whole circuit).
     fn scope(&self) -> String {
         let path = self.subcircuit.as_deref().unwrap_or("/");
@@ -121,6 +146,26 @@ impl SchematicOptions {
         }
     }
 }
+
+/// The skin given to [`SchematicOptions::mosfet_symbols`] does not have the symbols of MOSFETs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MissingSkinSymbolsError {
+    /// The types of the symbols the skin does not have (`q_nmos`, `q_pmos`).
+    pub missing: Vec<&'static str>,
+}
+
+impl fmt::Display for MissingSkinSymbolsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the skin has no symbol {}: make one with `cargo cuprite skin <skin> <output>`, and draw with it",
+            self.missing.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for MissingSkinSymbolsError {}
 
 /// [`SchematicOptions::subcircuit`] is not a subcircuit instance of the circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,7 +376,7 @@ fn unique_name(name: String, names: &mut HashSet<String>) -> String {
 impl Netlist {
     /// Draws the netlist as a [`Schematic`] (see [the module](crate::schematic)).
     pub fn to_schematic(&self) -> Schematic {
-        self.draw("/")
+        self.draw("/", false)
     }
 
     /// Draws the netlist as a [`Schematic`] with `options`: the whole circuit, or a subcircuit
@@ -360,7 +405,7 @@ impl Netlist {
                 return Err(UnknownSubcircuitError { path: scope, known });
             }
         }
-        Ok(self.draw(&scope))
+        Ok(self.draw(&scope, options.mosfet_symbols))
     }
 
     /// The paths of the subcircuit instances that have components or whose interface is on a net,
@@ -383,8 +428,9 @@ impl Netlist {
             .collect()
     }
 
-    /// Draws the subcircuit instance at the path `scope` (`/` for the whole circuit).
-    fn draw(&self, scope: &str) -> Schematic {
+    /// Draws the subcircuit instance at the path `scope` (`/` for the whole circuit), MOSFETs with symbols if
+    /// `mosfet_symbols`.
+    fn draw(&self, scope: &str, mosfet_symbols: bool) -> Schematic {
         let inside: Vec<bool> = self
             .components
             .iter()
@@ -395,7 +441,9 @@ impl Netlist {
         let mut no_connects = HashSet::new();
         // The pins left open on purpose, by a mark or by their type, that no flag or supply is connected to.
         let mut unused = HashSet::new();
-        for net in &self.nets {
+        // The net of each pin: a supply net has a bit for each of its pins.
+        let mut nets = HashMap::new();
+        for (net_index, net) in self.nets.iter().enumerate() {
             let (nodes, outside): (Vec<_>, Vec<_>) = net
                 .nodes
                 .iter()
@@ -404,6 +452,7 @@ impl Netlist {
             if nodes.is_empty() {
                 continue;
             }
+            nets.extend((nodes.iter()).map(|n| ((n.component, n.pin_id.as_str()), net_index)));
             let alone = outside.is_empty() && nodes.len() == 1;
             let no_connect = alone && net.marks.iter().any(|mark| mark.mark == ErcMark::NoConnect);
             if no_connect {
@@ -444,7 +493,20 @@ impl Netlist {
                 let bit = |pin_id: &str| drawing.pin_bits.get(&(index, pin_id)).copied();
                 let no_connect = |pin_id: &str| no_connects.contains(&(index, pin_id));
                 let is_unused = |pin_id: &str| unused.contains(&(index, pin_id));
-                cells.extend(component_cells(component, bit, no_connect, is_unused));
+                let net = |pin_id: &str| nets.get(&(index, pin_id)).copied();
+                let mut symbols = symbols_of(component);
+                if !mosfet_symbols {
+                    symbols.retain(|symbol| !symbol.is_mosfet());
+                }
+                let further_pads = further_pads(component, &mut symbols, net, is_unused);
+                let is_left_out = |pin_id: &str| is_unused(pin_id) || further_pads.contains(pin_id);
+                cells.extend(component_cells(
+                    component,
+                    &symbols,
+                    bit,
+                    no_connect,
+                    is_left_out,
+                ));
             }
         }
         drawing.finish(cells)
@@ -596,6 +658,11 @@ impl<'a> Drawing<'a> {
     /// The drawing with the `cells` of the components.
     fn finish(mut self, mut cells: Vec<Cell>) -> Schematic {
         self.separate_supplies(&mut cells);
+        // The further pads of a terminal of a MOSFET are on no cell.
+        let bits: HashSet<u32> = (cells.iter().flat_map(|cell| &cell.ports))
+            .map(|port| port.bit)
+            .collect();
+        self.supplies.retain(|symbol| bits.contains(&symbol.bit));
         self.flag_no_connects(&cells);
         cells.extend((self.supplies.into_iter().zip(1..)).map(|(symbol, n)| symbol.cell(n)));
         // Flags must have unique names; those of the boundary keep theirs.
@@ -637,22 +704,61 @@ fn box_pins<'a>(component: &'a Component, on_drawn: &BTreeSet<&str>) -> Vec<&'a 
     pins
 }
 
-/// The cells of `component`: its symbols, and a box with the pins on none of them. `bit` is the
+/// The further pads of the terminals of the MOSFETs in `symbols`: the pins on no symbol with the name of a terminal
+/// and on its net. The symbol stands for them.
+///
+/// If such a pin is on another net, the MOSFETs are taken from `symbols`, so that the box shows the mistake.
+fn further_pads(
+    component: &Component,
+    symbols: &mut Vec<SchematicSymbol>,
+    net: impl Fn(&str) -> Option<usize>,
+    is_unused: impl Fn(&str) -> bool,
+) -> HashSet<String> {
+    let mut further = HashSet::new();
+    let mut is_split = false;
+    let on_symbols: HashSet<&str> = symbols.iter().flat_map(|s| s.pins()).collect();
+    for terminal in (symbols.iter().filter(|s| s.is_mosfet())).flat_map(|s| s.pins()) {
+        let Some(name) = pin_name(component, terminal) else {
+            continue;
+        };
+        for pin_id in component.pins.ids() {
+            if on_symbols.contains(pin_id.as_str())
+                || !component.is_pin_placed(pin_id)
+                || is_unused(pin_id)
+                || pin_name(component, pin_id).as_ref() != Some(&name)
+            {
+                continue;
+            }
+            if net(pin_id) == net(terminal) {
+                further.insert(pin_id.clone());
+            } else {
+                is_split = true;
+            }
+        }
+    }
+    if is_split {
+        symbols.retain(|symbol| !symbol.is_mosfet());
+        further.clear();
+    }
+    further
+}
+
+/// The cells of `component`: its `symbols`, and a box with the pins on none of them. `bit` is the
 /// net of a pin: every placed pin is on one; the others have none, and are left out. `no_connect`
-/// tells the pins with a no-connect mark, `is_unused` those that need not be drawn: a part with a symbol has
+/// tells the pins with a no-connect mark, `is_left_out` those that need not be drawn: a part with a symbol has
 /// no box for them.
 fn component_cells(
     component: &Component,
+    symbols: &[SchematicSymbol],
     bit: impl Fn(&str) -> Option<u32>,
     no_connect: impl Fn(&str) -> bool,
-    is_unused: impl Fn(&str) -> bool,
+    is_left_out: impl Fn(&str) -> bool,
 ) -> Vec<Cell> {
     let pin_ids = component.pins.ids();
     let is_placed = |pin_id: &str| component.is_pin_placed(pin_id);
     if !pin_ids.is_empty() && !pin_ids.iter().any(|pin_id| is_placed(pin_id)) {
         return Vec::new();
     }
-    let symbols = symbols_of(component);
     // The symbols of units that are not placed are left out, but still counted in the names of
     // the others, which then keep the letters of their units.
     let drawn: Vec<(usize, &SchematicSymbol)> = symbols
@@ -665,14 +771,14 @@ fn component_cells(
     let mut box_pins = box_pins(component, &on_drawn);
     // Without a drawn symbol, the part would be missing from the drawing.
     if !drawn.is_empty() {
-        box_pins.retain(|pin_id| !is_unused(pin_id));
+        box_pins.retain(|pin_id| !is_left_out(pin_id));
     }
     let has_box = symbols.is_empty() || !box_pins.is_empty();
     // Whether the part has a box with every unit placed, as far as the placed ones tell.
     let has_full_box = (pin_ids.iter().map(String::as_str))
         .filter(|id| !on_symbols.contains(id))
         .any(|id| match is_placed(id) {
-            true => !is_unused(id),
+            true => !is_left_out(id),
             false => component.pin_type(id) != PinType::NoConnect,
         });
     let count = symbols.len() + usize::from(has_box || has_full_box);

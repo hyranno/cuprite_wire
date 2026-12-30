@@ -602,6 +602,20 @@ fn test_footprints() {
 }
 
 #[test]
+fn test_skin_args() {
+    let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
+    let (from, to) = ("lib/analog.svg".into(), "analog.svg".into());
+    assert_eq!(
+        parse("cuprite skin lib/analog.svg analog.svg")
+            .unwrap()
+            .action,
+        Action::Skin { from, to }
+    );
+    let files = "skin needs the skin of the renderer and a file to write";
+    assert_eq!(parse("skin analog.svg").unwrap_err(), files);
+}
+
+#[test]
 fn test_check_footprints_args() {
     let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
     assert_eq!(

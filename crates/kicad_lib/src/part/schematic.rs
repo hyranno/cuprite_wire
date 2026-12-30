@@ -29,9 +29,20 @@ pub enum SchematicSymbolDef {
         base: String,
         emitter: String,
     },
+    Nmos {
+        drain: String,
+        gate: String,
+        source: String,
+    },
+    Pmos {
+        drain: String,
+        gate: String,
+        source: String,
+    },
 }
 
-/// The drawing symbol of a diode with the pins `A` and `K`, or of a transistor with `B`, `C` and `E`.
+/// The drawing symbol of a diode with the pins `A` and `K`, of a transistor with `B`, `C` and `E`, or of a
+/// [`mosfet`].
 ///
 /// `None` where `cuprite_wire::schematic` infers it from the netlist, by the name of the symbol or the
 /// element it is simulated as: the drawing symbols of a part come before those inferred.
@@ -45,6 +56,9 @@ pub(super) fn schematic_symbol(
         let mut named = pins.iter().filter(|pin| pin.name.as_deref() == Some(name));
         named.next().map(|pin| pin.id.clone())
     };
+    if let Some(mosfet) = mosfet(symbol, pins) {
+        return Some(mosfet);
+    }
     let sim_device = symbol.property("Sim.Device").unwrap_or_default();
     match pins.len() {
         2 => {
@@ -108,6 +122,70 @@ pub(super) fn schematic_symbol(
         }
         _ => None,
     }
+}
+
+/// The enhancement-mode MOSFET of a symbol with one pin `G` and all others named `D` or `S`, of which power
+/// MOSFETs have several. `Sim.Device`, or the names, the keywords and the description, tell its polarity: many are
+/// derived from another part (`AO3401A` from `TP0610T`).
+fn mosfet(symbol: &Symbol, pins: &[PinDef]) -> Option<SchematicSymbolDef> {
+    let named = |name: &str| -> Vec<&PinDef> {
+        let of_name = |pin: &&PinDef| pin.name.as_deref() == Some(name);
+        pins.iter().filter(of_name).collect()
+    };
+    let (drains, gates, sources) = (named("D"), named("G"), named("S"));
+    if gates.len() != 1 || drains.len() + 1 + sources.len() != pins.len() {
+        return None;
+    }
+    let id = |pins: &[&PinDef]| pins.first().map(|pin| pin.id.clone());
+    let (drain, gate, source) = (id(&drains)?, id(&gates)?, id(&sources)?);
+    let property = |name| symbol.property(name).unwrap_or_default();
+    let is_n_channel = match property("Sim.Device") {
+        "NMOS" => true,
+        "PMOS" => false,
+        _ => {
+            let text = [
+                &*symbol.name,
+                &*symbol.base_name,
+                property("ki_keywords"),
+                property("Description"),
+            ]
+            .join(" ")
+            .to_ascii_uppercase();
+            // Junction FETs have the same pins, and depletion-mode MOSFETs another symbol.
+            if !text.contains("MOS") || text.contains("JFET") || text.contains("DEPL") {
+                return None;
+            }
+            match (is_channel(&text, 'N'), is_channel(&text, 'P')) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => return None,
+            }
+        }
+    };
+    Some(if is_n_channel {
+        SchematicSymbolDef::Nmos {
+            drain,
+            gate,
+            source,
+        }
+    } else {
+        SchematicSymbolDef::Pmos {
+            drain,
+            gate,
+            source,
+        }
+    })
+}
+
+/// Whether `text`, in upper case, has a word like `NMOS`, `N-MOSFET` or `N-CHANNEL` for the `polarity` `N`.
+/// `SIPMOS` is a brand.
+fn is_channel(text: &str, polarity: char) -> bool {
+    text.match_indices(polarity).any(|(i, _)| {
+        let rest = &text[i + 1..];
+        let rest = rest.strip_prefix(['-', ' ']).unwrap_or(rest);
+        !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+            && (rest.starts_with("MOS") || rest.starts_with("CH"))
+    })
 }
 
 /// Whether `element` is a diode with the pin `anode` on its anode. The nodes of a library read later are in
@@ -238,6 +316,61 @@ mod tests {
         assert_eq!(of(element('D', &["1", "2"])), None);
         assert_eq!(of(element('V', &["2", "1"])), None);
         assert_eq!(of(element('X', &["1", "2"])), schottky());
+    }
+
+    /// The polarity and the pins of a MOSFET, by what its library says; the first of several pads.
+    #[test]
+    fn test_mosfets() {
+        let of = |pins: &[&str], properties: &[(&str, &str)]| {
+            let drawn = drawn(
+                "Lib",
+                &symbol("X1", pins, properties),
+                "X1",
+                &SpiceDef::Unsupported,
+            );
+            match drawn? {
+                SchematicSymbolDef::Nmos {
+                    drain,
+                    gate,
+                    source,
+                } => Some(format!("N {drain}{gate}{source}")),
+                SchematicSymbolDef::Pmos {
+                    drain,
+                    gate,
+                    source,
+                } => Some(format!("P {drain}{gate}{source}")),
+                other => panic!("{other:?}"),
+            }
+        };
+        let n = Some("N 312".to_string());
+        let p = Some("P 312".to_string());
+        let gsd = ["G", "S", "D"];
+        let described = |text| of(&gsd, &[("Description", text)]);
+        assert_eq!(of(&gsd, &[("Sim.Device", "NMOS")]), n);
+        assert_eq!(of(&gsd, &[("Sim.Device", "PMOS")]), p);
+        assert_eq!(of(&gsd, &[("ki_keywords", "N-Channel MOSFET")]), n);
+        assert_eq!(described("SIPMOS Transistor, N-Channel MOSFET"), n);
+        assert_eq!(described("HexFET P-MOS Power MOSFET"), p);
+        for text in [
+            "",
+            "N-Channel JFET, not a MOSFET",
+            "N-Channel FET",
+            "Depletion-mode N-channel MOSFET",
+            "N-channel and P-channel MOSFET",
+            "a MOSFET",
+        ] {
+            assert_eq!(described(text), None, "{text}");
+        }
+        let nmos = [("Description", "NMOS")];
+        let power = of(&["S", "S", "S", "G", "D"], &nmos);
+        assert_eq!(power, Some("N 541".to_string()));
+        for pins in [
+            &["G", "S"][..],
+            &["G", "S", "D", "B"],
+            &["G", "S", "D", "G"],
+        ] {
+            assert_eq!(of(pins, &nmos), None);
+        }
     }
 
     #[test]

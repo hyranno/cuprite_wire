@@ -39,15 +39,17 @@ them with npm:
 npm install -g @johnnycubides/netlist2svg@1.2.1 netlistsvg@1.0.2
 ```
 
-Give the analog skin of the package with `--skin` (the default skin draws logic gates), without the
-compaction of the layout, on which netlist2svg fails for some circuits:
+Make a skin from the analog skin of the package with `cargo cuprite skin` (`cargo install cargo-cuprite`), and
+give it with `--skin` (the default skin draws logic gates):
 
 ```sh
 SKINS=$(npm root -g)
-sed 's/postCompaction.strategy="4"/postCompaction.strategy="0"/' \
-    $SKINS/@johnnycubides/netlist2svg/skin/analog.svg > analog.svg
+cargo cuprite skin $SKINS/@johnnycubides/netlist2svg/skin/analog.svg analog.svg
 netlist2svg board.json --skin analog.svg -o board.svg
 ```
+
+The command adds the symbols of MOSFETs (section 3) and turns off the compaction of the layout, on which
+netlist2svg fails for some circuits. Make the skin again after updating the renderer.
 
 The drawing is about a tenth higher than with the skin as it is, up to a quarter on a large board, and as
 clear. With the skin as it is, a box with pins on both sides, such as a USB connector, can fail with
@@ -55,7 +57,8 @@ clear. With the skin as it is, a box with pins on both sides, such as a USB conn
 
 - **netlist2svg** (`@johnnycubides/netlist2svg`) is a maintained fork of netlistsvg with current
   dependencies, and it leaves room for the labels. Use it first.
-- **netlistsvg** 1.0.2 reads the same JSON, with its own skin (`$SKINS/netlistsvg/lib/analog.svg`). It is
+- **netlistsvg** 1.0.2 reads the same JSON, with a skin made from its own
+  (`$SKINS/netlistsvg/lib/analog.svg`). It is
   worth a try if netlist2svg still fails with the skin above
   ([`doc/dev/netlistsvg.md`](dev/netlistsvg.md#4-checking-a-drawing) section 4), but it fails on more
   layouts (`java.lang.ClassCastException`), among them those of the hitboxes, whatever the skin. Its labels
@@ -109,8 +112,35 @@ names tell nothing. `kicad_part!` reads what they are from the library, and the 
   a unidirectional TVS diode too; not a DIAC). It is a Schottky diode if the keywords, the description or
   the name of the original symbol say `Schottky`, also if it is simulated as a `D` element.
 
-A transistor or diode with more pins (a second collector, a dual transistor) and a MOSFET, for which the
-skin has no symbol, are boxes.
+A transistor or diode with more pins (a second collector, a dual transistor) is a box.
+
+### MOSFETs
+
+The skins of the renderers have no symbol of a MOSFET, so MOSFETs are boxes, unless you give the skin made by
+`cargo cuprite skin` (section 2), which has them:
+
+```rust
+let skin = std::fs::read_to_string("analog.svg")?;
+let options = SchematicOptions::new().mosfet_symbols(&skin)?;
+std::fs::write("board.json", netlist.to_schematic_with(&options)?.to_string())?;
+```
+
+A skin without the symbols is an error (`MissingSkinSymbolsError`). Give the renderer the same file: with a skin
+without them, it would draw boxes labeled `q_nmos` or `q_pmos`, without the references of the MOSFETs.
+
+The drain of an N-channel MOSFET and the source of a P-channel one are on top, and the body diode is drawn. These
+parts are MOSFETs:
+
+- a part with one pin `G` and all others named `D` or `S`, if `NMOS` or `PMOS` is in the name of its KiCad symbol,
+  or if `kicad_part!` finds it in `Sim.Device`, or its polarity in the names, keywords or description of the symbol
+  in the library (`2N7002`, `AO3401A`);
+- a part with three pins simulated as a single `M` element, the bulk on the source, whose model tells the polarity,
+  as for bipolar transistors;
+- a part given `SchematicSymbol::nmos` or `pmos`.
+
+The further pads of a terminal (the three source pads of a power MOSFET) are not drawn if they have the same pin name
+and are on the same net. If one is on another net or open without a mark, the MOSFET is a box, which shows it.
+Junction FETs, depletion-mode and dual MOSFETs, and those with a separate bulk or Kelvin source pin are boxes.
 
 Any other part, such as a crystal with four pins, is a **box** labeled with its reference, its pins named
 `<pin ID>:<pin name>` (the pin ID alone if the name is missing, `~` or the ID). The parts of
@@ -138,7 +168,7 @@ c.instantiate_part(DiodeSod123::new("BAT54").with_schematic_symbols([schottky]))
 ```
 
 The symbols are resistors, capacitors, inductors, crystals, diodes, LEDs, Schottky diodes,
-voltage and current sources, NPN and PNP transistors and op-amps (`SchematicSymbol::op_amp`,
+voltage and current sources, NPN and PNP transistors, MOSFETs (`nmos`, `pmos`) and op-amps (`SchematicSymbol::op_amp`,
 `op_amp_with_supplies`); each takes the pin IDs of the part on its terminals. `to_netlist` reports
 a pin ID the part does not have (`UnknownPinId`). The terminals of a current source are those of
 SPICE: a positive current flows from the positive terminal (on top) through the source to the negative

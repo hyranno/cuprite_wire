@@ -292,6 +292,150 @@ fn test_golden_two_sided_box() {
     test_parts::check_golden("two_sided_box_schematic.json", &schematic.to_string());
 }
 
+/// The drawing of `circuit` with the symbols of MOSFETs.
+fn with_mosfets(circuit: &CircuitBuilder) -> Schematic {
+    let netlist = circuit.build(&()).to_netlist().unwrap();
+    let skin = r#"<s:alias val="q_nmos"/><s:alias val="q_pmos"/>"#;
+    let options = SchematicOptions::new().mosfet_symbols(skin).unwrap();
+    netlist.to_schematic_with(&options).unwrap()
+}
+
+/// A skin without the symbols, which would draw the MOSFETs without their references, is an error.
+#[test]
+fn test_skin_without_mosfets() {
+    let missing = |skin: &str| {
+        let error = SchematicOptions::new().mosfet_symbols(skin).unwrap_err();
+        assert!(error.to_string().contains("cargo cuprite skin"), "{error}");
+        error.missing
+    };
+    let npn = r#"<s:alias val="q_npn"/>"#;
+    assert_eq!(missing(npn), ["q_nmos", "q_pmos"]);
+    assert_eq!(missing(r#"<s:alias val="q_nmos"/>"#), ["q_pmos"]);
+}
+
+/// The pins of a power MOSFET with three pads for the source.
+const POWER_MOSFET: [(&str, &str, PinType); 5] = [
+    ("1", "S", PinType::Passive),
+    ("2", "S", PinType::Passive),
+    ("3", "S", PinType::Passive),
+    ("4", "G", PinType::Input),
+    ("5", "D", PinType::Passive),
+];
+
+/// A half bridge of a P-channel and an N-channel MOSFET. `cargo xtask schematic` draws it with the renderers.
+#[test]
+fn test_golden_mosfets() {
+    let mut circuit = CircuitBuilder::new();
+    let high = circuit.instantiate_part(kicad_part("Device:Q_PMOS_SSSGD", &POWER_MOSFET));
+    let low = circuit.instantiate_part(kicad_part("Device:Q_NMOS_SSSGD", &POWER_MOSFET));
+    let pull_up = circuit.instantiate_part(Resistor("10k"));
+    let pull_down = circuit.instantiate_part(Resistor("10k"));
+    for pin in [high["1"], high["2"], high["3"], pull_up["1"]] {
+        circuit.label(pin, NetLabel::global("+12V"));
+    }
+    for pin in [low["1"], low["2"], low["3"], pull_down["2"]] {
+        circuit.label(pin, NetLabel::global("GND"));
+    }
+    circuit.connect(high["4"], pull_up["2"]);
+    circuit.connect(low["4"], pull_down["1"]);
+    circuit.connect(high["5"], low["5"]);
+    circuit.label(high["4"], NetLabel::global("HIGH"));
+    circuit.label(low["4"], NetLabel::global("LOW"));
+    circuit.label(low["5"], NetLabel::global("OUT"));
+    let drawing = with_mosfets(&circuit);
+    test_parts::check_golden("mosfets_schematic.json", &drawing.to_string());
+    // One symbol for the three pads of each source.
+    assert_eq!(supplies(&drawing).len(), 4);
+    let without = schematic(&circuit);
+    assert_eq!(cell(&without, "X1").cell_type, "X1");
+    assert_eq!(cell(&without, "X1").ports.len(), 5);
+    assert_eq!(supplies(&without).len(), 8);
+}
+
+/// A pad of a MOSFET that is on another net than the other pads of its terminal, or open, is not hidden: the
+/// MOSFET is a box. One left open on purpose is not drawn.
+#[test]
+fn test_split_pads_of_mosfet() {
+    let drawn = |connect: &dyn Fn(&mut CircuitBuilder, [Node; 3])| {
+        let mut circuit = CircuitBuilder::new();
+        let q = circuit.instantiate_part(kicad_part("Device:Q_NMOS_SSSGD", &POWER_MOSFET));
+        connect(&mut circuit, [q["1"], q["2"], q["3"]]);
+        let drawing = with_mosfets(&circuit);
+        assert_eq!(drawing.cells.len(), 1);
+        drawing.cells[0].cell_type.clone()
+    };
+    let joined = drawn(&|c, [a, b, d]| {
+        c.connect(a, b);
+        c.connect(b, d);
+    });
+    assert_eq!(joined, "q_nmos");
+    assert_eq!(drawn(&|c, [a, b, _]| c.connect(a, b)), "X1");
+    let marked = drawn(&|c, [a, b, d]| {
+        c.connect(a, b);
+        c.no_connect(d);
+    });
+    assert_eq!(marked, "q_nmos");
+}
+
+/// The symbol names and pins that are not of an enhancement-mode MOSFET.
+#[test]
+fn test_no_mosfets() {
+    use PinType::Passive;
+    let gsd = [
+        ("1", "G", Passive),
+        ("2", "S", Passive),
+        ("3", "D", Passive),
+    ];
+    let bulk = [&gsd[..], &[("4", "B", Passive)]].concat();
+    for (symbol, pins) in [
+        ("Device:Q_NMOS_Depletion_GSD", &gsd[..]),
+        ("Device:Q_NJFET_GSD", &gsd),
+        ("Transistor_FET:2N7002", &gsd),
+        ("Device:Q_NMOS_GSDB", &bulk),
+    ] {
+        let mut circuit = CircuitBuilder::new();
+        circuit.instantiate_part(kicad_part(symbol, pins));
+        assert_eq!(with_mosfets(&circuit).cells[0].cell_type, "X1", "{symbol}");
+    }
+}
+
+/// A part simulated as one MOSFET is drawn as it if the part tells its polarity and the bulk is on the source.
+#[test]
+fn test_simulated_mosfets() {
+    use crate::spice::{ModelDevice, ModelSource, SpiceElement, SpicePartInfo};
+    let drawn = |element: SpiceElement| {
+        let mut circuit = CircuitBuilder::new();
+        circuit.instantiate_part(CustomPart {
+            pin_ids: vec!["g", "s", "d"],
+            kicad: None,
+            spice: Some(SpicePartInfo::element(element)),
+            ..CustomPart::valid()
+        });
+        let netlist = circuit.build(&()).to_netlist().unwrap();
+        symbol::symbols_of(&netlist.components[0])
+    };
+    let inline = |nodes: &[&str], text: &str| {
+        let element = SpiceElement::new('M', nodes.iter().copied(), "MX");
+        element.with_model(ModelSource::inline("MX", text))
+    };
+    let nmos = [SchematicSymbol::nmos("d", "g", "s")];
+    let pmos = [SchematicSymbol::pmos("d", "g", "s")];
+    assert_eq!(
+        drawn(inline(&["d", "g", "s", "s"], ".model MX NMOS\n")),
+        nmos
+    );
+    assert_eq!(
+        drawn(inline(&["d", "g", "s"], ".model MX VDMOS(pchan)\n")),
+        pmos
+    );
+    assert_eq!(drawn(inline(&["d", "g", "s", "d"], ".model MX NMOS\n")), []);
+    for ports in [["G", "S", "D"], ["2", "3", "1"]] {
+        let ports = ["g", "s", "d"].into_iter().zip(ports);
+        let element = SpiceElement::from_library("/m.lib", "MX", ports);
+        assert_eq!(drawn(element.with_model_device(ModelDevice::Nmos)), nmos);
+    }
+}
+
 /// A part simulated as one bipolar transistor is drawn as it if the part tells whether it is an NPN or a
 /// PNP: by the device of a library, or a `.model` written into the deck.
 #[test]

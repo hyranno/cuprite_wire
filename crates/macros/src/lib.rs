@@ -581,6 +581,16 @@ fn schematic_symbols_fn(part: &PartDef, krate: &TokenStream) -> Option<TokenStre
             base,
             emitter,
         } => ("pnp", vec![collector, base, emitter]),
+        SchematicSymbolDef::Nmos {
+            drain,
+            gate,
+            source,
+        } => ("nmos", vec![drain, gate, source]),
+        SchematicSymbolDef::Pmos {
+            drain,
+            gate,
+            source,
+        } => ("pmos", vec![drain, gate, source]),
     };
     let constructor = format_ident!("{constructor}");
     Some(quote! {

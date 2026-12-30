@@ -249,6 +249,8 @@ impl SpiceElement {
         let terminals: &[&str] = match self.device {
             'D' => &["A", "K"],
             'Q' => &["C", "B", "E"],
+            'M' if self.nodes.len() == 3 => &["D", "G", "S"],
+            'M' => &["D", "G", "S", "B"],
             _ => &[],
         };
         let node_of = |(i, terminal): (usize, &&str)| {
