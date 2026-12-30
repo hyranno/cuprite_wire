@@ -365,17 +365,95 @@ fn test_with_changed() {
     assert!(error.to_string().ends_with("are: Is, N"), "{error}");
 }
 
-/// The model of a library is in the deck, so that it can be changed, only if the part has a copy of it.
+/// The model of a library is copied for the part that is changed, also if it has a copy already.
 #[test]
 fn test_with_changed_library_model() {
     let netlist = netlist([
         included_mosfet(),
         included_mosfet().with_model_params([("Vto", "2.5")]),
+        library_mosfet(),
+        included_mosfet(),
     ]);
-    let error = netlist.with_changed("/p0", named("Vto"), 2.0).unwrap_err();
-    assert!(error.to_string().contains("with_model_params"), "{error}");
-    let changed = netlist.with_changed("/p1", named("Vto"), 2.0).unwrap();
-    assert_near(&simulate(&changed, 2).0, &[NOMINAL, NOMINAL - 1.0]);
+    let changed = (0..3).fold(netlist.clone(), |netlist, i| {
+        let part = format!("/p{i}");
+        netlist.with_changed(&*part, named("vto"), 2.0).unwrap()
+    });
+    let (voltages, warnings) = simulate(&changed, 4);
+    let low = NOMINAL - 1.0;
+    assert_near(&voltages, &[low, low, low, NOMINAL]);
+    assert_eq!(warnings, [""; 0]);
+    let elements = lines(&changed, "M");
+    let name = |i: usize| elements[i].rsplit(' ').next().unwrap();
+    assert_eq!(name(0), name(1));
+    assert_eq!(name(0).len(), "NVD_".len() + 8);
+    assert_eq!(name(3), "NVD");
+    // The parameters of the library are known after it is read.
+    let error = netlist.with_changed("/p0", named("Vtoo"), 2.0).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("with_model_params"), "{error}");
+    assert!(error.ends_with("are: Rd, Rs, Vto, Kp"), "{error}");
+}
+
+/// A difference to the value in the library, and in a copy with another value.
+#[test]
+fn test_with_changed_by_library_model() {
+    let netlist = netlist([
+        included_mosfet(),
+        included_mosfet().with_model_params([("Vto", "2.5")]),
+        library_mosfet().with_param_tolerance("Vto", Tolerance::absolute(-1.0, 0.5)),
+    ]);
+    let changed = (0..3).fold(netlist, |netlist, i| {
+        let part = format!("/p{i}");
+        let change = |vto| vto + 1.0;
+        (netlist.with_changed_by(&*part, named("Vto"), change)).unwrap()
+    });
+    let voltages = [NOMINAL + 1.0, NOMINAL + 0.5, NOMINAL + 1.0];
+    assert_near(&simulate(&changed, 3).0, &voltages);
+    // The tolerance is one of the new value.
+    let variation = Variation::new().with("/p2", named("Vto"), Adjustment::Offset(-1.0));
+    let varied = changed.vary(&variation);
+    assert_near(
+        &simulate(&varied, 3).0,
+        &[voltages[0], voltages[1], NOMINAL],
+    );
+}
+
+/// The library is read for the change only, and it may be gone then.
+#[test]
+fn test_with_changed_missing_library() {
+    let dir = TempDir::new("changed_library").unwrap();
+    let path = dir.join("d.lib");
+    std::fs::write(&path, ".model dm D(Is=1n)\n").unwrap();
+    let source = ModelSource::include(&path);
+    let netlist = netlist([part([diode("dm").with_model(source)])]);
+    std::fs::remove_file(&path).unwrap();
+    let error = netlist.with_changed("/p0", named("Is"), 1e-6).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("its `.model` cannot be read: "), "{error}");
+}
+
+/// Only a copy that needs the dialect of the library sets the mode for the whole deck.
+#[test]
+fn test_with_changed_dialect() {
+    let dir = TempDir::new("changed_dialect").unwrap();
+    let path = dir.join("d.lib");
+    std::fs::write(
+        &path,
+        ".model dm D(Is=1n N=1)\n.model ideal D(Ron=10 Roff=1G Vfwd=0.4)\n",
+    )
+    .unwrap();
+    for (name, parameter) in [("dm", "N"), ("ideal", "Ron")] {
+        let source = || ModelSource::include(&path).with_dialect(SpiceDialect::Ltspice);
+        let element = || part([diode(name).with_model(source())]);
+        let changed = netlist([element()])
+            .with_changed_by("/p0", named(parameter), |value| 2.0 * value)
+            .unwrap();
+        // As if it had been set for the part.
+        let value = if name == "dm" { "2" } else { "20" };
+        let set = netlist([element().with_model_params([(parameter, value)])]);
+        assert_eq!(changed.ngbehavior(), set.ngbehavior(), "{name}");
+        assert_eq!(lines(&changed, "D"), lines(&set, "D"));
+    }
 }
 
 /// A parameter in the arguments of the element comes before one of the model.

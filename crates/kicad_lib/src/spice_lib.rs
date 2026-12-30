@@ -96,28 +96,45 @@ impl Definition {
     /// mode, but not those of a nested `.subckt`). `None` if they are not known: it is not a
     /// `.subckt`, or contains an encrypted block.
     pub fn instance_params(&self) -> Option<Vec<String>> {
+        let params = self.params_with_defaults()?;
+        Some(params.into_iter().map(|(name, _)| name).collect())
+    }
+
+    /// The default of the parameter `name` of a `.subckt`, as written: one of [`Self::instance_params`].
+    /// `None` if it is not known, also if it is given twice.
+    pub fn default_of_param(&self, name: &str) -> Option<String> {
+        let params = self.params_with_defaults()?;
+        let mut defaults = (params.into_iter())
+            .filter(|(param, _)| param.eq_ignore_ascii_case(name))
+            .map(|(_, default)| default);
+        let default = defaults.next()?;
+        defaults.next().is_none().then_some(default)
+    }
+
+    /// [`Self::instance_params`], each with its default as written.
+    fn params_with_defaults(&self) -> Option<Vec<(String, String)>> {
         let DefinitionKind::Subckt { params, .. } = &self.kind else {
             return None;
         };
         if self.encrypted {
             return None;
         }
-        let mut names: Vec<String> = params.iter().map(|(name, _)| name.clone()).collect();
+        let mut params = params.clone();
         let mut depth = 0usize;
         for statement in statements(&self.text) {
             match keyword(&statement.text).to_ascii_lowercase().as_str() {
                 ".subckt" => depth += 1,
                 ".ends" => depth = depth.saturating_sub(1),
-                ".param" if depth == 1 => names.extend(
+                ".param" if depth == 1 => params.extend(
                     param_assignments(&tokenize(&statement.text)[1..])
                         .into_iter()
                         .filter(|assignment| !assignment.is_function())
-                        .map(|assignment| assignment.target),
+                        .map(|assignment| (assignment.target, assignment.value)),
                 ),
                 _ => {}
             }
         }
-        Some(names)
+        Some(params)
     }
 
     /// The first file that the body of a `.subckt` includes, as written.
@@ -1402,6 +1419,13 @@ R1 a b 1k
         assert_eq!(params("none"), Some(vec![]));
         assert_eq!(params("locked"), None);
         assert_eq!(params("d"), None);
+
+        let default = |name: &str| lib.find("s").unwrap().default_of_param(name);
+        assert_eq!(default("rr").as_deref(), Some("1k"));
+        assert_eq!(default("W").as_deref(), Some("3"));
+        assert_eq!(default("y"), None);
+        let twice = SpiceLib::parse(".subckt s a b p=1\n.param P=2\n.ends\n").unwrap();
+        assert_eq!(twice.definitions[0].default_of_param("p"), None);
     }
 
     #[test]

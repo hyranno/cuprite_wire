@@ -33,7 +33,7 @@ pub mod value;
 pub mod variation;
 pub mod xspice;
 
-pub use cases::{CaseError, run_cases};
+pub use cases::{CaseError, run_cases, run_cases_named};
 pub use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
 pub use deck::SpiceDeck;
 pub use library::{LibraryModel, ModelDevice, ModelLibrary};

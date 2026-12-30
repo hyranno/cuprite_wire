@@ -237,6 +237,8 @@ let worst = c.instantiate_part(Mosfet2N7002::new().with_model_params([("Vto", "2
 - A parameter that the model does not have is added. Whether the type of the model has a parameter of this
   name is known only to ngspice, which ignores another one with a warning (`Simulation::warnings`:
   `unrecognized parameter (vtoo) - ignored`).
+- For a value relative to that of the library (`Vto` + 1 V), change the SPICE netlist with
+  `SpiceNetlist::with_changed_by` ([`verification.md`](verification.md#53-another-value-what-if) section 5.3).
 - A part without a `.model`, one simulated by a subcircuit (use `with_spice_params`) and a model that cannot
   be read are errors (`InvalidModelParams`, section 4.2).
 - A copy that uses PSpice's functions, `T_MEASURED` or `VSWITCH`, or the ideal diode of LTspice

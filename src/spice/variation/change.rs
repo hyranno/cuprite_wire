@@ -1,11 +1,13 @@
-//! The error of [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed).
+//! The error of [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) and
+//! [`SpiceNetlist::with_changed_by`](crate::spice::SpiceNetlist::with_changed_by).
 
 use std::fmt;
 
 use super::Parameter;
 use crate::spice::{analysis::ProbeError, spice_number};
 
-/// Why [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) could not set a value.
+/// Why [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) or
+/// [`SpiceNetlist::with_changed_by`](crate::spice::SpiceNetlist::with_changed_by) could not set a value.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ChangeError {

@@ -795,6 +795,23 @@ pub fn library_definition(
         .ok_or_else(|| not_found(name, path, &libs))
 }
 
+/// The `.subckt` named `name` in the library at `path` or the files it includes.
+///
+/// # Errors
+///
+/// If a file cannot be read, or none defines it.
+pub fn library_subckt(
+    path: &Path,
+    name: &str,
+    resolver: &mut Resolver,
+) -> Result<Definition, Error> {
+    let libs = read_library(path, None, resolver)?;
+    let [subckt, _] = find_kinds(name, &libs);
+    subckt
+        .map(|(definition, _)| definition.clone())
+        .ok_or_else(|| not_found(name, path, &libs))
+}
+
 /// The `.subckt` and the `.model` named `name` in `libs`, each with the file it is in.
 fn find_kinds<'a>(name: &str, libs: &'a [LibFile]) -> [Option<(&'a Definition, &'a Path)>; 2] {
     let find = |is_kind: fn(&DefinitionKind) -> bool| {
