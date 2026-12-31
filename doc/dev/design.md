@@ -5,7 +5,7 @@ Decisions about the API that a maintainer needs when adding to it, with their re
 | Topic | Sections |
 |---|---|
 | Parts | [1. Part types and instance overrides](#1-part-types-and-instance-overrides)<br>[11. Parts with several units](#11-parts-with-several-units)<br>[14. Pins and names of parts, and the macros](#14-pins-and-names-of-parts-and-the-macros)<br>[17. Model libraries that may be missing, and `cargo-cuprite`](#17-model-libraries-that-may-be-missing-and-cargo-cuprite)<br>[18. Footprint libraries and the checks of `cargo-cuprite`](#18-footprint-libraries-and-the-checks-of-cargo-cuprite) |
-| Circuits, netlists and ERC | [13. Circuits of several boards](#13-circuits-of-several-boards)<br>[15. ERC](#15-erc)<br>[9. Netlist snapshots (`netlist::snapshot`)](#9-netlist-snapshots-netlistsnapshot) |
+| Circuits, netlists and ERC | [13. Circuits of several boards](#13-circuits-of-several-boards)<br>[15. ERC](#15-erc)<br>[9. Netlist snapshots (`netlist::snapshot`)](#9-netlist-snapshots-netlistsnapshot)<br>[19. Labels, references and S-expressions](#19-labels-references-and-s-expressions) |
 | Simulation and measurements | [2. Typed analyses and probes](#2-typed-analyses-and-probes)<br>[16. Generated subcircuits and Verilator builds](#16-generated-subcircuits-and-verilator-builds) |
 | Co-simulation | [3. Firmware co-simulation](#3-firmware-co-simulation)<br>[4. Co-simulation in WebAssembly](#4-co-simulation-in-webassembly) |
 | Values, tolerances and ratings | [5. Component values (`values`)](#5-component-values-values)<br>[6. Tolerances and varied netlists (`spice::variation`)](#6-tolerances-and-varied-netlists-spicevariation)<br>[7. Corners and Monte Carlo (`Samples`)](#7-corners-and-monte-carlo-samples)<br>[8. Ratings and the stress check (`spice::stress`)](#8-ratings-and-the-stress-check-spicestress) |
@@ -45,6 +45,9 @@ kind go there, not into macro options, so that there is one place to look for th
   overrides the one of the element, and the part has one element or one with its original value.
   A `with_spice` states what is simulated, so it silences both; there is no separate way to
   silence them.
+- **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead
+  of a panic or a `Result` in the middle of a chain of calls. The part has no footprint meanwhile,
+  so that a hand-written part around it does not export the original one.
 - A `SpiceOptions::ground_net` no net has is a warning (`UnknownGroundNet`), not an error: the same
   `SpiceOptions` may serve several test benches, of which some lack the net.
 - A SPICE parameter the subcircuit does not have (`UnknownSpiceParam`) is an error, as it already is
@@ -263,16 +266,19 @@ called after it. The alternatives were measured with a prototype (an ADC on a ra
 microcontroller reading it and writing a DAC every 10 µs, the devices in the unfavorable order,
 `tran` step 1 µs): without a fix the DAC lagged by 100 ns and the ADC read 765 ns stale.
 
-- **A. Step the models again at the same point.** No more points, and the DAC follows, but the ADC
+- **One model owns the pins of several devices (chosen).** Both directions have no lag, and
+  the number of points does not change.
+
+Rejected:
+
+- **Step the models again at the same point.** No more points, and the DAC follows, but the ADC
   is still stale (the microcontroller reads before the chip's model updates), and `rose` / `fell`
   need a rule for the second step.
-- **C. Ask for a point just after a write (`wake_at(t + ε)`).** ngspice accepts breakpoints down to
+- **Ask for a point just after a write (`wake_at(t + ε)`).** ngspice accepts breakpoints down to
   1 fs, but the points grew by 15-80 %, the waveforms changed slightly even in the favorable
   order, and the ADC was still stale.
-- **D. Let the user order the devices.** Forces the order of building the circuit, and cannot fix
+- **Let the user order the devices.** Forces the order of building the circuit, and cannot fix
   a write followed by a read-back at the same time.
-- **B. One model owns the pins of several devices (chosen).** Both directions have no lag, and
-  the number of points does not change.
 
 The peers are **moved** out of `DeviceIo` (`take_peer` / `return_peer`, `Peer` owns the
 `PinState` of the device) rather than borrowed: the model hands them to the parts of itself
@@ -531,26 +537,6 @@ by the mode of the firmware.
   of sleeps after a long start is the mistake the warning is for.
 - **Outside a step nothing changes** (`State::running`). The future of a firmware is dropped after the run or at the
   next power-on, and the guard of a `during` in progress would end the mode in the log.
-
-### 3.11 Power budget
-
-`PowerBudget` (`src/spice/power.rs`, [`verification.md`](../verification.md#9-power-budget) section 9) shares the
-measurement of the power with the stress check (`src/spice/element_power.rs`).
-
-- **A type of its own, not a part of `StressCheck`**: that compares rated parts with limits, this divides the power
-  among all the parts.
-- **`measure_power` is an option of the conversion**, as the sources at the terminals have to be in the netlist. They are
-  not there by default: they would change every netlist and slow the simulation. Forgetting it is an error
-  only if a part needs it.
-- **Every part is measured, the capacitors and sources too.** The powers of all the elements of a circuit add up to 0 at
-  every point, so the rest is the power of the elements that cannot be measured, not a guess. The energy stored in
-  `C` and `L` elements is kept apart from the dissipation, as the two mean different mistakes of the test.
-- **What supplies is found by the sign of the average**, not by the kind of part: a source can be a load, and a model
-  without a supply current delivers power. The latter is the warning `Delivers`, as it makes the current
-  of the battery too low without a trace in the balance.
-- **`charge_by_mode` cannot tell a wrong current for certain.** It compares the charge of each mode with that of the
-  mode's own current, a lower bound at the supply pin. It is a warning and not an error, since a supply that is off or a
-  mode of a few transitions is below it too.
 
 ## 4. Co-simulation in WebAssembly
 
@@ -951,6 +937,26 @@ the text of a `Value` field.
 - **The stress report is separate from ERC**: ERC is decided by the netlist alone, while stress
   depends on a simulation and its stimuli.
 
+### 8.1 Power budget
+
+`PowerBudget` (`src/spice/power.rs`, [`verification.md`](../verification.md#9-power-budget) section 9) shares the
+measurement of the power with the stress check (`src/spice/element_power.rs`).
+
+- **A type of its own, not a part of `StressCheck`**: that compares rated parts with limits, this divides the power
+  among all the parts.
+- **`measure_power` is an option of the conversion**, as the sources at the terminals have to be in the netlist. They are
+  not there by default: they would change every netlist and slow the simulation. Forgetting it is an error
+  only if a part needs it.
+- **Every part is measured, the capacitors and sources too.** The powers of all the elements of a circuit add up to 0 at
+  every point, so the rest is the power of the elements that cannot be measured, not a guess. The energy stored in
+  `C` and `L` elements is kept apart from the dissipation, as the two mean different mistakes of the test.
+- **What supplies is found by the sign of the average**, not by the kind of part: a source can be a load, and a model
+  without a supply current delivers power. The latter is the warning `Delivers`, as it makes the current
+  of the battery too low without a trace in the balance.
+- **`charge_by_mode` cannot tell a wrong current for certain.** It compares the charge of each mode with that of the
+  mode's own current, a lower bound at the supply pin. It is a warning and not an error, since a supply that is off or a
+  mode of a few transitions is below it too.
+
 ## 9. Netlist snapshots (`netlist::snapshot`)
 
 - **A text of our own, not the KiCad `.net`**: the `.net` has UUIDs, codes and references that
@@ -1106,16 +1112,6 @@ checks were considered and left out.
   warning also comes where open is right, and says only what ngspice does.
 - **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
   between versions, and gmin stepping that succeeds is normal for some circuits.
-- **Retries for convergence never hide what they did** (`Simulator::run_retrying`): the options that
-  made the run converge are a value of the result (`Simulation::retry_options`) and are logged. There
-  are no default options, which would lower the accuracy without the user choosing it. A failure other
-  than convergence is returned at once, even from a retry: more options do not correct a mistake
-  in the deck. Without a success, the error is that of the deck as the user wrote it.
-- **What else to retry is the user's choice** (`SpiceDeck::run_retrying_if`). Retrying on any warning is not
-  offered as a setting: options can remove a warning and leave the mistake it is about, as `rshunt`
-  does for a net without a DC path, and the texts of the warnings differ between versions of ngspice. If no
-  result is accepted, it is that of the deck as it is, also a success: the user's own check of the
-  warnings then fails as it would without retries.
 - **Leaving out the parts without a model is an option of the test bench**
   (`SpiceOptions::exclude_unsupported`), as the parts cannot know which of them a test needs. It is
   not a warning, since the test asked for it, but `SpiceNetlist::excluded` lists the parts for the test
@@ -1124,12 +1120,6 @@ checks were considered and left out.
 - **The locations of the nodes in ngspice's messages are values beside them** (`Simulation::warning_nodes`,
   `nodes` of `SimulationError::Ngspice`), not added to the texts, which tests compare. They include the parts
   that are not simulated: a net often floats because one of these would have driven it.
-- **The retries of a co-simulation take a closure that runs the deck** (`SpiceDeck::run_retrying_by`),
-  because the state of the models cannot be taken back and each attempt needs new ones. A closure
-  that only returns the `DeviceModels` would not do: they borrow the models, which the closure would
-  own. Running in the closure also gives one place to take the results out of the models, and works
-  for any other way of running a deck. That the models are made inside is not checked: the library
-  sees only the deck and the result.
 - **A BOM warns about part fields only** (`BomWarning::HiddenField`). The fields are where a
   manufacturer's part number is, and a user who adds one to some instances easily forgets the
   column. The value and the footprint are columns by default, so leaving them out is a choice;
@@ -1161,6 +1151,25 @@ Not checked:
 - **An `erc_allow` or `erc_allow_pin` that excluded nothing**: a subcircuit may need it only when checked
   alone, or only on the board ([`doc/erc.md`](../erc.md#4-marks) section 4).
   `ErcReport::unused_allowances` lists them without making them violations.
+
+### 12.1 Retries for convergence
+
+- **Retries for convergence never hide what they did** (`Simulator::run_retrying`): the options that
+  made the run converge are a value of the result (`Simulation::retry_options`) and are logged. There
+  are no default options, which would lower the accuracy without the user choosing it. A failure other
+  than convergence is returned at once, even from a retry: more options do not correct a mistake
+  in the deck. Without a success, the error is that of the deck as the user wrote it.
+- **What else to retry is the user's choice** (`SpiceDeck::run_retrying_if`). Retrying on any warning is not
+  offered as a setting: options can remove a warning and leave the mistake it is about, as `rshunt`
+  does for a net without a DC path, and the texts of the warnings differ between versions of ngspice. If no
+  result is accepted, it is that of the deck as it is, also a success: the user's own check of the
+  warnings then fails as it would without retries.
+- **The retries of a co-simulation take a closure that runs the deck** (`SpiceDeck::run_retrying_by`),
+  because the state of the models cannot be taken back and each attempt needs new ones. A closure
+  that only returns the `DeviceModels` would not do: they borrow the models, which the closure would
+  own. Running in the closure also gives one place to take the results out of the models, and works
+  for any other way of running a deck. That the models are made inside is not checked: the library
+  sees only the deck and the result.
 
 ## 13. Circuits of several boards
 
@@ -1310,29 +1319,6 @@ Not checked:
   an unrelated name into the code. A file that is there is compared with the list instead of being an error: the
   author of the part has the file and the CI does not, and the code has to compile on both. A name that is
   misspelled cannot be told from a file that is missing, so the file is not optional without the list.
-- **`{` in a label is allowed only in closed text markup** (`check_markup`), so that the escaped names stay
-  distinct: `~{slash}` is refused, as the label `~/` is escaped to it. Instance names have no markup: they
-  become the names of sheets, and nobody has asked for it.
-- **`with_footprint` keeps the error of a wrong text** until `to_netlist`, as `label` does, instead
-  of a panic or a `Result` in the middle of a chain of calls. The part has no footprint meanwhile,
-  so that a hand-written part around it does not export the original one.
-- **References are kept by instance path** (`BuiltCircuit::with_references`,
-  `src/circuit/references.rs`), as the snapshot already has both, and after `build`, as the paths are
-  known only then. The numbering of a circuit and of each board alone is the same function
-  (`number_parts`), so that they agree.
-  - What cannot be kept is a warning, not an error, even a reference that is malformed: the references
-    are usually a snapshot, which is updated from the netlist, and an error would prevent the update. A
-    wrong `with_ref` is in the code and is an error.
-  - The number of a part that is gone is not used again while the references have it. There is no option
-    for it: a new part with the number of an old one is confusing with the old board at hand, and
-    updating the snapshot is the decision that the old one no longer matters.
-  - Parts with automatic names are matched like the others, since most changes do not touch them, but a
-    change of how many there are is reported: which of them is the new one cannot be known.
-  - `with_ref` in a subcircuit with several instances is found as `DuplicateRef`. The unnamed nets of
-    the two parts then have equal names as well, which are not reported besides.
-- **S-expressions are read and written by the project's own code.** Of the crates looked at,
-  `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
-  building a tree.
 
 ## 15. ERC
 
@@ -1513,3 +1499,26 @@ Not checked:
     way to import by reference, as a normal import would lose its place.
   - Only the footprints of a board are parsed (`sexpr::parse_only`). With KiCad 10's demo of 85 MB that takes
     0.6 s and 1 GB of memory, instead of 1.2 GB; with the one of 70 MB, 0.4 GB instead of 0.8 GB.
+
+## 19. Labels, references and S-expressions
+
+- **`{` in a label is allowed only in closed text markup** (`check_markup`), so that the escaped names stay
+  distinct: `~{slash}` is refused, as the label `~/` is escaped to it. Instance names have no markup: they
+  become the names of sheets, and nobody has asked for it.
+- **References are kept by instance path** (`BuiltCircuit::with_references`,
+  `src/circuit/references.rs`), as the snapshot already has both, and after `build`, as the paths are
+  known only then. The numbering of a circuit and of each board alone is the same function
+  (`number_parts`), so that they agree.
+  - What cannot be kept is a warning, not an error, even a reference that is malformed: the references
+    are usually a snapshot, which is updated from the netlist, and an error would prevent the update. A
+    wrong `with_ref` is in the code and is an error.
+  - The number of a part that is gone is not used again while the references have it. There is no option
+    for it: a new part with the number of an old one is confusing with the old board at hand, and
+    updating the snapshot is the decision that the old one no longer matters.
+  - Parts with automatic names are matched like the others, since most changes do not touch them, but a
+    change of how many there are is reported: which of them is the new one cannot be known.
+  - `with_ref` in a subcircuit with several instances is found as `DuplicateRef`. The unnamed nets of
+    the two parts then have equal names as well, which are not reported besides.
+- **S-expressions are read and written by the project's own code.** Of the crates looked at,
+  `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
+  building a tree.
