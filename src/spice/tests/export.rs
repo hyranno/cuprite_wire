@@ -6,7 +6,10 @@ use crate::{
     error::{CircuitErrorKind, CircuitWarningKind},
     naming::NetLabel,
     parts::PartExt,
-    spice::{IndependentSource, ModelSource, SpiceElement, SpiceOptions, SpicePartInfo},
+    spice::{
+        IndependentSource, ModelSource, SpiceElement, SpiceOptions, SpicePartInfo,
+        analysis::ProbeError,
+    },
     subcircuit::SubcircuitGenerator,
     test_parts::{
         self, CustomPart, IDEAL_OPAMP, MultiGndIc, OpAmp, RcStage, Resistor, rc_filter,
@@ -21,9 +24,12 @@ fn test_golden_rc_filter() {
     ))
     .with_title("rc_filter");
     check_golden("rc_filter_bench.cir", &netlist);
-    assert_eq!(netlist.node("/OUT"), Some("/OUT"));
-    assert_eq!(netlist.node("GND"), Some("0"));
-    assert_eq!(netlist.node("/nothing"), None);
+    assert_eq!(netlist.node("/OUT"), Ok("/OUT"));
+    assert_eq!(netlist.node("GND"), Ok("0"));
+    assert_eq!(
+        netlist.node("/nothing"),
+        Err(ProbeError::UnknownNet("/nothing".into()))
+    );
 }
 
 /// Parts without SPICE information are left out on request, and listed. Other mistakes stay errors.
@@ -165,8 +171,8 @@ fn test_sim_aliases() {
     assert_eq!(mid.name, "Net-(R1-Pad2)");
     assert!(!mid.labeled);
     let spice = netlist.to_spice().unwrap();
-    assert_eq!(spice.node("/div/MID"), Some("Net-_R1-Pad2_"));
-    assert_eq!(spice.node("/TOP"), Some("/IN"));
+    assert_eq!(spice.node("/div/MID"), Ok("Net-_R1-Pad2_"));
+    assert_eq!(spice.node("/TOP"), Ok("/IN"));
     let deck = spice.deck();
     assert_eq!(
         deck.voltage("/div/MID").unwrap().expression(),
@@ -228,10 +234,10 @@ fn test_markup_node_names() {
     circuit.label(v[IndependentSource::N], NetLabel::global("GND"));
     circuit.label(r["2"], NetLabel::global("GND"));
     let spice = spice_netlist(&circuit);
-    assert_eq!(spice.node("Net-(X1-~{CS})"), Some("Net-_X1-_CS_"));
+    assert_eq!(spice.node("Net-(X1-~{CS})"), Ok("Net-_X1-_CS_"));
     assert_eq!(
         spice.node("Net-(X1-~{SYNC}{slash}~{RESET})"),
-        Some("Net-_X1-_SYNC/_RESET_")
+        Ok("Net-_X1-_SYNC/_RESET_")
     );
 
     let load = circuit.instantiate_part(Resistor("1k"));
@@ -509,10 +515,10 @@ fn test_extra_ground_nets() {
     let spice = netlist
         .to_spice_with(&SpiceOptions::new().ground_net("AGND"))
         .unwrap();
-    assert_eq!(spice.node("AGND"), Some("0"));
-    assert_eq!(spice.node("GND"), Some("0"));
+    assert_eq!(spice.node("AGND"), Ok("0"));
+    assert_eq!(spice.node("GND"), Ok("0"));
     // Not the same net name: converted as usual, and colliding with `AGND` is not reported.
-    assert_eq!(spice.node("agnd"), Some("agnd"));
+    assert_eq!(spice.node("agnd"), Ok("agnd"));
 
     // Without the option, `AGND` and `agnd` collide.
     let kinds: Vec<_> = netlist
@@ -540,7 +546,7 @@ fn test_extra_ground_nets() {
     let spice = netlist
         .to_spice_with(&SpiceOptions::new().ground_net("/AGND"))
         .unwrap();
-    assert_eq!(spice.node("/AGND"), Some("0"));
+    assert_eq!(spice.node("/AGND"), Ok("0"));
 }
 
 #[test]
@@ -560,7 +566,7 @@ fn test_parts_without_spice_model_mix_with_kicad() {
     let netlist = circuit.build(&()).to_netlist().unwrap();
     let spice = netlist.to_spice().unwrap();
     for net in &netlist.nets {
-        assert!(spice.node(&net.name).is_some(), "{}", net.name);
+        assert!(spice.node(&net.name).is_ok(), "{}", net.name);
     }
     // The source has no KiCad information.
     assert!(netlist.to_kicad().is_err());

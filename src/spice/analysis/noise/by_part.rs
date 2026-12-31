@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{Noise, NoiseResult, integrate_power};
+use super::{Noise, NoiseResult, density_squared_at, integrate_power};
 use crate::{
     spice::{
         Simulation, SimulationError, Table,
@@ -78,6 +78,8 @@ impl Analysis for NoiseByPart {
 ///     println!("{contribution}"); // /amp: 1.200e-6 V (64.0 %)
 /// }
 /// assert!(result.contribution(&r_load, 20.0..20e3)?.share < 0.1);
+/// // The density at one frequency, also referred to the input.
+/// assert!(result.contribution_at(&r_load, 1e3)?.input < 2e-9);
 /// # Ok(()) }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -182,20 +184,31 @@ impl NoiseByPartResult {
         &self,
         range: impl RangeBounds<f64>,
     ) -> Result<Vec<NoiseContribution>, SimulationError> {
-        let mut parts = Vec::new();
-        for (instance, power) in &self.powers {
-            let power = integrate_power(&self.total.frequency, power, &range)?;
-            parts.push((instance, power));
-        }
+        let shares = self.shares(|power| integrate_power(&self.total.frequency, power, &range))?;
+        Ok((shares.into_iter())
+            .map(|(instance, power, share)| NoiseContribution {
+                instance: instance.to_string(),
+                rms: power.sqrt(),
+                share,
+            })
+            .collect())
+    }
+
+    /// The instance path of each part, its power that `power_of` makes from its density squared,
+    /// and its share of the sum, the largest first.
+    fn shares(
+        &self,
+        power_of: impl Fn(&[f64]) -> Result<f64, SimulationError>,
+    ) -> Result<Vec<(&str, f64, f64)>, SimulationError> {
+        let mut parts = (self.powers.iter())
+            .map(|(instance, power)| Ok((instance.as_str(), power_of(power)?)))
+            .collect::<Result<Vec<_>, SimulationError>>()?;
         let sum: f64 = parts.iter().map(|(_, power)| power).sum();
         // Parts with the same noise stay in the order of their instance paths.
         parts.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let share = |power: f64| if sum > 0.0 { power / sum } else { 0.0 };
         Ok((parts.into_iter())
-            .map(|(instance, power)| NoiseContribution {
-                instance: instance.clone(),
-                rms: power.sqrt(),
-                share: if sum > 0.0 { power / sum } else { 0.0 },
-            })
+            .map(|(instance, power)| (instance, power, share(power)))
             .collect())
     }
 
@@ -211,10 +224,73 @@ impl NoiseByPartResult {
         part: impl PartRef,
         range: impl RangeBounds<f64>,
     ) -> Result<NoiseContribution, SimulationError> {
-        let instance = (self.circuit_nodes.part_name(&part))
+        self.of_part(&part, self.contributions(range)?, |c| &c.instance)
+    }
+
+    /// The noise density from each part at `frequency` in hertz, at the output and referred to the
+    /// input, the largest first: which part to improve for a limit in nV/√Hz.
+    ///
+    /// The parts are those of [`contributions`](Self::contributions). Between two frequencies of
+    /// the analysis, the density of each part is interpolated as in
+    /// [`NoiseResult::output_density_at`]. The `input` densities add up as the root of the sum of
+    /// their squares to [`NoiseResult::input_density_at`] of the [`total`](Self::total), and the
+    /// `output` ones to `output_density_at`, but for the difference between interpolating the parts
+    /// and their sum: none at the frequencies of the analysis, and less with more points.
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if `frequency` is outside the frequencies of the analysis or
+    /// is NaN.
+    pub fn contributions_at(
+        &self,
+        frequency: f64,
+    ) -> Result<Vec<NoiseDensityContribution>, SimulationError> {
+        let f = &self.total.frequency;
+        let outside = || {
+            SimulationError::Analysis(format!(
+                "the noise at {frequency} Hz is not in the analysis, from {} to {} Hz",
+                f[0],
+                f[f.len() - 1]
+            ))
+        };
+        let input = (self.total.input_density_at(frequency)).ok_or_else(outside)?;
+        let shares =
+            self.shares(|power| density_squared_at(f, power, frequency).ok_or_else(outside))?;
+        Ok((shares.into_iter())
+            .map(|(instance, power, share)| NoiseDensityContribution {
+                instance: instance.to_string(),
+                output: power.sqrt(),
+                // At one frequency, the gain that refers the noise to the input is the same for all
+                // the parts.
+                input: input * share.sqrt(),
+                share,
+            })
+            .collect())
+    }
+
+    /// The one of the [`contributions_at`](Self::contributions_at) `frequency` that is of `part`,
+    /// given as in [`contribution`](Self::contribution).
+    ///
+    /// # Errors
+    /// As [`Self::contributions_at`], and as [`Self::contribution`] for `part`.
+    pub fn contribution_at(
+        &self,
+        part: impl PartRef,
+        frequency: f64,
+    ) -> Result<NoiseDensityContribution, SimulationError> {
+        self.of_part(&part, self.contributions_at(frequency)?, |c| &c.instance)
+    }
+
+    /// The one of `contributions` that is of `part`.
+    fn of_part<C>(
+        &self,
+        part: &impl PartRef,
+        contributions: Vec<C>,
+        instance_of: impl Fn(&C) -> &str,
+    ) -> Result<C, SimulationError> {
+        let instance = (self.circuit_nodes.part_name(part))
             .map_err(|e| SimulationError::Analysis(format!("the noise of a part: {e}")))?;
-        (self.contributions(range)?.into_iter())
-            .find(|contribution| contribution.instance == instance)
+        (contributions.into_iter())
+            .find(|contribution| instance_of(contribution) == instance)
             .ok_or_else(|| {
                 let parts: Vec<&str> = self.powers.keys().map(String::as_str).collect();
                 SimulationError::Analysis(format!(
@@ -251,5 +327,122 @@ impl fmt::Display for NoiseContribution {
             self.rms,
             self.share * 100.0
         )
+    }
+}
+
+/// The noise density from one part at a frequency, from [`NoiseByPartResult::contributions_at`].
+///
+/// Its [`Display`](fmt::Display) is e.g. `/amp: 1.200e-8 V/√Hz (64.0 %)`, with the density at the
+/// output.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NoiseDensityContribution {
+    /// The instance path of the part, as in [`NoiseContribution::instance`].
+    pub instance: String,
+    /// The noise density at the output, in V/√Hz.
+    pub output: f64,
+    /// The noise density referred to the input source: that at the output divided by the gain from
+    /// the source to the output, in V/√Hz for a voltage source and A/√Hz for a current source.
+    pub input: f64,
+    /// The share of the noise power at the frequency, from 0 to 1, the same at the output and at the
+    /// input. Those of all the parts add up to 1.
+    pub share: f64,
+}
+
+impl fmt::Display for NoiseDensityContribution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: {:.3e} V/√Hz ({:.1} %)",
+            self.instance,
+            self.output,
+            self.share * 100.0
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        circuit::CircuitBuilder,
+        naming::NetLabel,
+        test_parts::{Resistor, spice_netlist},
+    };
+
+    /// White noise of `r` and flicker noise of `q`, with a gain of 10.
+    fn result() -> NoiseByPartResult {
+        let frequency = vec![1.0, 10.0, 100.0];
+        let powers = BTreeMap::from([
+            (
+                "/q".to_string(),
+                frequency.iter().map(|f| 1e-14 / f).collect(),
+            ),
+            ("/r".to_string(), vec![1e-16; 3]),
+        ]);
+        let output: Vec<f64> = (frequency.iter())
+            .map(|f| (1e-14 / f + 1e-16_f64).sqrt())
+            .collect();
+        // The parts are given by their paths: any circuit does.
+        let mut circuit = CircuitBuilder::new();
+        let r = circuit.instantiate_part(Resistor("1k"));
+        circuit.label(r["1"], NetLabel::global("GND"));
+        NoiseByPartResult {
+            total: NoiseResult {
+                input: output.iter().map(|density| density / 10.0).collect(),
+                frequency,
+                output,
+            },
+            powers,
+            circuit_nodes: spice_netlist(&circuit).circuit_nodes().clone(),
+        }
+    }
+
+    fn assert_close(actual: f64, expected: f64) {
+        assert!(
+            (actual / expected - 1.0).abs() < 1e-9,
+            "{actual} for {expected}"
+        );
+    }
+
+    #[test]
+    fn test_contributions_at() {
+        let result = result();
+        // At a frequency of the analysis, and between two, where each part keeps its slope.
+        for frequency in [10.0, 30.0] {
+            let parts = result.contributions_at(frequency).unwrap();
+            let [q, r] = &parts[..] else {
+                panic!("{parts:?}")
+            };
+            assert_eq!([q.instance.as_str(), &r.instance], ["/q", "/r"]);
+            let flicker = 1e-14 / frequency;
+            assert_close(q.output, flicker.sqrt());
+            assert_close(r.output, 1e-8);
+            assert_close(q.share, flicker / (flicker + 1e-16));
+            assert_close(q.share + r.share, 1.0);
+            let input = result.total().input_density_at(frequency).unwrap();
+            assert_close(q.input.hypot(r.input), input);
+        }
+        let r = result.contribution_at("/r", 10.0).unwrap();
+        assert_close(r.input, 1e-9);
+        assert_eq!(r.to_string(), "/r: 1.000e-8 V/√Hz (9.1 %)");
+        // The same at both, in the order of the instance paths.
+        assert_eq!(result.contributions_at(100.0).unwrap()[0].instance, "/q");
+    }
+
+    #[test]
+    fn test_contributions_at_errors() {
+        let result = result();
+        for frequency in [0.5, 200.0, f64::NAN] {
+            let error = result.contributions_at(frequency).unwrap_err().to_string();
+            assert!(
+                error.ends_with(&format!(
+                    "the noise at {frequency} Hz is not in the analysis, from 1 to 100 Hz"
+                )),
+                "{error}"
+            );
+        }
+        let error = result.contribution_at("/c", 10.0).unwrap_err().to_string();
+        assert!(error.contains("no source of noise"), "{error}");
     }
 }

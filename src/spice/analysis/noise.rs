@@ -4,7 +4,7 @@ use std::ops::RangeBounds;
 
 mod by_part;
 
-pub use by_part::{NoiseByPart, NoiseByPartResult, NoiseContribution};
+pub use by_part::{NoiseByPart, NoiseByPartResult, NoiseContribution, NoiseDensityContribution};
 
 use crate::spice::{
     Simulation, SimulationError, Table,
@@ -248,16 +248,21 @@ fn segment_integral(f: &[f64], s: &[f64], i: usize, a: f64, b: f64) -> f64 {
 
 /// The density at `x`, as the square root of the power between the points around it.
 fn density_at(f: &[f64], density: &[f64], x: f64) -> Option<f64> {
+    let s: Vec<f64> = density.iter().map(|d| d * d).collect();
+    Some(density_squared_at(f, &s, x)?.sqrt())
+}
+
+/// The density squared `s` at `x`, from the points around it (`None` outside of them).
+fn density_squared_at(f: &[f64], s: &[f64], x: f64) -> Option<f64> {
     let x = within_rounding(x, *f.first()?, *f.last()?);
     if !(f.first()? <= &x && &x <= f.last()?) {
         return None;
     }
-    let s: Vec<f64> = density.iter().map(|d| d * d).collect();
     let i = f.partition_point(|&f| f < x);
     if f[i] == x {
-        return Some(density[i]);
+        return Some(s[i]);
     }
-    Some(power_at(f, &s, i - 1, x).sqrt())
+    Some(power_at(f, s, i - 1, x))
 }
 
 /// The square root of the integral of `density` squared over `range`.

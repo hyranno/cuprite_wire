@@ -9,7 +9,7 @@ use crate::{
     parts::PartExt,
     spice::{
         IndependentSource, SpiceDeck, SpiceNetlist, SpiceOptions,
-        analysis::{Op, ProbeError},
+        analysis::{AnyNet, Op, ProbeError},
         variation::{Adjustment, Parameter, Tolerance, Variation},
     },
     subcircuit::SubcircuitGenerator,
@@ -63,6 +63,30 @@ fn test_probe_net_without_label() {
     assert_eq!(deck.clone().initial_condition(out, 1.0).unwrap(), named);
     let named = deck.clone().nodeset("Net-(R1-Pad2)", 1.0).unwrap();
     assert_eq!(deck.nodeset(out, 1.0).unwrap(), named);
+}
+
+/// The SPICE node to write in a directive.
+#[test]
+fn test_spice_node_of_net() {
+    let (c, _, out) = divider();
+    let (_, _, other) = divider();
+    let netlist = spice_netlist(&c);
+    let name = "Net-(R1-Pad2)";
+    assert_eq!(netlist.node(out), Ok("Net-_R1-Pad2_"));
+    assert_eq!(netlist.node(out), netlist.node(name));
+    assert_eq!(netlist.node(out), netlist.node(name.to_string()));
+    assert_eq!(netlist.node(out), netlist.node(AnyNet::from(out)));
+    // The name does not borrow from the net.
+    let node = {
+        let net = AnyNet::from(name);
+        netlist.node(&net).unwrap()
+    };
+    assert_eq!(node, "Net-_R1-Pad2_");
+    assert_eq!(netlist.node(other), Err(ProbeError::ForeignNode));
+    assert_eq!(
+        netlist.node("/OUT"),
+        Err(ProbeError::UnknownNet("/OUT".into()))
+    );
 }
 
 #[test]
@@ -127,6 +151,8 @@ fn test_node_on_ground_net_of_options() {
     let options = SpiceOptions::new().ground_net("AGND");
     let deck = netlist.to_spice_with(&options).unwrap().deck();
     assert_eq!(deck.voltage(r.p2), Err(ProbeError::Ground("AGND".into())));
+    // The ground has a node, though no vector to probe.
+    assert_eq!(deck.netlist().node(r.p2), Ok("0"));
 }
 
 /// The nodes of another circuit have the same indices: they must not be read as nodes of this one.

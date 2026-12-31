@@ -5,13 +5,13 @@ use super::ProbeError;
 use crate::spice::SpiceDeck;
 use crate::{circuit::Node, spice::SpiceNetlist, subcircuit::ProbePoint};
 
-/// A net given to the probes of a [`SpiceDeck`]:
+/// A net given to the probes of a [`SpiceDeck`] and to [`SpiceNetlist::node`]:
 ///
 /// - a [`Node`] of the circuit that was built, such as the pin of a part (`amp.out`), or a node that
 ///   [`CircuitBuilder::add_node`] or [`CircuitBuilder::instantiate_subcircuit`] returned. The net
 ///   needs no label, and a misspelled pin is a compile error.
 /// - a [`ProbePoint`] of a subcircuit, for a net inside it.
-/// - its name (`&str`, `String`, anything `AsRef<str>`), as in [`SpiceNetlist::node`]: for a net
+/// - its name (`&str`, `String`, anything `AsRef<str>`): for a net
 ///   inside a subcircuit, by a label or an alias ([`CircuitBuilder::sim_alias`]).
 ///
 /// To put several of them in one list, make them an [`AnyNet`].
@@ -123,67 +123,65 @@ mod sealed {
     use super::{AnyNet, Net, Node, ProbeError, ProbePoint, SpiceNetlist};
 
     pub trait Sealed {
-        /// The names of the net and of its SPICE node in `netlist`.
-        fn find_in<'a>(
+        /// The names of the net and of its SPICE node in `netlist`. That of the node borrows only from
+        /// `netlist`, for [`SpiceNetlist::node`], which takes the net by value.
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError>;
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError>;
     }
 
     impl<T: AsRef<str>> Sealed for T {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             let net = self.as_ref();
-            match netlist.node(net) {
-                Some(node) => Ok((net, node)),
-                None => Err(ProbeError::UnknownNet(net.to_string())),
-            }
+            Ok((net, netlist.find_net(net)?))
         }
     }
 
     impl Sealed for Node {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             netlist.find_node(*self)
         }
     }
 
     impl Sealed for &Node {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             netlist.find_node(**self)
         }
     }
 
     impl Sealed for ProbePoint {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             netlist.find_node(self.node())
         }
     }
 
     impl Sealed for &ProbePoint {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             netlist.find_node(self.node())
         }
     }
 
     impl Sealed for AnyNet {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             match &self.0 {
                 Net::Node(node) => node.find_in(netlist),
                 Net::Point(point) => point.find_in(netlist),
@@ -193,10 +191,10 @@ mod sealed {
     }
 
     impl Sealed for &AnyNet {
-        fn find_in<'a>(
+        fn find_in<'a, 'n: 'a>(
             &'a self,
-            netlist: &'a SpiceNetlist,
-        ) -> Result<(&'a str, &'a str), ProbeError> {
+            netlist: &'n SpiceNetlist,
+        ) -> Result<(&'a str, &'n str), ProbeError> {
             (**self).find_in(netlist)
         }
     }

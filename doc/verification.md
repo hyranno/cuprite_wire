@@ -449,6 +449,7 @@ for contribution in result.contributions(20.0..20e3)? {
     println!("{contribution}");                              // /amp: 1.200e-6 V (64.0 %)
 }
 assert!(result.contribution(&r_load, 20.0..20e3)?.share < 0.1);
+assert!(result.contribution_at(&r_load, 1e3)?.input < 2e-9); // V/√Hz, at 1 kHz
 ```
 
 - `contributions(band)` lists the parts by their instance path, the largest first, each with its RMS
@@ -459,6 +460,10 @@ assert!(result.contribution(&r_load, 20.0..20e3)?.share < 0.1);
   its instance path. A part without a source of noise in its model is an error: the noise of an op-amp
   whose model has none is unknown, not 0. **Look for such parts in the list**: the noise of the
   circuit is too low by what they would add.
+- `contributions_at(frequency)` and `contribution_at(part, frequency)` are the same for the density at one
+  frequency, for a limit in nV/√Hz: at the output (`output`), referred to the input source (`input`), and the
+  share. A `contribution` within a band has no value referred to the input: the gain changes within the band, so
+  the shares at the input and at the output differ.
 - A part has the noise of its whole model and of all its units. An element added with
   `SpiceDeck::directive` is listed by its name in ngspice (`rextra`).
 - Which mechanism makes the noise of a part (thermal, 1/f) is not told; compare a band at low

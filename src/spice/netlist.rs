@@ -20,7 +20,7 @@ use crate::{
     spice::{
         ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
         SpiceProblem,
-        analysis::{GivenPart, ProbeError},
+        analysis::{GivenPart, NetRef, ProbeError},
         library,
         location::{self, NodePart},
         model, spice_path,
@@ -1091,12 +1091,42 @@ impl SpiceNetlist {
         self
     }
 
-    /// The SPICE node name of a net, e.g. `"/out"` for the net `/out`, `"0"` for `GND`.
-    /// `net_name` may also be a simulation alias
+    /// The SPICE node name of `net`, e.g. `"/out"` for the net `/out`, `"0"` for `GND`: to write in a
+    /// [`SpiceDeck::directive`] or [`SpiceDeck::control`].
+    ///
+    /// `net` is a node of the circuit, a [`ProbePoint`](crate::subcircuit::ProbePoint) or the name of a net
+    /// ([`NetRef`]), which may also be a simulation alias
     /// ([`CircuitBuilder::sim_alias`](crate::circuit::CircuitBuilder::sim_alias)).
-    /// `None` if no element uses the net.
-    pub fn node(&self, net_name: &str) -> Option<&str> {
-        self.nodes.get(net_name).map(String::as_str)
+    ///
+    /// ```
+    /// # use cuprite_wire::{
+    /// #     basic::Resistor0603, circuit::CircuitBuilder, naming::NetLabel, spice::IndependentSource,
+    /// # };
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let vin = c.instantiate_part(IndependentSource::voltage(5.0));
+    /// # let load = c.instantiate_part(Resistor0603::new("1k"));
+    /// # c.connect(vin.p, load.p1);
+    /// # c.connect(load.p2, vin.n);
+    /// # c.label(vin.p, NetLabel::local("IN"));
+    /// # c.label(vin.n, NetLabel::global("GND"));
+    /// let netlist = c.build(&()).to_netlist()?.to_spice()?;
+    /// let extra = format!("Rextra {} {} 5k", netlist.node(load.p1)?, netlist.node(load.p2)?);
+    /// assert_eq!(extra, "Rextra /IN 0 5k");
+    /// let deck = netlist.deck().directive(extra);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// If no element uses the net, or a node is not one of the outermost circuit. Unlike for a probe, the
+    /// ground is no error.
+    pub fn node(&self, net: impl NetRef) -> Result<&str, ProbeError> {
+        Ok(net.find_in(self)?.1)
+    }
+
+    /// The SPICE node name of the net or simulation alias `name`.
+    pub(crate) fn find_net(&self, name: &str) -> Result<&str, ProbeError> {
+        (self.nodes.get(name).map(String::as_str))
+            .ok_or_else(|| ProbeError::UnknownNet(name.to_string()))
     }
 
     /// The name of the element `name` (matched case-insensitively, as ngspice does) if `accept`

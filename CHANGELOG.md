@@ -10,6 +10,14 @@ break the API).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `SpiceNetlist::node` takes a net as the probes do, also a node or a `ProbePoint`
+  (`netlist.node(filter.output)?`), and returns a `Result` with the `ProbeError` of the probes instead of an
+  `Option`, which tells why there is no node. `unwrap`, `expect` and `?` in a function that returns a
+  `Box<dyn Error>` work as they are; replace `is_some()` by `is_ok()`, `Some("0")` in a comparison by `Ok("0")`, and
+  `ok_or(..)?` by `?`. `doc/spice_netlist_usage.md` section 4.
+
 ### Added
 
 - `to_netlist` warns about a local label with the name of a global label on another net, such as
@@ -23,6 +31,9 @@ break the API).
   resistors of a network (`netlist.with_matching(Tolerance::percent(0.025), [&r1, &r2])?`), or two devices in one
   package. Corners, worst corners and Monte Carlo samples then have the ratio of the datasheet.
   `Sensitivity::in_common` tells the effect of what they have in common. `doc/verification.md` section 5.4.
+- `NoiseByPartResult::contributions_at` and `contribution_at` give the noise density of each part at a frequency
+  (`result.contribution_at(&r1, 1e3)?`), at the output and referred to the input, to compare with a limit in
+  nV/√Hz. `doc/verification.md` section 3.1.
 
 ## [0.12.0] - 2026-12-31
 
