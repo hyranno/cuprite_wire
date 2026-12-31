@@ -135,6 +135,13 @@ of its `ProbePoints`. An API usually
 takes both, through a sealed trait (`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it
 takes. Fix the text of the compile errors in `tests/ui`.
 
+## Extend what exists before adding to the API
+
+Before adding a new kind of API (an option of a macro, a trait), check whether an existing mechanism can be
+extended to do it, and say in the pull request why it cannot, if so. For information added to or replaced in
+a part, that is `PartExt`; the options of the macros are only for what the type of a part is. The boundary is
+in [`doc/dev/design.md`](doc/dev/design.md#1-part-types-and-instance-overrides) section 1.
+
 ## Refactoring aids
 
 The devcontainer also has these tools. CI does not run them, and their findings are hints to
@@ -153,8 +160,25 @@ review, not rules.
   library, so it is skipped; exclude a crate that has never been published, too. It checks with all
   the features enabled.
 
+[cargo-mutants](https://mutants.rs/) tells whether the tests would notice a mistake in the changed code. It
+is not in the devcontainer, as it is needed rarely: install it with `cargo install --locked cargo-mutants`
+(add `--root <dir>` to keep it out of the Cargo home). 27.1.0 was used as follows:
+
+- Run it on a copy of the repository (`git archive HEAD | tar -x -C <dir>`), limited to a change:
+  `cargo mutants --workspace --in-diff <file>`, where the file is the output of `git diff`.
+- Limit the tests to those of the changed module (`-- --lib -- <filter>...`), and set
+  `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` to build faster. `--iterate` with the same `-o`
+  continues a run and skips the mutants caught before.
+- A mutant that survives may be caught by a test that was filtered out. Check that before writing one.
+- For `crates/macros`, add `--test-package cuprite_wire --baseline=skip`, as most of its tests are in
+  `cuprite_wire`. The baseline would test only the mutated package, so run the tests on the copy first. Where
+  the unit tests of the macros cover the file, `--test-package cuprite_wire_macros` is enough and much faster.
+
 Some hits were looked at and left as they are:
 
+- cargo-modules is not used to watch for cycles between modules: `--acyclic` (0.28.0) counts a type and its own
+  method as a cycle, and the top-level modules of the crate already form one (`circuit`, `erc`, `kicad`,
+  `netlist`, `parts`, `spice`, `subcircuit`).
 - clippy's `pedantic` group is not used: most of its findings are `#[must_use]` and the style of doc
   comments. Its lints for missing `# Errors` / `# Panics` sections are enabled in the crates.
 - The RC filters of `examples/common/` (`RcStage` and the bench of `pwm_dac`) differ in their values and

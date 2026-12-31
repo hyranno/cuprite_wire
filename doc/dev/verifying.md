@@ -69,7 +69,14 @@ library.
 - **Compile errors of the macros**: `tests/kicad_part_errors.rs` (trybuild, `tests/ui/*.stderr`)
   and, with the feature `ibis`, `tests/ibis_part_errors.rs` (`tests/ui/ibis/*.stderr`); regenerate
   the messages with `TRYBUILD=overwrite cargo test --test kicad_part_errors` and
-  `TRYBUILD=overwrite cargo test --features ibis --test ibis_part_errors`.
+  `TRYBUILD=overwrite cargo test --features ibis --test ibis_part_errors`. A message with a note that
+  shows where a method is defined can differ between the devcontainer and CI. Test such an error with a
+  `compile_fail,E....` doc test instead.
+- **Source locations** (`#[track_caller]`): the tests record the line with `let line = line!() + 1;` on
+  the line before the traced call, so that rustfmt cannot separate the two. Keep the call short enough that
+  its method name stays on that line: a long binding moves the call to the next one.
+- **Paths**: build an expected path by joining its components, not from a string with `/`. Resolved paths
+  have the separators of the platform, and the tests also run on Windows.
 - **S-expression helpers of the tools**: `python3 -m doctest tools/kicad_netlist.py` checks the
   quoting and unescaping shared by the scripts in `tools/` (not run by CI).
 
