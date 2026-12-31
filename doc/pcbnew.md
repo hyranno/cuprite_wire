@@ -44,12 +44,15 @@ cargo cuprite check-footprints --footprints libs my_board.net
 ```
 
 A footprint or a pad that is missing is an error, and the command fails, for CI. A pad that no pin of the
-part is on, such as a forgotten exposed pad, is a warning.
+part is on, such as a forgotten exposed pad, is a warning; with `--deny-warnings` the command fails for it too.
 
 `--footprints` names the directory of the copies; libraries in it come before those of KiCad, which are
 looked up as by `kicad_part!` (`KICAD10_FOOTPRINT_DIR`, `KICAD9_FOOTPRINT_DIR`, then
 `/usr/share/kicad/footprints`; the variables may be in `[env]` of `.cargo/config.toml`). The command reads
 only the files, so KiCad need not be installed if all the libraries are in `libs`.
+
+A library in `libs` with the name of one of KiCad hides all of that library, also in KiCad, which uses only one
+library for a nickname. Copy the other footprints you need into it, or give it a name of its own.
 
 ## 3. Importing the netlist
 
@@ -69,9 +72,11 @@ To find a board that was not imported again, e.g. in CI, compare it with the net
 
 ```sh
 cargo run > my_board.net
-cargo cuprite check-footprints --footprints libs my_board.net
-cargo cuprite check-board my_board.net my_board.kicad_pcb
+cargo cuprite check-footprints --deny-warnings --footprints libs my_board.net
+cargo cuprite check-board --deny-warnings my_board.net my_board.kicad_pcb
 ```
+
+Without `--deny-warnings`, the commands print the warnings but succeed, which is easy to miss in CI.
 
 `check-board` fails if
 

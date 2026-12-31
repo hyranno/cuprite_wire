@@ -62,4 +62,17 @@ mod tests {
         assert!(footprint.has_pad("9"));
         assert!(!footprint.has_pad(""));
     }
+
+    /// In a footprint `~` is a number like any other, as in KiCad, not an empty one.
+    #[test]
+    fn test_tilde() {
+        for text in [
+            r#"(footprint "A" (pad "~" smd rect) (pad "1" smd rect))"#,
+            "(module A (pad ~ smd rect) (pad 1 smd rect))",
+        ] {
+            let footprint = Footprint::parse(text).unwrap();
+            assert_eq!(footprint.pad_numbers.len(), 2, "{text}");
+            assert!(footprint.has_pad("~"), "{text}");
+        }
+    }
 }

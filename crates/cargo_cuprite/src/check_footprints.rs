@@ -62,7 +62,8 @@ impl Libraries {
                     && !is_same(other, &path)
                 {
                     return Err(format!(
-                        "two footprint libraries are named {nickname}: {} and {}",
+                        "two footprint libraries are named {nickname}: {} and {}; KiCad uses only one library \
+                         for a nickname, so put their footprints into one directory, or rename one",
                         other.display(),
                         path.display()
                     ));
@@ -92,8 +93,22 @@ impl Libraries {
         }
         let path = directory.join(format!("{name}.kicad_mod"));
         if !path.is_file() {
+            let hidden = self.given.contains_key(library)
+                && (self.kicad.join(format!("{library}.pretty")))
+                    .join(format!("{name}.kicad_mod"))
+                    .is_file();
+            let hint = if hidden {
+                format!(
+                    "; the library {library} of KiCad has it, but the one given with --footprints hides that \
+                     library, also in KiCad, which uses only one library for a nickname: copy the footprint \
+                     into {}, or give your library another name",
+                    directory.display()
+                )
+            } else {
+                String::new()
+            };
             return Err(NotLoaded::Other(format!(
-                "there is no footprint {id} ({})",
+                "there is no footprint {id} ({}){hint}",
                 path.display()
             )));
         }
@@ -305,6 +320,7 @@ mod tests {
         dir.write("other/mine.pretty/IC.kicad_mod", b"");
         let message = error(&["libs", "other"]);
         assert!(message.starts_with("two footprint libraries are named mine: "));
+        assert!(message.contains("put their footprints into one directory"));
 
         // A library of the project hides that of KiCad with the same name.
         dir.write(
@@ -312,7 +328,26 @@ mod tests {
             br#"(footprint "R" (pad "1" smd rect))"#,
         );
         let libraries = libraries(&dir, &["std"], "kicad").unwrap();
-        let netlist = netlist(&[("R1", "Std:R", &["1"])]);
-        assert_eq!(libraries.check(&netlist), Problems::default());
+        let r = netlist(&[("R1", "Std:R", &["1"])]);
+        assert_eq!(libraries.check(&r), Problems::default());
+
+        // Also the footprints it does not have itself, and the error tells why.
+        dir.write("kicad/Std.pretty/C.kicad_mod", br#"(footprint "C")"#);
+        let error = |id| {
+            libraries
+                .check(&netlist(&[("X1", id, &[])]))
+                .errors
+                .remove(0)
+        };
+        let hidden = error("Std:C");
+        let library = dir.path().join("std").join("Std.pretty");
+        let copy = format!("copy the footprint into {},", library.display());
+        assert!(
+            hidden.contains("the library Std of KiCad has it"),
+            "{hidden}"
+        );
+        assert!(hidden.contains(&copy), "{hidden}");
+        let nowhere = error("Std:L");
+        assert!(nowhere.ends_with("L.kicad_mod)"), "{nowhere}");
     }
 }
