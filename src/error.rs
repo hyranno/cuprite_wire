@@ -863,6 +863,17 @@ pub enum CircuitWarningKind {
         /// The other names of the net.
         others: Vec<String>,
     },
+    /// A local label has the name of a global label, but they are on different nets
+    /// (`NetLabel::local("GND")` names the net `/GND`, `NetLabel::global("GND")` the net `GND`): one of them may
+    /// have been meant to be the other kind. Only a global label of the same board that is attached in
+    /// the subcircuit instance of the local label, or inside it, is reported. If the nets are
+    /// different on purpose, rename one of the labels.
+    SameLocalGlobalName {
+        /// The net name given by the local label (`/GND`, `/amp/GND`).
+        local: String,
+        /// The net name given by the global label (`GND`, `board:GND`).
+        global: String,
+    },
     /// A labeled net has no part pin, so it does not appear in the netlist.
     LabelOnlyNet {
         /// Names of the net.
@@ -1048,6 +1059,10 @@ impl fmt::Display for CircuitWarningKind {
             CircuitWarningKind::MultipleNetNames { used, others } => {
                 write!(f, "net {used:?} is also named {}", quoted_list(others))
             }
+            CircuitWarningKind::SameLocalGlobalName { local, global } => write!(
+                f,
+                "the local label of {local:?} has the same name as the global label of {global:?}, but they are different nets: use the same kind of label to connect them, or rename one"
+            ),
             CircuitWarningKind::LabelOnlyNet { names } => {
                 write!(f, "net {} has no part pins", quoted_list(names))
             }

@@ -326,8 +326,14 @@ wired to labels.
   `pin_not_connected` for a pin alone on its net, shown as "Hidden pin 2 [VCC, Power input, Line]".
 - A local label of the root sheet with the same name (`VCC`) is on the same net, with ERC
   `same_local_global_label`. This is not specific to hidden pins: a root local label `A` and a
-  global label `A` are one net `A` as well. cuprite_wire keeps local and global labels apart
-  (`/A` and `A` are different nets).
+  global label `A` are one net `A` as well.
+- This goes by the sheet, not by the root: a local and a global label `A` on one subsheet are one net `A`.
+  On different sheets they are different nets: a local label on the subsheet `sub` and a global one on the
+  root are `/sub/A` and `A`, and a local label on the root and a global one on a subsheet are `/A` and `A`.
+  ERC reports `same_local_global_label` (a warning) in all these cases.
+- cuprite_wire keeps local and global labels apart everywhere, and warns (`SameLocalGlobalName`) if the
+  global label is in the instance of the local one or inside it. It does not warn about a global label only
+  outside the instance, unlike KiCad: a subcircuit is reused in circuits whose names it cannot know.
 
 The KiCad 10 libraries have no hidden `power_in` pins outside power symbols (counted over all
 `symbols/*.kicad_sym`, `extends` resolved; KLC forbids them), and the pins of their power symbols

@@ -686,6 +686,8 @@ impl Netlist {
                     }
                     ErcRule::LabelOnlyNet
                 }
+                // Not a rule: renaming a label is the way to accept it.
+                CircuitWarningKind::SameLocalGlobalName { .. } => continue,
                 // A warning of the SPICE netlist, about the units that MissingUnit reports.
                 CircuitWarningKind::UnplacedUnitPinsFloating { .. } => continue,
                 // About the layout, not about the connections.
