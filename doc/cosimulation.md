@@ -70,6 +70,7 @@ let simulation = deck.run_with(DeviceModels::new().with("mcu", &mut firmware))?;
 | `OutputCharacteristics` | an output |
 | `(OutputCharacteristics, InputCharacteristics)` | bidirectional: a GPIO, an open-drain line |
 | `ControlCharacteristics` | a control (section 2.2) |
+| `SupplyCharacteristics` | a supply (section 2.4) |
 | an array, `[InputCharacteristics; 4]` | a bus: the field `address` has the pins `address0` to `address3` |
 
 - The characteristics are values, so they can depend on what is known at run time, such as the supply.
@@ -92,7 +93,7 @@ for channel in 0..channels {
 let mcu = bench.instantiate_part(Named("mcu", mcu)); // mcu["led"], mcu["adc0"], mcu[CosimDevice::GND]
 ```
 
-`.input`, `.output`, `.bidirectional(pin, output, input)` and `.control` add the pins of the table. The names
+`.input`, `.output`, `.bidirectional(pin, output, input)`, `.control` and `.supply` add the pins of the table. The names
 are taken for a declared device too (`io.set("led", ...)`, `mcu["led"]`).
 
 ## 2. Writing a model
@@ -110,6 +111,7 @@ are taken for a declared device too (`io.set("led", ...)`, `mcu["led"]`).
 | `set(pin, Level)` | drives an output `Low`, `High` or `HiZ` |
 | `set_voltage(pin, volts)` | drives an output to a voltage between its `low` and `high` levels (a DAC), or sets a control (section 2.2) |
 | `set_bus(pins, value)` | drives the outputs to the bits of `value`, the first pin as bit 0 |
+| `set_supply_current(pin, amps)` | sets the current the device draws from a supply (section 2.4) |
 | `wake_at(time)` | asks for an accepted point at `time` |
 | `levels_settle_at()` | when the edges of the levels set in this step end, from which the other models read them (`None` if no level changes) |
 | `warn(message)` | gives a warning, which a test reads in the result of the run |
@@ -316,6 +318,70 @@ let out = result.signal("dac", Dac::OUT);               // a `measure::Signal`
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.
 Section 4.4 is about testing a firmware this way.
+
+### 2.4 The current from the supply
+
+The outputs of a device are driven by ideal sources, so by default the device takes no current from the
+supply in the circuit. A pin with `SupplyCharacteristics` draws it, for the average current of a board, the
+life of a battery or the droop of a supply:
+
+```rust
+#[derive(DevicePins)]
+struct Mcu {
+    vdd: SupplyCharacteristics,
+    led: OutputCharacteristics,
+}
+
+let mcu = Mcu {
+    vdd: SupplyCharacteristics::new(1e-6).with_initial(20e-3), // a change takes 1 us
+    led: OutputCharacteristics::cmos(3.3),
+};
+// ... connect mcu.vdd to the supply, with an `Ammeter` between them to measure the current ...
+
+impl DeviceModel for Firmware {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        let asleep = self.sleeps_at(io.time());
+        io.set_supply_current(Mcu::VDD, if asleep { 10e-6 } else { 20e-3 });
+        // ...
+    }
+}
+```
+
+- **The current of the device itself is given by the model**, from the datasheet or a measurement. It is not
+  computed from what the firmware does. It ramps to a new value in the transition time. A negative current
+  is a panic.
+- **The currents out of the outputs come on top of it**: that of an LED on a pin, and the charge of the
+  capacitance on a line at each edge. Leave them out of the current you set: datasheets usually give it
+  without the loads of the pins. A current *into* a pin (an output pulling a line low) goes to `gnd` and is
+  that of the other supply. A current into a pin that is `High` is taken to go to `gnd` too, not
+  back into the supply.
+- Below 0.5 V the currents go to 0 with the voltage, so they do not pull the supply below `gnd`.
+- **The levels of the outputs do not follow the supply**: they stay those of their
+  `OutputCharacteristics`. If an output is driven to its upper level while its supply is more than 10 % off
+  that level, the run gives a warning (once per supply), as the currents are wrong then. The time until the
+  supply first gets to the level is left out, so a supply that rises at the start gives none; one that
+  never gets there gives it at the end of the analysis. `allow_level_mismatch()` of the supply is for outputs that do not
+  follow it by design, such as those behind a regulator inside the device.
+- A pin in `HiZ` still leaks 3.3 nA at 3.3 V through its open switch (1 Gohm) in the circuit. This is not drawn
+  from the supply pin, but other parts may deliver it: with many such pins it shows in a budget of
+  less than a microampere.
+
+**Several supplies.** Without more, a single supply feeds all the outputs. With several, say which outputs are on
+which:
+
+```rust
+vdd: SupplyCharacteristics::new(1e-6),                     // the outputs no other supply names
+vddio: SupplyCharacteristics::new(1e-6).feeds(Mcu::LEDS),  // these only: a pin, a bus, or names
+vdda: SupplyCharacteristics::new(1e-6).feeds_nothing(),    // no outputs
+```
+
+An output that belongs to no supply or could belong to several is a panic of `.device(name)`, and an input in
+`feeds` is a compile error. A `CosimDevice` with pins added by name is checked where it is used (`to_spice`,
+`DeviceBench::new`).
+
+**Without a circuit** (section 2.3) `result.supply_current("mcu", Mcu::VDD)` is the current the model set, without
+those of the outputs. The pin needs a voltage as every other one: set it in the closure, or connect it to a
+control. The current does not change that voltage.
 
 ## 3. Peripherals
 
@@ -886,7 +952,9 @@ subcircuit). The internal nodes of a pin are named `<pin>#<role>`, which no pin 
 An output pin is the `EXTERNAL` source `VD_<pin>` (its voltage) behind a switch with the output
 resistance, closed by the `EXTERNAL` source `VE_<pin>` (1 while driving, 0 in `HiZ`). An input pin
 has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A control is the
-`EXTERNAL` source `VD_<pin>` alone, at the pin. The DC values are what the pins start with. In a
+`EXTERNAL` source `VD_<pin>` alone, at the pin. A supply is the current source `BI_<pin>`, whose value comes
+from the `EXTERNAL` source `VD_<pin>` (1 V for 1 A), and a current source `BS_<output>` for each output it
+feeds. The DC values are what the pins start with. In a
 transient analysis the values of the `EXTERNAL` sources come from the models through the callbacks of
 the shared library, so the deck cannot be rerun with the CLI as it is (the sources stay at their DC
 values).

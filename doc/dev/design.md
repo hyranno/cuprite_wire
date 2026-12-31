@@ -479,6 +479,39 @@ Testing a driver in hundreds of cases needs the time, the edges and the bus, not
 - **The characteristics are not called `OutputPin` and `InputPin`** but `OutputCharacteristics` and
   `InputCharacteristics`, since the first two are traits of `embedded-hal` used next to them.
 
+### 3.9 Supply pins
+
+`SupplyCharacteristics` (`src/spice/cosim/supply.rs`) makes a pin that draws the current of the device
+([`cosimulation.md`](../cosimulation.md#24-the-current-from-the-supply) section 2.4). Without one the netlist of a
+device is what it was before.
+
+- **The currents of the outputs are copied to the supply, not taken from it.** An output stays an ideal source
+  to `ref`, and `BS_<pin>` draws `max(-i(VD_<pin>), 0)` from the supply into `ref`, so that the currents
+  add up in every node. An output stage switching between the supply and `ref` would be closer to the device, but
+  changes the levels: `OutputCharacteristics::high` is a voltage, and following the supply would make it
+  mean something else. The mismatch is a warning instead.
+- **Only the current out of a pin is copied, and only while it is driven.** The current into a pin that is low
+  flows to `gnd` in a real output too. In `HiZ` the drive source still has the 3.3 nA of the open switch
+  (`HIZ_RESISTANCE`), which would be in the sleep current for each pin; hence the condition on `<pin>#e`.
+  The leakage in the circuit itself is left as it was.
+- **All the currents are scaled down below 0.5 V.** With a constant current a supply that is off, or rises
+  slowly, would be pulled far below `gnd` through its series resistance.
+- **The own current is a voltage source and a `B` source**, not an `EXTERNAL` current source, because of this
+  factor. ngspice solves the node of the voltage source exactly, so 10 uA as 10 uV is not lost in `vntol`:
+  `test_own_current` (`tests/supply_pins.rs`) finds 1 uA next to 20 mA within 0.1 %.
+- **Cost**: the time points stay the same, and each takes longer. A 100 kHz PWM into an RC filter for 30 ms
+  (377982 points, `tran` step 100 ns) took 2.3 s instead of 1.4 s with ngspice 44.2, where the device is most of the
+  circuit.
+- **The warning about the levels waits for the supply to arrive.** A firmware model runs from time 0, also while
+  the supply still rises, and usually sets its outputs at once. That is not a mistake of the test, so a
+  mismatch before the supply was once at the level is kept back, and given at the end of the analysis
+  if it never was. It is given once per supply, not per output, as a wide bus would fill the list.
+- **Which outputs a supply feeds is written at the supply** (`feeds`), not at the outputs, so that a device with
+  one supply says nothing about it. The outputs left over belong to the one supply that names none; two of
+  those are an error rather than a guess.
+- **`feeds` takes a trait of its own (`FedPins`)**, implemented for each type of pin and for arrays of them, where
+  `set` and `set_bus` are two methods: the names are only collected, so one method does for both.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with

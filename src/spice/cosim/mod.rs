@@ -28,16 +28,19 @@ mod device;
 pub mod peripherals;
 mod pins;
 mod session;
+mod supply;
 mod typed;
 mod warnings;
 
 pub use bench::{BenchIo, BenchResult, DeviceBench};
 pub use device::{ControlCharacteristics, CosimDevice, CosimPin, PinIndex};
 pub use pins::{
-    BidirectionalPinRef, DevicePin, DrivenPinRef, LevelPinRef, PinRef, ReadPinRef, direction,
+    BidirectionalPinRef, DevicePin, DrivenPinRef, FedPins, LevelPinRef, PinRef, ReadPinRef,
+    SupplyPinRef, direction,
 };
 pub(crate) use session::CosimSession;
 use session::OutputWaves;
+pub use supply::SupplyCharacteristics;
 pub use typed::{DevicePins, PinCharacteristics, TypedDevice};
 use warnings::{DeviceWarnings, with_warnings};
 
@@ -78,11 +81,13 @@ impl<T: DeviceModel + ?Sized> DeviceModel for std::rc::Rc<std::cell::RefCell<T>>
     }
 }
 
-/// What an output pin is told to do.
+/// What a pin is told to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drive {
     Level(Level),
     Voltage(f64),
+    /// The current of a supply.
+    Current(f64),
 }
 
 /// The state of a pin during a run.
@@ -97,7 +102,9 @@ pub(crate) struct PinState {
     previous: bool,
     /// Set by the model during [`DeviceModel::step`].
     request: Option<Drive>,
-    /// What the pin drives, up to the last step; `None` for an input.
+    /// The level the output was set to last, until it is set to a voltage.
+    level: Option<Level>,
+    /// What the pin drives (the current, for a supply), up to the last step; `None` for an input.
     waves: Option<OutputWaves>,
 }
 
@@ -110,6 +117,7 @@ impl PinState {
             read: false,
             previous: false,
             request: None,
+            level: None,
         }
     }
 }
@@ -122,7 +130,8 @@ impl PinState {
 ///
 /// The methods panic for a pin the device does not have, the input methods for a pin without
 /// [`InputCharacteristics`] and the output methods for a pin without [`OutputCharacteristics`]
-/// (a control is set with [`DeviceIo::set_voltage`] only). With a constant of the device the direction
+/// (a control is set with [`DeviceIo::set_voltage`] only, and a supply with
+/// [`DeviceIo::set_supply_current`]). With a constant of the device the direction
 /// is checked at compile time.
 /// After a panic in a model, the analysis runs to its end without calling the models, with the
 /// outputs of all devices back at the levels they start with, and `run_with` resumes the panic when
@@ -359,6 +368,28 @@ impl DeviceIo<'_> {
         }
     }
 
+    /// Sets the current the device itself draws from the supply, in amperes, ramping to it in the
+    /// transition time of its [`SupplyCharacteristics`]. The currents out of the outputs that the supply
+    /// feeds come on top of it: leave them out.
+    ///
+    /// # Panics
+    /// If the pin is not a supply, or `amps` is negative or not finite.
+    #[track_caller]
+    pub fn set_supply_current(&mut self, pin: impl SupplyPinRef, amps: f64) {
+        let index = self.index_of(pin);
+        let state = &mut self.pins[index];
+        let name = &state.pin.name;
+        assert!(
+            state.pin.supply.is_some(),
+            "the pin {name:?} is not a supply"
+        );
+        assert!(
+            amps.is_finite() && amps >= 0.0,
+            "the current of the supply {name:?} must be finite and not negative: {amps}"
+        );
+        state.request = Some(Drive::Current(amps));
+    }
+
     /// The voltages the pin can be driven to: between the levels of an output, any (`None`) for a
     /// control.
     ///
@@ -370,6 +401,11 @@ impl DeviceIo<'_> {
         if pin.control.is_some() {
             return None;
         }
+        assert!(
+            pin.supply.is_none(),
+            "the pin {:?} is a supply: set its current with `set_supply_current`",
+            pin.name
+        );
         let Some(output) = &pin.output else {
             panic!("the pin {:?} is not an output", pin.name);
         };

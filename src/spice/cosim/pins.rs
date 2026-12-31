@@ -4,7 +4,7 @@
 use std::{fmt, marker::PhantomData};
 
 use super::{CosimPin, PinIndex, device::find_pin};
-use direction::{Bidirectional, Driven, Levels, Readable};
+use direction::{Bidirectional, Driven, Levels, Output, Readable, Supply};
 
 /// The directions of a [`DevicePin`].
 pub mod direction {
@@ -26,10 +26,15 @@ pub mod direction {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum Control {}
 
+    /// A supply ([`CosimDevice::supply`](super::super::CosimDevice::supply)).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum Supply {}
+
     impl Direction for Input {}
     impl Direction for Output {}
     impl Direction for Bidirectional {}
     impl Direction for Control {}
+    impl Direction for Supply {}
 
     /// The directions that can be read: [`Input`] and [`Bidirectional`].
     pub trait Readable: Direction {}
@@ -123,7 +128,7 @@ pub trait ReadPinRef: PinRef {}
 #[diagnostic::on_unimplemented(
     message = "this pin cannot be driven to a level",
     label = "a `{Self}` is not an output",
-    note = "outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`"
+    note = "outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`, and the current of a supply with `DeviceIo::set_supply_current`"
 )]
 pub trait LevelPinRef: DrivenPinRef {}
 
@@ -132,7 +137,7 @@ pub trait LevelPinRef: DrivenPinRef {}
 #[diagnostic::on_unimplemented(
     message = "this pin cannot be driven to a voltage",
     label = "a `{Self}` is neither an output nor a control",
-    note = "outputs, bidirectional pins and controls are driven to a voltage"
+    note = "outputs, bidirectional pins and controls are driven to a voltage; the current of a supply is set with `DeviceIo::set_supply_current`"
 )]
 pub trait DrivenPinRef: PinRef {}
 
@@ -145,6 +150,24 @@ pub trait DrivenPinRef: PinRef {}
 )]
 pub trait BidirectionalPinRef: ReadPinRef + LevelPinRef {}
 
+/// A supply: a [`DevicePin`] of one, or any other [`PinRef`], which is checked in the run.
+#[diagnostic::on_unimplemented(
+    message = "this pin is not a supply",
+    label = "a `{Self}` draws no supply current",
+    note = "give the supply pin of the device a field of the type `SupplyCharacteristics`"
+)]
+pub trait SupplyPinRef: PinRef {}
+
+/// The outputs a supply feeds ([`SupplyCharacteristics::feeds`](super::SupplyCharacteristics::feeds)): a
+/// [`DevicePin`] of an output or a bidirectional pin, a bus of them (`Mcu::DATA`), or one or several
+/// names, which are checked when the device is made.
+#[diagnostic::on_unimplemented(
+    message = "a supply does not feed this pin",
+    label = "a `{Self}` is not an output",
+    note = "a supply feeds outputs and bidirectional pins: `Mcu::LED`, a bus `Mcu::DATA`, or their names"
+)]
+pub trait FedPins: sealed::Names {}
+
 impl<T: sealed::Sealed> PinRef for T {}
 
 /// Implements the traits of the directions for the pins that have none.
@@ -155,7 +178,13 @@ macro_rules! checked_in_the_run {
         impl $name for &PinIndex {}
     )* };
 }
-checked_in_the_run!(ReadPinRef, LevelPinRef, DrivenPinRef, BidirectionalPinRef);
+checked_in_the_run!(
+    ReadPinRef,
+    LevelPinRef,
+    DrivenPinRef,
+    BidirectionalPinRef,
+    SupplyPinRef
+);
 
 impl<D: Readable> ReadPinRef for DevicePin<D> {}
 impl<D: Readable> ReadPinRef for &DevicePin<D> {}
@@ -165,11 +194,44 @@ impl<D: Driven> DrivenPinRef for DevicePin<D> {}
 impl<D: Driven> DrivenPinRef for &DevicePin<D> {}
 impl BidirectionalPinRef for DevicePin<Bidirectional> {}
 impl BidirectionalPinRef for &DevicePin<Bidirectional> {}
+impl SupplyPinRef for DevicePin<Supply> {}
+impl SupplyPinRef for &DevicePin<Supply> {}
+
+/// Implements [`FedPins`] for one pin of a type, and for several. The directions are written out, as the
+/// message of the compile error would be that of [`Levels`] with one implementation for `DevicePin<D>`.
+macro_rules! fed_pins {
+    ($($pin:ty),*) => { $(
+        impl FedPins for $pin {}
+        impl sealed::Names for $pin {
+            fn names(self) -> Vec<String> {
+                vec![self.into()]
+            }
+        }
+        impl<const N: usize> FedPins for [$pin; N] {}
+        impl<const N: usize> sealed::Names for [$pin; N] {
+            fn names(self) -> Vec<String> {
+                self.into_iter().map(Into::into).collect()
+            }
+        }
+        impl FedPins for Vec<$pin> {}
+        impl sealed::Names for Vec<$pin> {
+            fn names(self) -> Vec<String> {
+                self.into_iter().map(Into::into).collect()
+            }
+        }
+    )* };
+}
+fed_pins!(DevicePin<Output>, DevicePin<Bidirectional>, &str, String);
 
 pub(super) mod sealed {
     use super::*;
 
     pub trait Direction {}
+
+    pub trait Names {
+        /// The names of the pins.
+        fn names(self) -> Vec<String>;
+    }
 
     pub trait Sealed {
         /// The index of the pin in the pins of a device; the error describes a pin it does not have.

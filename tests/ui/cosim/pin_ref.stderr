@@ -1,13 +1,13 @@
 error[E0277]: this pin cannot be driven to a level
-  --> tests/ui/cosim/pin_ref.rs:23:12
+  --> tests/ui/cosim/pin_ref.rs:24:12
    |
-23 |     io.set(Mcu::ADC, Level::High);
+24 |     io.set(Mcu::ADC, Level::High);
    |        --- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Input>` is not an output
    |        |
    |        required by a bound introduced by this call
    |
    = help: the trait `LevelPinRef` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Input>`
-   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`
+   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`, and the current of a supply with `DeviceIo::set_supply_current`
 help: the following other types implement trait `LevelPinRef`
   --> src/spice/cosim/pins.rs
    |
@@ -24,9 +24,9 @@ note: required by a bound in `DeviceIo::<'_>::set`
    |                                     ^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set`
 
 error[E0277]: this pin cannot be read
-  --> tests/ui/cosim/pin_ref.rs:24:13
+  --> tests/ui/cosim/pin_ref.rs:25:13
    |
-24 |     io.read(Mcu::PWM);
+25 |     io.read(Mcu::PWM);
    |        ---- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Output>` is not an input
    |        |
    |        required by a bound introduced by this call
@@ -49,9 +49,9 @@ note: required by a bound in `DeviceIo::<'_>::read`
    |                                  ^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::read`
 
 error[E0277]: this pin cannot be read
-  --> tests/ui/cosim/pin_ref.rs:25:8
+  --> tests/ui/cosim/pin_ref.rs:26:8
    |
-25 |     io.read_bus(Mcu::DATA);
+26 |     io.read_bus(Mcu::DATA);
    |        ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Output>` is not an input
    |
    = help: the trait `ReadPinRef` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Output>`
@@ -72,15 +72,15 @@ note: required by a bound in `DeviceIo::<'_>::read_bus`
    |                        ^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::read_bus`
 
 error[E0277]: this pin cannot be driven to a level
-  --> tests/ui/cosim/pin_ref.rs:26:12
+  --> tests/ui/cosim/pin_ref.rs:27:12
    |
-26 |     io.set(Mcu::VBAT, Level::High);
+27 |     io.set(Mcu::VBAT, Level::High);
    |        --- ^^^^^^^^^ a `DevicePin<Control>` is not an output
    |        |
    |        required by a bound introduced by this call
    |
    = help: the trait `LevelPinRef` is not implemented for `DevicePin<Control>`
-   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`
+   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`, and the current of a supply with `DeviceIo::set_supply_current`
 help: the following other types implement trait `LevelPinRef`
   --> src/spice/cosim/pins.rs
    |
@@ -97,15 +97,15 @@ note: required by a bound in `DeviceIo::<'_>::set`
    |                                     ^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set`
 
 error[E0277]: this pin cannot be driven to a voltage
-  --> tests/ui/cosim/pin_ref.rs:27:20
+  --> tests/ui/cosim/pin_ref.rs:28:20
    |
-27 |     io.set_voltage(Mcu::ADC, 1.0);
+28 |     io.set_voltage(Mcu::ADC, 1.0);
    |        ----------- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Input>` is neither an output nor a control
    |        |
    |        required by a bound introduced by this call
    |
    = help: the trait `DrivenPinRef` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Input>`
-   = note: outputs, bidirectional pins and controls are driven to a voltage
+   = note: outputs, bidirectional pins and controls are driven to a voltage; the current of a supply is set with `DeviceIo::set_supply_current`
 help: the following other types implement trait `DrivenPinRef`
   --> src/spice/cosim/pins.rs
    |
@@ -122,15 +122,15 @@ note: required by a bound in `DeviceIo::<'_>::set_voltage`
    |                                             ^^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set_voltage`
 
 error[E0277]: this pin cannot be driven to a level
-  --> tests/ui/cosim/pin_ref.rs:28:14
+  --> tests/ui/cosim/pin_ref.rs:29:14
    |
-28 |     Pwm::new(Mcu::ADC, 10e-6, 0.0);
+29 |     Pwm::new(Mcu::ADC, 10e-6, 0.0);
    |     -------- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Input>` is not an output
    |     |
    |     required by a bound introduced by this call
    |
    = help: the trait `LevelPinRef` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Input>`
-   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`
+   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`, and the current of a supply with `DeviceIo::set_supply_current`
 help: the following other types implement trait `LevelPinRef`
   --> src/spice/cosim/pins.rs
    |
@@ -147,15 +147,15 @@ note: required by a bound in `Pwm::new`
    |                          ^^^^^^^^^^^ required by this bound in `Pwm::new`
 
 error[E0277]: this pin cannot be driven to a voltage
-  --> tests/ui/cosim/pin_ref.rs:29:14
+  --> tests/ui/cosim/pin_ref.rs:30:14
    |
-29 |     Dac::new(Mcu::ADC, 12, 3.3);
+30 |     Dac::new(Mcu::ADC, 12, 3.3);
    |     -------- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Input>` is neither an output nor a control
    |     |
    |     required by a bound introduced by this call
    |
    = help: the trait `DrivenPinRef` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Input>`
-   = note: outputs, bidirectional pins and controls are driven to a voltage
+   = note: outputs, bidirectional pins and controls are driven to a voltage; the current of a supply is set with `DeviceIo::set_supply_current`
 help: the following other types implement trait `DrivenPinRef`
   --> src/spice/cosim/pins.rs
    |
@@ -171,29 +171,160 @@ note: required by a bound in `Dac::new`
    |     pub fn new(pin: impl DrivenPinRef + Into<String>, bits: u32, reference: f64) -> Self {
    |                          ^^^^^^^^^^^^ required by this bound in `Dac::new`
 
+error[E0277]: this pin cannot be driven to a level
+  --> tests/ui/cosim/pin_ref.rs:31:12
+   |
+31 |     io.set(Mcu::VDD, Level::High);
+   |        --- ^^^^^^^^ a `DevicePin<Supply>` is not an output
+   |        |
+   |        required by a bound introduced by this call
+   |
+   = help: the trait `LevelPinRef` is not implemented for `DevicePin<Supply>`
+   = note: outputs and bidirectional pins are driven to a level; a control is set with `DeviceIo::set_voltage`, and the current of a supply with `DeviceIo::set_supply_current`
+help: the following other types implement trait `LevelPinRef`
+  --> src/spice/cosim/pins.rs
+   |
+   | impl<D: Levels> LevelPinRef for DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DevicePin<D>`
+   | impl<D: Levels> LevelPinRef for &DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&DevicePin<D>`
+note: required by a bound in `DeviceIo::<'_>::set`
+  --> src/spice/cosim/mod.rs
+   |
+   | impl DeviceIo<'_> {
+...
+   |     pub fn set(&mut self, pin: impl LevelPinRef, level: Level) {
+   |                                     ^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set`
+
+error[E0277]: this pin cannot be read
+  --> tests/ui/cosim/pin_ref.rs:32:13
+   |
+32 |     io.read(Mcu::VDD);
+   |        ---- ^^^^^^^^ a `DevicePin<Supply>` is not an input
+   |        |
+   |        required by a bound introduced by this call
+   |
+   = help: the trait `ReadPinRef` is not implemented for `DevicePin<Supply>`
+   = note: inputs and bidirectional pins are read; `DeviceIo::voltage` gives the voltage of any pin
+help: the following other types implement trait `ReadPinRef`
+  --> src/spice/cosim/pins.rs
+   |
+   | impl<D: Readable> ReadPinRef for DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DevicePin<D>`
+   | impl<D: Readable> ReadPinRef for &DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&DevicePin<D>`
+note: required by a bound in `DeviceIo::<'_>::read`
+  --> src/spice/cosim/mod.rs
+   |
+   | impl DeviceIo<'_> {
+...
+   |     pub fn read(&self, pin: impl ReadPinRef) -> bool {
+   |                                  ^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::read`
+
+error[E0277]: this pin cannot be driven to a voltage
+  --> tests/ui/cosim/pin_ref.rs:33:20
+   |
+33 |     io.set_voltage(Mcu::VDD, 3.3);
+   |        ----------- ^^^^^^^^ a `DevicePin<Supply>` is neither an output nor a control
+   |        |
+   |        required by a bound introduced by this call
+   |
+   = help: the trait `DrivenPinRef` is not implemented for `DevicePin<Supply>`
+   = note: outputs, bidirectional pins and controls are driven to a voltage; the current of a supply is set with `DeviceIo::set_supply_current`
+help: the following other types implement trait `DrivenPinRef`
+  --> src/spice/cosim/pins.rs
+   |
+   | impl<D: Driven> DrivenPinRef for DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DevicePin<D>`
+   | impl<D: Driven> DrivenPinRef for &DevicePin<D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&DevicePin<D>`
+note: required by a bound in `DeviceIo::<'_>::set_voltage`
+  --> src/spice/cosim/mod.rs
+   |
+   | impl DeviceIo<'_> {
+...
+   |     pub fn set_voltage(&mut self, pin: impl DrivenPinRef, voltage: f64) {
+   |                                             ^^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set_voltage`
+
+error[E0277]: this pin is not a supply
+  --> tests/ui/cosim/pin_ref.rs:34:27
+   |
+34 |     io.set_supply_current(Mcu::VBAT, 1e-3);
+   |        ------------------ ^^^^^^^^^ a `DevicePin<Control>` draws no supply current
+   |        |
+   |        required by a bound introduced by this call
+   |
+   = help: the trait `AsRef<str>` is not implemented for `DevicePin<Control>`
+   = note: give the supply pin of the device a field of the type `SupplyCharacteristics`
+help: the following other types implement trait `SupplyPinRef`
+  --> src/spice/cosim/pins.rs
+   |
+   | impl SupplyPinRef for DevicePin<Supply> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DevicePin<Supply>`
+   | impl SupplyPinRef for &DevicePin<Supply> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&DevicePin<Supply>`
+   = note: required for `DevicePin<Control>` to implement `SupplyPinRef`
+note: required by a bound in `DeviceIo::<'_>::set_supply_current`
+  --> src/spice/cosim/mod.rs
+   |
+   | impl DeviceIo<'_> {
+...
+   |     pub fn set_supply_current(&mut self, pin: impl SupplyPinRef, amps: f64) {
+   |                                                    ^^^^^^^^^^^^ required by this bound in `DeviceIo::<'_>::set_supply_current`
+
+error[E0277]: a supply does not feed this pin
+  --> tests/ui/cosim/pin_ref.rs:35:44
+   |
+35 |     SupplyCharacteristics::new(1e-6).feeds(Mcu::ADC);
+   |                                      ----- ^^^^^^^^ a `DevicePin<cuprite_wire::spice::cosim::direction::Input>` is not an output
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `FedPins` is not implemented for `DevicePin<cuprite_wire::spice::cosim::direction::Input>`
+   = note: a supply feeds outputs and bidirectional pins: `Mcu::LED`, a bus `Mcu::DATA`, or their names
+help: the following other types implement trait `FedPins`
+  --> src/spice/cosim/pins.rs
+   |
+   |         impl FedPins for $pin {}
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `DevicePin<cuprite_wire::spice::cosim::direction::Bidirectional>`
+   |         `DevicePin<cuprite_wire::spice::cosim::direction::Output>`
+...
+   | fed_pins!(DevicePin<Output>, DevicePin<Bidirectional>, &str, String);
+   | -------------------------------------------------------------------- in this macro invocation
+note: required by a bound in `SupplyCharacteristics::feeds`
+  --> src/spice/cosim/supply.rs
+   |
+   | impl SupplyCharacteristics {
+...
+   |     pub fn feeds(mut self, pins: impl FedPins) -> Self {
+   |                                       ^^^^^^^ required by this bound in `SupplyCharacteristics::feeds`
+   = note: this error originates in the macro `fed_pins` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0599]: no associated function or constant named `ACD` found for struct `Mcu` in the current scope
-  --> tests/ui/cosim/pin_ref.rs:33:18
+  --> tests/ui/cosim/pin_ref.rs:39:18
    |
 14 | struct Mcu {
    | ---------- associated function or constant `ACD` not found for this struct
 ...
-33 |     io.read(Mcu::ACD);
+39 |     io.read(Mcu::ACD);
    |                  ^^^ associated function or constant not found in `Mcu`
    |
 help: there is an associated constant `ADC` with a similar name
    |
-33 -     io.read(Mcu::ACD);
-33 +     io.read(Mcu::ADC);
+39 -     io.read(Mcu::ACD);
+39 +     io.read(Mcu::ADC);
    |
 
 error[E0609]: no field `pmw` on type `McuNodes`
-  --> tests/ui/cosim/pin_ref.rs:35:17
+  --> tests/ui/cosim/pin_ref.rs:41:17
    |
-35 |     let _ = mcu.pmw;
+41 |     let _ = mcu.pmw;
    |                 ^^^ unknown field
    |
 help: a field with a similar name exists
    |
-35 -     let _ = mcu.pmw;
-35 +     let _ = mcu.pwm;
+41 -     let _ = mcu.pmw;
+41 +     let _ = mcu.pwm;
    |

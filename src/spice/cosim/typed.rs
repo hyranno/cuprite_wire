@@ -3,8 +3,8 @@
 use std::{fmt, marker::PhantomData, ops::Deref};
 
 use super::{
-    ControlCharacteristics, CosimDevice,
-    direction::{Bidirectional, Control, Input, Output},
+    ControlCharacteristics, CosimDevice, SupplyCharacteristics,
+    direction::{Bidirectional, Control, Input, Output, Supply},
 };
 use crate::{
     circuit::PinNodes,
@@ -27,6 +27,7 @@ pub use cuprite_wire_macros::DevicePins;
 /// | [`OutputCharacteristics`] | an output ([`CosimDevice::output`]) |
 /// | `(OutputCharacteristics, InputCharacteristics)` | both ([`CosimDevice::bidirectional`]) |
 /// | [`ControlCharacteristics`] | a control ([`CosimDevice::control`]) |
+/// | [`SupplyCharacteristics`] | a supply ([`CosimDevice::supply`]) |
 /// | an array of one of these, `[InputCharacteristics; 4]` | the pins of a bus: `a0` to `a3` for the field `a` |
 ///
 /// The derive makes, for a struct `Mcu`:
@@ -85,12 +86,15 @@ pub trait DevicePins: Sized {
     /// The device with these pins, whose model is bound by `name`.
     ///
     /// # Panics
-    /// If `name` is not made of ASCII letters, digits and `_`, or the characteristics of a pin are
-    /// invalid.
+    /// If `name` is not made of ASCII letters, digits and `_`, the characteristics of a pin are
+    /// invalid, or the device has supplies and an output does not belong to exactly one of them
+    /// ([`SupplyCharacteristics::feeds`]).
     #[track_caller]
     fn device(self, name: &str) -> TypedDevice<Self::Nodes> {
+        let device = self.add_pins(CosimDevice::new(name));
+        device.supplies_of_outputs();
         TypedDevice {
-            device: self.add_pins(CosimDevice::new(name)),
+            device,
             nodes: PhantomData,
         }
     }
@@ -100,7 +104,7 @@ pub trait DevicePins: Sized {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not say what a pin of a device is",
     label = "not the characteristics of a pin",
-    note = "a field of `DevicePins` has the type `InputCharacteristics`, `OutputCharacteristics`, `(OutputCharacteristics, InputCharacteristics)` or `ControlCharacteristics`, or is an array of one of them"
+    note = "a field of `DevicePins` has the type `InputCharacteristics`, `OutputCharacteristics`, `(OutputCharacteristics, InputCharacteristics)`, `ControlCharacteristics` or `SupplyCharacteristics`, or is an array of one of them"
 )]
 pub trait PinCharacteristics: sealed::Sealed {
     /// The direction of the pin, of [`direction`](super::direction).
@@ -119,6 +123,7 @@ mod sealed {
     impl Sealed for OutputCharacteristics {}
     impl Sealed for (OutputCharacteristics, InputCharacteristics) {}
     impl Sealed for ControlCharacteristics {}
+    impl Sealed for SupplyCharacteristics {}
 }
 
 impl PinCharacteristics for InputCharacteristics {
@@ -150,6 +155,14 @@ impl PinCharacteristics for ControlCharacteristics {
 
     fn add_to(self, device: CosimDevice, pin: &str) -> CosimDevice {
         device.control(pin, self)
+    }
+}
+
+impl PinCharacteristics for SupplyCharacteristics {
+    type Direction = Supply;
+
+    fn add_to(self, device: CosimDevice, pin: &str) -> CosimDevice {
+        device.supply(pin, self)
     }
 }
 

@@ -1,10 +1,10 @@
 //! Runs device models without a circuit ([`DeviceBench`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    CosimDevice, CosimInstance, CosimPin, CosimSession, DeviceModels, PinRef, peripherals::reached,
-    session::near_stop, warnings::with_warnings,
+    CosimDevice, CosimInstance, CosimPin, CosimSession, DeviceModels, PinRef, SupplyPinRef,
+    peripherals::reached, session::near_stop, warnings::with_warnings,
 };
 use crate::spice::{
     GROUND, SimulationError, analysis::is_positive, deck::TransientCommand,
@@ -68,6 +68,9 @@ const MAX_POINTS: usize = 10_000_000;
 /// so is a voltage set by the closure. Capacitances are ignored: there are no time constants, only
 /// the edges of the outputs. Simulate the circuit for anything else.
 ///
+/// A supply needs a voltage like any other pin, and its current does not change it. The result has the
+/// current the model sets ([`BenchResult::supply_current`]).
+///
 /// [`SpiceDeck::run_with`]: crate::spice::SpiceDeck::run_with
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceBench {
@@ -82,7 +85,8 @@ impl DeviceBench {
     /// A bench with `devices`, whose pins are not connected. The models are called in this order.
     ///
     /// # Panics
-    /// If two devices have the same name.
+    /// If two devices have the same name, or a device has supplies and an output does not belong to
+    /// exactly one of them ([`CosimDevice::supply`]).
     #[track_caller]
     pub fn new(devices: impl IntoIterator<Item = CosimDevice>) -> Self {
         let devices: Vec<CosimDevice> = devices.into_iter().collect();
@@ -94,6 +98,7 @@ impl DeviceBench {
                 "the bench has the device {:?} more than once",
                 device.name()
             );
+            device.supplies_of_outputs();
         }
         let mut pins = 0..;
         let nets: Vec<Vec<usize>> = devices
@@ -302,6 +307,7 @@ impl DeviceBench {
             bench: self.clone(),
             times: Vec::new(),
             volts: vec![Vec::new(); self.net_count],
+            supply_currents: self.supplies().map(|key| (key, Vec::new())).collect(),
             warnings: Vec::new(),
         };
         let mut pending = PendingTimes::default();
@@ -320,6 +326,9 @@ impl DeviceBench {
             };
             for (volts, &value) in result.volts.iter_mut().zip(&values) {
                 volts.push(value);
+            }
+            for (&(device, pin), amps) in &mut result.supply_currents {
+                amps.extend(session.output(device, pin, time).map(|(amps, _)| amps));
             }
             result.times.push(time);
             values.push(time);
@@ -359,6 +368,9 @@ impl DeviceBench {
         let mut loads = vec![NetLoad::default(); self.net_count];
         for (d, nets) in self.nets.iter().enumerate() {
             for (p, (&net, pin)) in nets.iter().zip(self.devices[d].pins()).enumerate() {
+                if pin.supply.is_some() {
+                    continue; // What the pin drives is its current.
+                }
                 let load = &mut loads[net];
                 if let Some((drive, enable)) = session.output(d, p, time) {
                     match (&pin.output, enable) {
@@ -427,6 +439,15 @@ impl DeviceBench {
         self.devices.iter().zip(&self.nets).flat_map(|(d, nets)| {
             let pins = d.pins().iter().zip(nets);
             pins.map(move |(pin, &net)| (d, pin, net))
+        })
+    }
+
+    /// The indices of the supplies: of the device and of the pin.
+    fn supplies(&self) -> impl Iterator<Item = (usize, usize)> {
+        self.devices.iter().enumerate().flat_map(|(d, device)| {
+            let pins = device.pins().iter().enumerate();
+            pins.filter(|(_, pin)| pin.supply.is_some())
+                .map(move |(p, _)| (d, p))
         })
     }
 
@@ -572,13 +593,15 @@ impl BenchIo<'_> {
     }
 }
 
-/// The voltages of the pins in a run of a [`DeviceBench`], and the warnings of its models.
+/// The voltages of the pins and the supply currents in a run of a [`DeviceBench`], and the warnings of its models.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchResult {
     bench: DeviceBench,
     times: Vec<f64>,
     /// For each net, its voltage at each of the times.
     volts: Vec<Vec<f64>>,
+    /// The current of each supply at each of the times, by the indices of the device and the pin.
+    supply_currents: BTreeMap<(usize, usize), Vec<f64>>,
     warnings: Vec<String>,
 }
 
@@ -603,11 +626,32 @@ impl BenchResult {
     /// ([`DeviceBench::run_until`]).
     #[track_caller]
     pub fn signal(&self, device: &str, pin: impl PinRef) -> Signal {
-        let volts = self.volts[self.bench.net(device, pin)].clone();
+        self.signal_of(&self.volts[self.bench.net(device, pin)])
+    }
+
+    /// The current the model sets for a supply
+    /// ([`DeviceIo::set_supply_current`](super::DeviceIo::set_supply_current)) over the run, in amperes, to
+    /// measure. The currents of the outputs are not in it, as there is no circuit they flow into: simulate
+    /// the circuit for the whole current.
+    ///
+    /// # Panics
+    /// If the pin is not a supply, and as [`BenchResult::signal`].
+    #[track_caller]
+    pub fn supply_current(&self, device: &str, pin: impl SupplyPinRef) -> Signal {
+        let key = self.bench.find(device, pin);
+        let Some(amps) = self.supply_currents.get(&key) else {
+            let pin = &self.bench.devices[key.0].pins()[key.1].name;
+            panic!("the pin {pin:?} of the device {device:?} is not a supply");
+        };
+        self.signal_of(amps)
+    }
+
+    #[track_caller]
+    fn signal_of(&self, values: &[f64]) -> Signal {
         assert!(
-            volts.len() > 1,
+            values.len() > 1,
             "the run ended at its first point, time 0: there is no signal to measure"
         );
-        Signal::new(self.times.clone(), volts).expect("finite values at increasing times")
+        Signal::new(self.times.clone(), values.to_vec()).expect("finite values at increasing times")
     }
 }

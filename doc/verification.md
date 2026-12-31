@@ -183,7 +183,9 @@ assert_eq!(unexpected, None);
 
 In a co-simulation, the warnings of the models follow those of ngspice, each with the device and the
 time: `the device "eeprom" at 1.2e-3 s: ...`. The same check finds them
-([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2).
+([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2). A device with a supply pin also gives one if
+the voltage of the supply does not fit the levels of its outputs
+([section 2.4](cosimulation.md#24-the-current-from-the-supply)).
 
 **Switches in `ac` and `noise`.** ngspice takes every switch (`S` and `W` elements) as open in the
 small-signal analyses `ac`, `noise`, `pz` and `sp`, also one that is closed at the operating point, so
