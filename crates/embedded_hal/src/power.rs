@@ -580,12 +580,21 @@ impl<T: PartialEq> ModeCharges<T> {
 impl<T: fmt::Debug> ModeCharges<T> {
     /// The modes with less than 80 % of the charge of their own current, as text: the current is probably not
     /// that into the supply pin, or has the wrong sign. It can also be right, if the supply was off or
-    /// the mode was hardly longer than the transition of the pin.
+    /// the mode was hardly longer than the transition of the pin. A lack too small to matter for the total is left
+    /// out, as is everything if no mode has a current of its own.
     pub fn warnings(&self) -> Vec<String> {
         /// A mode of a few transitions loses some of its charge to the next one.
         const LEAST: f64 = 0.8;
+        /// The least lack that counts, as a fraction of the own charge of all the modes: the current of a
+        /// mode of 0 A can be slightly negative from the rounding of the simulator.
+        const LEAST_LACK: f64 = 1e-4;
+        let own_total: f64 = self.charges.iter().map(|of_mode| of_mode.own_charge).sum();
         (self.charges.iter())
-            .filter(|of_mode| of_mode.charge < LEAST * of_mode.own_charge)
+            .filter(|of_mode| {
+                own_total > 0.0
+                    && of_mode.charge < LEAST * of_mode.own_charge
+                    && of_mode.own_charge - of_mode.charge > LEAST_LACK * own_total
+            })
             .map(|of_mode| {
                 format!(
                     "the charge in the power mode {:?} is {:.3e} C, but its own current gives {:.3e} C: \
@@ -619,5 +628,40 @@ impl<T: fmt::Debug> fmt::Display for ModeCharges<T> {
             write!(f, "\nwarning: {warning}")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 10 ms in "run" with the current `run`, then 10 ms in "off" of 0 A, and a signal of `amps` in them.
+    fn warnings(run: f64, amps: [f64; 2]) -> Vec<String> {
+        let log = PowerLog {
+            entries: vec![(0.0, "run"), (10e-3, "off")],
+            amps: vec![run, 0.0],
+            end: 20e-3,
+        };
+        let [a, b] = amps;
+        let current = Signal::new(vec![0.0, 10e-3, 10.001e-3, 20e-3], vec![a, a, b, b]).unwrap();
+        log.charge_by_mode(&current).unwrap().warnings()
+    }
+
+    #[test]
+    fn test_warnings_of_a_mode_without_current() {
+        assert_eq!(warnings(20e-3, [20e-3, -1e-15]), [""; 0]);
+        assert_eq!(warnings(0.0, [-1e-15, -1e-15]), [""; 0]);
+        // The current of a battery that is charged in the mode.
+        let wrong = warnings(20e-3, [20e-3, -5e-3]);
+        assert!(
+            matches!(&wrong[..], [warning] if warning.contains("mode \"off\"")),
+            "{wrong:?}"
+        );
+        // The wrong sign.
+        let wrong = warnings(20e-3, [-20e-3, 1e-15]);
+        assert!(
+            matches!(&wrong[..], [warning] if warning.contains("mode \"run\"")),
+            "{wrong:?}"
+        );
     }
 }

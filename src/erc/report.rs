@@ -68,8 +68,9 @@ pub struct ErcReport {
     /// The reported violations, errors and warnings alike.
     pub violations: Vec<ErcViolation>,
     /// The allowances ([`CircuitBuilder::erc_allow`], [`CircuitBuilder::erc_allow_pin`] and
-    /// [`CircuitBuilder::allow_board_names`]) that excluded nothing. They are not violations, and `Display` leaves them out: a subcircuit may
-    /// need an allowance only when it is checked alone, or only on the board.
+    /// [`CircuitBuilder::allow_board_names`]) that excluded nothing. They are not violations, and
+    /// `Display` leaves them out: a subcircuit may need an allowance only when it is checked alone, or
+    /// only on the board.
     ///
     /// [`CircuitBuilder::erc_allow`]: crate::circuit::CircuitBuilder::erc_allow
     /// [`CircuitBuilder::erc_allow_pin`]: crate::circuit::CircuitBuilder::erc_allow_pin

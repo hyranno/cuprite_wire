@@ -23,7 +23,8 @@ pub(crate) struct Sig(pub(crate) f64);
 impl fmt::Display for Sig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let digits = f.precision().unwrap_or(4);
-        let x = self.0;
+        // No sign for -0.
+        let x = self.0 + 0.0;
         let magnitude = if x == 0.0 {
             0
         } else {
