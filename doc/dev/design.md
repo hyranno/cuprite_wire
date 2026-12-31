@@ -532,6 +532,26 @@ by the mode of the firmware.
 - **Outside a step nothing changes** (`State::running`). The future of a firmware is dropped after the run or at the
   next power-on, and the guard of a `during` in progress would end the mode in the log.
 
+### 3.11 Power budget
+
+`PowerBudget` (`src/spice/power.rs`, [`verification.md`](../verification.md#9-power-budget) section 9) shares the
+measurement of the power with the stress check (`element_power` in `src/spice/stress.rs`).
+
+- **A type of its own, not a part of `StressCheck`**: that compares rated parts with limits, this divides the power
+  among all the parts.
+- **`measure_power` is an option of the conversion**, as the sources at the terminals have to be in the netlist. They are
+  not there by default: they would change every netlist and slow the simulation. Forgetting it is an error
+  only if a part needs it.
+- **Every part is measured, the capacitors and sources too.** The powers of all the elements of a circuit add up to 0 at
+  every point, so the rest is the power of the elements that cannot be measured, not a guess. The energy stored in
+  `C` and `L` elements is kept apart from the dissipation, as the two mean different mistakes of the test.
+- **What supplies is found by the sign of the average**, not by the kind of part: a source can be a load, and a model
+  without a supply current delivers power. The latter is the warning `Delivers`, as it makes the current
+  of the battery too low without a trace in the balance.
+- **`charge_by_mode` cannot tell a wrong current for certain.** It compares the charge of each mode with that of the
+  mode's own current, a lower bound at the supply pin. It is a warning and not an error, since a supply that is off or a
+  mode of a few transitions is below it too.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with

@@ -60,6 +60,12 @@ break the API).
   an enum of the test (`Run`, `DeepSleep`). `PowerModes::during` runs a wait in a mode and goes back to the one
   before, `enter` changes it, and `log` has the time in each. The currents of several loads on a pin add up. A mode
   left at the time it was entered, whose charge would be missing, gives a warning (`allow_instant_modes` silences it).
+- `spice::power::PowerBudget` divides the power of the supplies among the parts: the average current of a battery
+  (`report.supply(&battery)`), the power and the share of a part or a subcircuit, and a table of all of them. It warns if
+  the window stores energy, if a part that is no source delivers power, or if power is not accounted for. It takes a
+  netlist made with the new `SpiceOptions::measure_power`. `battery_life_hours` and `SupplyPower::average_current_every`
+  estimate the life of a battery, also for a period too long to simulate.
+- `PowerLog::charge_by_mode` of `cuprite_wire_embedded_hal` divides the current into a supply pin among the power modes.
 
 ### Changed
 

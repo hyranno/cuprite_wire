@@ -150,6 +150,19 @@ pub enum ProbeError {
         /// The elements of the netlist: each element name with the instance path of its part.
         candidates: Vec<(String, String)>,
     },
+    /// The netlist has no simulated part at this instance path, for a power budget.
+    UnknownPart {
+        /// The instance path asked for.
+        name: String,
+        /// The instance paths of the simulated parts.
+        candidates: Vec<String>,
+    },
+    /// The power of transistors, switches or subcircuits cannot be measured, as the netlist was made without
+    /// [`SpiceOptions::measure_power`](crate::spice::SpiceOptions::measure_power).
+    PowerNotMeasured {
+        /// The instance paths of the parts.
+        parts: Vec<String>,
+    },
 }
 
 /// Writes the candidates of an unknown source.
@@ -247,6 +260,17 @@ impl fmt::Display for ProbeError {
                 )?;
                 write_candidates(f, "element", candidates)
             }
+            ProbeError::UnknownPart { name, candidates } => write!(
+                f,
+                "no simulated part at the instance path {name:?}; the simulated parts are {}",
+                candidates.join(", ")
+            ),
+            ProbeError::PowerNotMeasured { parts } => write!(
+                f,
+                "the netlist does not measure the power of {}: make it with \
+                 `to_spice_with(&SpiceOptions::new().measure_power())`",
+                parts.join(", ")
+            ),
         }
     }
 }

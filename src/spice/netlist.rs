@@ -63,6 +63,8 @@ pub struct SpiceOptions {
     /// Whether to leave out the parts without SPICE information
     /// ([`SpiceOptions::exclude_unsupported`]).
     pub exclude_unsupported: bool,
+    /// Whether the power of every part can be measured ([`SpiceOptions::measure_power`]).
+    pub measure_power: bool,
 }
 
 impl SpiceOptions {
@@ -91,6 +93,15 @@ impl SpiceOptions {
     #[must_use]
     pub fn exclude_unsupported(mut self) -> Self {
         self.exclude_unsupported = true;
+        self
+    }
+
+    /// Puts a 0 V source in series with each pin of the transistors, switches and subcircuits, also of
+    /// those without a rating, for a [`PowerBudget`](crate::spice::power::PowerBudget): their power
+    /// is measured there. The sources do not change the simulation, but make it slower.
+    #[must_use]
+    pub fn measure_power(mut self) -> Self {
+        self.measure_power = true;
         self
     }
 
@@ -144,7 +155,7 @@ pub struct SpiceNetlist {
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
 
-/// A component with elements, for the stress check.
+/// A component with elements, for the stress check and the power budget.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SimulatedPart {
     pub(crate) instance: String,
@@ -331,17 +342,16 @@ struct Conversion<'a> {
 
 impl<'a> Conversion<'a> {
     /// Checks `component` and adds its elements, unless it has none or cannot be exported. `net`
-    /// is the index of the net of a pin, and `alone` whether the pin is the only one on it. With
-    /// `exclude_unsupported`, one without SPICE information is left out.
+    /// is the index of the net of a pin, and `alone` whether the pin is the only one on it.
     fn add_component(
         &mut self,
         component: &'a Component,
         net: impl Fn(&str) -> usize,
         alone: impl Fn(&str) -> bool,
-        exclude_unsupported: bool,
+        options: &SpiceOptions,
     ) {
         let info = component.part.spice();
-        if info.is_none() && exclude_unsupported {
+        if info.is_none() && options.exclude_unsupported {
             self.excluded.push(ExcludedPart {
                 instance: component.instance_path(),
                 ref_name: component.ref_name.clone(),
@@ -389,7 +399,8 @@ impl<'a> Conversion<'a> {
                 .collect(),
             lines: self.lines.len()..self.lines.len() + elements.len(),
         });
-        self.add_lines(component, &elements, ratings.needs_current(), net);
+        let measured = ratings.needs_current() || options.measure_power;
+        self.add_lines(component, &elements, measured, net);
     }
 
     /// Adds `component` with its `ratings` for the stress check, before the lines of its
@@ -468,7 +479,7 @@ impl<'a> Conversion<'a> {
     }
 
     /// Adds the lines of the `elements` of `component` and their models. With `measured`, the
-    /// stress check needs the currents of the elements.
+    /// stress check or the power budget needs the currents of the elements.
     fn add_lines(
         &mut self,
         component: &'a Component,
@@ -696,7 +707,7 @@ impl Netlist {
                     .expect("every pin of a component belongs to a net")
             };
             let alone = |pin_id: &str| self.nets[net(pin_id)].nodes.len() == 1;
-            conversion.add_component(component, net, alone, options.exclude_unsupported);
+            conversion.add_component(component, net, alone, options);
         }
         conversion
     }

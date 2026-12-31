@@ -1,6 +1,6 @@
 //! 0 V sources in series with the terminals of an element, which measure its currents.
 //!
-//! The stress check needs the power and the current of transistors and subcircuits. A subcircuit
+//! The stress check and the power budget need the power and the current of transistors and subcircuits. A subcircuit
 //! has no device parameters, and those of some transistor models are wrong while they switch, so
 //! the netlist measures at the terminals instead (see section 6.7 of
 //! [SPICE Netlist Format](https://github.com/hyranno/cuprite_wire/blob/main/doc/dev/spice_netlist_format.md)).

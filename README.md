@@ -136,7 +136,7 @@ program or shim with this note.
 | [`doc/ibis_part_macro.md`](doc/ibis_part_macro.md) | the pins of IBIS models, checked at compile time |
 | [`doc/vendor_models.md`](doc/vendor_models.md) | SPICE and IBIS models that may not be redistributed: sharing and publishing parts that use them, getting the models (`cargo-cuprite`) |
 | [`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md) | test benches and simulation with ngspice |
-| [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences |
+| [`doc/verification.md`](doc/verification.md) | verifying a circuit in tests: measuring waveforms (also their distortion) and frequency responses, noise; standard values (E series); tolerances, corners and Monte Carlo, limits of several metrics; ratings and stress; netlist snapshots and their differences; the power budget of a board and the life of its battery |
 | [`doc/ibis.md`](doc/ibis.md) | I/O buffers from IBIS models, signal integrity |
 | [`doc/cosimulation.md`](doc/cosimulation.md) | co-simulation with Rust models of microcontrollers, firmware written with `embedded-hal`, and Verilog designs (Verilator) |
 | [`doc/web.md`](doc/web.md) | co-simulation in a browser (`cuprite_wire_web`) |
