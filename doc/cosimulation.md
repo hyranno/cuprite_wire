@@ -433,6 +433,7 @@ ones):
 | [`spi_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/spi_adc_dac_firmware.rs) | a periodic task reading a delta-sigma ADC and writing a DAC on an SPI bus |
 | [`async_adc_dac_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/async_adc_dac_firmware.rs) | the same as async tasks: waits for the ADC's data-ready line, joined with a heartbeat LED |
 | [`i2c_eeprom_firmware`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/i2c_eeprom_firmware.rs) | async: keeps a setting in an I2C EEPROM across two power-ons (transient analyses), and a power loss at many moments without a circuit (4.4) |
+| [`sleep_power_budget`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/sleep_power_budget.rs) | async: a node that sleeps, with the average current of its cell by part and by mode, and the life of the cell (4.6) |
 
 ```rust
 use cuprite_wire_embedded_hal::{Board, Firmware};
@@ -980,6 +981,13 @@ let asleep = power.log().time_in(&Mode::DeepSleep);
 - The modes set the whole current of the device itself on the pin. That of an LED or a line comes on top (section
   2.4). For a chip on a bus, give its device a supply pin, and set the current in its model with
   `io.set_supply_current`.
+- **The charge in each mode**: `power.log().charge_by_mode(&current)?` divides a current of the same analysis among the
+  modes (`get(&Mode::Run)`, `total()`, `Display`). Give it the current into the **supply pin**, from an `Ammeter` between
+  the pin and its decoupling capacitors, not that of the battery: the capacitors deliver much of the current of a short
+  `Run`, and are charged again in the sleep. `warnings()` of the result tells if a mode has much less charge than
+  its own current gives.
+- The parts that take the current of the battery, and its life, are in a power budget
+  ([`verification.md`](verification.md#9-power-budget) section 9).
 - `power.log()` has the times at which the modes were entered in the last transient analysis, and the time spent
   in each. Each power-on starts in the initial mode. Entering a mode before the run is a panic.
 - A `match` without a wildcard makes a mode added later without a current a compile error.

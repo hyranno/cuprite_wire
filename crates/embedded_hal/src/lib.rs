@@ -42,7 +42,7 @@ pub use asynch::{AsyncFirmware, Delay};
 #[cfg(all(feature = "blocking", not(target_family = "wasm")))]
 pub use blocking::{Blocking, BlockingDelay, BlockingTask};
 pub use i2c::{I2cBusHandle, I2cChip};
-pub use power::{PowerLog, PowerModes};
+pub use power::{ModeCharge, ModeCharges, PowerLog, PowerModes};
 pub use spi::{SpiChip, SpiDeviceHandle, full_duplex};
 
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built

@@ -18,6 +18,7 @@ mod model;
 pub mod netlist;
 pub mod options;
 pub mod part;
+pub mod power;
 mod retry;
 mod run_limit;
 #[cfg(feature = "shared-ngspice")]

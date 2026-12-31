@@ -324,3 +324,86 @@ fn test_enter_before_the_run() {
 fn test_negative_current() {
     Board::new().power_modes(Mcu::VDD, Mode::Run, |_| -1.0);
 }
+
+/// The charge of each mode is that of the current into the supply pin; that of the battery behind a
+/// capacitor gives a warning, and one of another time is an error.
+#[test]
+fn test_charge_by_mode() {
+    let mut c = CircuitBuilder::new();
+    let battery = c.instantiate_part(IndependentSource::voltage(3.0));
+    let esr = c.instantiate_part(Resistor0603::new("50"));
+    let cap = c.instantiate_part(Capacitor0603::new("1m"));
+    let meter = c.instantiate_part(Ammeter);
+    let mcu = c.instantiate_part(mcu().device("mcu"));
+    c.connect(battery.p, esr.p1);
+    c.connect(esr.p2, cap.p1);
+    c.connect(esr.p2, meter.p);
+    c.connect(meter.n, mcu.vdd);
+    c.label(battery.n, NetLabel::global("GND"));
+    c.label(cap.p2, NetLabel::global("GND"));
+    c.label(mcu.gnd, NetLabel::global("GND"));
+    let deck = c
+        .build(&())
+        .to_netlist()
+        .unwrap()
+        .to_spice()
+        .unwrap()
+        .deck();
+    let (pin, from_battery) = (
+        deck.current(&meter).unwrap(),
+        deck.current(&battery).unwrap(),
+    );
+    let tran = Tran::new(1e-3, 0.2).probes([pin.clone(), from_battery.clone()]);
+    let board = Board::new();
+    let power = modes(&board);
+    let delay = board.delay();
+    let mut firmware = AsyncFirmware::new(&board, || duty_cycle(power.clone(), delay.clone()));
+    let models = DeviceModels::new().with("mcu", &mut firmware);
+    let sim = deck.analysis(&tran).run_with(models).unwrap();
+    let result = sim.result(&tran).unwrap();
+    let (pin, from_battery) = (
+        result.signal(&pin).unwrap(),
+        result.signal(&from_battery).unwrap(),
+    );
+
+    let log = power.log();
+    let charges = log.charge_by_mode(&pin).unwrap();
+    let close = |a: f64, b: f64| (a / b - 1.0).abs() < 5e-3;
+    let run = charges.get(&Mode::Run).unwrap();
+    assert!(
+        close(run.time, 20e-3) && close(run.charge, 400e-6),
+        "{charges}"
+    );
+    let sleep = charges.get(&Mode::DeepSleep).unwrap();
+    // The two falls of the current, 1 us each, are in the sleep.
+    assert!(close(sleep.charge, 1.8e-6 + 20e-9), "{charges}");
+    assert!(close(charges.total(), pin.integral()), "{charges}");
+    assert!(charges.get(&Mode::Sleep).is_none());
+    assert!(charges.warnings().is_empty(), "{charges}");
+
+    // Only the time in the window counts.
+    let part = log
+        .charge_by_mode(&pin.window(5e-3..50e-3).unwrap())
+        .unwrap();
+    assert!(
+        close(part.get(&Mode::Run).unwrap().charge, 100e-6),
+        "{part}"
+    );
+
+    let delivered = cuprite_wire::spice::measure::Signal::new(
+        from_battery.scale().to_vec(),
+        from_battery.values().iter().map(|amps| -amps).collect(),
+    )
+    .unwrap();
+    for wrong in [&delivered, &from_battery] {
+        let warnings = log.charge_by_mode(wrong).unwrap().warnings();
+        assert!(
+            warnings.iter().any(|w| w.contains("mode Run")),
+            "{warnings:?}"
+        );
+    }
+
+    let later = cuprite_wire::spice::measure::Signal::new(vec![1.0, 2.0], vec![0.0, 0.0]).unwrap();
+    let error = log.charge_by_mode(&later).unwrap_err().to_string();
+    assert!(error.contains("no time in common"), "{error}");
+}

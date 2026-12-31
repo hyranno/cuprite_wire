@@ -2,7 +2,11 @@
 
 use std::{cell::RefCell, fmt, future::Future, rc::Rc};
 
-use cuprite_wire::spice::cosim::{DeviceIo, SupplyPinRef};
+use cuprite_wire::spice::{
+    SimulationError,
+    cosim::{DeviceIo, SupplyPinRef},
+    measure::Signal,
+};
 
 use crate::{Board, Handle, Pin};
 
@@ -386,6 +390,9 @@ impl<T: Clone + PartialEq + fmt::Debug> PowerModes<T> {
                 .iter()
                 .map(|&(time, mode)| (time, values[mode].clone()))
                 .collect(),
+            amps: (load.log.iter())
+                .map(|&(_, mode)| load.modes[mode].amps)
+                .collect(),
             end: time,
         })
     }
@@ -454,6 +461,8 @@ impl Drop for During<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PowerLog<T> {
     entries: Vec<(f64, T)>,
+    /// The current of the mode of each entry.
+    amps: Vec<f64>,
     end: f64,
 }
 
@@ -475,5 +484,140 @@ impl<T: PartialEq> PowerLog<T> {
             .filter(|((_, entered), _)| entered == mode)
             .map(|((start, _), end)| end - start)
             .sum()
+    }
+}
+
+impl<T: Clone + PartialEq + fmt::Debug> PowerLog<T> {
+    /// The charge that `current` delivers in each mode, in the order they were first entered.
+    ///
+    /// `current` is the current into **the supply pin of the device**, in the same analysis: put an
+    /// [`Ammeter`](cuprite_wire::spice::Ammeter) in series with the pin, on the side of the device from its
+    /// decoupling capacitors. The current of the battery cannot be divided among the modes, as the
+    /// capacitors deliver the current of a short `Run`, and the battery charges them in the sleep after it.
+    /// If a mode has much less charge than its own current gives, [`ModeCharges::warnings`] says so.
+    ///
+    /// Of a [`Signal::window`], only the time within it counts. The current has that of the outputs and of the
+    /// other loads on the pin in it.
+    ///
+    /// # Errors
+    /// [`SimulationError::Analysis`] if the signal and the log have no time in common.
+    pub fn charge_by_mode(&self, current: &Signal) -> Result<ModeCharges<T>, SimulationError> {
+        let ends = self.entries.iter().skip(1).map(|&(time, _)| time);
+        let mut charges: Vec<ModeCharge<T>> = Vec::new();
+        let entries = self.entries.iter().zip(&self.amps);
+        for (((start, mode), amps), end) in entries.zip(ends.chain([self.end])) {
+            let (start, end) = (start.max(current.start()), end.min(current.end()));
+            if start >= end {
+                continue;
+            }
+            let charge = current.window(start..end)?.integral();
+            let known = charges.iter().position(|of_mode| of_mode.mode == *mode);
+            let index = known.unwrap_or_else(|| {
+                charges.push(ModeCharge {
+                    mode: mode.clone(),
+                    time: 0.0,
+                    charge: 0.0,
+                    own_charge: 0.0,
+                });
+                charges.len() - 1
+            });
+            let of_mode = &mut charges[index];
+            of_mode.time += end - start;
+            of_mode.charge += charge;
+            of_mode.own_charge += amps * (end - start);
+        }
+        if charges.is_empty() {
+            return Err(SimulationError::Analysis(format!(
+                "the current from {} s to {} s has no time in common with the log of the power modes: \
+                 take both from the same transient analysis",
+                current.start(),
+                current.end()
+            )));
+        }
+        Ok(ModeCharges { charges })
+    }
+}
+
+/// The charge delivered in a mode ([`PowerLog::charge_by_mode`]).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ModeCharge<T> {
+    /// The mode.
+    pub mode: T,
+    /// The time spent in it, in seconds.
+    pub time: f64,
+    /// The charge, in coulombs.
+    pub charge: f64,
+    /// The part of it that is the current of the mode given to [`Board::power_modes`], in coulombs.
+    pub own_charge: f64,
+}
+
+/// The charge delivered in each mode ([`PowerLog::charge_by_mode`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModeCharges<T> {
+    charges: Vec<ModeCharge<T>>,
+}
+
+impl<T> ModeCharges<T> {
+    /// The charge in each mode, in the order they were first entered.
+    pub fn iter(&self) -> impl Iterator<Item = &ModeCharge<T>> {
+        self.charges.iter()
+    }
+
+    /// The charge in all the modes together, in coulombs.
+    pub fn total(&self) -> f64 {
+        self.charges.iter().map(|of_mode| of_mode.charge).sum()
+    }
+}
+
+impl<T: PartialEq> ModeCharges<T> {
+    /// The charge in `mode`; `None` if no time was spent in it.
+    pub fn get(&self, mode: &T) -> Option<&ModeCharge<T>> {
+        self.charges.iter().find(|of_mode| of_mode.mode == *mode)
+    }
+}
+
+impl<T: fmt::Debug> ModeCharges<T> {
+    /// The modes with less than 80 % of the charge of their own current, as text: the current is probably not
+    /// that into the supply pin, or has the wrong sign. It can also be right, if the supply was off or
+    /// the mode was hardly longer than the transition of the pin.
+    pub fn warnings(&self) -> Vec<String> {
+        /// A mode of a few transitions loses some of its charge to the next one.
+        const LEAST: f64 = 0.8;
+        (self.charges.iter())
+            .filter(|of_mode| of_mode.charge < LEAST * of_mode.own_charge)
+            .map(|of_mode| {
+                format!(
+                    "the charge in the power mode {:?} is {:.3e} C, but its own current gives {:.3e} C: \
+                     give `charge_by_mode` the current into the supply pin of the device, not that of the \
+                     battery, which the decoupling capacitors smooth",
+                    of_mode.mode, of_mode.charge, of_mode.own_charge
+                )
+            })
+            .collect()
+    }
+}
+
+impl<T: fmt::Debug> fmt::Display for ModeCharges<T> {
+    /// A line for each mode, and the warnings.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let total = self.total();
+        write!(f, "charge by mode: {total:.4e} C")?;
+        for of_mode in &self.charges {
+            let percent = if total == 0.0 {
+                0.0
+            } else {
+                of_mode.charge / total * 100.0
+            };
+            write!(
+                f,
+                "\n{:.4e} C {percent:>6.1} %  {:?}, {:.4e} s",
+                of_mode.charge, of_mode.mode, of_mode.time
+            )?;
+        }
+        for warning in self.warnings() {
+            write!(f, "\nwarning: {warning}")?;
+        }
+        Ok(())
     }
 }

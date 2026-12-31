@@ -5,8 +5,8 @@ responses and noise that simulations give and assert on the measurements (sectio
 choose the standard values of parts (section 4), how to give parts tolerances and simulate the
 circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them,
 compare the results with the limits of a specification and run other lists of cases (section 6), how
-to check that no part is stressed beyond its ratings (section 7), and how to review the changes of a
-netlist with snapshots (section 8). The simulations build on test benches and the typed analyses of
+to check that no part is stressed beyond its ratings (section 7), how to review the changes of a
+netlist with snapshots (section 8), and how to find what takes the power of a board (section 9). The simulations build on test benches and the typed analyses of
 [Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
 
 These tests check the circuit, not its layout: the parasitics of traces, coupling between parts and
@@ -1220,3 +1220,83 @@ fails there; the check itself still works, and the message is in its log.
 The example `sensor_frontend` commits its snapshot as
 [`examples/sensor_frontend/board.snapshot`](https://github.com/hyranno/cuprite_wire/blob/main/examples/sensor_frontend/board.snapshot)
 (the test `board_snapshot`).
+
+## 9. Power budget
+
+For a board on a battery, `PowerBudget` tells the average current of the supplies, and the parts that take it:
+
+```rust
+use cuprite_wire::spice::{SpiceOptions, analysis::Tran, power::{PowerBudget, battery_life_hours}};
+
+let deck = netlist.to_spice_with(&SpiceOptions::new().measure_power())?.deck();
+let budget = PowerBudget::new(deck.netlist())?.window(1.0..2.0); // the second period of 1 s
+let tran = Tran::new(1e-3, 2.0).probes(budget.probes());
+let report = budget.report(&deck.analysis(&tran).run()?.result(&tran)?)?;
+assert!(report.warnings().is_empty(), "{report}");
+
+let average = report.supply(&battery)?.average_current;
+assert!(battery_life_hours(0.8 * 0.22, average) > 24.0 * 30.0, "{report}");
+assert!(report.part(&divider)?.share < 0.05, "{report}");
+assert!(report.subcircuit("/sensor")?.average < 50e-6, "{report}");
+println!("{report}");
+```
+
+```text
+power: 0.00157 W supplied on average from 0.1 s to 0.2 s
+supplies:
+    0.00157 W  100.0 %  V1 (/cell), 4.242e-4 A
+parts:
+   0.001213 W   77.3 %  U1 (/mcu)
+   2.886e-4 W   18.4 %  B1 (/ldo)
+   3.423e-5 W    2.2 %  R1 (/sense/top)
+   3.423e-5 W    2.2 %  R2 (/sense/bottom)
+          0 W    0.0 %  2 parts below 0.1 % each
+balance:
+ -8.275e-11 W   -0.0 %  stored in capacitors and inductors
+  2.506e-15 W    0.0 %  not accounted for
+```
+
+The currents of the ICs have to be in the simulation: the models of the manufacturers often have the quiescent
+current, simple ones do not. For a co-simulated microcontroller give its device a supply pin, and its current in
+each mode ([`cosimulation.md`](cosimulation.md#46-the-current-in-each-power-mode) section 4.6). The example
+[`sleep_power_budget`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/sleep_power_budget.rs)
+is the board of the table above.
+
+| Item | Meaning |
+|---|---|
+| `SpiceOptions::measure_power()` | measures the transistors, switches and subcircuits at their pins, with 0 V sources as for the ratings (section 7.1). `PowerBudget::new` fails if a circuit with such parts is made without it |
+| `window(range)` | the time to average over: whole periods after the start-up |
+| `tolerance(fraction)` | the fraction of the supplied power from which there are warnings (0.05 by default) |
+| `allow_delivery(part)` | a part that is a supply although it is no source of SPICE, such as a model of a battery |
+| `supply(&source)`, `supplies()` | `SupplyPower` of a voltage source: `average_current`, `average_power`, `charge` and `duration` of the window |
+| `part(&part)`, `parts()` | `PartPower`: `average` (negative if the part delivers power), `share` of the supplied power, `stored`, `measured` |
+| `subcircuit(path)` | the sum over the parts in a subcircuit instance |
+| `supplied()`, `stored()`, `unaccounted()` | the balance |
+| `warnings()` | what may be wrong with the numbers; also at the end of the `Display` |
+
+The warnings are found by comparing what the supplies deliver with what the parts take:
+
+- `Stored`: the capacitors and inductors store or release more than 5 %. The window has the start-up in it, or is
+  not a whole number of periods.
+- `Delivers`: a part that is no source delivers power, such as an op-amp whose simple model drives its output from
+  nowhere, or a co-simulated device without a supply pin. The real part takes this from the supply, so the
+  current of the battery is too low.
+- `Unaccounted`: the rest. ngspice does not tell the power of transmission lines (`T`) and XSPICE code models (`A`);
+  the report lists such parts.
+
+Sources of the test bench that deliver power, such as a signal generator, count as supplies in `supplied()` and in
+the shares. A battery that is charged is among the parts.
+
+**A long period** needs no long simulation. Simulate one wake-up until the capacitors are charged again, and take the
+current of the sleep from a window in which nothing else happens:
+
+```rust
+let awake = budget.clone().window(1.0..1.5).report(&result)?;
+let asleep = budget.window(1.9..2.0).report(&result)?;
+let sleep_amps = asleep.supply(&battery)?.average_current;
+let average = awake.supply(&battery)?.average_current_every(3600.0, sleep_amps); // once an hour
+```
+
+`battery_life_hours(capacity_ah, amps)` is the capacity divided by the current. The self-discharge, and the capacity
+lost to the cold, to pulses of current and to the voltage at which the board stops, are not in it: give it the
+capacity that is left.

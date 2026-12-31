@@ -68,6 +68,11 @@ test = true
 required-features = ["async"]
 
 [[example]]
+name = "sleep_power_budget"
+test = true
+required-features = ["async"]
+
+[[example]]
 name = "i2c_eeprom_firmware"
 test = true
 required-features = ["async"]

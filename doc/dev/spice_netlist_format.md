@@ -665,6 +665,9 @@ Verified with ngspice 44.2:
   wrdata m.txt v(d) v(g) i(vd) i(vgs) @m1[p]
   .endc
   ```
+- The current from the first node to the second is `@x[i]` for `B`, `E`, `F`, `G`, `H`, `W`, `C` and `L`, and `@i1[current]`
+  for `I`; times the voltage between the nodes it is the power the element takes. For an `I` source with a waveform
+  (`I2 0 c PULSE(0 1m 1u 1n 1n 1 2)`), `@i2[c]` is the DC value and `@i2[p]` is 0. A `B` element has no `p`.
 - A 0 V source in series with a terminal does not change the waveforms, also with `rshunt`, except
   for a `tran` with `uic`: it starts the capacitances of a device from the `.ic` of its own nodes,
   so those behind the source start from 0 V. With an `.ic` on both nodes the result is the same to
