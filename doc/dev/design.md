@@ -535,7 +535,7 @@ by the mode of the firmware.
 ### 3.11 Power budget
 
 `PowerBudget` (`src/spice/power.rs`, [`verification.md`](../verification.md#9-power-budget) section 9) shares the
-measurement of the power with the stress check (`element_power` in `src/spice/stress.rs`).
+measurement of the power with the stress check (`src/spice/element_power.rs`).
 
 - **A type of its own, not a part of `StressCheck`**: that compares rated parts with limits, this divides the power
   among all the parts.
