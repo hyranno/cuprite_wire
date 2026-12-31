@@ -26,13 +26,14 @@ use crate::{
         model, spice_path,
         stress::{Ratings, check_ratings},
         terminals::{self, Names, Terminal},
-        variation::{Parameter, Tolerance, Toleranced, Variation},
+        variation::{Matching, Parameter, Tolerance, Toleranced, Variation},
     },
     trace::Trace,
     uncompared::Uncompared,
 };
 
 mod circuit_nodes;
+mod matching;
 mod models;
 mod node_name;
 mod series;
@@ -143,6 +144,8 @@ pub struct SpiceNetlist {
     instances: Arc<BTreeMap<String, Vec<String>>>,
     /// The values with a tolerance, sorted by the instance path.
     tolerances: Vec<TolerancedValue>,
+    /// What [`SpiceNetlist::with_matching`] added.
+    matchings: Vec<Matching>,
     /// The components with elements, sorted by the instance path.
     parts: Vec<SimulatedPart>,
     /// The warnings of the conversion ([`SpiceNetlist::warnings`]).
@@ -655,6 +658,7 @@ impl Netlist {
                 nodes,
                 instances: Arc::new(instances),
                 tolerances,
+                matchings: Vec::new(),
                 parts,
                 warnings,
                 excluded,
@@ -1183,7 +1187,8 @@ impl SpiceNetlist {
 
     /// The netlist with only the tolerances `keep` is true for; the other values stay nominal in
     /// the [`Samples`](crate::spice::variation::Samples) made from it. This leaves out the parts of
-    /// a test bench, or looks at one block. The elements are unchanged.
+    /// a test bench, or looks at one block. The elements are unchanged. Values that match
+    /// ([`SpiceNetlist::with_matching`]) still do.
     ///
     /// ```
     /// # use cuprite_wire::spice::{SpiceNetlist, variation::Samples};

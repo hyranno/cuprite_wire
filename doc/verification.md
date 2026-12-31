@@ -568,6 +568,7 @@ let deck = netlist.vary(&corner).deck();
 | `PartExt::with_param_tolerance(name, t)` | a tolerance on the parameter `name=value` of the elements (case-insensitively), e.g. one set by `with_spice_params`, or else of their `.model` |
 | `SpicePartInfo::with_tolerance(t)`, `with_param_tolerance` | a tolerance given by a part type to all its instances; `PartExt` replaces it per instance |
 | `SpiceNetlist::tolerances()` | the values with a tolerance (`Toleranced`: `instance`, `parameter`, `tolerance`), sorted by the instance path |
+| `SpiceNetlist::with_matching(matching, values)` | the netlist with values that move together over their tolerance and differ only by `matching` (section 5.4) |
 | `SpiceNetlist::vary(&variation)` | the netlist with each value changed by its `Adjustment` in the `Variation` (keyed by instance path and `Parameter`), the others nominal. A number is a factor, `Adjustment::Offset(x)` adds `x` |
 
 The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
@@ -679,6 +680,42 @@ A part that is not there, a value or parameter that the part does not have (the 
 can be changed), and 0 or a negative number for an `R`, `C` or `L` element are errors (`ChangeError`). For a
 source with a waveform, only the DC value changes (section 5.2), which is a warning
 (`ChangeNotInTransient`). The circuit, its netlist for KiCad and the ratings of the part stay as they were.
+
+### 5.4 Values that move together
+
+The resistors of a network, or two devices in one package, are each within 1 % but much closer to each other.
+Varied independently, they make a result that depends on their ratio look far worse than it is. Give the parts the
+tolerance of the datasheet as before, and say how well they match with `with_matching`:
+
+```rust
+// Four resistors of a network: 1 %, with ratios within 0.05 %.
+let netlist = netlist.with_matching(Tolerance::percent(0.025), [&r1, &r2, &r3, &r4])?;
+// In each instance of a subcircuit, by the instance paths.
+let netlist = netlist
+    .with_matching(Tolerance::percent(0.025), ["/left/r1", "/left/r2"])?
+    .with_matching(Tolerance::percent(0.025), ["/right/r1", "/right/r2"])?;
+```
+
+Each value is then the nominal one × (1 + a deviation within the tolerance, the same for all) × (1 + a deviation within
+the matching, of its own). For absolute tolerances (section 5.1) the deviations are added.
+
+- **The matching is the deviation of one value, half of the one between two.** A ratio within ±0.05 % is a
+  matching of ±0.025 %. Giving the number of the datasheet as it is errs on the strict side, and so does leaving out
+  `with_matching`.
+- The common-mode rejection of a difference amplifier of gain 1 with four resistors of 1 % is 34 dB at the worst
+  corner if they are independent, and 66 dB with a matching of 0.025 %.
+- What the values have in common is one more tolerance for `Samples` (section 6): four resistors make 2⁵ corners. In
+  `sensitivities` it is a line of its own, `/r1 value, /r2 value in common ×0.99 / ×1.01: ...`
+  (`Sensitivity::in_common`).
+- For parameters, give the part with the parameter: the offsets of a dual op-amp, or the resistors of an array whose
+  `.subckt` has a parameter for each: `[(&array, Parameter::Named("r1".into())), (&array, Parameter::Named("r2".into()))]`.
+- The values must have the same tolerance. That, a value without one, a value matched twice, a single value and a
+  matching wider than the tolerance are errors (`MatchingError`).
+
+**Do not give an array one tolerance if it is one part with an `R` element for each resistor.** Every element of a part gets
+the same adjustment, so the ratios stay exact and the result looks better than it is. Give the array a `.subckt` with a
+parameter for each resistor instead, each with its tolerance, and match them. This is not reported, as the
+elements of other parts do move together, such as the two sides of a potentiometer.
 
 ## 6. Corners and Monte Carlo
 

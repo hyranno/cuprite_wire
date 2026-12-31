@@ -19,6 +19,10 @@ break the API).
   the simulation: the path to a decoupling capacitor, the trace to a sense resistor. The circuit under test needs no
   change, also for a part inside a subcircuit. `SpiceDeck::voltage_at_pin` probes the voltage at the part, and
   `PowerReport::in_series` is the power of the added resistances. `doc/spice_netlist_usage.md` section 3.6.
+- `SpiceNetlist::with_matching` makes values move together over their tolerance and differ only by a smaller one: the
+  resistors of a network (`netlist.with_matching(Tolerance::percent(0.025), [&r1, &r2])?`), or two devices in one
+  package. Corners, worst corners and Monte Carlo samples then have the ratio of the datasheet.
+  `Sensitivity::in_common` tells the effect of what they have in common. `doc/verification.md` section 5.4.
 
 ## [0.12.0] - 2026-12-31
 

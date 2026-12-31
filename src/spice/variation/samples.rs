@@ -5,7 +5,7 @@ use std::{fmt, num::NonZeroUsize};
 use crate::spice::{
     SpiceDeck, SpiceNetlist,
     subcircuit::fnv1a,
-    variation::{Adjustment, Distribution, Parameter, Toleranced, Variation},
+    variation::{Adjustment, Distribution, Parameter, Tolerance, Variable, Variation},
 };
 
 /// The most samples [`Samples::corners`] makes: 2¹⁰, every combination of the ends of 10
@@ -21,6 +21,9 @@ pub struct Sample {
     index: usize,
     origin: Origin,
     variation: Variation,
+    /// Whether the change of a sample with one value changed is what matched values have in common
+    /// ([`SpiceNetlist::with_matching`]).
+    is_common: bool,
     temperature: Option<f64>,
 }
 
@@ -67,8 +70,13 @@ impl Sample {
             index: 0,
             origin,
             variation,
+            is_common: false,
             temperature,
         }
+    }
+
+    pub(super) fn is_common(&self) -> bool {
+        self.is_common
     }
 
     pub(super) fn renumber(&mut self, index: usize) {
@@ -241,7 +249,8 @@ impl Samples {
     /// Every combination of the ends of the tolerances of `netlist`
     /// ([`SpiceNetlist::tolerances`]): 2ⁿ samples for n tolerances, the first one with every
     /// value at its low end, the last one with every value at its high end. A tolerance of ±0
-    /// is left out. The distributions are not used.
+    /// is left out. The distributions are not used. What matched values have in common
+    /// ([`SpiceNetlist::with_matching`]) is one more tolerance.
     ///
     /// The corners show the extremes when the result is monotonic in each value, as it is for
     /// most passive networks; a result with a maximum inside a range (a resonance tuned by two
@@ -275,7 +284,7 @@ impl Samples {
                     } else {
                         t.tolerance.low()
                     };
-                    variation.set(t.instance.clone(), t.parameter.clone(), end);
+                    t.apply(&mut variation, end);
                 }
                 Sample::new(Origin::Corner, variation)
             })
@@ -300,9 +309,11 @@ impl Samples {
                     (End::High, t.tolerance.high()),
                 ];
                 ends.map(|(end, adjustment)| {
-                    let variation =
-                        Variation::new().with(t.instance.clone(), t.parameter.clone(), adjustment);
-                    Sample::new(Origin::OneAtATime(end), variation)
+                    let mut variation = Variation::new();
+                    t.apply(&mut variation, adjustment);
+                    let mut sample = Sample::new(Origin::OneAtATime(end), variation);
+                    sample.is_common = t.is_common;
+                    sample
                 })
             })
             .collect();
@@ -310,7 +321,7 @@ impl Samples {
     }
 
     /// `count` samples with each value drawn from its tolerance with its
-    /// [`Distribution`], independently.
+    /// [`Distribution`], independently except for matched ones ([`SpiceNetlist::with_matching`]).
     ///
     /// The draws are made from `seed`: the same seed gives the same samples with the same version
     /// of this crate, to run a failing sample again. They may change between versions: a
@@ -333,7 +344,7 @@ impl Samples {
                 let mut variation = Variation::new();
                 for t in &tolerances {
                     let mut rng = Rng::for_value(seed, draw, t);
-                    variation.set(t.instance.clone(), t.parameter.clone(), rng.adjustment(t));
+                    t.apply(&mut variation, rng.adjustment(t.tolerance));
                 }
                 Sample::new(Origin::MonteCarlo { seed, draw }, variation)
             })
@@ -417,9 +428,8 @@ impl<'a> IntoIterator for &'a Samples {
 
 /// The tolerances of `netlist` that vary a value.
 #[track_caller]
-fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<&Toleranced> {
-    let tolerances: Vec<&Toleranced> = netlist
-        .tolerances()
+fn varied_tolerances(netlist: &SpiceNetlist) -> Vec<Variable<'_>> {
+    let tolerances: Vec<Variable<'_>> = (netlist.variables().into_iter())
         .filter(|t| !t.tolerance.low().is_nominal() || !t.tolerance.high().is_nominal())
         .collect();
     assert!(
@@ -437,19 +447,24 @@ struct Rng(u64);
 impl Rng {
     /// The generator of the value `t` in the draw `draw` from `seed`, by a hash of them that does
     /// not change between platforms or Rust versions.
-    fn for_value(seed: u64, draw: usize, t: &Toleranced) -> Self {
+    fn for_value(seed: u64, draw: usize, t: &Variable<'_>) -> Self {
         let mut key = Vec::new();
         key.extend(seed.to_le_bytes());
         key.extend((draw as u64).to_le_bytes());
-        key.extend(t.instance.as_bytes());
+        let (instance, parameter) = t.key;
+        key.extend(instance.as_bytes());
         key.push(0);
-        match &t.parameter {
+        match parameter {
             Parameter::Value => key.push(0),
             Parameter::Named(name) => {
                 key.push(1);
                 // Names match case-insensitively.
                 key.extend(name.to_ascii_lowercase().as_bytes());
             }
+        }
+        if t.is_common {
+            // In no name of a parameter.
+            key.push(0);
         }
         Rng(fnv1a(&key))
     }
@@ -474,13 +489,13 @@ impl Rng {
         (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
     }
 
-    /// An adjustment drawn from the tolerance of `t`.
-    fn adjustment(&mut self, t: &Toleranced) -> Adjustment {
-        let fraction = match t.tolerance.distribution() {
+    /// An adjustment drawn from `tolerance`.
+    fn adjustment(&mut self, tolerance: Tolerance) -> Adjustment {
+        let fraction = match tolerance.distribution() {
             Distribution::Uniform => self.uniform(),
             Distribution::Gaussian { sigmas } => (1.0 + self.gaussian(sigmas)) / 2.0,
         };
-        t.tolerance.low().towards(t.tolerance.high(), fraction)
+        tolerance.low().towards(tolerance.high(), fraction)
     }
 
     /// A number in [-1, 1] of a normal distribution centred on 0 with the ends `sigmas` standard
@@ -734,17 +749,21 @@ mod tests {
     /// The draws of a seed stay the same from one version to the next.
     #[test]
     fn test_monte_carlo_fixed_draws() {
-        let value = |parameter| Toleranced {
-            instance: "/amp/r#1".into(),
-            parameter,
-            tolerance: Tolerance::percent(1.0),
+        let first = |parameter: Parameter, is_common| {
+            let variable = Variable {
+                tolerance: Tolerance::percent(1.0),
+                values: Vec::new(),
+                key: ("/amp/r#1", &parameter),
+                is_common,
+            };
+            Rng::for_value(7, 3, &variable).next_u64()
         };
-        let first = |t: &Toleranced| Rng::for_value(7, 3, t).next_u64();
-        assert_eq!(first(&value(Parameter::Value)), 26396765448097862);
-        assert_eq!(
-            first(&value(Parameter::Named("IC".into()))),
-            4264082000016270293
-        );
+        let ic = || Parameter::Named("IC".into());
+        assert_eq!(first(Parameter::Value, false), 26396765448097862);
+        assert_eq!(first(ic(), false), 4264082000016270293);
+        // What matched values have in common is drawn on its own.
+        assert_ne!(first(Parameter::Value, true), 26396765448097862);
+        assert_ne!(first(ic(), true), 4264082000016270293);
     }
 
     #[test]

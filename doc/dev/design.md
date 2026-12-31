@@ -775,6 +775,32 @@ pin and its net.
 - The first version is only a resistance and an inductance at one pin, without tolerances. Capacitances, several pins
   behind one element and lists of values wait for a use.
 
+### 6.2 Values that move together (`with_matching`)
+
+`SpiceNetlist::with_matching` (`src/spice/netlist/matching.rs`) makes the values of a resistor network or of two devices
+in one package move together, except for a small deviation of each.
+
+- **`Variation` stays the final adjustment of each value.** `Samples` varies a list of variables
+  (`SpiceNetlist::variables`): what the values of each matching have in common, and each value alone. A variable changes the
+  adjustments made so far, so corners, worst corners and draws need no other rule, and a sample runs, prints and is
+  given by hand as before. Without a matching, the variables are the tolerances, and the draws are the same.
+- **The parts keep the tolerance of the datasheet, and the matching is given on top.** The other form, parts with the
+  small tolerance and a set with the large one in common, makes the same samples. But if the set is
+  forgotten, the large one is gone without a word, and results that depend on the absolute values look too good.
+  Forgetting the matching leaves independent values, which is the strict side.
+- **The matching is the deviation of one value**, not of a ratio: it is what one variable is, for any number of values.
+  The guide says to halve the number of a datasheet.
+- **It is a method of `SpiceNetlist`**, as `with_series` and for the same reasons: it reaches the parts inside the
+  circuit under test, which are given as types where possible. A method of `CircuitBuilder` would let the author of a
+  subcircuit say it once for every instance; it can be added on top of this one.
+- **A matching has no name.** Its draws come from its first value in the order of the instance paths, which no
+  other matching has, so the order of the values given and other matchings do not change them. In a
+  `Sensitivity`, `instance` and `parameter` are those of the first value, and `in_common` has all.
+- **`retain_tolerances` leaves the matchings as they are**: values that are left keep what they had in common, also if only one
+  is left, with the same draws.
+- **An array of several elements with one tolerance is not reported**, although its ratios are then exact: nothing
+  tells it from a potentiometer or a part modeled by several elements, whose values do move together.
+
 ## 7. Corners and Monte Carlo (`Samples`)
 
 - **The runner takes a closure from a deck to a result**, rather than a list of analyses and
