@@ -127,6 +127,28 @@ struct DeviceRun<'m> {
     supply_watch: SupplyWatch,
 }
 
+impl<'m> DeviceRun<'m> {
+    /// The device of `instance` before the run, without its peers ([`bind_peers`]).
+    fn new(instance: &CosimInstance, model: Option<&'m mut dyn DeviceModel>) -> Self {
+        let device = &instance.device;
+        DeviceRun {
+            name: device.name().to_string(),
+            model,
+            peers: Vec::new(),
+            pins: (device.pins().iter())
+                .map(|pin| PinState::new(pin.clone()))
+                .collect(),
+            nodes: (instance.nodes.iter())
+                .map(|node| node.to_ascii_lowercase())
+                .collect(),
+            vectors: Vec::new(),
+            started: false,
+            warnings: DeviceWarnings::new(device.name()),
+            supply_watch: SupplyWatch::new(device),
+        }
+    }
+}
+
 impl DeviceRun<'_> {
     fn reset(&mut self) {
         self.supply_watch.end_analysis(&mut self.warnings);
@@ -226,6 +248,52 @@ struct SourceOf {
     dc: f64,
 }
 
+/// The `EXTERNAL` sources of the pins of `instance`, the device with the index `device`, by name.
+fn external_sources(device: usize, instance: &CosimInstance) -> Vec<(String, SourceOf)> {
+    let mut sources = Vec::new();
+    for (pin_index, pin) in instance.device.pins().iter().enumerate() {
+        let Some((drive, enable)) = OutputWaves::dc_values(pin) else {
+            continue;
+        };
+        let enable = enable.map(|dc| (StageSource::Enable, dc));
+        for (source, dc) in [(StageSource::Drive, drive)].into_iter().chain(enable) {
+            sources.push((
+                CosimDevice::source_name(&instance.element, source, &pin.name),
+                SourceOf {
+                    device,
+                    pin: pin_index,
+                    source,
+                    dc,
+                },
+            ));
+        }
+    }
+    sources
+}
+
+/// Gives the devices the indices of their peers. `peer_names` has the device of each model, which is
+/// one of `devices`, with the names of its peers.
+fn bind_peers(
+    devices: &mut [DeviceRun<'_>],
+    peer_names: &[(String, Vec<String>)],
+) -> Result<(), String> {
+    for (owner, names) in peer_names {
+        let index = |name: &str| devices.iter().position(|device| device.name == name);
+        let peers = (names.iter())
+            .map(|peer| {
+                index(peer).ok_or_else(|| {
+                    format!(
+                        "the circuit has no device {peer:?} for a peer of the model of {owner:?}"
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let owner = index(owner).expect("checked");
+        devices[owner].peers = peers;
+    }
+    Ok(())
+}
+
 /// The models of a run and the state of their devices.
 pub(crate) struct CosimSession<'m> {
     devices: Vec<DeviceRun<'m>>,
@@ -306,66 +374,13 @@ impl<'m> CosimSession<'m> {
             if model.is_none() && !owners.contains_key(name) {
                 return Err(format!("no model is given for the device {name:?}"));
             }
-            let pins: Vec<PinState> = instance
-                .device
-                .pins()
-                .iter()
-                .map(|pin| PinState::new(pin.clone()))
-                .collect();
-            for (pin_index, pin) in pins.iter().enumerate() {
-                let Some((drive, enable)) = OutputWaves::dc_values(&pin.pin) else {
-                    continue;
-                };
-                let enable = enable.map(|dc| (StageSource::Enable, dc));
-                for (source, dc) in [(StageSource::Drive, drive)].into_iter().chain(enable) {
-                    sources.insert(
-                        CosimDevice::source_name(&instance.element, source, &pin.pin.name),
-                        SourceOf {
-                            device: devices.len(),
-                            pin: pin_index,
-                            source,
-                            dc,
-                        },
-                    );
-                }
-            }
-            devices.push(DeviceRun {
-                name: name.to_string(),
-                model,
-                peers: Vec::new(),
-                pins,
-                nodes: instance
-                    .nodes
-                    .iter()
-                    .map(|node| node.to_ascii_lowercase())
-                    .collect(),
-                vectors: Vec::new(),
-                started: false,
-                warnings: DeviceWarnings::new(name),
-                supply_watch: SupplyWatch::new(&instance.device),
-            });
+            sources.extend(external_sources(devices.len(), instance));
+            devices.push(DeviceRun::new(instance, model));
         }
         if let Some((name, _)) = models.into_iter().flatten().next() {
             return Err(format!("the circuit has no device {name:?} for a model"));
         }
-        let index = |name: &str| devices.iter().position(|d: &DeviceRun<'_>| d.name == name);
-        let mut peers = Vec::new();
-        for (owner, names) in &peer_names {
-            let indices = names
-                .iter()
-                .map(|peer| {
-                    index(peer).ok_or_else(|| {
-                        format!(
-                            "the circuit has no device {peer:?} for a peer of the model of {owner:?}"
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            peers.push((index(owner).expect("checked"), indices));
-        }
-        for (owner, indices) in peers {
-            devices[owner].peers = indices;
-        }
+        bind_peers(&mut devices, &peer_names)?;
         Ok(CosimSession {
             devices,
             sources,
