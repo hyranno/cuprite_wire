@@ -348,7 +348,7 @@ impl DeviceModel for Firmware {
 ```
 
 - **The current of the device itself is given by the model**, from the datasheet or a measurement. It is not
-  computed from what the firmware does. It ramps to a new value in the transition time. A negative current
+  computed from what the firmware does (section 4.6 gives it by the mode of a firmware). It ramps to a new value in the transition time. A negative current
   is a panic.
 - **The currents out of the outputs come on top of it**: that of an LED on a pin, and the charge of the
   capacitance on a line at each edge. Leave them out of the current you set: datasheets usually give it
@@ -446,8 +446,8 @@ let regulator = mcu.into_task().unwrap();   // check its state after the run
 
 A firmware is set up in three steps: a `Board` hands out the pins and buses of the device
 (4.1), a runner makes the firmware's task with a closure and runs it (4.2), and the chips on the
-buses are models of the test (4.3). Section 4.4 runs all this without a circuit, and section 4.5 a
-firmware written in C.
+buses are models of the test (4.3). Section 4.4 runs all this without a circuit, section 4.5 a
+firmware written in C, and section 4.6 gives the current of a device that sleeps.
 
 ### 4.1 The board and its pins
 
@@ -465,6 +465,7 @@ constant (`Mcu::LED`), whose direction is checked at compile time, or by its nam
 | `spi_device(device, clock, chip)` | `SpiDevice` (blocking and async), 4.3 |
 | `i2c_bus(clock)` | `I2c` (blocking and async), 4.3 |
 | `delay()` | async `DelayNs` (feature `async`) |
+| `power_modes(pin, initial, current)` | none: the current of the device in each of its modes, 4.6 |
 
 - The errors are `Infallible`, except on the I2C bus (`embedded_hal::i2c::ErrorKind`).
 - **Create the pins and buses before the run** and move them into the closure making the task
@@ -931,6 +932,73 @@ let task = board.blocking(move |blocking| {
 - Join the interrupts with it (4.2): an async task that calls their handlers, which run while `main` waits.
 - A loop that waits for a flag of an interrupt without a call of the HAL hangs the test. If it reads the
   time (`HAL_GetTick`), let its stand-in call `blocking.next_point()` when the time has not changed since the last call.
+
+### 4.6 The current in each power mode
+
+For a device that sleeps, `Board::power_modes` gives the current of its supply pin (section 2.4) in each mode. The
+modes are an enum of the test, and the currents are from the datasheet or a measurement:
+
+```rust
+#[derive(DevicePins)]
+struct Mcu { vdd: SupplyCharacteristics, led: OutputCharacteristics }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode { Run, DeepSleep }
+
+let board = Board::new();
+let power = board.power_modes(Mcu::VDD, Mode::Run, |mode| match mode {   // starts in `Run`
+    Mode::Run => 20e-3,
+    Mode::DeepSleep => 10e-6,
+});
+let delay = board.delay();
+let mut mcu = AsyncFirmware::new(&board, || {
+    let (power, mut delay) = (power.clone(), delay.clone());
+    async move {
+        loop {
+            delay.delay_ms(10).await;   // the time the work takes on the target
+            power.during(Mode::DeepSleep, delay.delay_ms(990)).await;
+        }
+    }
+});
+deck.run_with(DeviceModels::new().with("mcu", &mut mcu))?;
+let asleep = power.log().time_in(&Mode::DeepSleep);
+```
+
+- **`during(mode, future)`** goes back to the mode before when the future ends or is cancelled (a sleep in a
+  `select` with an interrupt). `enter(mode)` changes the mode until the next change; it is for a firmware
+  with `Firmware`, or one in C. If it forgets to change back after a sleep, the estimate is too low, so prefer
+  `during`. A firmware that blocks waits for it: `blocking.wait(power.during(Mode::DeepSleep, delay.delay_ms(990)))`,
+  with `delay` from `board.delay()`.
+- **Code takes no time in the simulation**, so `Run` without a delay in it adds nothing to the charge. A mode
+  that is left at the time it was entered gives a warning in the result: add a delay with the time the code
+  takes on the target. If it is short enough to leave out, `power.allow_instant_modes()` silences the warning.
+- **A mode has to last longer than the transition of the pin** (`SupplyCharacteristics::new(1e-6)`) for its
+  charge to be right, as the current ramps in that time.
+- **Several loads**: call `power_modes` once for each part that changes its mode on its own (the CPU, a radio, the
+  ADC). Their currents add up. Tasks that run at the same time need one each, too: of the `during`s of one
+  `PowerModes`, the one started last counts, and if they overlap without being nested, the run gives a warning.
+- The modes set the whole current of the device itself on the pin. That of an LED or a line comes on top (section
+  2.4). For a chip on a bus, give its device a supply pin, and set the current in its model with
+  `io.set_supply_current`.
+- `power.log()` has the times at which the modes were entered in the last transient analysis, and the time spent
+  in each. Each power-on starts in the initial mode. Entering a mode before the run is a panic.
+- A `match` without a wildcard makes a mode added later without a current a compile error.
+
+A firmware built for the target cannot depend on this crate. As for `AdcChannel` (4.1), it defines a trait of its
+own, implemented by its HAL on the target and by the test here:
+
+```rust
+// The firmware.
+trait Sleep { async fn deep_sleep_ms(&mut self, ms: u32); }
+
+// The test.
+struct SimulatedSleep { power: PowerModes<Mode>, delay: Delay }
+impl Sleep for SimulatedSleep {
+    async fn deep_sleep_ms(&mut self, ms: u32) {
+        self.power.during(Mode::DeepSleep, self.delay.delay_ms(ms)).await;
+    }
+}
+```
 
 ## 5. The netlist and the run
 

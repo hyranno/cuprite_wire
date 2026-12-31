@@ -56,6 +56,10 @@ break the API).
   to which. The run gives a warning if the voltage of the supply does not fit the levels of the outputs
   (`allow_level_mismatch` silences it). `BenchResult::supply_current` is the current in a `DeviceBench`. The
   netlists of devices without a supply pin do not change.
+- `Board::power_modes` of `cuprite_wire_embedded_hal` gives the current of a supply pin in each mode of the firmware,
+  an enum of the test (`Run`, `DeepSleep`). `PowerModes::during` runs a wait in a mode and goes back to the one
+  before, `enter` changes it, and `log` has the time in each. The currents of several loads on a pin add up. A mode
+  left at the time it was entered, whose charge would be missing, gives a warning (`allow_instant_modes` silences it).
 
 ### Changed
 
