@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: keep force pushes from discarding unseen commits.
+"""PreToolUse hook for Bash: stop git commands that do damage by accident.
 
 Policy:
 - A force push is allowed only as `--force-with-lease ... --force-if-includes`.
@@ -8,6 +8,13 @@ Policy:
   someone else), so nothing is discarded without having been seen first.
 - Plain `--force`, `-f` and `+refspec` are denied with a hint to use the form
   above.
+- `--no-verify` is denied for `git push` and `git commit` (there also `-n`): it
+  skips the checks of `.githooks/`, whose failures are to be fixed.
+- `git add` of the whole project (`-A`, `.`) is denied: the sandbox puts
+  placeholder devices (`.bashrc`, `.mcp.json`, `.claude/agents`, ...) at the
+  repository root, which are not files of the project. Other repositories (e.g.
+  a copy in $TMPDIR) are not restricted. Where the hook cannot tell the
+  directory (`cd "$DIR"`), it allows the command.
 - Everything else, including commands this hook cannot parse, is passed
   through to the normal permission flow. This is a guard against accidents,
   not against deliberate evasion; it never asks.
@@ -16,13 +23,15 @@ Branch protection (main) is enforced by GitHub and which repositories can be
 pushed to at all by the GitHub token, not by this hook.
 """
 
+import io
 import json
 import os
 import re
 import shlex
 import sys
 
-SEPARATORS = {"&&", "||", ";", "|", "&", "\n", "(", ")", ";;", "|&"}
+# A token of these characters ends a command. The lexer joins them (`&&` and a newline are one token).
+SEPARATOR_RE = re.compile(r"[();|&\n]+")
 # git global options that take a separate argument
 GIT_GLOBAL_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 # git push options that take a separate argument
@@ -30,8 +39,25 @@ PUSH_WITH_ARG = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 HEREDOC_RE = re.compile(
     r"(?<!<)<<(?!<)(-?)\s*(?:'([^']*)'|\"([^\"]*)\"|\\?([A-Za-z_][A-Za-z0-9_]*))"
 )
+# git commit options that take a separate argument
+COMMIT_WITH_ARG = {
+    "--message", "--file", "--author", "--date", "--template", "--reuse-message",
+    "--reedit-message", "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file",
+}
+# Short options of git commit whose argument is the rest of the token, or the next token for the
+# first group.
+COMMIT_SHORT_WITH_ARG = "mFCct"
+COMMIT_SHORT_WITH_OPTIONAL_ARG = "uS"
 MAX_DEPTH = 5
 SAFE_FORM = "git push --force-with-lease --force-if-includes ..."
+ADD_REASON = (
+    "would stage the sandbox's placeholder devices at the repository root; name the changed files "
+    "or directories (`git add src tests doc`)."
+)
+NO_VERIFY_REASON = (
+    "--no-verify skips the checks of .githooks/. Fix what they report instead; after running the "
+    "tests of the same commit, `SKIP_TESTS=1 git push ...` skips only the tests."
+)
 
 
 def strip_heredocs(command):
@@ -50,30 +76,54 @@ def strip_heredocs(command):
     return "\n".join(kept)
 
 
+class CommandText(io.StringIO):
+    """Keeps the newline after a comment, which shlex would skip together with the comment."""
+
+    def readline(self, *args):
+        line = super().readline(*args)
+        if line.endswith("\n"):
+            self.seek(self.tell() - 1)
+        return line
+
+
 def tokenize(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer = shlex.shlex(CommandText(command), posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     return list(lexer)
 
 
-def push_args(tokens, i):
-    """If tokens[i] starts a `git ... push` invocation, return the push args."""
+def is_separator(token):
+    return SEPARATOR_RE.fullmatch(token) is not None
+
+
+def git_command(tokens, i):
+    """If tokens[i] starts a git command, return (subcommand, its args, the `-C` directories)."""
     if os.path.basename(tokens[i]) != "git":
         return None
+    dirs = []
     i += 1
     while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] == "-C" and i + 1 < len(tokens):
+            dirs.append(tokens[i + 1])
         i += 2 if tokens[i] in GIT_GLOBAL_WITH_ARG else 1
-    if i >= len(tokens) or tokens[i] != "push":
+    if i >= len(tokens) or is_separator(tokens[i]):
         return None
     end = i + 1
-    while end < len(tokens) and tokens[end] not in SEPARATORS:
+    while end < len(tokens) and not is_separator(tokens[end]):
         end += 1
-    return tokens[i + 1:end]
+    return tokens[i], tokens[i + 1:end], dirs
+
+
+def change_dir(cwd, target):
+    """The directory after `cd target`, or None if it is not known."""
+    if cwd is None or target == "-" or re.search(r"[$`~*?]", target):
+        return None
+    return os.path.normpath(os.path.join(cwd, target))
 
 
 def check_push(args):
-    """Return a deny reason, or None if the push is not an unsafe force push."""
+    """Return a deny reason, or None if the push is allowed."""
     plain_force = lease = if_includes = False
     plus_specs = []
     i = 0
@@ -83,6 +133,8 @@ def check_push(args):
             plus_specs += [a for a in args[i + 1:] if a.startswith("+")]
             break
         name = arg.split("=", 1)[0]
+        if name == "--no-verify":
+            return NO_VERIFY_REASON
         if name == "--force":
             plain_force = True
         elif name == "--force-with-lease":
@@ -113,22 +165,89 @@ def check_push(args):
     return None
 
 
-def check_command(command, depth=0):
+def check_commit(args):
+    """Return a deny reason if the commit skips the hooks."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            break
+        if arg == "--no-verify":
+            return NO_VERIFY_REASON
+        if arg.startswith("--"):
+            if arg in COMMIT_WITH_ARG:
+                i += 1
+        elif arg.startswith("-"):
+            for k, letter in enumerate(arg[1:], start=1):
+                if letter == "n":
+                    return NO_VERIFY_REASON
+                if letter in COMMIT_SHORT_WITH_ARG:
+                    if k == len(arg) - 1:
+                        i += 1
+                    break
+                if letter in COMMIT_SHORT_WITH_OPTIONAL_ARG:
+                    break
+        i += 1
+    return None
+
+
+def check_add(args, cwd, project):
+    """Return a deny reason if `git add` in `cwd` stages the root of the project as a whole."""
+    if cwd is None or os.path.commonpath([project, cwd]) != project:
+        return None
+    everything = False
+    paths = []
+    for i, arg in enumerate(args):
+        if arg == "--":
+            paths += args[i + 1:]
+            break
+        if arg in ("--all", "--no-ignore-removal") or re.fullmatch(r"-[a-zA-Z]*A[a-zA-Z]*", arg):
+            everything = True
+        elif not arg.startswith("-"):
+            paths.append(arg)
+    # The directories with placeholders of the sandbox.
+    whole = {project, os.path.join(project, ".claude")}
+    for path in paths:
+        if path in (":/", ":") or change_dir(cwd, path) in whole:
+            return f"`git add {path}` {ADD_REASON}"
+    if everything and not paths:
+        return f"`git add -A` {ADD_REASON}"
+    return None
+
+
+def check_command(command, cwd, project, depth=0):
     if depth > MAX_DEPTH:
         return None
     try:
         tokens = tokenize(strip_heredocs(command))
     except ValueError:
         return None  # unparseable: leave it to the normal permission flow
+    outer = []  # the directories outside the open subshells
     for i, token in enumerate(tokens):
-        args = push_args(tokens, i)
-        if args is not None:
-            reason = check_push(args)
+        reason = None
+        if is_separator(token):
+            for c in token:
+                if c == "(":
+                    outer.append(cwd)
+                elif c == ")" and outer:
+                    cwd = outer.pop()
+        elif token == "cd" and (i == 0 or is_separator(tokens[i - 1])):
+            has_target = i + 1 < len(tokens) and not is_separator(tokens[i + 1])
+            cwd = change_dir(cwd, tokens[i + 1]) if has_target else None
+        elif (git := git_command(tokens, i)) is not None:
+            subcommand, args, dirs = git
+            if subcommand == "push":
+                reason = check_push(args)
+            elif subcommand == "commit":
+                reason = check_commit(args)
+            elif subcommand == "add":
+                git_dir = cwd
+                for d in dirs:
+                    git_dir = change_dir(git_dir, d)
+                reason = check_add(args, git_dir, project)
         elif i > 0 and (tokens[i - 1] == "eval" or re.fullmatch(r"-[a-z]*c", tokens[i - 1])):
             # `bash -c "git push ..."`, `eval '...'`
-            reason = check_command(token, depth + 1)
-        else:
-            reason = None
+            reason = check_command(token, cwd, project, depth + 1)
         if reason:
             return reason
     return None
@@ -139,9 +258,11 @@ def main():
     if data.get("tool_name") != "Bash":
         return
     command = data.get("tool_input", {}).get("command", "")
-    if "git" not in command or "push" not in command:
+    if "git" not in command:
         return
-    reason = check_command(command)
+    cwd = os.path.realpath(data.get("cwd") or ".")
+    project = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+    reason = check_command(command, cwd, project)
     if reason:
         json.dump(
             {

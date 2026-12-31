@@ -106,10 +106,11 @@ version" means a minor bump.
 - **Retrying a failed release**: re-running the failed job uses the workflow of the tag, so fix
   the cause on `main` and run the workflow by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
   It skips the CI jobs and the versions already on crates.io, and then creates the GitHub release.
-- **Workflow changes**: commits that change `.github/workflows/` cannot be pushed with Claude's
-  token (no workflow scope). Commit on a separate branch, ask the user to push it, and open the
-  PR yourself (creating the PR needs no workflow scope). Give `gh pr create` an explicit
-  `--title` / `--body` (not `--fill`), so the body has no commit trailers.
+  The user runs it: `gh workflow run` and `gh run rerun` are denied to Claude.
+- **A macOS job that fails with an empty log** never ran, because GitHub had no runner. See
+  "Watching CI" in the `pull-request` skill.
+- **Pushing, the PR and its CI**, also for changes of `.github/workflows/` (which the user
+  pushes): see the `pull-request` skill.
 - **Old toolchains** (e.g. checking the MSRV):
   `RUSTUP_HOME=$TMPDIR/rustup rustup toolchain install <ver> --profile minimal`
   (allowed domain: `static.rust-lang.org`). It then fails to write `/usr/local/cargo/bin`

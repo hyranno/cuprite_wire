@@ -99,6 +99,21 @@ Other netlist formats: `kicadxml cadstar orcadpcb2 pads allegro`.
   `unit_value_mismatch`, `no_connect_connected`.
 - To observe a rule, run `kicad-cli sch erc --format json` on a demo and read `violations[].type`.
 
+## Reading KiCad's source
+
+Observe with `kicad-cli` first. If an output stays unexplained, the source usually settles it
+(e.g. `eeschema/sim/sim_model_source.cpp` for the source waveforms of the SPICE export). Fetch
+single files (allowed domain: `gitlab.com`; replace `10.0` with the branch of another version):
+
+```bash
+curl -sSfL --create-dirs -o $TMPDIR/kicad-src/sim_model_source.cpp \
+  https://gitlab.com/kicad/code/kicad/-/raw/10.0/eeschema/sim/sim_model_source.cpp
+```
+
+KiCad is GPL and this project is MIT: read it for reference only, and never copy or port code
+(`CONTRIBUTING.md`, "Licenses"). Where a document under `doc/dev/` relies on it, say that the
+source was read for reference only.
+
 ## pcbnew Python module
 
 `python3 -c "import pcbnew"` works (KiCad 10.0). Useful for reading footprints with
