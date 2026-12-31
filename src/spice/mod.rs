@@ -9,6 +9,7 @@ pub mod cosim;
 pub mod deck;
 pub mod devices;
 pub mod digital;
+mod element_power;
 #[cfg(feature = "ibis")]
 pub mod ibis;
 mod library;

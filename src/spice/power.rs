@@ -27,9 +27,9 @@ use crate::{
     spice::{
         SimulationError, SpiceNetlist,
         analysis::{PartRef, Probe, ProbeError, SweepResult, SweepScale, VoltageSourceRef},
+        element_power::{ElementPower, PowerTerm, ProbeSet, element_power},
         measure::Signal,
         netlist::CircuitNodes,
-        stress::{ElementPower, PowerTerm, ProbeSet, element_power},
         value::Sig,
     },
     trace::Trace,
