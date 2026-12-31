@@ -351,16 +351,17 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   range that is empty or not finite), rather than when ngspice rejects or ignores them. A deck
   writes each typed analysis with a `wrdata` of its probes to `analysis<n>.txt`; avoid those names
   in your own commands.
-- **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`),
-  `SweepResult` for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`,
-  `interpolate`; `signal` to measure crossings, rise times, averages and more, see
-  [Verifying a circuit in tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex`
-  values with `re`, `im`, `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and
-  `group_delay`; `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
-  [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or `NoiseResult` for
-  `Noise` (`NoiseByPartResult` with `by_part()`). The result belongs to the analysis value the deck ran: a changed copy (another `probe`) or
-  an analysis the deck did not have is `SimulationError::Analysis`, as is a probe the analysis does
-  not record. Adding the same analysis to a deck twice panics.
+- **Results**: `Simulation::result(&analysis)` returns `OpResult` (`get` gives `f64`), `SweepResult`
+  for `Tran` and `Dc` (`scale()` is the time or the swept value; `get`, `interpolate`; `signal` to
+  measure crossings, rise times, averages and more, see [Verifying a circuit in
+  tests](verification.md)) or `AcResult` (`frequency()`; `get` gives `Complex` values with `re`,
+  `im`, `norm()`, `db()`, `phase()` and `phase_degrees()`; `continuous_phase` and `group_delay`;
+  `response`, `transfer` and `loop_gain` to measure gains, bandwidths and margins, see
+  [`verification.md`](verification.md#2-measuring-frequency-responses) section 2) or `NoiseResult`
+  for `Noise` (`NoiseByPartResult` with `by_part()`). The result belongs to the analysis value the
+  deck ran: a changed copy (another `probe`) or an analysis the deck did not have is
+  `SimulationError::Analysis`, as is a probe the analysis does not record. Adding the same analysis
+  to a deck twice panics.
 - Mix them with string commands: `meas`, `let`/`print` and other commands stay in `control`. A
   `meas ... WHEN` condition needs a vector, not an expression: write `vdb("/OUT")` with the node
   name (`db(v("/OUT"))` fails), so `Probe::expression()` does not fit there.
@@ -553,13 +554,12 @@ let read = input.decode(result.scale(), result.get(&rx)?);
   `low` may be above `high` (RS-232); `rise_time` is that of the edge to `high`.
   Resistance and edge times must be positive: ideal steps make the simulation fail to converge.
   `cmos(vdd)` gives placeholder values (50 ohm, 2 ns); take the real ones from the datasheet.
-- `DigitalDriver::new(output, sequence)` (pins `out`, `gnd`; `XDRV1`) is written as a subcircuit
-  of its own, `cuprite_digital_<hash>`: a PWL source (`VD_out`) behind the output resistance
+- `DigitalDriver::new(output, sequence)` (pins `out`, `gnd`; `XDRV1`) is written as a subcircuit of
+  its own, `cuprite_digital_<hash>`: a PWL source (`VD_out`) behind the output resistance
   (`RO_out`). If the sequence has `HiZ`, a switch (`SO_out`, controlled by the PWL `VE_out`)
-  replaces the resistor and opens
-  to `HIZ_RESISTANCE` (1 Gohm); the source holds its last level meanwhile, so the edge from `HiZ`
-  is set by the output resistance and the load. `sequence.voltage_waveform(&output)` gives the
-  PWL alone, for an `IndependentSource`.
+  replaces the resistor and opens to `HIZ_RESISTANCE` (1 Gohm); the source holds its last level
+  meanwhile, so the edge from `HiZ` is set by the output resistance and the load.
+  `sequence.voltage_waveform(&output)` gives the PWL alone, for an `IndependentSource`.
 - `InputCharacteristics`: thresholds `threshold_low` / `threshold_high` (`V_IL` / `V_IH`, with
   hysteresis between them), `capacitance`, `pull` (`Pull::up(voltage, resistance)` /
   `Pull::down(resistance)`) and `leakage` (current into the pin). `DigitalLoad::new(input)`
@@ -713,13 +713,12 @@ let inn = deck.voltage("/cc/INN_A")?;       // the node of the net, whatever its
 let deck = deck.initial_condition("/cc/INN_A", 0.005)?;
 ```
 
-The alias is hierarchical like a local label but does not name the net, connect nodes, or appear
-in the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condition` accept it as a
-net name. To put a simulation-only element in place of a part between such nets (a resistor for
-the input impedance of an excluded ADC), replace the part's SPICE description with
-`PartExt::with_spice`
-([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) rather
-than writing the element line in a directive.
+The alias is hierarchical like a local label but does not name the net, connect nodes, or appear in
+the KiCad netlist or ERC; `SpiceNetlist::node`, the probes and `initial_condition` accept it as a
+net name. To put a simulation-only element in place of a part between such nets (a resistor for the
+input impedance of an excluded ADC), replace the part's SPICE description with `PartExt::with_spice`
+([`circuits.md`](circuits.md#21-overriding-an-instance) section 2.1) rather than writing the element
+line in a directive.
 
 ### 4.2 Errors and warnings of the conversion
 

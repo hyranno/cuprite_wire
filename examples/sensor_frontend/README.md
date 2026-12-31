@@ -45,9 +45,9 @@ To import the netlist into pcbnew, add these footprint libraries to the footprin
 (`examples/sensor_frontend/libs/footprints/sensor_frontend.pretty`). The check scripts in `tools/`
 find both: `python3 tools/check_netlist_import.py sensor_frontend.net`.
 
-The drawings are drawn as SVG by netlist2svg (`doc/schematic.md`); in a drawing of a subcircuit,
-the nets of its interface are flags named after the fields of the interface (`input`, `vref`,
-`output`).
+The drawings are drawn as SVG by netlist2svg ([`doc/schematic.md`](../../doc/schematic.md)); in a
+drawing of a subcircuit, the nets of its interface are flags named after the fields of the interface
+(`input`, `vref`, `output`).
 
 ## Files
 
@@ -59,7 +59,7 @@ the nets of its interface are flags named after the fields of the interface (`in
 | `preamp.rs` | `Preamp`: AC-coupled non-inverting amplifier biased at VREF |
 | `filter.rs` | `LowPass`: unity-gain Sallen-Key low-pass filter around VREF |
 | `stage.rs` | `StagePorts`: the interface shared by the preamp and the filter |
-| `board.snapshot` | the netlist snapshot of the board, which the test `board_snapshot` compares with (`doc/verification.md` section 8) |
+| `board.snapshot` | the netlist snapshot of the board, which the test `board_snapshot` compares with ([`doc/verification.md`](../../doc/verification.md#8-netlist-snapshots) section 8) |
 | `bench.rs` | the test bench shared by the tests (supply, sources, ngspice) |
 | `libs/symbols/sensor_frontend.kicad_sym` | symbols `OPAMP_RRIO` and `CONN_01x04` |
 | `libs/footprints/sensor_frontend.pretty/` | the footprint of the pin header |

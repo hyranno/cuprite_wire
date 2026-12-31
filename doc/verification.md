@@ -6,8 +6,9 @@ choose the standard values of parts (section 4), how to give parts tolerances an
 circuit with its values varied (section 5), how to run corner and Monte Carlo analyses over them,
 compare the results with the limits of a specification and run other lists of cases (section 6), how
 to check that no part is stressed beyond its ratings (section 7), how to review the changes of a
-netlist with snapshots (section 8), and how to find what takes the power of a board (section 9). The simulations build on test benches and the typed analyses of
-[Exporting a SPICE netlist and simulating](spice_netlist_usage.md) (section 3); read that first.
+netlist with snapshots (section 8), and how to find what takes the power of a board (section 9). The
+simulations build on test benches and the typed analyses of [Exporting a SPICE netlist and
+simulating](spice_netlist_usage.md) (section 3); read that first.
 
 These tests check the circuit, not its layout: the parasitics of traces, coupling between parts and
 radiation are not simulated unless the test bench adds them ("What is not simulated" in section 3.6
@@ -183,9 +184,9 @@ assert_eq!(unexpected, None);
 
 In a co-simulation, the warnings of the models follow those of ngspice, each with the device and the
 time: `the device "eeprom" at 1.2e-3 s: ...`. The same check finds them
-([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2). A device with a supply pin also gives one if
-the voltage of the supply does not fit the levels of its outputs
-([section 2.4](cosimulation.md#24-the-current-from-the-supply)).
+([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2). A device with a supply pin also
+gives one if the voltage of the supply does not fit the levels of its outputs ([section
+2.4](cosimulation.md#24-the-current-from-the-supply)).
 
 **Switches in `ac` and `noise`.** ngspice takes every switch (`S` and `W` elements) as open in the
 small-signal analyses `ac`, `noise`, `pz` and `sp`, also one that is closed at the operating point, so
@@ -428,12 +429,12 @@ straight line on a log-log plot: white noise, flicker noise (∝ 1/f) and the ro
 are exact between the points, so a few points per decade integrate them well. A band that
 reaches out of the analysis, or is empty, is `SimulationError::Analysis`.
 
-ngspice prints its own integral, `onoise_total` and `inoise_total`, by integrating the noise of
-each element that way and adding them up, while `integrated_output` integrates their sum, so the
-two differ a little where the noise of elements with different slopes meets (less with more points
-per decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from
-one analysis. The whole-band kT/C
-noise of an RC low-pass needs the analysis to run from well below to well above its corner.
+ngspice prints its own integral, `onoise_total` and `inoise_total`, by integrating the noise of each
+element that way and adding them up, while `integrated_output` integrates their sum, so the two
+differ a little where the noise of elements with different slopes meets (less with more points per
+decade): the RC low-pass of the tests matches to 1e-6. Integrating in Rust gives any band from one
+analysis. The whole-band kT/C noise of an RC low-pass needs the analysis to run from well below to
+well above its corner.
 
 ### 3.1 The noise of each part
 
@@ -571,16 +572,15 @@ let deck = netlist.vary(&corner).deck();
 
 The values are found when the SPICE netlist is made: `to_spice` reports `InvalidTolerance` with the
 trace of the part if a value is not a number in the elements (an expression such as `{2*k}`, a
-parameter that neither the elements nor their `.model` set, or the value of an element other than `R`, `C`, `L`, `V` and
-`I`), or if the tolerance could not change what is simulated: the value is 0 and the tolerance in
-percent, or a parameter gives it in place of the first argument (`1k r=2k`, where ngspice uses 2k;
-give `r` the tolerance). An absolute tolerance must not make the value of an `R`, `C` or `L`
-element 0 or change its sign, also in `vary`, which panics. Every element of a part gets the same
-adjustment: a part is one sample. An adjustment outside the
-tolerance is allowed (to try a margin), but one for a value without a tolerance panics, listing the
-values with one, as it is most likely a wrong instance path (section 5.3 is for values without
-one). The instance path, not the reference,
-keys a value, so adding a part does not move the adjustments to another one.
+parameter that neither the elements nor their `.model` set, or the value of an element other than
+`R`, `C`, `L`, `V` and `I`), or if the tolerance could not change what is simulated: the value is 0
+and the tolerance in percent, or a parameter gives it in place of the first argument (`1k r=2k`,
+where ngspice uses 2k; give `r` the tolerance). An absolute tolerance must not make the value of an
+`R`, `C` or `L` element 0 or change its sign, also in `vary`, which panics. Every element of a part
+gets the same adjustment: a part is one sample. An adjustment outside the tolerance is allowed (to
+try a margin), but one for a value without a tolerance panics, listing the values with one, as it is
+most likely a wrong instance path (section 5.3 is for values without one). The instance path, not
+the reference, keys a value, so adding a part does not move the adjustments to another one.
 
 A varied netlist is a plain netlist: the varied values are written as numbers (`10.1k` becomes
 `10100`), and `vary` with no adjustments gives the same netlist. Each sample can be run, kept
@@ -889,11 +889,12 @@ for ((name, ..), output) in cases.iter().zip(&outputs) {
 }
 ```
 
-The results are in the order of the cases. A case is any type with `Debug`, whose text tells which one
-failed; a tuple with a `&str` gives it a name. For cases without `Debug`, such as those with closures or parts,
-`run_cases_named(&cases, |case| case.name, |case| ...)` takes a closure that names them. As with `Samples::run`, the first failing case (by index) is
-returned with its error (`CaseError`), the cases left are not started, and a panic is raised again with the
-case in its message:
+The results are in the order of the cases. A case is any type with `Debug`, whose text tells which
+one failed; a tuple with a `&str` gives it a name. For cases without `Debug`, such as those with
+closures or parts, `run_cases_named(&cases, |case| case.name, |case| ...)` takes a closure that
+names them. As with `Samples::run`, the first failing case (by index) is returned with its error
+(`CaseError`), the cases left are not started, and a panic is raised again with the case in its
+message:
 
 ```text
 case #1 `("full load", 12.0, 3.0)` failed: ...
@@ -1085,14 +1086,14 @@ for (sample, report) in results.iter() {
 
 ## 8. Netlist snapshots
 
-The tests above check what a circuit does; a snapshot shows what it is. `Netlist::snapshot()`
-writes the netlist as a normalized text: one block for each component, by instance path, with its
+The tests above check what a circuit does; a snapshot shows what it is. `Netlist::snapshot()` writes
+the netlist as a normalized text: one block for each component, by instance path, with its
 reference, value, footprint, symbol, flags and fields, and one block for each net with its net
-classes (`class H_PWR`, if it has any) and the pins on it, one per line. Nothing in it depends on UUIDs or on the order the circuit was described in,
-and a pin is named by the instance path of its component, not by its reference, which shifts when
-a part is added. Committed next to the code, the snapshot turns the `git diff` of a pull request
-into a review of the circuit change: a changed value is one line, a moved pin a line out of one
-net and into another, a renamed net one line.
+classes (`class H_PWR`, if it has any) and the pins on it, one per line. Nothing in it depends on
+UUIDs or on the order the circuit was described in, and a pin is named by the instance path of its
+component, not by its reference, which shifts when a part is added. Committed next to the code, the
+snapshot turns the `git diff` of a pull request into a review of the circuit change: a changed value
+is one line, a moved pin a line out of one net and into another, a renamed net one line.
 
 ```text
 # cuprite_wire netlist snapshot 1

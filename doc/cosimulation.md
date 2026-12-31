@@ -347,9 +347,9 @@ impl DeviceModel for Firmware {
 }
 ```
 
-- **The current of the device itself is given by the model**, from the datasheet or a measurement. It is not
-  computed from what the firmware does (section 4.6 gives it by the mode of a firmware). It ramps to a new value in the transition time. A negative current
-  is a panic.
+- **The current of the device itself is given by the model**, from the datasheet or a measurement.
+  It is not computed from what the firmware does (section 4.6 gives it by the mode of a firmware).
+  It ramps to a new value in the transition time. A negative current is a panic.
 - **The currents out of the outputs come on top of it**: that of an LED on a pin, and the charge of the
   capacitance on a line at each edge. Leave them out of the current you set: datasheets usually give it
   without the loads of the pins. A current *into* a pin (an output pulling a line low) goes to `gnd` and is
@@ -517,11 +517,10 @@ the devices of the netlist (section 2.1): the chips on its buses are its peers, 
 firmware see each other at the same point, but another device with a model of its own sees the
 firmware's outputs at the next point.
 
-**`Firmware`** calls `step` as a timer interrupt or the body of a super loop would. Blocking
-waits (`DelayNs`) cannot advance the simulated time from inside a call:
-write waits as states of the task, write the firmware as async tasks, or run it as a firmware that blocks
-(below). Choose it for a control
-loop whose state is to be checked after the run, or kept across the transient analyses.
+**`Firmware`** calls `step` as a timer interrupt or the body of a super loop would. Blocking waits
+(`DelayNs`) cannot advance the simulated time from inside a call: write waits as states of the task,
+write the firmware as async tasks, or run it as a firmware that blocks (below). Choose it for a
+control loop whose state is to be checked after the run, or kept across the transient analyses.
 
 Make its `period` no shorter than the firmware needs. Each step is a time point of ngspice, which takes
 small time steps again after it, even if the firmware does nothing then. With PWM outputs, take a
@@ -553,8 +552,8 @@ late; tasks that hand over more than that at one time are, which the warning is 
 waits in such loops, say so with `board.allow_busy_loops()`, which silences the warning and changes
 nothing else.
 
-A future cannot go back to time 0, so the closure is called once per
-transient analysis and hands the future clones of the pins:
+A future cannot go back to time 0, so the closure is called once per transient analysis and hands
+the future clones of the pins:
 
 ```rust
 let (drdy, adc, dac) = (board.input_pin(Mcu::DRDY), board.spi_device("adc", 8e6, AdcModel::new()),
@@ -1024,16 +1023,15 @@ SO_led led#d led led#e ref hiz_led
 ```
 
 The `gnd` pin is the port `ref` (ngspice reads a node named `gnd` as the ground, even inside a
-subcircuit). The internal nodes of a pin are named `<pin>#<role>`, which no pin name can be.
-An output pin is the `EXTERNAL` source `VD_<pin>` (its voltage) behind a switch with the output
+subcircuit). The internal nodes of a pin are named `<pin>#<role>`, which no pin name can be. An
+output pin is the `EXTERNAL` source `VD_<pin>` (its voltage) behind a switch with the output
 resistance, closed by the `EXTERNAL` source `VE_<pin>` (1 while driving, 0 in `HiZ`). An input pin
-has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A control is the
-`EXTERNAL` source `VD_<pin>` alone, at the pin. A supply is the current source `BI_<pin>`, whose value comes
-from the `EXTERNAL` source `VD_<pin>` (1 V for 1 A), and a current source `BS_<output>` for each output it
-feeds. The DC values are what the pins start with. In a
-transient analysis the values of the `EXTERNAL` sources come from the models through the callbacks of
-the shared library, so the deck cannot be rerun with the CLI as it is (the sources stay at their DC
-values).
+has the elements of `DigitalLoad` (capacitance, pull resistor, leakage). A control is the `EXTERNAL`
+source `VD_<pin>` alone, at the pin. A supply is the current source `BI_<pin>`, whose value comes
+from the `EXTERNAL` source `VD_<pin>` (1 V for 1 A), and a current source `BS_<output>` for each
+output it feeds. The DC values are what the pins start with. In a transient analysis the values of
+the `EXTERNAL` sources come from the models through the callbacks of the shared library, so the deck
+cannot be rerun with the CLI as it is (the sources stay at their DC values).
 
 The run has the limits of the shared library
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#54-shared-library) section 5.4): one run at a time
@@ -1131,15 +1129,14 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   with `g++`. It needs `verilator`, `g++` and `make` (the devcontainer has them). A missing
   program or shim is reported as `VerilatorError::Io` that names it (and `shim_dir`, for the shim).
 - Builds take a few seconds and are cached by the contents of the sources, the arguments, the
-  current directory and the version of Verilator, in `cuprite_wire/verilator` in the user's
-  cache directory (`$XDG_CACHE_HOME`, else `~/.cache`, else the system temporary directory;
-  `cache_dir` to change it). The libraries built there are loaded into the process, so on Unix
-  the cache directory is created with mode `0700`, and one that is writable by the group or
-  others, or (on Linux) belongs to another user, is rejected (`VerilatorError::Io`). So is one whose
-  path ngspice would change (section 6), such as `/home/Me/.cache`: set `cache_dir` to a path in
-  lowercase, which may be a link. The files
-  Verilator read in besides the sources (`` `include ``, `-y`, `-v`, `-f`) are recorded with their
-  size and modification time, and a change to them rebuilds the design.
+  current directory and the version of Verilator, in `cuprite_wire/verilator` in the user's cache
+  directory (`$XDG_CACHE_HOME`, else `~/.cache`, else the system temporary directory; `cache_dir` to
+  change it). The libraries built there are loaded into the process, so on Unix the cache directory
+  is created with mode `0700`, and one that is writable by the group or others, or (on Linux)
+  belongs to another user, is rejected (`VerilatorError::Io`). So is one whose path ngspice would
+  change (section 6), such as `/home/Me/.cache`: set `cache_dir` to a path in lowercase, which may
+  be a link. The files Verilator read in besides the sources (`` `include ``, `-y`, `-v`, `-f`) are
+  recorded with their size and modification time, and a change to them rebuilds the design.
 - Relative paths (the sources, `shim_dir`, `cache_dir` and paths in the arguments) are resolved
   against the current directory.
 - A failed step returns `VerilatorError::Command` with the log, and keeps its build directory;
