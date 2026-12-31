@@ -41,7 +41,8 @@ pub struct Netlist {
     /// The groups of connected nodes without part pins that have labels or ERC marks (they are
     /// not in [`Netlist::nets`]).
     pub pinless_nets: Vec<PinlessNet>,
-    /// The warnings of the conversion (several names on a net, labels on nets without part pins).
+    /// The warnings of the conversion (several names on a net, labels on nets without part pins, a
+    /// local and a global label with the same name on different nets).
     pub warnings: Vec<CircuitWarning>,
     /// The name and the trace of each board in the circuit ([`BuiltCircuit::boards`]).
     pub(crate) boards: Vec<(String, Trace)>,
@@ -380,6 +381,7 @@ impl BuiltCircuit {
             }
         }
         nets.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        warnings.extend(same_local_global_warnings(&nets));
         // Two parts with one reference also give their unnamed nets the same names, which says nothing new.
         let duplicate_refs =
             (errors.iter()).any(|e| matches!(e.kind, CircuitErrorKind::DuplicateRef { .. }));
@@ -680,6 +682,46 @@ fn multiple_names_warning(
         );
     }
     Some(warning)
+}
+
+/// The warnings for the local labels with the name of a global label on another net: one for each local
+/// name of a subcircuit instance. Only the global labels of the same board that are attached in that
+/// instance or inside it count, as a subcircuit cannot know the names used around it.
+fn same_local_global_warnings(nets: &[Net]) -> Vec<CircuitWarning> {
+    let mut globals: HashMap<_, Vec<(usize, &NodeLabel)>> = HashMap::new();
+    for (i, net) in nets.iter().enumerate() {
+        for label in &net.labels {
+            if let NetLabel::Global(name) = &label.label {
+                let same_name = globals.entry((&label.board, name)).or_default();
+                same_name.push((i, label));
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    for (i, net) in nets.iter().enumerate() {
+        let mut seen = HashSet::new();
+        for local in &net.labels {
+            let NetLabel::Local(name) = &local.label else {
+                continue;
+            };
+            if !seen.insert((&local.scope, name)) {
+                continue;
+            }
+            let global = (globals.get(&(&local.board, name)).into_iter().flatten())
+                .find(|(j, global)| *j != i && global.scope.starts_with(&local.scope));
+            if let Some((_, global)) = global {
+                let kind = CircuitWarningKind::SameLocalGlobalName {
+                    local: local.net_name(),
+                    global: global.net_name(),
+                };
+                warnings.push(
+                    CircuitWarning::new(kind, local.trace.clone())
+                        .with_note("the global label is here", global.trace.clone()),
+                );
+            }
+        }
+    }
+    warnings
 }
 
 /// Errors for the items named like the item before them, with a note pointing at it.
@@ -1191,6 +1233,104 @@ mod tests {
                 names: vec!["VBUS".into()]
             }]
         );
+    }
+
+    /// The `(local, global)` names of the [`CircuitWarningKind::SameLocalGlobalName`] warnings.
+    fn same_names(circuit: CircuitBuilder<()>) -> Vec<(String, String)> {
+        let warnings = circuit.build(&()).to_netlist().unwrap().warnings;
+        (warnings.into_iter())
+            .filter_map(|warning| match warning.kind {
+                CircuitWarningKind::SameLocalGlobalName { local, global } => {
+                    assert_eq!(warning.notes.len(), 1);
+                    Some((local, global))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn name_pair(local: &str, global: &str) -> (String, String) {
+        (local.into(), global.into())
+    }
+
+    #[test]
+    fn test_same_local_and_global_name_is_warned() {
+        let names = |labels: [&[NetLabel]; 3]| {
+            let mut circuit = CircuitBuilder::<()>::new();
+            for labels in labels {
+                let r = circuit.instantiate_part(Resistor("1k"));
+                for label in labels {
+                    circuit.label(r["1"], label.clone());
+                }
+            }
+            same_names(circuit)
+        };
+        let (local, global) = (NetLabel::local, NetLabel::global);
+        // Once, also for several labels.
+        assert_eq!(
+            names([&[local("GND")], &[global("GND")], &[local("GND")]]),
+            [name_pair("/GND", "GND")]
+        );
+        // Also for names that are not the ones of the nets.
+        assert_eq!(
+            names([
+                &[local("GND"), global("A")],
+                &[global("GND"), global("B")],
+                &[]
+            ]),
+            [name_pair("/GND", "GND")]
+        );
+        assert_eq!(names([&[local("VSS")], &[global("GND")], &[]]), []);
+        // One net with both.
+        assert_eq!(
+            names([
+                &[local("GND"), global("GND")],
+                &[global("GND")],
+                &[local("GND")]
+            ]),
+            []
+        );
+    }
+
+    /// A resistor with the label on a pin, in a subcircuit.
+    #[derive(Debug, Clone)]
+    struct Labeled(NetLabel);
+    impl SubcircuitGenerator for Labeled {
+        type Options = ();
+        type Interface = [Node; 0];
+        type ProbePoints = ();
+
+        fn construct_subcircuit(
+            &self,
+            _options: &(),
+            circuit: &mut CircuitBuilder<()>,
+            _interface: Self::Interface,
+        ) {
+            let r = circuit.instantiate_part(Resistor("1k"));
+            circuit.label(r["1"], self.0.clone());
+        }
+    }
+
+    /// A global label inside the instance of the local label counts, one around it or on another board
+    /// does not.
+    #[test]
+    fn test_same_local_and_global_name_in_subcircuits() {
+        let names = |outer: NetLabel, inner: NetLabel, board: bool| {
+            let mut circuit = CircuitBuilder::<()>::new();
+            let r = circuit.instantiate_part(Resistor("1k"));
+            circuit.label(r["1"], outer);
+            if board {
+                circuit.instantiate_board(Named("sub", Labeled(inner)));
+            } else {
+                circuit.instantiate_subcircuit(Named("sub", Labeled(inner)));
+            }
+            same_names(circuit)
+        };
+        let (local, global) = (|| NetLabel::local("GND"), || NetLabel::global("GND"));
+        assert_eq!(names(local(), global(), false), [name_pair("/GND", "GND")]);
+        assert_eq!(names(global(), local(), false), []);
+        assert_eq!(names(local(), global(), true), []);
+        assert_eq!(names(global(), local(), true), []);
     }
 
     #[test]

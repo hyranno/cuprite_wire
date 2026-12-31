@@ -10,6 +10,12 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `to_netlist` warns about a local label with the name of a global label on another net, such as
+  `NetLabel::local("GND")` and `NetLabel::global("GND")` (`CircuitWarningKind::SameLocalGlobalName`): they are the
+  different nets `/GND` and `GND`. `doc/circuits.md` section 5.
+
 ## [0.12.0] - 2026-12-31
 
 ### Added

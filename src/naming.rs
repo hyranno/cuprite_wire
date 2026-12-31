@@ -125,9 +125,14 @@ impl HierPath {
         HierPath(names)
     }
 
+    /// Whether this is the subcircuit instance at `base` or one inside it.
+    pub(crate) fn starts_with(&self, base: &HierPath) -> bool {
+        self.0.starts_with(&base.0)
+    }
+
     /// This path from the subcircuit instance at `base`, which it is in.
     fn relative_to(&self, base: &HierPath) -> Self {
-        debug_assert!(self.0.starts_with(&base.0), "{self} is not in {base}");
+        debug_assert!(self.starts_with(base), "{self} is not in {base}");
         HierPath(self.0[base.0.len()..].to_vec())
     }
 
