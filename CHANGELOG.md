@@ -31,6 +31,9 @@ break the API).
   resistors of a network (`netlist.with_matching(Tolerance::percent(0.025), [&r1, &r2])?`), or two devices in one
   package. Corners, worst corners and Monte Carlo samples then have the ratio of the datasheet.
   `Sensitivity::in_common` tells the effect of what they have in common. `doc/verification.md` section 5.4.
+- `NoiseByPartResult::contributions_at` and `contribution_at` give the noise density of each part at a frequency
+  (`result.contribution_at(&r1, 1e3)?`), at the output and referred to the input, to compare with a limit in
+  nV/√Hz. `doc/verification.md` section 3.1.
 
 ## [0.12.0] - 2026-12-31
 

@@ -433,7 +433,7 @@ R1 A B 20k
 /// Each resistor at a node adds the noise current √(4kT/R), so its share of the noise power is
 /// that of its conductance, also for the sum of those in a model.
 fn noise_by_part(simulator: &dyn Simulator) {
-    use crate::spice::analysis::Noise;
+    use crate::spice::analysis::{Noise, NoiseDensityContribution};
     let mut circuit = CircuitBuilder::new();
     let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
     let series = circuit.instantiate_part(Resistor("10k"));
@@ -486,6 +486,26 @@ fn noise_by_part(simulator: &dyn Simulator) {
         near(part.unwrap().share, 0.25);
     }
     assert!(contributions[0].to_string().ends_with(" V (50.0 %)"));
+
+    // Between two points of the analysis. The noise of the resistor in series with the source is
+    // √(4kTR) at the source, and a quarter of it at the output (10 kΩ || 5 kΩ below it).
+    let at = |part: &str| result.contribution_at(part, 300.0).unwrap();
+    let thermal = (4.0 * 1.380649e-23 * 300.15 * 10e3_f64).sqrt();
+    near(at("/R#1").input, thermal);
+    near(at("/R#1").output, thermal / 4.0);
+    near(at("/load").output, thermal / 4.0);
+    near(at("rextra").share, 0.5);
+    let squares = |of: fn(&NoiseDensityContribution) -> f64| {
+        let parts = result.contributions_at(300.0).unwrap();
+        parts.iter().map(|c| of(c).powi(2)).sum::<f64>().sqrt()
+    };
+    let total = result.total();
+    near(squares(|c| c.input), total.input_density_at(300.0).unwrap());
+    near(
+        squares(|c| c.output),
+        total.output_density_at(300.0).unwrap(),
+    );
+    assert!(result.contribution_at(&v, 300.0).is_err());
 
     let error = result.contribution(&v, band.clone()).unwrap_err();
     assert!(
