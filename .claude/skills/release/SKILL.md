@@ -87,16 +87,13 @@ version" means a minor bump.
   cd $TMPDIR/pkg && git init -q && git add -A && git commit -qm pkg && cargo package --workspace --exclude external_parts
   ```
   `external_parts` (`tests/external_parts`, not published) reads fixtures outside its package.
-- **Tag push**: a tag ruleset restricts tag creation, and the required status checks rejected
-  the first push. The user pushes the tag.
+- **Tag push**: a tag ruleset restricts tag creation, so the user pushes the tag.
 - **A crate never published before**: crates.io trusted publishing cannot do the first publish
   (403), and the user can publish only that crate by hand: the other crates accept only trusted
   publishing (403 "New versions of this crate can only be published using Trusted Publishing").
   If the new crate depends on no workspace crate whose new version is not on crates.io yet,
   have the user publish it by hand from the release commit (`cargo publish -p <crate>` with
-  their API token, scope `publish-new`) before pushing the tag. Otherwise (as
-  `cuprite_wire_web` in 0.5.0, which needs `cuprite_wire` of the same version, and
-  `cargo-cuprite` in 0.8.0, which needs `cuprite_wire_kicad_lib`; `cargo publish`
+  their API token, scope `publish-new`) before pushing the tag. Otherwise (`cargo publish`
   fails with "failed to select a version for the requirement"), push the tag first: the
   workflow publishes in dependency order and fails at the new crate, possibly before some
   others, and creates no GitHub release. Then the user publishes the new crate by hand and

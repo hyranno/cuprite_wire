@@ -81,10 +81,13 @@ Other netlist formats: `kicadxml cadstar orcadpcb2 pads allegro`.
 ### KiCad S-expr netlist (`.net`, version "E") essentials
 - `(export (version "E") (design ...) (components (comp ...)...) (libparts ...) (libraries ...) (nets (net ...)...))`
 - `comp`: `(ref "R1") (value "1k") (footprint "Resistor_SMD:R_0603_1608Metric") (libsource (lib ..) (part ..)) (tstamps "<uuid>")`.
-  pcbnew matches components to footprints by `tstamps` (path), falling back to reference.
+  pcbnew matches components to footprints by the `tstamps` of `sheetpath` and `comp` (the symbol path).
+  It uses the reference instead only if "Link footprints using symbol references" is selected in the
+  import dialog.
 - `net`: `(net (code "1") (name "/VIN") (class "Default") (node (ref "R1") (pin "1") (pintype "passive")) ...)`.
   Hierarchical local nets are prefixed with the sheet path (`/`); auto names look like `Net-(R1-Pad2)`.
-- Look at a real export for details before guessing; the format is undocumented in the install.
+- The details are in `doc/dev/kicad_netlist_format.md`. For what it does not cover, look at a real
+  export instead of guessing.
 
 ## ERC reference
 
