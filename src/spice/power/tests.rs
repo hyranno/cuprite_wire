@@ -283,6 +283,23 @@ fn test_subcircuit_and_table() {
     assert!(!table.contains("warning"), "{table}");
 }
 
+/// A circuit without power: no 0 has a sign.
+#[test]
+fn test_no_power() {
+    let Bench(mut c, gnd) = Bench::new();
+    let vin = c.instantiate_part(Named("vin", IndependentSource::voltage(0.0)));
+    let r = c.instantiate_part(Named("r", Resistor0603::new("1k")));
+    let cap = c.instantiate_part(Named("cap", Capacitor0603::new("1u")));
+    c.connect(vin.p, r.p1);
+    c.connect(r.p2, cap.p1);
+    for node in [vin.n, cap.p2] {
+        c.connect(node, gnd);
+    }
+    let report = report(&c, 1e-3);
+    assert_eq!(report.unaccounted(), 0.0);
+    assert!(!report.to_string().contains("-0"), "{report}");
+}
+
 /// Without `measure_power`, a part that needs it is an error, and a circuit without one is not.
 #[test]
 fn test_measure_power_forgotten() {

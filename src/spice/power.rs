@@ -602,7 +602,8 @@ impl PowerReport {
             .iter()
             .map(|part| part.average + part.stored)
             .sum();
-        -taken
+        // Not `-taken`, which is -0 for 0.
+        0.0 - taken
     }
 
     /// What may be wrong with the numbers. Assert in the test that there is nothing.

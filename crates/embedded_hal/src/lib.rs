@@ -406,7 +406,8 @@ impl Board {
     }
 
     /// Power-on of a firmware whose task is about to be made: the outputs as before they are set,
-    /// the PWM duties 0 and the initial power modes, whatever an earlier firmware left. From now on no pins can be created.
+    /// the PWM duties 0 and the initial power modes, whatever an earlier firmware left. From now on no
+    /// pins can be created.
     ///
     /// # Panics
     /// If a pin was set before the first run, which would be lost. (After a run it may be set by a

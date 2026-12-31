@@ -195,8 +195,9 @@ fn fed_output_line(supply: &str, pin: &str) -> String {
 /// A device whose behavior is a Rust [`DeviceModel`](super::DeviceModel), bound by `name` when
 /// the deck is run ([`SpiceDeck::run_with`](crate::spice::SpiceDeck::run_with)). Its pins are those
 /// added with [`CosimDevice::output`], [`CosimDevice::input`], [`CosimDevice::bidirectional`],
-/// [`CosimDevice::control`] and [`CosimDevice::supply`], and `gnd`, the reference of their voltages. Where the pins are known at
-/// compile time, [`DevicePins`](super::DevicePins) declares them as the fields of a struct instead.
+/// [`CosimDevice::control`] and [`CosimDevice::supply`], and `gnd`, the reference of their
+/// voltages. Where the pins are known at compile time, [`DevicePins`](super::DevicePins) declares them as
+/// the fields of a struct instead.
 ///
 /// It is written as a subcircuit `cuprite_cosim_<name>` (`XU1 <pins...> gnd cuprite_cosim_<name>`).
 /// An output pin `p` is an `EXTERNAL` source `VD_p` (at the node `p#d`) behind the switch `SO_p` of
