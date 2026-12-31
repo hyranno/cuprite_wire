@@ -11,6 +11,9 @@
 //! To simulate another value than the one of the circuit, which is no question of tolerances,
 //! [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) sets it.
 //!
+//! Values that move together, such as the resistors of a network, are given to
+//! [`SpiceNetlist::with_matching`](crate::spice::SpiceNetlist::with_matching).
+//!
 //! [`Samples`] makes the samples (the corners, one value at a time, Monte Carlo draws, at several
 //! temperatures) and runs them in parallel with [`Samples::run`], giving [`SampleResults`] to
 //! find the worst sample and the [`Stats`] of a result. With too many tolerances for all the corners,
@@ -26,12 +29,15 @@ use crate::spice::spice_number;
 
 mod change;
 mod limits;
+mod matching;
 mod run;
 mod samples;
 mod worst;
 
 pub use change::ChangeError;
 pub use limits::{Draws, LimitCheck, LimitItem, LimitReport};
+pub(crate) use matching::{Matching, Variable};
+pub use matching::{MatchingError, PartValueRef};
 pub use run::{SampleError, SampleResults, Stats};
 pub use samples::{MAX_CORNERS, Sample, Samples};
 pub use worst::Sensitivity;
@@ -141,6 +147,16 @@ impl Tolerance {
         } else {
             Adjustment::Factor(1.0 + end / 100.0)
         }
+    }
+
+    /// Whether both are in percent, or both absolute.
+    pub(crate) fn is_same_kind(&self, other: &Tolerance) -> bool {
+        self.absolute == other.absolute
+    }
+
+    /// The width of the range, in percent or in the unit of the value.
+    pub(crate) fn width(&self) -> f64 {
+        self.high - self.low
     }
 
     /// How the values are distributed in the range.
@@ -289,6 +305,15 @@ impl Adjustment {
         matches!(self, Adjustment::Factor(1.0) | Adjustment::Offset(0.0))
     }
 
+    /// Both adjustments, which are of the same kind: factors are multiplied, offsets added.
+    pub(crate) fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Adjustment::Factor(a), Adjustment::Factor(b)) => Adjustment::Factor(a * b),
+            (Adjustment::Offset(a), Adjustment::Offset(b)) => Adjustment::Offset(a + b),
+            _ => unreachable!("a tolerance and its matching are of the same kind"),
+        }
+    }
+
     /// The adjustment of the same kind at `fraction` of the way from `self` to `other`.
     fn towards(self, other: Self, fraction: f64) -> Self {
         let between = |low: f64, high: f64| low + (high - low) * fraction;
@@ -402,6 +427,15 @@ impl Variation {
             Some(entry) => entry.2 = adjustment,
             None => self.adjustments.push((instance, parameter, adjustment)),
         }
+    }
+
+    /// Adds the effect of `adjustment` to that of the one set before, which is of the same kind.
+    fn compose(&mut self, instance: &str, parameter: &Parameter, adjustment: Adjustment) {
+        let composed = match (self.get(instance, parameter), adjustment) {
+            (None, new) => new,
+            (Some(before), new) => before.and(new),
+        };
+        self.set(instance, parameter.clone(), composed);
     }
 
     /// The adjustment of `parameter` of the part at `instance`, `None` if none is set (the value

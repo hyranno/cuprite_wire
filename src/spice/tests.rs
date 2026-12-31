@@ -39,6 +39,7 @@ mod devices;
 mod digital;
 mod export;
 mod library;
+mod matching;
 mod models;
 mod probe_nodes;
 mod probe_parts;

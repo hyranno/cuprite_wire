@@ -30,6 +30,13 @@ pub(super) struct TolerancedValue {
     pub(super) places: Vec<ValuePlace>,
 }
 
+impl TolerancedValue {
+    /// Checks that a tolerance with these `ends` can vary the value in every element.
+    pub(super) fn check_ends(&self, ends: [Adjustment; 2]) -> Result<(), String> {
+        self.places.iter().try_for_each(|p| p.check_ends(ends))
+    }
+}
+
 /// Where a value is written: in the arguments of an element, or in its `.model`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ValuePlace {
@@ -85,9 +92,9 @@ impl ValuePlace {
         Ok(value)
     }
 
-    /// Checks that `tolerance` can vary the value.
-    fn check_tolerance(&self, tolerance: &Tolerance) -> Result<(), String> {
-        for end in [tolerance.low(), tolerance.high()] {
+    /// Checks that a tolerance with these `ends` can vary the value.
+    fn check_ends(&self, ends: [Adjustment; 2]) -> Result<(), String> {
+        for end in ends {
             self.adjusted(end)?;
         }
         Ok(())
@@ -219,7 +226,7 @@ pub(super) fn find_value(
 ) -> Result<ValuePlace, String> {
     let place = locate(element, device, args, model, parameter).map_err(NoPlace::for_tolerance)?;
     place
-        .check_tolerance(tolerance)
+        .check_ends([tolerance.low(), tolerance.high()])
         .map_err(|reason| format!("the {parameter} is {reason}"))?;
     Ok(place)
 }
@@ -559,8 +566,9 @@ impl SpiceNetlist {
         });
         if let Some(toleranced) = toleranced {
             let tolerance = toleranced.item.tolerance;
+            let ends = self.ends_of(&toleranced.item);
             for place in &places {
-                place.check_tolerance(&tolerance).map_err(|reason| {
+                place.check_ends(ends).map_err(|reason| {
                     let reason = format!("with its tolerance of {tolerance}, it is {reason}");
                     invalid(place.nominal, reason)
                 })?;

@@ -25,14 +25,19 @@ const NEGLIGIBLE_CHANGE: f64 = 1e-6;
 ///
 /// Its [`Display`](fmt::Display) is e.g.
 /// `/r1 value ×0.99 / ×1.01 at 85 °C: 10.9 / 11.1, nominal 11`, followed by `(not monotonic)` if
-/// so, or by `(negligible)` if it only looks so ([`Sensitivity::is_negligible`]).
+/// so, or by `(negligible)` if it only looks so ([`Sensitivity::is_negligible`]). For matched values, it
+/// starts with `/r1 value, /r2 value in common ×0.99 / ×1.01`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Sensitivity {
-    /// The instance path of the part.
+    /// The instance path of the part, the first one if `in_common` has several.
     pub instance: String,
     /// The value that changes.
     pub parameter: Parameter,
+    /// If this is the effect of the tolerance that matched values have in common
+    /// ([`SpiceNetlist::with_matching`]): the instance paths and the parameters of all of them, which change
+    /// together. Empty for one value on its own, also a matched one.
+    pub in_common: Vec<(String, Parameter)>,
     /// The temperature of the samples in °C, or `None` for the default of the deck.
     pub temperature: Option<f64>,
     /// The low end of the tolerance.
@@ -84,6 +89,16 @@ impl Sensitivity {
         self.negligible
     }
 
+    /// Makes the change `adjustment` in `variation`, on top of the others.
+    fn apply(&self, variation: &mut Variation, adjustment: Adjustment) {
+        if self.in_common.is_empty() {
+            variation.compose(&self.instance, &self.parameter, adjustment);
+        }
+        for (instance, parameter) in &self.in_common {
+            variation.compose(instance, parameter, adjustment);
+        }
+    }
+
     /// The adjustment that moves the metric the furthest towards `end`, `None` if neither end of
     /// the tolerance moves it there.
     fn towards(&self, end: End) -> Option<Adjustment> {
@@ -121,11 +136,13 @@ impl fmt::Display for Sensitivity {
                 n.to_string()
             }
         };
-        write!(
-            f,
-            "{} {} {} / {}",
-            self.instance, self.parameter, self.low, self.high
-        )?;
+        if self.in_common.is_empty() {
+            write!(f, "{} {}", self.instance, self.parameter)?;
+        } else {
+            let names: Vec<_> = (self.in_common.iter().map(|(i, p)| format!("{i} {p}"))).collect();
+            write!(f, "{} in common", names.join(", "))?;
+        }
+        write!(f, " {} / {}", self.low, self.high)?;
         if let Some(celsius) = self.temperature {
             write!(f, " at {celsius} °C")?;
         }
@@ -350,7 +367,9 @@ impl<T> SampleResults<T> {
                             continue; // Nominal.
                         };
                         let with = |v: &Variation, end| {
-                            v.clone().with(s.instance.clone(), s.parameter.clone(), end)
+                            let mut v = v.clone();
+                            s.apply(&mut v, end);
+                            v
                         };
                         variations = (variations.iter())
                             .flat_map(|v| ends.iter().map(|&end| with(v, end)).collect::<Vec<_>>())
@@ -386,16 +405,25 @@ impl<T> SampleResults<T> {
                     .map(|&(_, sample, value)| (changed(sample), sample, value))
             };
             for ((instance, parameter, low), low_sample, low_value) in of_end(End::Low) {
-                let same = |i: &str, p: &Parameter| i == instance && p.matches(parameter);
-                if (sensitivities.iter()).any(|s| same(&s.instance, &s.parameter)) {
+                let is_common = low_sample.is_common();
+                let same = |common: bool, i: &str, p: &Parameter| {
+                    common == is_common && i == instance && p.matches(parameter)
+                };
+                if (sensitivities.iter())
+                    .any(|s| same(!s.in_common.is_empty(), &s.instance, &s.parameter))
+                {
                     continue; // Chained twice.
                 }
                 let ((_, _, high), high_sample, high_value) = of_end(End::High)
-                    .find(|((i, p, _), ..)| same(i, p))
+                    .find(|((i, p, _), sample, _)| same(sample.is_common(), i, p))
                     .expect("the samples of both ends are made together");
                 sensitivities.push(Sensitivity {
                     instance: instance.to_string(),
                     parameter: parameter.clone(),
+                    in_common: (low_sample.variation().iter())
+                        .filter(|_| is_common)
+                        .map(|(i, p, _)| (i.to_string(), p.clone()))
+                        .collect(),
                     temperature: group.temperature,
                     low,
                     high,
@@ -483,7 +511,7 @@ fn mark_negligible(sensitivities: &mut [Sensitivity]) {
     }
 }
 
-/// The only value changed in a sample of [`Samples::one_at_a_time`].
+/// The only value changed in a sample of [`Samples::one_at_a_time`], or the first of matched ones.
 fn changed(sample: &Sample) -> (&str, &Parameter, Adjustment) {
     let mut adjustments = sample.variation().iter();
     adjustments.next().expect("one value is changed")
