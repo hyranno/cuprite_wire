@@ -663,6 +663,15 @@ impl SpiceNetlist {
     /// The error for `name`, which is no instance path of a simulated part, with those it may be meant
     /// for: with the same last name or this reference, or else all.
     fn unknown_part(&self, name: &str) -> ChangeError {
+        ChangeError::UnknownPart {
+            name: name.to_string(),
+            candidates: self.similar_parts(name),
+        }
+    }
+
+    /// The instance paths `name` may be meant for: those of the simulated parts with the same last name or with
+    /// this reference, or of all if there are none.
+    pub(super) fn similar_parts(&self, name: &str) -> Vec<String> {
         let last = |path: &str| path.rsplit('/').next().map(str::to_ascii_lowercase);
         let paths = |similar: bool| -> Vec<String> {
             (self.parts.iter())
@@ -675,13 +684,10 @@ impl SpiceNetlist {
                 .collect()
         };
         let similar = paths(true);
-        ChangeError::UnknownPart {
-            name: name.to_string(),
-            candidates: if similar.is_empty() {
-                paths(false)
-            } else {
-                similar
-            },
+        if similar.is_empty() {
+            paths(false)
+        } else {
+            similar
         }
     }
 

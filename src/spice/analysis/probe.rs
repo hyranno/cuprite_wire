@@ -8,7 +8,7 @@ use super::{Dc, Noise, Op, Tran};
 use super::{NetRef, PartRef, SourceRef, VoltageSourceRef};
 #[cfg(doc)]
 use crate::spice::SimulationError;
-use crate::spice::{GROUND, SpiceDeck, spice_number};
+use crate::spice::{GROUND, PartPinError, PartPinRef, SpiceDeck, spice_number};
 
 /// A vector to record in an analysis: a node voltage, the voltage between two nodes, or the
 /// current through a voltage source. Get one from [`SpiceDeck::voltage`],
@@ -287,6 +287,20 @@ impl SpiceDeck {
         Ok(Probe::node_voltage(&self.probed_node(&net)?))
     }
 
+    /// The voltage of the part at its `pin` ([`PartPinRef`]) against the ground: behind what
+    /// [`SpiceNetlist::with_series`](crate::spice::SpiceNetlist::with_series) put between the pin and its net. Without
+    /// that, it is the voltage of the net, as from [`SpiceDeck::voltage`].
+    ///
+    /// # Errors
+    /// If `pin` is not a pin of a simulated part, its model does not have the pin, or
+    /// [`PartPinError::Probe`] if the pin is on the ground or its node cannot be probed.
+    pub fn voltage_at_pin(&self, pin: impl PartPinRef) -> Result<Probe, PartPinError> {
+        let node = self.netlist().node_at_pin(&pin)?;
+        let net = self.netlist().net_of_node(node).unwrap_or(node);
+        let node = probeable(net, node).map_err(PartPinError::Probe)?;
+        Ok(Probe::node_voltage(&node))
+    }
+
     /// The voltage of `p` against `n`, `v(<p>)-v(<n>)`. Either may be the ground.
     /// Each is a node of the circuit or the name of a net ([`NetRef`]).
     ///
@@ -466,16 +480,21 @@ impl SpiceDeck {
     /// The node of `net`, which a probe can refer to.
     fn probed_node(&self, net: &impl NetRef) -> Result<String, ProbeError> {
         let (net, node) = net.find_in(self.netlist())?;
-        if node == GROUND {
-            Err(ProbeError::Ground(net.to_string()))
-        } else if node.contains('$') {
-            Err(ProbeError::UnsupportedNode {
-                net: net.to_string(),
-                node: node.to_string(),
-            })
-        } else {
-            Ok(node.to_string())
-        }
+        probeable(net, node)
+    }
+}
+
+/// `node`, the node of the net `net`, if a probe can refer to it.
+fn probeable(net: &str, node: &str) -> Result<String, ProbeError> {
+    if node == GROUND {
+        Err(ProbeError::Ground(net.to_string()))
+    } else if node.contains('$') {
+        Err(ProbeError::UnsupportedNode {
+            net: net.to_string(),
+            node: node.to_string(),
+        })
+    } else {
+        Ok(node.to_string())
     }
 }
 

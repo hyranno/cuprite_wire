@@ -748,6 +748,33 @@ the text of a `Value` field.
   to them (the schematic symbols, the tolerances, the ratings), and are made
   with `PartOverrides::new()` and `SpicePartInfo::element(s)`.
 
+### 6.1 In series with a pin (`with_series`)
+
+`SpiceNetlist::with_series` (`src/spice/netlist/series.rs`) puts a resistance or an inductance of the layout between a
+pin and its net.
+
+- **It is a method of `SpiceNetlist`, as `with_changed`.** The netlists with and without it, or with other values, come
+  from one conversion, and it chains with `with_changed`. Two others were considered:
+  - An option of the conversion (`SpiceOptions`) would need a conversion for each value, and nodes that are no net
+    through all of `to_spice_with`, which refers to the nets by their index. It would be better at reporting several
+    mistakes at once, with their places in the code; it can be added on top of the method.
+  - A method of `CircuitBuilder`, as `sim_alias`, does not reach the parts inside the circuit under test without a
+    change of its code.
+- **The net keeps its name and node; the pin gets a new one.** Probes, initial conditions and the other parts stay as
+  they were. The stress check and the power budget read the nodes of the element, so they take the voltages at the
+  part without knowing of it.
+- **A pin is given by `PartPinRef`, not by a net**: a net does not tell which of its pins is meant. The node of a pin tells
+  it, also through a `ProbePoint`: `Component::circuit_nodes` has the points that stand for its pins.
+- **The new nodes have no `.` in their names** (`C1_1_pin`): `X1.1` is the name ngspice gives to the node `1` inside
+  the subcircuit of `X1`.
+- **What would have no effect is an error**, as the result would be that of the ideal circuit without a word: above all a
+  pin on a port named `GND`, also of a subcircuit inside the model. `to_spice` accepts such a port if the pin is on
+  the ground, which it no longer is with something in series.
+- **The power of the added resistances is a line of its own** in the `PowerReport`. In no line, it would be "not
+  accounted for" and a warning; in the part, it would not be the dissipation of the part.
+- The first version is only a resistance and an inductance at one pin, without tolerances. Capacitances, several pins
+  behind one element and lists of values wait for a use.
+
 ## 7. Corners and Monte Carlo (`Samples`)
 
 - **The runner takes a closure from a deck to a result**, rather than a list of analyses and

@@ -598,8 +598,9 @@ with values from a measurement, a formula or a field solver:
 | Not simulated | How to add it |
 |---|---|
 | Delay and reflections of a trace | `TransmissionLine`, lossless ([`ibis.md`](ibis.md#6-traces-and-terminations) section 6) |
-| Losses of a trace (skin effect, dielectric) | not provided; a series resistor for the DC resistance |
-| Resistance, inductance and capacitance of traces, vias and planes (the loop of a switching converter, the path to a decoupling capacitor, ground bounce, the input node of an amplifier) | `R`, `L` and `C` parts in the bench, between the nets they separate |
+| Losses of a trace (skin effect, dielectric) | not provided; `SpiceNetlist::with_series` for the DC resistance (below) |
+| Resistance and inductance from a net to one pin (the path to a decoupling capacitor, the trace to a sense resistor, a lead of a transistor) | `SpiceNetlist::with_series` (below) |
+| Other resistance, inductance and capacitance of traces, vias and planes (the loop of a switching converter, ground bounce of several parts, the input node of an amplifier) | `R`, `L` and `C` parts in the bench, between the nets they separate |
 | Magnetic coupling between inductors that are not shielded | a `K` line with the coupling coefficient (below) |
 | Crosstalk between traces, coupled differential pairs | not provided; approximately, capacitors and `K` lines |
 | Radiation, antennas, EMI | not possible with ngspice; use a field solver or measure |
@@ -612,6 +613,32 @@ clock frequency: as a rule of thumb, it needs a line when the delay there and ba
 shorter than the rise time, or for a sine wave when it is longer than about a tenth of the
 wavelength. The stray inductance of a fast-switched loop and the capacitance at a high-impedance
 node can matter well below that.
+
+`SpiceNetlist::with_series` puts a resistance, an inductance or both between a pin and its net, without a change of
+the circuit under test. The netlist for KiCad, the BOM and the ERC know nothing of it, and the ideal netlist stays
+for a comparison:
+
+```rust
+use cuprite_wire::spice::Series;
+
+let ideal = bench.build(&()).to_netlist()?.to_spice()?;
+let real = ideal
+    .with_series(decoupling.p1, Series::inductance(5e-9))?
+    .with_series(("/cc/r_sense", "1"), Series::inductance(2e-9).with_resistance(5e-3))?;
+let deck = real.deck();
+let rail = deck.voltage(decoupling.p1)?; // the net, as before
+let capacitor = deck.voltage_at_pin(decoupling.p1)?; // behind the 5 nH
+```
+
+- The pin is its node (`decoupling.p1`), a `ProbePoint` made from the node of a pin in a subcircuit, or the part
+  with the pin ID, by the instance path for a part in a subcircuit.
+- The net keeps its name, on the side of the other parts. The ratings and the power of the part are taken at the part:
+  make the `StressCheck` or the `PowerBudget` from the netlist with the series elements. The power of the added
+  resistances is `PowerReport::in_series`.
+- An initial condition of the net is also written for the new nodes.
+- Where it would have no effect, it is an error (`PartPinError`): a pin that the model does not have, one that the part
+  connects to another pin inside, one on a port of the model named `GND` (ngspice reads the name as the ground), and
+  a second time at the same pin.
 
 Two inductors of the circuit are coupled by a `K` line in a directive, which names them by their
 references:

@@ -33,7 +33,7 @@ impl Names {
     }
 
     /// `name`, with `_` appended until it is not in use; it is in use from now on.
-    fn unused(&mut self, mut name: String) -> String {
+    pub(crate) fn unused(&mut self, mut name: String) -> String {
         while !self.0.insert(name.to_ascii_lowercase()) {
             name.push('_');
         }
@@ -68,15 +68,12 @@ pub(crate) fn terminals(
     terminals
 }
 
-/// The `.ic` or `.nodeset` lines that give the inner nodes of `terminals` the voltages `directive`
-/// gives their nets.
+/// The `.ic` or `.nodeset` lines that give the nodes that were put between a net and an element the voltage
+/// `directive` gives the net. `inner_nodes` has the node of the net before each.
 ///
 /// An analysis with `uic` starts from the voltages of the nodes: without them, the capacitances of
 /// the element would start from 0 V.
-pub(crate) fn initial_voltages<'a>(
-    directive: &str,
-    terminals: impl Iterator<Item = &'a Terminal> + Clone,
-) -> Vec<String> {
+pub(crate) fn initial_voltages(directive: &str, inner_nodes: &[(&str, &str)]) -> Vec<String> {
     let mut lines = Vec::new();
     let mut command = None;
     for line in directive.lines() {
@@ -92,9 +89,9 @@ pub(crate) fn initial_voltages<'a>(
         };
         let Some(command) = command else { continue };
         for (node, value) in node_voltages(rest) {
-            for terminal in terminals.clone() {
-                if terminal.net.eq_ignore_ascii_case(node) {
-                    lines.push(format!("{command} v(\"{}\")={value}", terminal.inner));
+            for (net, inner) in inner_nodes {
+                if net.eq_ignore_ascii_case(node) {
+                    lines.push(format!("{command} v(\"{inner}\")={value}"));
                 }
             }
         }
@@ -175,18 +172,8 @@ mod tests {
 
     #[test]
     fn test_initial_voltages() {
-        let terminal = |net: &str, inner: &str| Terminal {
-            source: format!("V{inner}"),
-            net: net.into(),
-            inner: inner.into(),
-            places: vec![0],
-        };
-        let terminals = [
-            terminal("/v", "a"),
-            terminal("/OUT", "b"),
-            terminal("/v", "c"),
-        ];
-        let lines = |directive| initial_voltages(directive, terminals.iter());
+        let inner_nodes = [("/v", "a"), ("/OUT", "b"), ("/v", "c")];
+        let lines = |directive| initial_voltages(directive, &inner_nodes);
         assert_eq!(
             lines(".IC V(\"/v\")=5 v( /out ) = {2 * x} v(/other)=1"),
             [".ic v(\"a\")=5", ".ic v(\"c\")=5", ".ic v(\"b\")={2 * x}"]

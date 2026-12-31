@@ -1273,6 +1273,7 @@ is the board of the table above.
 | `part(&part)`, `parts()` | `PartPower`: `average` (negative if the part delivers power), `share` of the supplied power, `stored`, `measured` |
 | `subcircuit(path)` | the sum over the parts in a subcircuit instance |
 | `supplied()`, `stored()`, `unaccounted()` | the balance |
+| `in_series()` | the power of the resistances added with `SpiceNetlist::with_series` ([`spice_netlist_usage.md`](spice_netlist_usage.md#36-what-is-not-simulated-the-layout) section 3.6), also part of the balance |
 | `warnings()` | what may be wrong with the numbers; also at the end of the `Display` |
 
 The warnings are found by comparing what the supplies deliver with what the parts take:

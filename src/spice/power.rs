@@ -46,6 +46,8 @@ pub struct PowerBudget {
     probes: Vec<Probe>,
     parts: Vec<MeasuredPart>,
     supplies: Vec<MeasuredSupply>,
+    /// What [`SpiceNetlist::with_series`] added at the pins.
+    series: MeasuredSeries,
     window: (Bound<f64>, Bound<f64>),
     tolerance: f64,
     circuit_nodes: Uncompared<Arc<CircuitNodes>>,
@@ -63,6 +65,13 @@ struct MeasuredPart {
     unknown: bool,
     /// Whether it may deliver power: it has a source, or the test says so.
     is_source: bool,
+}
+
+/// What is recorded for the elements in series with the pins, which belong to no part.
+#[derive(Debug, Clone, Default)]
+struct MeasuredSeries {
+    dissipated: Vec<PowerTerm>,
+    stored: Vec<PowerTerm>,
 }
 
 /// What is recorded for a voltage source.
@@ -125,6 +134,16 @@ impl PowerBudget {
             }
             parts.push(measured);
         }
+        let mut series = MeasuredSeries::default();
+        for element in netlist.series_elements() {
+            match element_power(&mut set, netlist, &element)? {
+                ElementPower::Dissipated(terms) => series.dissipated.extend(terms),
+                ElementPower::Stored(term) => series.stored.push(term),
+                ElementPower::NoTerminals | ElementPower::Unknown => {
+                    unreachable!("only `R` and `L` elements are in series with a pin")
+                }
+            }
+        }
         if !without_terminals.is_empty() {
             without_terminals.dedup();
             return Err(ProbeError::PowerNotMeasured {
@@ -135,6 +154,7 @@ impl PowerBudget {
             probes: set.probes,
             parts,
             supplies,
+            series,
             window: (Bound::Unbounded, Bound::Unbounded),
             tolerance: TOLERANCE,
             circuit_nodes: netlist.circuit_nodes().clone(),
@@ -251,6 +271,8 @@ impl PowerBudget {
             supplied,
             parts,
             supplies,
+            in_series: average(&self.series.dissipated)?,
+            stored_in_series: average(&self.series.stored)?,
             warnings: Vec::new(),
             circuit_nodes: self.circuit_nodes.clone(),
         };
@@ -507,6 +529,8 @@ pub struct PowerReport {
     supplied: f64,
     parts: Vec<PartPower>,
     supplies: Vec<SupplyPower>,
+    in_series: f64,
+    stored_in_series: f64,
     warnings: Vec<PowerWarning>,
     /// Not compared: two builds of the same circuit have different builders.
     circuit_nodes: Uncompared<Arc<CircuitNodes>>,
@@ -591,19 +615,23 @@ impl PowerReport {
     /// The power into the energy stored in the capacitors and inductors, in watts: about 0 over whole
     /// periods. That inside subcircuit models is in the power of their parts.
     pub fn stored(&self) -> f64 {
-        self.parts.iter().map(|part| part.stored).sum()
+        let in_parts: f64 = self.parts.iter().map(|part| part.stored).sum();
+        in_parts + self.stored_in_series
     }
 
-    /// The supplied power that is neither dissipated by a part nor stored, in watts: that of the parts
+    /// The power that the resistances in series with pins ([`SpiceNetlist::with_series`]) dissipate together, in
+    /// watts. It is in no part and no subcircuit.
+    pub fn in_series(&self) -> f64 {
+        self.in_series
+    }
+
+    /// The supplied power that is neither dissipated by a part or [in series](Self::in_series) with one nor
+    /// stored, in watts: that of the parts
     /// whose power is not known ([`PartPower::measured`]), and the error of the simulation.
     pub fn unaccounted(&self) -> f64 {
-        let taken: f64 = self
-            .parts
-            .iter()
-            .map(|part| part.average + part.stored)
-            .sum();
-        // Not `-taken`, which is -0 for 0.
-        0.0 - taken
+        let dissipated: f64 = self.parts.iter().map(|part| part.average).sum();
+        // Not a negation, which is -0 for 0.
+        0.0 - (dissipated + self.in_series + self.stored())
     }
 
     /// What may be wrong with the numbers. Assert in the test that there is nothing.
@@ -668,6 +696,9 @@ impl fmt::Display for PowerReport {
             }
         }
         f.write_str("\nbalance:")?;
+        if self.in_series != 0.0 {
+            row(f, self.in_series, "in the resistances in series with pins")?;
+        }
         row(f, self.stored(), "stored in capacitors and inductors")?;
         row(f, self.unaccounted(), "not accounted for")?;
         let unmeasured: Vec<String> = (self.unmeasured())
