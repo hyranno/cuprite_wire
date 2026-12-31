@@ -21,6 +21,8 @@ cargo install cargo-cuprite
 | `cargo cuprite check-board <netlist> <board>` | checks that a board (`.kicad_pcb`) has the components, values and nets of the netlist, as after its import into pcbnew, and warns if its project gives the nets other net classes than the netlist, or has patterns of net classes that are for no net |
 | `cargo cuprite skin <skin> <output>` | writes the analog skin of netlist2svg or netlistsvg with symbols of MOSFETs, and without the compaction of the layout that fails for some circuits |
 
+`check-footprints` and `check-board` fail for warnings too with `--deny-warnings`, e.g. in CI.
+
 Only files with the declared SHA-256 are used, and only `https://` URLs. The models are kept in
 `$CUPRITE_WIRE_MODELS_DIR`, or in the cache directory of the user. Builds and simulations download
 nothing themselves.

@@ -625,6 +625,17 @@ fn test_check_footprints_args() {
         Action::CheckFootprints {
             netlists: vec!["a.net".into(), "b.net".into()],
             libraries: vec!["libs".into(), "b/libs".into()],
+            deny_warnings: false,
+        }
+    );
+    assert_eq!(
+        parse("check-footprints --deny-warnings a.net")
+            .unwrap()
+            .action,
+        Action::CheckFootprints {
+            netlists: vec!["a.net".into()],
+            libraries: vec![],
+            deny_warnings: true,
         }
     );
     for (text, expected) in [
@@ -636,6 +647,10 @@ fn test_check_footprints_args() {
         (
             "footprints libs --footprints libs",
             "--footprints is for check-footprints",
+        ),
+        (
+            "footprints libs --deny-warnings",
+            "--deny-warnings is for check-footprints and check-board",
         ),
     ] {
         assert_eq!(parse(text).unwrap_err(), expected);
@@ -698,15 +713,37 @@ fn test_check_footprints_of_kicad() {
 }
 
 #[test]
+fn test_deny_warnings() {
+    let (one, two) = (["a".to_string()], ["a".to_string(), "b".to_string()]);
+    let error = || Err("different".to_string());
+    for denied in [false, true] {
+        assert_eq!(deny(denied, &[], Ok(())), Ok(()));
+        // The errors come first.
+        assert_eq!(deny(denied, &[], error()), error());
+        assert_eq!(deny(denied, &one, error()), error());
+    }
+    assert_eq!(deny(false, &two, Ok(())), Ok(()));
+    let denied = |warnings: &[String]| deny(true, warnings, Ok(())).unwrap_err();
+    assert_eq!(denied(&one), "1 warning (--deny-warnings)");
+    assert_eq!(denied(&two), "2 warnings (--deny-warnings)");
+}
+
+#[test]
 fn test_check_board_args() {
     let parse = |text: &str| Args::parse(text.split_whitespace().map(str::to_string));
-    assert_eq!(
-        parse("check-board a.net b.kicad_pcb").unwrap().action,
-        Action::CheckBoard {
-            netlist: "a.net".into(),
-            board: "b.kicad_pcb".into(),
-        }
-    );
+    for (text, deny_warnings) in [
+        ("check-board a.net b.kicad_pcb", false),
+        ("check-board a.net b.kicad_pcb --deny-warnings", true),
+    ] {
+        assert_eq!(
+            parse(text).unwrap().action,
+            Action::CheckBoard {
+                netlist: "a.net".into(),
+                board: "b.kicad_pcb".into(),
+                deny_warnings,
+            }
+        );
+    }
     let error = parse("check-board a.net").unwrap_err();
     assert_eq!(error, "check-board needs a netlist and a board");
 }

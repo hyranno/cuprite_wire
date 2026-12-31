@@ -1509,9 +1509,16 @@ Not checked:
     the netlists of any program.
   - The directories with libraries are given, instead of reading `fp-lib-table`. Those come before the
     libraries of KiCad, as the table of a project does; two given ones with the same name are an error.
+    Libraries with the same name are not merged, as KiCad does not either: with a line `Std` in the global
+    table and one in that of the project, `kicad-cli pcb drc` of 10.0.8 reports a footprint that only the global
+    one has as "not found in library 'Std'" (`lib_footprint_issues`). The error tells of the hidden library.
   - A pad without a node is only a warning, as a footprint may have pads that the part does not, e.g. for
     mounting. It is reported at all because a footprint from `with_footprint` may have an exposed pad
     that the part lacks, and nothing else tells. Pads without a number cannot be on a net and are left out.
+    A pad `~` is not one of these: KiCad 10.0.8 keeps `~` as its number, quoted or not, also after
+    `kicad-cli fp upgrade`.
+  - Warnings do not fail the check unless `--deny-warnings` is given, as some are for things that are meant.
+    The same holds for `check-board`.
   - If the directory of KiCad's libraries does not exist, that is one error naming the libraries needed,
     not one for each component.
 - **The reader of KiCad's files accepts `)filter_ratio 0.9)`**, without the `(`. The release

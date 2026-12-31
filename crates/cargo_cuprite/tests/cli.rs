@@ -32,17 +32,37 @@ fn test_footprint_dir_of_cargo_config() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_cargo-cuprite"))
-        .args(["cuprite", "check-footprints", "a.net"])
-        .current_dir(&dir)
-        .env("CARGO_HOME", dir.join("home"))
-        .env_remove("KICAD10_FOOTPRINT_DIR")
-        .env_remove("KICAD9_FOOTPRINT_DIR")
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{error}");
-    assert_eq!(error, "");
+    let check = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-cuprite"))
+            .args(["cuprite", "check-footprints", "a.net"])
+            .args(arguments)
+            .current_dir(&dir)
+            .env("CARGO_HOME", dir.join("home"))
+            .env_remove("KICAD10_FOOTPRINT_DIR")
+            .env_remove("KICAD9_FOOTPRINT_DIR")
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        (output.status.success(), error)
+    };
+    assert_eq!(check(&[]), (true, String::new()));
+    assert_eq!(check(&["--deny-warnings"]), (true, String::new()));
+
+    // A footprint with one more pad, which is a warning.
+    let more = "(footprint \"R\" (pad \"1\" smd rect) (pad \"2\" smd rect))";
+    std::fs::create_dir_all(dir.join("libs/Std.pretty")).unwrap();
+    std::fs::write(dir.join("libs/Std.pretty/R.kicad_mod"), more).unwrap();
+    let (success, warning) = check(&["--footprints", "libs"]);
+    assert!(success);
+    assert!(
+        warning.starts_with("warning: a.net: R1: no pin"),
+        "{warning}"
+    );
+    let denied = format!("{warning}error: 1 warning (--deny-warnings)\n");
+    assert_eq!(
+        check(&["--footprints", "libs", "--deny-warnings"]),
+        (false, denied)
+    );
 }
 
 /// `check-board` compares the board, and warns about the net classes of the project beside it, also when
@@ -72,9 +92,10 @@ fn test_check_board() {
     ] {
         std::fs::write(dir.join(name), content).unwrap();
     }
-    let check = |netlist: &str, board: &str| {
+    let check_with = |options: &[&str], netlist: &str, board: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_cargo-cuprite"))
             .args(["cuprite", "check-board", netlist, board])
+            .args(options)
             .current_dir(&dir)
             .output()
             .unwrap();
@@ -85,6 +106,7 @@ fn test_check_board() {
             text(&output.stderr),
         )
     };
+    let check = |netlist: &str, board: &str| check_with(&[], netlist, board);
     let run = |board: &str| check("a.net", board);
     let same = |board: &str| format!("{board}: the board is that of the netlist\n");
     let unused = |project: &str| {
@@ -108,6 +130,15 @@ fn test_check_board() {
     assert!(
         error.starts_with(&unused("other.kicad_pro")) && error.ends_with(difference),
         "{error}"
+    );
+    // With `--deny-warnings`, a warning alone fails too; the differences are reported as without it.
+    let denied = |board: &str| check_with(&["--deny-warnings"], "a.net", board);
+    assert_eq!(denied("same.kicad_pcb"), run("same.kicad_pcb"));
+    assert_eq!(denied("other.kicad_pcb"), run("other.kicad_pcb"));
+    let error = unused("classes.kicad_pro") + "error: 1 warning (--deny-warnings)\n";
+    assert_eq!(
+        denied("classes.kicad_pcb"),
+        (false, same("classes.kicad_pcb"), error)
     );
     let (success, _, error) = run("broken.kicad_pcb");
     assert!(success);

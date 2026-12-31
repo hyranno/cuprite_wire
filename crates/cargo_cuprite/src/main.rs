@@ -71,6 +71,7 @@ Options:
   --check                footprints: copy nothing, and fail if the copies differ
   --footprints <dir>     check-footprints: also use the libraries <dir>/*.pretty, before those of
                          KiCad (can be given several times)
+  --deny-warnings        check-footprints, check-board: fail also if there are only warnings
   --toml                 hash: print the lines for Cargo.toml, not those for a macro
   -h, --help             Print this help
   -V, --version          Print the version
@@ -100,10 +101,12 @@ enum Action {
     CheckFootprints {
         netlists: Vec<PathBuf>,
         libraries: Vec<PathBuf>,
+        deny_warnings: bool,
     },
     CheckBoard {
         netlist: PathBuf,
         board: PathBuf,
+        deny_warnings: bool,
     },
     Skin {
         from: PathBuf,
@@ -124,6 +127,7 @@ impl Args {
         // Cargo gives the name of the subcommand first.
         args.next_if(|arg| arg == "cuprite");
         let (mut manifest, mut yes, mut toml, mut check) = (None, false, false, false);
+        let mut deny_warnings = false;
         let mut libraries = Vec::<PathBuf>::new();
         let mut words = Vec::new();
         let mut only_words = false;
@@ -136,6 +140,7 @@ impl Args {
                 "-y" | "--yes" => yes = true,
                 "--toml" => toml = true,
                 "--check" => check = true,
+                "--deny-warnings" => deny_warnings = true,
                 "--manifest-path" => {
                     let path = args.next().ok_or("--manifest-path needs a path")?;
                     manifest = Some(path.into());
@@ -174,13 +179,18 @@ impl Args {
         };
         // An option that does nothing may be a mistake.
         for (option, given, only) in [
-            ("--yes", yes, "fetch"),
-            ("--toml", toml, "hash"),
-            ("--check", check, "footprints"),
-            ("--footprints", !libraries.is_empty(), "check-footprints"),
+            ("--yes", yes, &["fetch"][..]),
+            ("--toml", toml, &["hash"]),
+            ("--check", check, &["footprints"]),
+            ("--footprints", !libraries.is_empty(), &["check-footprints"]),
+            (
+                "--deny-warnings",
+                deny_warnings,
+                &["check-footprints", "check-board"],
+            ),
         ] {
-            if given && command != only {
-                return Err(format!("{option} is for {only}"));
+            if given && !only.contains(&command.as_str()) {
+                return Err(format!("{option} is for {}", only.join(" and ")));
             }
         }
         if manifest.is_some()
@@ -207,11 +217,13 @@ impl Args {
             "check-footprints" => Action::CheckFootprints {
                 netlists: paths()?,
                 libraries,
+                deny_warnings,
             },
             "check-board" => match rest.as_slice() {
                 [netlist, board] => Action::CheckBoard {
                     netlist: netlist.into(),
                     board: board.into(),
+                    deny_warnings,
                 },
                 _ => return Err("check-board needs a netlist and a board".into()),
             },
@@ -259,14 +271,23 @@ fn run() -> Result<(), String> {
         Action::CheckFootprints {
             netlists,
             libraries,
+            deny_warnings,
         } => {
             let cargo_env = cargo_env()?;
             let libraries = Libraries::new(&libraries, move |name| cargo_env.var_here(name))?;
-            with_warnings(check_footprints(&netlists, &libraries, &mut out))
+            let (warnings, result) = check_footprints(&netlists, &libraries, &mut out);
+            let result = deny(deny_warnings, &warnings, result);
+            with_warnings((warnings, result))
         }
-        Action::CheckBoard { netlist, board } => {
+        Action::CheckBoard {
+            netlist,
+            board,
+            deny_warnings,
+        } => {
             let netlist = Netlist::read(&netlist)?;
-            with_warnings(check_board(&netlist, &board, &mut out))
+            let (warnings, result) = check_board(&netlist, &board, &mut out);
+            let result = deny(deny_warnings, &warnings, result);
+            with_warnings((warnings, result))
         }
         Action::Footprints { to, check } => {
             let project = project::project(manifest)?;
@@ -301,6 +322,17 @@ fn warn<'a>(messages: impl IntoIterator<Item = &'a String>) {
 fn with_warnings((warnings, result): (Vec<String>, Result<(), String>)) -> Result<(), String> {
     warn(&warnings);
     result
+}
+
+/// The `result` of a check, which fails with `--deny-warnings` (`denied`) also if there are only warnings.
+fn deny(denied: bool, warnings: &[String], result: Result<(), String>) -> Result<(), String> {
+    result?;
+    match warnings.len() {
+        0 => Ok(()),
+        _ if !denied => Ok(()),
+        1 => Err("1 warning (--deny-warnings)".into()),
+        n => Err(format!("{n} warnings (--deny-warnings)")),
+    }
 }
 
 /// The variables cargo sets for the programs it runs in the current directory.

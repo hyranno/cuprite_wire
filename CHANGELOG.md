@@ -34,6 +34,10 @@ break the API).
 - `NoiseByPartResult::contributions_at` and `contribution_at` give the noise density of each part at a frequency
   (`result.contribution_at(&r1, 1e3)?`), at the output and referred to the input, to compare with a limit in
   nV/√Hz. `doc/verification.md` section 3.1.
+- `cargo cuprite check-footprints` and `check-board` fail also for warnings with `--deny-warnings`, for CI.
+  `doc/pcbnew.md` section 4.
+- `cargo cuprite check-footprints` tells if a footprint is missing because a library given with `--footprints` hides
+  the one of KiCad with the same name, and what to do. `doc/pcbnew.md` section 2.
 
 ## [0.12.0] - 2026-12-31
 
