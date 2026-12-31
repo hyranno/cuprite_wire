@@ -22,8 +22,9 @@ Usage: cargo xtask <TASK>... [OPTIONS]
 
 Tasks:
   fmt         Check the formatting
-  lint        Clippy and rustdoc warnings, with and without the optional features, and the links
-              between the Markdown documents
+  lint        Clippy and rustdoc warnings, with and without the optional features, the links
+              between the Markdown documents, and the scripts in tools/: that libs/ is what
+              generate_basic_library.py generates, and the doc tests (needs python3)
   check       cargo check with the optional features (CI runs it with the minimum supported Rust)
   deny        Check the licenses and sources of the dependencies (cargo-deny)
   advisories  Check the dependencies for security advisories (cargo-deny; needs the network)
@@ -143,6 +144,7 @@ fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
 
 fn lint() -> Result<(), String> {
     docs::check(workspace_root())?;
+    tools()?;
     cargo(&format!(
         "clippy --workspace --all-targets --features {FEATURES} -- -D warnings"
     ))?;
@@ -161,6 +163,22 @@ fn lint() -> Result<(), String> {
         "doc -p cuprite_wire -p cuprite_wire_embedded_hal --no-deps",
         &deny_warnings,
     )
+}
+
+/// Checks that the basic library (`libs/`) is what its script generates, and runs the doc tests of the
+/// reader shared by the scripts in `tools/`.
+fn tools() -> Result<(), String> {
+    let installed = Command::new("python3")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !installed {
+        return Err("python3, which the scripts in tools/ need, is not on PATH".into());
+    }
+    run_command(Command::new("python3").args(["tools/generate_basic_library.py", "--check"]))?;
+    run_command(Command::new("python3").args(["-m", "doctest", "tools/kicad_netlist.py"]))
 }
 
 /// Runs `cargo deny check` (configured in `deny.toml`).

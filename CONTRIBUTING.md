@@ -34,7 +34,7 @@ incremental caches unused for 30 days, then the oldest ones until it fits in 10 
 
 ## Making changes
 
-1. `main` is protected. Create a topic branch and open a pull request.
+1. `main` is protected. Create a topic branch (`git switch -c <topic>`) and open a pull request.
 2. Keep a pull request focused on one topic. Update the documentation (`README.md`, `doc/`) together
    with the behavior it describes, and add user-visible changes to the `[Unreleased]` section of
    [`CHANGELOG.md`](CHANGELOG.md) (mark breaking changes with **Breaking:**).
@@ -49,7 +49,8 @@ incremental caches unused for 30 days, then the oldest ones until it fits in 10 
    ```
 
    It checks the formatting (the default rustfmt settings), runs clippy and rustdoc with warnings
-   denied, checks the links between the documents, checks the licenses and sources of the
+   denied, checks the links between the documents and that `libs/` is what its script generates
+   (this needs `python3`), checks the licenses and sources of the
    dependencies with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`),
    and runs the tests,
    including the ignored tests reading the KiCad libraries and demos. `cargo xtask help` lists
@@ -69,7 +70,8 @@ incremental caches unused for 30 days, then the oldest ones until it fits in 10 
    `target/schematic/`, to look at, and fails if a renderer rejects one. CI runs it in its
    `schematic` job.
 
-   The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting and
+   The git hooks in `.githooks/` run these checks for you: `pre-commit` checks the formatting
+   and refuses to commit to `main`, and
    `pre-push` runs `cargo xtask all` (`SKIP_TESTS=1 git push` skips the tests,
    `git push --no-verify` all the checks). Enable them with
    `git config core.hooksPath .githooks`; the devcontainer does this when it is created. Since the
