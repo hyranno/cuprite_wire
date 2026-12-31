@@ -693,8 +693,9 @@ let spice = netlist.to_spice_with(&SpiceOptions::new().ground_net("AGND").ground
 A name no net has connects nothing to the ground. `to_spice_with` warns about it (`UnknownGroundNet`)
 with the nets of similar names, e.g. `/AGND` for `AGND`.
 
-`SpiceNetlist::node(net_name)` returns the node name, to write in a `directive` or `control` line
-(`deck.netlist().node("/OUT")`). In front-end commands quote names containing
+`SpiceNetlist::node(net)` returns the node name, to write in a `directive` or `control` line. The net is given as
+to a probe: a node (`deck.netlist().node(filter.output)?`), a `ProbePoint` (section 4.1) or a name
+(`deck.netlist().node("/OUT")?`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
 
 ### 4.1 Nets inside a subcircuit

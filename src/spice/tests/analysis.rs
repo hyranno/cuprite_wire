@@ -70,8 +70,8 @@ fn ground_wire_between_boards(simulator: &dyn Simulator) {
     circuit.connect(wire["2"], v[IndependentSource::N]);
     circuit.label(wire["2"], NetLabel::global("GND"));
     let deck = deck_of(&circuit);
-    assert_eq!(deck.netlist().node("GND"), Some("0"));
-    assert_eq!(deck.netlist().node("load:GND"), Some("load:GND"));
+    assert_eq!(deck.netlist().node("GND"), Ok("0"));
+    assert_eq!(deck.netlist().node("load:GND"), Ok("load:GND"));
 
     let drop = deck.voltage("load:GND").unwrap();
     let across = deck.voltage_between("load:+5V", "load:GND").unwrap();

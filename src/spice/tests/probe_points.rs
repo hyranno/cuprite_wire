@@ -106,6 +106,8 @@ fn test_points_of_nested_subcircuits() {
         (second, "Net-(R3-Pad2)"),
     ] {
         assert_eq!(deck.voltage(point), deck.voltage(net));
+        assert_eq!(deck.netlist().node(point), deck.netlist().node(net));
+        assert!(deck.netlist().node(point).is_ok());
     }
     assert_eq!(
         deck.voltage(points.unused),

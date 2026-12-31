@@ -10,6 +10,14 @@ break the API).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `SpiceNetlist::node` takes a net as the probes do, also a node or a `ProbePoint`
+  (`netlist.node(filter.output)?`), and returns a `Result` with the `ProbeError` of the probes instead of an
+  `Option`, which tells why there is no node. `unwrap`, `expect` and `?` in a function that returns a
+  `Box<dyn Error>` work as they are; replace `is_some()` by `is_ok()`, `Some("0")` in a comparison by `Ok("0")`, and
+  `ok_or(..)?` by `?`. `doc/spice_netlist_usage.md` section 4.
+
 ### Added
 
 - `to_netlist` warns about a local label with the name of a global label on another net, such as
