@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     CosimDevice, CosimInstance, CosimPin, DeviceIo, DeviceModel, Drive, ModelBinding, Peer,
-    PinState, warnings::DeviceWarnings,
+    PinState, supply::SupplyWatch, warnings::DeviceWarnings,
 };
 use crate::spice::{
     GROUND,
@@ -13,21 +13,23 @@ use crate::spice::{
     shared::Session,
 };
 
-/// The waveforms of the `EXTERNAL` sources of an output pin or a control.
+/// The waveforms of the `EXTERNAL` sources of an output pin, a control or a supply.
 #[derive(Debug, Clone)]
 pub(super) struct OutputWaves {
     drive: Pwl,
-    /// `None` for a control.
+    /// `None` for a control and a supply.
     enable: Option<Pwl>,
 }
 
 impl OutputWaves {
-    /// Outputs start `Low`, bidirectional pins `HiZ`, controls at their initial voltage; `None`
-    /// for an input.
+    /// Outputs start `Low`, bidirectional pins `HiZ`, controls and supplies at their
+    /// initial value; `None` for an input.
     pub(super) fn initial(pin: &CosimPin) -> Option<Self> {
-        if let Some(control) = &pin.control {
+        let control = pin.control.as_ref().map(|control| control.initial);
+        let supply = pin.supply.as_ref().map(|supply| supply.initial);
+        if let Some(initial) = control.or(supply) {
             return Some(OutputWaves {
-                drive: Pwl::new(control.initial),
+                drive: Pwl::new(initial),
                 enable: None,
             });
         }
@@ -38,13 +40,13 @@ impl OutputWaves {
         })
     }
 
-    /// The DC values of the drive and the enable source (`None` for a control) of a pin: what the pin
+    /// The DC values of the drive and the enable source (`None` without one) of a pin: what the pin
     /// starts with. `None` for an input.
     pub(super) fn dc_values(pin: &CosimPin) -> Option<(f64, Option<f64>)> {
         Some(Self::initial(pin)?.values_at(0.0))
     }
 
-    /// The voltages of the drive and the enable source (`None` for a control) at `time`.
+    /// The voltages of the drive and the enable source (`None` without one) at `time`.
     fn values_at(&self, time: f64) -> (f64, Option<f64>) {
         let enable = self.enable.as_ref().map(|enable| enable.value_at(time));
         (self.drive.value_at(time), enable)
@@ -53,17 +55,15 @@ impl OutputWaves {
     /// Starts the change of the pin to `drive` at `time`; asks for time points at the ends of
     /// the edges.
     fn apply(&mut self, pin: &CosimPin, time: f64, drive: Drive, breakpoint: &mut dyn FnMut(f64)) {
-        match (&pin.output, &pin.control, &mut self.enable) {
-            (Some(output), _, Some(enable)) => {
-                Self::apply_output(&mut self.drive, enable, output, time, drive);
-            }
-            (_, Some(control), _) => {
-                let Drive::Voltage(target) = drive else {
-                    unreachable!("a control is set to a voltage")
-                };
-                self.drive.ramp_to(time, target, |_, _| control.transition);
-            }
-            _ => unreachable!("waves of an input"),
+        if let (Some(output), Some(enable)) = (&pin.output, &mut self.enable) {
+            Self::apply_output(&mut self.drive, enable, output, time, drive);
+        } else {
+            let (target, transition) = match (drive, &pin.control, &pin.supply) {
+                (Drive::Voltage(volts), Some(control), _) => (volts, control.transition),
+                (Drive::Current(amps), _, Some(supply)) => (amps, supply.transition),
+                _ => unreachable!("{drive:?} of the pin {:?}", pin.name),
+            };
+            self.drive.ramp_to(time, target, |_, _| transition);
         }
         for pwl in std::iter::once(&mut self.drive).chain(&mut self.enable) {
             if let Some(&(end, _)) = pwl.points.last().filter(|&&(end, _)| end > time) {
@@ -100,6 +100,7 @@ impl OutputWaves {
             Drive::Level(Level::High) => (Some(output.high), 1.0),
             Drive::Level(Level::HiZ) => (None, 0.0),
             Drive::Voltage(voltage) => (Some(voltage), 1.0),
+            Drive::Current(_) => unreachable!("the current of an output"),
         };
         if let Some(target) = target {
             drive_wave.ramp_to(time, target, |from, to| output.edge_duration(from, to));
@@ -123,10 +124,12 @@ struct DeviceRun<'m> {
     /// Whether an accepted point of the current plot has been seen.
     started: bool,
     warnings: DeviceWarnings,
+    supply_watch: SupplyWatch,
 }
 
 impl DeviceRun<'_> {
     fn reset(&mut self) {
+        self.supply_watch.end_analysis(&mut self.warnings);
         for pin in &mut self.pins {
             *pin = PinState::new(pin.pin.clone());
         }
@@ -256,7 +259,11 @@ impl<'m> CosimSession<'m> {
     }
 
     /// The warnings of the models in the run, in the order they were given.
-    pub(crate) fn warnings(&self) -> Vec<String> {
+    pub(crate) fn warnings(&mut self) -> Vec<String> {
+        for device in &mut self.devices {
+            device.supply_watch.end_analysis(&mut device.warnings);
+            self.warnings.extend(device.warnings.take_new());
+        }
         let omitted = self.devices.iter().filter_map(|d| d.warnings.omitted());
         self.warnings.iter().cloned().chain(omitted).collect()
     }
@@ -335,6 +342,7 @@ impl<'m> CosimSession<'m> {
                 vectors: Vec::new(),
                 started: false,
                 warnings: DeviceWarnings::new(name),
+                supply_watch: SupplyWatch::new(&instance.device),
             });
         }
         if let Some((name, _)) = models.into_iter().flatten().next() {
@@ -376,7 +384,7 @@ impl<'m> CosimSession<'m> {
 
 impl CosimSession<'_> {
     /// The voltages of the drive and the enable source of a pin at `time`; `None` for an input.
-    /// The enable is `None` for a control.
+    /// The enable is `None` for a control and a supply, whose drive is its current.
     pub(super) fn output(
         &self,
         device: usize,
@@ -442,6 +450,10 @@ impl CosimSession<'_> {
             self.warnings.extend(self.devices[d].warnings.take_new());
             for pin in &mut self.devices[d].pins {
                 if let (Some(drive), Some(waves)) = (pin.request.take(), &mut pin.waves) {
+                    pin.level = match drive {
+                        Drive::Level(level) => Some(level),
+                        Drive::Voltage(_) | Drive::Current(_) => None,
+                    };
                     waves.apply(&pin.pin, time, drive, breakpoint);
                 }
             }
@@ -541,6 +553,9 @@ impl Session for CosimSession<'_> {
                 }
                 pin.request = None;
             }
+            let (pins, warnings) = (&device.pins, &mut device.warnings);
+            device.supply_watch.check(time, pins, warnings);
+            self.warnings.extend(warnings.take_new());
         }
         let stop = self.stop;
         let breakpoint = &mut |time: f64| {

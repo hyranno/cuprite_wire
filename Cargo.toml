@@ -127,6 +127,10 @@ name = "deferred_ibis"
 required-features = ["ibis"]
 
 [[test]]
+name = "supply_pins"
+required-features = ["shared-ngspice"]
+
+[[test]]
 name = "device_bench"
 required-features = ["shared-ngspice"]
 

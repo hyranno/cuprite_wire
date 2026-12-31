@@ -50,6 +50,12 @@ break the API).
   the blocking traits of `embedded-hal` that calls `delay_ms`, or a `main` that never returns, also one in C. It is a
   future on a stack of its own, for `AsyncFirmware` and `Board::block_on`, and its delays and transactions take
   simulated time. The feature adds the dependency `corosensei`, and is not for WebAssembly.
+- Supply pins of co-simulated devices: a field of `DevicePins` of the type `SupplyCharacteristics` (or
+  `CosimDevice::supply`) draws the current the model sets with `DeviceIo::set_supply_current`, and the currents out
+  of the outputs, which came from nowhere before. A device can have several, with `feeds` to say which outputs belong
+  to which. The run gives a warning if the voltage of the supply does not fit the levels of the outputs
+  (`allow_level_mismatch` silences it). `BenchResult::supply_current` is the current in a `DeviceBench`. The
+  netlists of devices without a supply pin do not change.
 
 ### Changed
 
