@@ -1,4 +1,14 @@
 #!/bin/sh
-# Checks the formatting before a commit (enabled by `git config core.hooksPath .githooks`; see
-# CONTRIBUTING.md). Fix it with `cargo fmt --all`; skip the check with `git commit --no-verify`.
+# Refuses a commit to `main` and checks the formatting before a commit (enabled by
+# `git config core.hooksPath .githooks`; see CONTRIBUTING.md). Fix the formatting with
+# `cargo fmt --all`; skip the checks with `git commit --no-verify`.
+set -eu
+
+# Empty for a detached HEAD, such as during a rebase.
+if [ "$(git branch --show-current)" = main ]; then
+    echo "pre-commit: main is protected on GitHub, and changes get into it by a pull request." >&2
+    echo "pre-commit: create a topic branch and commit there: git switch -c <topic>" >&2
+    exit 1
+fi
+
 exec cargo xtask fmt

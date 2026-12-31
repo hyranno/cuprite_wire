@@ -26,9 +26,8 @@ Check against `CONTRIBUTING.md`:
 
 1. "Making changes": one topic; `README.md` and `doc/` updated; user-visible changes under
    `[Unreleased]` in `CHANGELOG.md`, breaking ones with **Breaking:**.
-2. "Making changes", again: the checks that `cargo xtask all` does not include (WebAssembly, the
-   schematic renderers), and the vendor model tests (`doc/dev/verifying.md` section 1), if the
-   change touches what they cover.
+2. The checks that `cargo xtask all` does not include (WebAssembly, the schematic renderers, the vendor
+   models, KiCad): choose and run them with the `verify` skill.
 3. "Report mistakes, do not just document them" and "Extend what exists before adding to the
    API", for a change of the API.
 4. "Licenses": nothing copied from KiCad, its libraries or demos, or vendor models.
@@ -37,9 +36,9 @@ Check against `CONTRIBUTING.md`:
 
 - Stage files by name. The sandbox puts placeholders (`.bashrc`, `.mcp.json`, `.claude/agents`,
   ...) at the repository root, so `git add -A` and `git add .` are denied by a hook.
-- The `pre-commit` hook checks the formatting. Look at `git log -1` after committing. If the
-  commit was rejected, fix the cause and run `git commit` again, never `--amend`: that would
-  rewrite the commit before it.
+- The `pre-commit` hook refuses a commit to `main` and checks the formatting. Look at `git log -1`
+  after committing. If the commit was rejected, fix the cause and run `git commit` again, never
+  `--amend`: that would rewrite the commit before it.
 - End the message with the `Co-Authored-By` trailer.
 
 ## 4. Push
