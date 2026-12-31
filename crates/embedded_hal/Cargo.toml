@@ -58,6 +58,10 @@ required-features = ["async"]
 name = "blocking"
 required-features = ["blocking"]
 
+[[test]]
+name = "power_modes"
+required-features = ["async"]
+
 [[example]]
 name = "async_adc_dac_firmware"
 test = true

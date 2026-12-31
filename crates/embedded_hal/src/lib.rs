@@ -34,6 +34,7 @@ compile_error!(
 mod blocking;
 mod chip;
 mod i2c;
+mod power;
 mod spi;
 
 #[cfg(feature = "async")]
@@ -41,6 +42,7 @@ pub use asynch::{AsyncFirmware, Delay};
 #[cfg(all(feature = "blocking", not(target_family = "wasm")))]
 pub use blocking::{Blocking, BlockingDelay, BlockingTask};
 pub use i2c::{I2cBusHandle, I2cChip};
+pub use power::{PowerLog, PowerModes};
 pub use spi::{SpiChip, SpiDeviceHandle, full_duplex};
 
 /// An ADC channel: one conversion per call. `embedded-hal` 1.0 has no ADC trait; a firmware built
@@ -74,6 +76,9 @@ struct State {
     outputs: Vec<Output>,
     pwms: Vec<Pwm>,
     dacs: Vec<AnalogOutput>,
+    /// The supply pins with power modes, and the loads on them.
+    supplies: Vec<power::Supply>,
+    loads: Vec<power::Load>,
     /// The chips on SPI and I2C buses.
     chips: Vec<chip::Chip>,
     /// The devices of the chips (the peers of the firmware's device), and their pins while lent.
@@ -82,6 +87,8 @@ struct State {
     i2c_buses: Vec<i2c::Bus>,
     /// Whether a firmware has started running with the pins.
     started: bool,
+    /// Whether a step runs now, rather than a destructor of the firmware outside it.
+    running: bool,
     /// The time of the step.
     time: f64,
     /// The time points asked for during the step (by the async waits).
@@ -343,11 +350,15 @@ impl Board {
     /// Starts a step of a firmware's model: the PWM channels, the pins of the chips' devices and
     /// the chips.
     fn begin(&self, io: &mut DeviceIo<'_>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.time = io.time();
+            state.running = true;
+        }
         if io.is_first_point() {
             self.restart(io);
         }
         self.update_pwms(io);
-        self.state.borrow_mut().time = io.time();
         self.lend_peers(io);
     }
 
@@ -359,6 +370,7 @@ impl Board {
             io.wake_at(wake);
         }
         self.apply(io);
+        self.state.borrow_mut().running = false;
     }
 
     /// Reads the pins for a step.
@@ -390,10 +402,11 @@ impl Board {
             output.dac.check(io);
             output.changed |= output.code.is_some();
         }
+        state.restart_loads();
     }
 
     /// Power-on of a firmware whose task is about to be made: the outputs as before they are set,
-    /// the PWM duties 0, whatever an earlier firmware left. From now on no pins can be created.
+    /// the PWM duties 0 and the initial power modes, whatever an earlier firmware left. From now on no pins can be created.
     ///
     /// # Panics
     /// If a pin was set before the first run, which would be lost. (After a run it may be set by a
@@ -423,6 +436,7 @@ impl Board {
             check(pwm.pin(), pwm.duty() != 0.0);
             pwm.set_duty(0.0);
         }
+        state.power_on_loads();
     }
 
     /// Drives the PWM channels, before the step: a period starting now takes the duty set before.
@@ -432,7 +446,7 @@ impl Board {
         }
     }
 
-    /// Drives the outputs set during the step.
+    /// Drives the outputs set during the step, and the currents of the supplies.
     fn apply(&self, io: &mut DeviceIo<'_>) {
         let mut state = self.state.borrow_mut();
         for output in &mut state.dacs {
@@ -446,6 +460,7 @@ impl Board {
                 io.set(pin, level);
             }
         }
+        state.apply_loads(io);
     }
 }
 

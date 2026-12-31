@@ -55,6 +55,9 @@ With the feature `blocking`, `Board::blocking` runs a firmware that blocks: a dr
 future for `AsyncFirmware`, on a stack of its own (the crate `corosensei`), so interrupts are async
 tasks joined with it. WebAssembly does not have it.
 
+`Board::power_modes` gives the current of the device in each of its modes (`Run`, `DeepSleep`), on a supply pin, for
+the average current of a board whose microcontroller sleeps.
+
 The same firmware and chips also run without a circuit and without ngspice, on a `DeviceBench` of
 cuprite_wire: fast enough to test the errors and timeouts of a driver, or a power loss at every
 moment, in hundreds of cases. With the feature `async`, `Board::block_on` runs a test written as a

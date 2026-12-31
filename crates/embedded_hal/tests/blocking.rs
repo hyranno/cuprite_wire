@@ -8,7 +8,7 @@ use std::{
 
 use cuprite_wire::spice::{
     SimulationError,
-    cosim::{CosimDevice, DeviceBench, DeviceIo, DeviceModels},
+    cosim::{CosimDevice, DeviceBench, DeviceIo, DeviceModels, SupplyCharacteristics},
     digital::{InputCharacteristics, OutputCharacteristics},
 };
 use cuprite_wire_embedded_hal::{AsyncFirmware, Blocking, Board, I2cChip, SpiChip};
@@ -363,4 +363,33 @@ fn test_joined_tasks() {
     {
         assert_time(time, expected);
     }
+}
+
+/// A blocking firmware sleeps in a power mode by waiting for `during`; the stack unwound at the end of
+/// the run does not change the log.
+#[test]
+fn test_power_mode() {
+    let board = Board::new();
+    let power = board.power_modes("vdd", "run", |mode| if mode == "run" { 1e-2 } else { 1e-5 });
+    let (modes, delay) = (power.clone(), board.delay());
+    let mut firmware = AsyncFirmware::new(&board, || {
+        let (modes, mut sleep) = (modes.clone(), delay.clone());
+        board.blocking(move |blocking| {
+            loop {
+                blocking.delay().delay_ms(1);
+                blocking.wait(modes.during("sleep", sleep.delay_ms(3)));
+            }
+        })
+    });
+    let mcu = CosimDevice::new("mcu").supply("vdd", SupplyCharacteristics::new(1e-6));
+    let models = DeviceModels::new().with("mcu", &mut firmware);
+    let result = DeviceBench::new([mcu])
+        .run(7e-3, models, |io| io.set_voltage("mcu", "vdd", 3.0))
+        .unwrap();
+    drop(firmware);
+    assert_eq!(result.warnings(), [] as [String; 0]);
+    let log = power.log();
+    assert_eq!(log.entries().len(), 4, "{log:?}");
+    assert!((log.time_in(&"run") - 2e-3).abs() < 1e-9, "{log:?}");
+    assert!((log.time_in(&"sleep") - 5e-3).abs() < 1e-9, "{log:?}");
 }

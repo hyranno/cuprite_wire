@@ -512,6 +512,26 @@ device is what it was before.
 - **`feeds` takes a trait of its own (`FedPins`)**, implemented for each type of pin and for arrays of them, where
   `set` and `set_bus` are two methods: the names are only collected, so one method does for both.
 
+### 3.10 Power modes
+
+`Board::power_modes` (`crates/embedded_hal/src/power.rs`,
+[`cosimulation.md`](../cosimulation.md#46-the-current-in-each-power-mode) section 4.6) sets the current of a supply pin
+by the mode of the firmware.
+
+- **The modes are an enum of the user and the currents a closure**, not a derive or a table: a `match` already makes a
+  mode without a current a compile error. The board keeps the modes by index (`Load`), so that it can reset
+  and log them without knowing the type; `PowerModes<T>` has the values.
+- **The initial mode is an argument**: a default of 0 A would be a load that is left out unnoticed.
+- **`during` is a level on a stack**, removed when its guard is dropped, rather than a mode to go back to. With the
+  latter, two tasks that overlap leave the mode of the first behind for good: the second goes back to it
+  after it has ended.
+- **A mode left at the time it was entered is a warning**, as the charge of its code is missing without a trace. One
+  case is left out: a `during` that goes on after a nested one and ends at the same time, if time has passed
+  in it before. The mode *outside* a `during` gets no such exception, even if it lasted before: a loop
+  of sleeps after a long start is the mistake the warning is for.
+- **Outside a step nothing changes** (`State::running`). The future of a firmware is dropped after the run or at the
+  next power-on, and the guard of a `during` in progress would end the mode in the log.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with
