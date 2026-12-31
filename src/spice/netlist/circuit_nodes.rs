@@ -11,7 +11,10 @@ use petgraph::graph::NodeIndex;
 use crate::{
     circuit::{Node, NodeOwners, NotOwned},
     netlist::Netlist,
-    spice::analysis::{Given, GivenPart, ProbeError},
+    spice::{
+        analysis::{Given, GivenPart, ProbeError},
+        netlist::PartPinError,
+    },
 };
 
 /// The nets and the parts of the [`Node`]s of the circuit a [`SpiceNetlist`] was made from.
@@ -25,10 +28,13 @@ pub(crate) struct CircuitNodes {
     /// The index in `nets` of the net of each node of the outermost circuit that is on a net with
     /// a part pin.
     net_of: HashMap<NodeIndex, usize>,
-    /// The instance paths of the parts in the outermost circuit.
+    /// The instance paths of the parts with a pin in `pin_of`.
     instances: Vec<String>,
-    /// The index in `instances` of the part of each pin.
-    instance_of: HashMap<NodeIndex, usize>,
+    /// The index in `instances` of the part, and the pin ID, of each node that is a pin
+    /// ([`Component::circuit_nodes`]).
+    ///
+    /// [`Component::circuit_nodes`]: crate::netlist::Component::circuit_nodes
+    pin_of: HashMap<NodeIndex, (usize, String)>,
 }
 
 #[derive(Debug)]
@@ -54,13 +60,13 @@ impl CircuitNodes {
             });
         }
         let mut instances = Vec::new();
-        let mut instance_of = HashMap::new();
+        let mut pin_of = HashMap::new();
         for component in &netlist.components {
             if component.circuit_nodes.is_empty() {
                 continue;
             }
             let pins = component.circuit_nodes.iter();
-            instance_of.extend(pins.map(|&node| (node, instances.len())));
+            pin_of.extend(pins.map(|(node, pin)| (*node, (instances.len(), pin.clone()))));
             instances.push(component.instance_path());
         }
         CircuitNodes {
@@ -68,7 +74,7 @@ impl CircuitNodes {
             nets,
             net_of,
             instances,
-            instance_of,
+            pin_of,
         }
     }
 
@@ -85,8 +91,19 @@ impl CircuitNodes {
             NotOwned::AddedLater => ProbeError::PartAddedLater,
         })?;
         // A caller may have removed the component from the public field of the netlist.
-        let instance = (self.instance_of.get(&index)).ok_or(ProbeError::ForeignPart)?;
+        let (instance, _) = (self.pin_of.get(&index)).ok_or(ProbeError::ForeignPart)?;
         Ok(&self.instances[*instance])
+    }
+
+    /// The instance path of the part and the ID of the pin that `node` is.
+    pub(super) fn find_pin(&self, node: Node) -> Result<(&str, &str), PartPinError> {
+        let index = self.owners.index_of(node).map_err(|reason| match reason {
+            NotOwned::Foreign => PartPinError::Probe(ProbeError::ForeignNode),
+            NotOwned::InSubcircuit => PartPinError::PinInSubcircuit,
+            NotOwned::AddedLater => PartPinError::Probe(ProbeError::NodeAddedLater),
+        })?;
+        let (instance, pin) = self.pin_of.get(&index).ok_or(PartPinError::NotAPin)?;
+        Ok((&self.instances[*instance], pin))
     }
 
     /// The names of the net of `node` and of its SPICE node.

@@ -445,9 +445,10 @@ impl SpiceDeck {
         let listing =
             (!self.small_signal_analyses().is_empty()).then(|| switches::listing_command(listing));
         self.netlist.fmt_body(f)?;
+        let inner_nodes = self.netlist.inner_nodes();
         for directive in &self.directives {
             writeln!(f, "{directive}")?;
-            for line in initial_voltages(directive, self.netlist.terminals()) {
+            for line in initial_voltages(directive, &inner_nodes) {
                 writeln!(f, "{line}")?;
             }
         }

@@ -40,7 +40,8 @@ pub struct NodePart {
     pub instance: String,
     /// The reference, e.g. `C1`.
     pub ref_name: String,
-    /// The IDs of its pins on the net; empty for a node of the part itself.
+    /// The IDs of its pins on the net, or the pin that the node was added at with
+    /// [`SpiceNetlist::with_series`]; empty for a node of the part itself.
     pub pins: Vec<String>,
     /// Whether the part has SPICE elements. One without may be why the node floats.
     pub simulated: bool,

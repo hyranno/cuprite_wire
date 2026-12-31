@@ -1,0 +1,51 @@
+error[E0277]: `&Resistor0603Nodes` is not a pin of a part
+  --> tests/ui/part_pin_ref.rs:11:25
+   |
+11 |     netlist.with_series(&r, series)?;
+   |             ----------- ^^ neither the node of a pin nor a part with a pin ID
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `PartPinRef` is not implemented for `&Resistor0603Nodes`
+   = note: give the node of the pin (`c1.p1`), or the part with the pin ID (`("/sub/r1", "1")`)
+   = help: the following other types implement trait `PartPinRef`:
+             &Node
+             &ProbePoint
+             (P, S)
+             Node
+             ProbePoint
+note: required by a bound in `cuprite_wire::spice::netlist::series::<impl SpiceNetlist>::with_series`
+  --> src/spice/netlist/series.rs
+   |
+   | impl SpiceNetlist {
+...
+   |     pub fn with_series(
+   |         &self,
+   |         pin: impl PartPinRef,
+   |                   ^^^^^^^^^^ required by this bound in `cuprite_wire::spice::netlist::series::<impl SpiceNetlist>::with_series`
+
+error[E0277]: `&str` is not a pin of a part
+  --> tests/ui/part_pin_ref.rs:12:25
+   |
+12 |     netlist.with_series("/OUT", series)?;
+   |             ----------- ^^^^^^ neither the node of a pin nor a part with a pin ID
+   |             |
+   |             required by a bound introduced by this call
+   |
+   = help: the trait `PartPinRef` is not implemented for `&str`
+   = note: give the node of the pin (`c1.p1`), or the part with the pin ID (`("/sub/r1", "1")`)
+   = help: the following other types implement trait `PartPinRef`:
+             &Node
+             &ProbePoint
+             (P, S)
+             Node
+             ProbePoint
+note: required by a bound in `cuprite_wire::spice::netlist::series::<impl SpiceNetlist>::with_series`
+  --> src/spice/netlist/series.rs
+   |
+   | impl SpiceNetlist {
+...
+   |     pub fn with_series(
+   |         &self,
+   |         pin: impl PartPinRef,
+   |                   ^^^^^^^^^^ required by this bound in `cuprite_wire::spice::netlist::series::<impl SpiceNetlist>::with_series`

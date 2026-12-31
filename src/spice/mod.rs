@@ -40,7 +40,10 @@ pub use cuprite_wire_kicad_lib::deferred::ExternalLibrary;
 pub use deck::SpiceDeck;
 pub use library::{LibraryModel, ModelDevice, ModelLibrary};
 pub use location::NodeLocation;
-pub use netlist::{ExcludedPart, GROUND, SpiceNetlist, SpiceOptions, spice_node_name};
+pub use netlist::{
+    ExcludedPart, GROUND, PartPinError, PartPinRef, Series, SpiceNetlist, SpiceOptions,
+    spice_node_name,
+};
 pub use options::SimOptions;
 pub use part::{ModelSource, SpiceDialect, SpiceElement, SpicePartInfo, SpiceProblem};
 #[cfg(feature = "shared-ngspice")]

@@ -16,6 +16,7 @@ use crate::{
     error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, warn},
     naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
+    parts::PartPins,
     spice::{
         ModelSource, NodeLocation, SpiceDeck, SpiceDialect, SpiceElement, SpicePartInfo,
         SpiceProblem,
@@ -34,6 +35,7 @@ use crate::{
 mod circuit_nodes;
 mod models;
 mod node_name;
+mod series;
 mod values;
 mod warnings;
 
@@ -41,6 +43,7 @@ pub(crate) use circuit_nodes::CircuitNodes;
 use models::{ModelKey, Models};
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
+pub use series::{PartPinError, PartPinRef, Series};
 use values::{TolerancedValue, find_value};
 use warnings::{
     floating_unplaced_units, inner_gnd_warnings, ratings_not_measured, simulated_dnp,
@@ -151,6 +154,8 @@ pub struct SpiceNetlist {
     /// The nets and the parts of the [`Node`]s of the circuit. Not compared: two builds of the same circuit have
     /// different builders.
     circuit_nodes: Uncompared<Arc<CircuitNodes>>,
+    /// What [`SpiceNetlist::with_series`] added.
+    series: Vec<series::AddedSeries>,
     #[cfg(feature = "shared-ngspice")]
     cosim_devices: Vec<crate::spice::cosim::CosimInstance>,
 }
@@ -161,6 +166,7 @@ pub(crate) struct SimulatedPart {
     pub(crate) instance: String,
     pub(crate) ref_name: String,
     pub(crate) ratings: Ratings,
+    pub(crate) pins: PartPins,
     /// The indices of its elements in [`SpiceNetlist::elements`].
     pub(crate) elements: std::ops::Range<usize>,
     /// The SPICE nodes of the pins that its elements do not have, without those that no element uses.
@@ -201,6 +207,10 @@ pub(crate) struct SimulatedElement<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SpiceLine {
     name: String,
+    /// The pin ID of each node.
+    pins: Vec<String>,
+    /// The IDs of the pins on ports named `GND` of its subcircuit or of one inside it.
+    gnd_pins: Vec<String>,
     nodes: Vec<String>,
     args: String,
     /// [`SpiceElement::original_model`].
@@ -232,6 +242,8 @@ impl SpiceLine {
 /// An element line whose nodes are still net indices.
 struct PendingLine<'a> {
     name: String,
+    /// [`SpiceLine::pins`].
+    pins: Vec<String>,
     nets: Vec<usize>,
     args: String,
     /// [`SpiceLine::original_model`].
@@ -244,8 +256,8 @@ struct PendingLine<'a> {
     gnd_ports: Vec<GndPort>,
     /// The ports `GND` in its model that are not on the ground, or only if the net is.
     inner_gnd: Vec<(InnerGndPort, Option<usize>)>,
-    /// The pins of the nodes, if the currents of the terminals are measured.
-    measured_pins: Option<Vec<String>>,
+    /// Whether the currents of the terminals are measured.
+    measured: bool,
     /// The trace of the component.
     trace: &'a Trace,
     #[cfg(feature = "shared-ngspice")]
@@ -426,6 +438,7 @@ impl<'a> Conversion<'a> {
             instance: component.instance_path(),
             ref_name: component.ref_name.clone(),
             ratings,
+            pins: component.pins.clone(),
             elements: first..first + elements.len(),
             unmodeled_nodes: Vec::new(),
             trace: component.trace.clone(),
@@ -498,6 +511,7 @@ impl<'a> Conversion<'a> {
             self.models.add_floating_gnd(element, &component.trace);
             self.lines.push(PendingLine {
                 name: name.clone(),
+                pins: element.nodes.clone(),
                 nets: element.nodes.iter().map(|pin_id| net(pin_id)).collect(),
                 args: element.args.trim().to_string(),
                 original_model: element.original_model.clone(),
@@ -514,8 +528,7 @@ impl<'a> Conversion<'a> {
                         (inner, net)
                     })
                     .collect(),
-                measured_pins: (measured && terminals::DEVICES.contains(&element.device))
-                    .then(|| element.nodes.clone()),
+                measured: measured && terminals::DEVICES.contains(&element.device),
                 trace: &component.trace,
                 #[cfg(feature = "shared-ngspice")]
                 cosim_device: component.part.cosim_device().cloned(),
@@ -646,6 +659,7 @@ impl Netlist {
                 warnings,
                 excluded,
                 net_parts: Arc::new(net_parts),
+                series: Vec::new(),
                 circuit_nodes: Uncompared(Arc::new(circuit_nodes)),
                 #[cfg(feature = "shared-ngspice")]
                 cosim_devices: elements.cosim_devices,
@@ -831,17 +845,28 @@ impl Elements {
         let mut node_names = Names::new(nodes.values().map(String::as_str));
         for line in lines {
             let line_nodes: Vec<String> = line.nets.iter().map(|net| nodes[net].clone()).collect();
-            let terminals = line.measured_pins.map_or_else(Vec::new, |pins| {
+            let terminals = if line.measured {
                 terminals::terminals(
                     &line.name,
-                    &pins,
+                    &line.pins,
                     &line_nodes,
                     &mut element_names,
                     &mut node_names,
                 )
-            });
+            } else {
+                Vec::new()
+            };
+            let inner_gnd_pins = (line.inner_gnd.iter())
+                .filter_map(|(inner, _)| line.pins.get(inner.port?))
+                .cloned();
+            let gnd_pins = (line.gnd_ports.into_iter())
+                .map(|port| port.pin_id)
+                .chain(inner_gnd_pins)
+                .collect();
             let element = SpiceLine {
                 name: line.name,
+                pins: line.pins,
+                gnd_pins,
                 nodes: line_nodes,
                 args: line.args,
                 original_model: line.original_model,
@@ -1026,6 +1051,13 @@ impl SpiceNetlist {
                 node: node.to_string(),
                 net: Some(net.clone()),
                 parts: parts.clone(),
+            });
+        }
+        if let Some(series) = self.series.iter().find(|series| series.has(node)) {
+            return Some(NodeLocation {
+                node: node.to_string(),
+                net: None,
+                parts: vec![series.location()],
             });
         }
         let part = self.parts.iter().find(|part| {
@@ -1259,6 +1291,9 @@ impl SpiceNetlist {
         }
         for element in &self.elements {
             element.write(f)?;
+        }
+        for line in self.series.iter().flat_map(|series| &series.lines) {
+            write_element_line(f, &line.name, &line.nodes, &line.value)?;
         }
         Ok(())
     }

@@ -43,6 +43,7 @@ mod models;
 mod probe_nodes;
 mod probe_parts;
 mod probe_points;
+mod series;
 #[cfg(feature = "shared-ngspice")]
 mod shared;
 mod simulation;

@@ -15,6 +15,10 @@ break the API).
 - `to_netlist` warns about a local label with the name of a global label on another net, such as
   `NetLabel::local("GND")` and `NetLabel::global("GND")` (`CircuitWarningKind::SameLocalGlobalName`): they are the
   different nets `/GND` and `GND`. `doc/circuits.md` section 5.
+- `SpiceNetlist::with_series` puts a resistance or an inductance (`Series`) between a pin of a part and its net, only in
+  the simulation: the path to a decoupling capacitor, the trace to a sense resistor. The circuit under test needs no
+  change, also for a part inside a subcircuit. `SpiceDeck::voltage_at_pin` probes the voltage at the part, and
+  `PowerReport::in_series` is the power of the added resistances. `doc/spice_netlist_usage.md` section 3.6.
 
 ## [0.12.0] - 2026-12-31
 

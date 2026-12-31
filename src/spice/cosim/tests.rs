@@ -10,7 +10,7 @@ use crate::{
     circuit::CircuitBuilder,
     naming::NetLabel,
     spice::{
-        IndependentSource, SimOptions, SimulationError, SpiceDeck, Waveform,
+        IndependentSource, Series, SimOptions, SimulationError, SpiceDeck, Waveform,
         analysis::Tran,
         digital::{
             DigitalDriver, DigitalLoad, DigitalSequence, InputCharacteristics, Level,
@@ -18,7 +18,7 @@ use crate::{
         },
         tests::chattering_circuit,
     },
-    test_parts::{Line, LineDeck, Resistor, deck_of},
+    test_parts::{Line, LineDeck, Resistor, deck_of, spice_netlist},
 };
 
 /// `device` with its pin `pin` on the line `/LINE`, loaded by `load`, in a [`LineDeck`] of `stop`
@@ -1375,4 +1375,44 @@ fn test_periodic_runs_do_not_drift() {
         let expected = n as f64 * 1e-4;
         assert!((run - expected).abs() <= 1e-15, "run {n} at {run:e}");
     }
+}
+
+/// Records the voltage at its output, which is high.
+#[derive(Default)]
+struct OwnVoltage(f64);
+
+impl DeviceModel for OwnVoltage {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        io.set("out", Level::High);
+        self.0 = io.voltage("out");
+    }
+}
+
+/// A device reads its pins behind what is in series with them.
+#[test]
+fn test_series_with_a_pin() {
+    let mut circuit = CircuitBuilder::new();
+    let output = OutputCharacteristics::cmos(3.3);
+    let device = circuit.instantiate_part(CosimDevice::new("mcu").output("out", output));
+    let load = circuit.instantiate_part(Resistor("10k"));
+    circuit.connect(device["out"], load["1"]);
+    for node in [device[CosimDevice::GND], load["2"]] {
+        circuit.label(node, NetLabel::global("GND"));
+    }
+    let deck = (spice_netlist(&circuit))
+        .with_series(device["out"], Series::resistance(10e3))
+        .unwrap()
+        .deck();
+    let line = deck.voltage(load["1"]).unwrap();
+    let pin = deck.voltage_at_pin(device["out"]).unwrap();
+    let tran = Tran::new(1e-8, 1e-6).probe(&line).probe(&pin);
+    let mut model = OwnVoltage::default();
+    let sim = (deck.analysis(&tran))
+        .run_with(DeviceModels::new().with("mcu", &mut model))
+        .unwrap();
+    let result = sim.result(&tran).unwrap();
+    let end = |probe| result.get(probe).unwrap().last().copied().unwrap();
+    assert!((end(&line) - 1.65).abs() < 0.05, "{}", end(&line));
+    assert!((end(&pin) - 3.3).abs() < 0.05, "{}", end(&pin));
+    assert!((model.0 - end(&pin)).abs() < 1e-3, "{}", model.0);
 }
