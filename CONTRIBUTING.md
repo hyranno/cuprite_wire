@@ -19,10 +19,10 @@ redistribution (see [Licenses](#licenses)). Refer to them by name and where to d
 Using the devcontainer in `.devcontainer/` is recommended. It has everything needed to build and
 test: Rust, KiCad 10 (its libraries, `kicad-cli` and pcbnew), ngspice (the CLI and the shared
 library), gcc/g++ and Verilator for the XSPICE tests, Xvfb for the pcbnew import check
-(`doc/dev/verifying.md`), and cargo-deny for the dependency checks. It is based on the
-`kicad/kicad:10.0` image. CI runs the tests with
-KiCad 10 on the same image and with KiCad 9 on `rust:trixie` (Debian's KiCad libraries). You may use
-your own environment or a customized devcontainer instead, as long as the checks below pass.
+([`doc/dev/verifying.md`](doc/dev/verifying.md#3-import-into-pcbnew) section 3), and cargo-deny for
+the dependency checks. It is based on the `kicad/kicad:10.0` image. CI runs the tests with KiCad 10
+on the same image and with KiCad 9 on `rust:trixie` (Debian's KiCad libraries). You may use your own
+environment or a customized devcontainer instead, as long as the checks below pass.
 
 If a change needs a new tool on the machine, adding it to the devcontainer is recommended, so that
 others get the same environment.
@@ -50,20 +50,19 @@ incremental caches unused for 30 days, then the oldest ones until it fits in 10 
 
    It checks the formatting (the default rustfmt settings), runs clippy and rustdoc with warnings
    denied, checks the links between the documents and that `libs/` is what its script generates
-   (this needs `python3`), checks the licenses and sources of the
-   dependencies with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`),
-   and runs the tests,
-   including the ignored tests reading the KiCad libraries and demos. `cargo xtask help` lists
-   the tasks and their options (e.g. `cargo xtask test --no-kicad` without a KiCad
-   installation). The commands are in `xtask/src/main.rs`; the CI workflow runs the same tasks, and
-   also `cargo xtask check` with the minimum supported Rust (`rust-version` in `Cargo.toml`), which
-   `all` does not include.
+   (this needs `python3`), checks the licenses and sources of the dependencies with
+   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`), and runs the tests,
+   including the ignored tests reading the KiCad libraries and demos. `cargo xtask help` lists the
+   tasks and their options (e.g. `cargo xtask test --no-kicad` without a KiCad installation). The
+   commands are in `xtask/src/main.rs`; the CI workflow runs the same tasks, and also
+   `cargo xtask check` with the minimum supported Rust (`rust-version` in `Cargo.toml`), which `all`
+   does not include.
 
    `all` does not build for WebAssembly either: after changing `crates/web`,
    `examples/web_backup_supply` or `src/spice/shared.rs`, run `cargo xtask wasm` (it needs
-   Emscripten, which the devcontainer has; see `doc/dev/wasm.md`). It also puts the example's page
-   together in `target/web/web_backup_supply/`, to try in a browser. CI runs it in its `wasm` job,
-   and the Pages workflow publishes the page from `main`.
+   Emscripten, which the devcontainer has; see [`doc/dev/wasm.md`](doc/dev/wasm.md)). It also puts
+   the example's page together in `target/web/web_backup_supply/`, to try in a browser. CI runs it
+   in its `wasm` job, and the Pages workflow publishes the page from `main`.
 
    After changing `src/schematic*` or the schematic goldens, run `cargo xtask schematic`: it
    draws them with netlist2svg and netlistsvg (the devcontainer has both) into
@@ -83,7 +82,8 @@ incremental caches unused for 30 days, then the oldest ones until it fits in 10 
 
 4. If a change intentionally alters output, regenerate the expected files (golden netlists and
    compile-error messages) and review the diff. The commands, and the opt-in tests with real
-   vendor SPICE models that CI does not run, are in `doc/dev/verifying.md` section 1.
+   vendor SPICE models that CI does not run, are in
+   [`doc/dev/verifying.md`](doc/dev/verifying.md#1-tests) section 1.
 
 ## Supported KiCad versions
 
@@ -131,11 +131,11 @@ Users should be able to give what they name (a pin, a net, a part, a parameter) 
 field (`amp.out`), a `Node`, the nodes of a part (`&vin`), a constant. The editor then completes it, and a
 mistake is a compile error instead of a run-time one.
 
-Keep a string where the name is known only at run time, such as the pins of a part chosen while the program
-runs, or is of something inside a subcircuit that it does not pass out (`"/cc/r_sense"`); a net is passed out as one
-of its `ProbePoints`. An API usually
-takes both, through a sealed trait (`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it
-takes. Fix the text of the compile errors in `tests/ui`.
+Keep a string where the name is known only at run time, such as the pins of a part chosen while the
+program runs, or is of something inside a subcircuit that it does not pass out (`"/cc/r_sense"`); a
+net is passed out as one of its `ProbePoints`. An API usually takes both, through a sealed trait
+(`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it takes. Fix the text of
+the compile errors in `tests/ui`.
 
 ## Extend what exists before adding to the API
 
@@ -260,11 +260,15 @@ Respect the licenses of everything the project touches. In particular:
   models for the project instead, as in `crates/kicad_lib/tests/fixtures/models/`.
 - **Do not quote or reproduce sources without a license statement.** Describe facts (e.g. the
   structure of a file format) in your own words, and list the sources you used, with their licenses,
-  in the references of the document, as in `doc/dev/kicad_netlist_format.md`.
+  in the references of the document, as in
+  [`doc/dev/kicad_netlist_format.md`](doc/dev/kicad_netlist_format.md#references).
 - **New dependencies** must have licenses compatible with MIT (e.g. MIT, Apache-2.0, BSD).
   `cargo xtask deny` checks them against the licenses allowed in `deny.toml`.
 - **AI-generated content** is subject to the same rules. Make sure it does not reproduce code or
   text from sources with incompatible licenses.
 
-The details are in the license sections of `doc/kicad_part_macro.md`, `doc/vendor_models.md`,
-`doc/dev/kicad_netlist_format.md` and `doc/dev/spice_netlist_format.md`.
+The details are in the license sections of
+[`doc/kicad_part_macro.md`](doc/kicad_part_macro.md#6-licenses-of-libraries),
+[`doc/vendor_models.md`](doc/vendor_models.md#1-licenses-of-vendor-models),
+[`doc/dev/kicad_netlist_format.md`](doc/dev/kicad_netlist_format.md#license-notes) and
+[`doc/dev/spice_netlist_format.md`](doc/dev/spice_netlist_format.md#license-notes).

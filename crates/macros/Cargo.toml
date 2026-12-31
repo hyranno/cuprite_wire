@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Procedural macros generating cuprite_wire parts from KiCad libraries"
+description = "Procedural macros of cuprite_wire: parts from KiCad, SPICE and IBIS libraries, and derives for the pins of subcircuits and co-simulated devices"
 keywords = ["kicad", "spice", "circuit-design", "proc-macro"]
 categories = ["simulation", "science"]
 

@@ -43,7 +43,8 @@ c.connect(amp.out, amp.in_n);
   as they are, through ngspice's compatibility modes; those that may not be redistributed are
   declared by the parts and downloaded with `cargo cuprite`.
   The simulation covers the circuit, not the layout: parasitics of traces and coupling between parts
-  are included only where a test bench adds them (`doc/spice_netlist_usage.md` section 3.6).
+  are included only where a test bench adds them
+  ([`doc/spice_netlist_usage.md`](doc/spice_netlist_usage.md#36-what-is-not-simulated-the-layout) section 3.6).
 - **Co-simulation.** A Rust model of a microcontroller's firmware can read and drive the simulated
   circuit in a closed loop, including firmware code written against the `embedded-hal` traits
   (`cuprite_wire_embedded_hal`), and Verilog designs run in the circuit through XSPICE (built with
