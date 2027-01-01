@@ -8,7 +8,8 @@ use crate::{
     spice::{
         IndependentSource, ModelSource, PartPinError, Series, SpiceElement, SpiceNetlist,
         SpiceOptions, SpicePartInfo, Waveform,
-        analysis::{Noise, Op, ProbeError, Tran},
+        analysis::{Ac, Noise, Op, ProbeError, Tran},
+        devices::{Capacitor, Inductor, Resistor},
         power::PowerBudget,
         stress::{Quantity, Ratings, StressCheck},
         variation::Parameter,
@@ -178,6 +179,83 @@ fn test_voltage_at_pin() {
         Err(PartPinError::Probe(ProbeError::Ground("GND".into())))
     );
     assert_eq!(deck.voltage_at_pin(points[1]), Err(PartPinError::NotAPin));
+}
+
+#[test]
+fn test_node_at_pin() {
+    let (c, points) = sense_bench();
+    let base = spice_netlist(&c);
+    let net = base.node("/cc/MID").unwrap();
+    assert_eq!(base.node_at_pin(points[0]), Ok(net));
+    assert_eq!(base.node_at_pin(("/cc/load", "2")), Ok("0"));
+
+    let added = (base.with_series(points[0], Series::resistance(1.0))).unwrap();
+    let inner = added.node_at_pin(points[0]).unwrap();
+    assert_ne!(inner, net);
+    // The pin may be a value that does not live as long as the node.
+    let pin = (String::from("/cc/r_sense"), String::from("2"));
+    assert_eq!(added.node_at_pin(pin), Ok(inner));
+    assert_eq!(added.node(points[0]), Ok(net));
+    assert_eq!(added.node_at_pin(("/cc/load", "1")), Ok(net));
+
+    assert_eq!(added.node_at_pin(points[1]), Err(PartPinError::NotAPin));
+    assert!(matches!(
+        added.node_at_pin(("/cc/load", "3")),
+        Err(PartPinError::UnknownPin { .. })
+    ));
+    assert!(matches!(
+        added.node_at_pin(("/cc/missing", "1")),
+        Err(PartPinError::UnknownPart { .. })
+    ));
+}
+
+/// A capacitor at the node behind an inductance in series is the same as with the inductor in the circuit.
+#[test]
+fn test_directive_at_pin() {
+    /// 50 Ω from the source to a load of 1 kΩ, which is behind 1 µH and has 100 pF in parallel if `by_hand`.
+    fn bench(by_hand: bool) -> (SpiceNetlist, Node) {
+        let mut c = CircuitBuilder::new();
+        let source = c.instantiate_part(IndependentSource::voltage(0.0).with_ac(1.0));
+        let feed = c.instantiate_part(Resistor::new(50.0));
+        let load = c.instantiate_part(Resistor::new(1e3));
+        c.connect(source.p, feed.p);
+        if by_hand {
+            let l = c.instantiate_part(Inductor::new(1e-6));
+            let stray = c.instantiate_part(Capacitor::new(100e-12));
+            c.connect(feed.n, l.p);
+            c.connect(l.n, load.p);
+            c.connect(stray.p, load.p);
+            c.connect(stray.n, source.n);
+        } else {
+            c.connect(feed.n, load.p);
+        }
+        c.connect(load.n, source.n);
+        c.label(source.n, NetLabel::global("GND"));
+        (spice_netlist(&c), load.p)
+    }
+    let gains = |netlist: SpiceNetlist, pin, directive: Option<String>| {
+        let mut deck = netlist.deck();
+        if let Some(line) = directive {
+            deck = deck.directive(line);
+        }
+        let probe = deck.voltage_at_pin(pin).unwrap();
+        let ac = Ac::decade(10, 1e5, 1e9).probe(&probe);
+        let result = deck.analysis(&ac).run().unwrap().result(&ac).unwrap();
+        let values = result.get(&probe).unwrap().iter();
+        values.map(|v| v.norm()).collect::<Vec<f64>>()
+    };
+    let (ideal, pin) = bench(false);
+    let added = ideal.with_series(pin, Series::inductance(1e-6)).unwrap();
+    let stray = format!("Cx {} 0 100p", added.node_at_pin(pin).unwrap());
+    let actual = gains(added, pin, Some(stray));
+    let (by_hand, pin) = bench(true);
+    let expected = gains(by_hand, pin, None);
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(&expected) {
+        assert_close(*actual, *expected);
+    }
+    // The resonance at 16 MHz is there.
+    assert!(actual.iter().any(|gain| *gain > 1.5), "{actual:?}");
 }
 
 /// A 5 V rail with a step of the load, and a capacitor behind an inductance of 5 nH if `by_hand`. Returns the node

@@ -10,10 +10,83 @@ use crate::{
 
 on_each_simulator!(
     simulate_devices,
+    simulate_passives,
     simulate_coupled_inductors,
     simulate_instance_params,
     simulate_misread_names,
 );
+
+/// The ideal parts have their values, tolerances and initial conditions in ngspice, and do not change the
+/// references of a circuit under test.
+fn simulate_passives(simulator: &dyn Simulator) {
+    use crate::{
+        basic::Resistor0603,
+        parts::PartExt,
+        spice::{
+            analysis::{Op, Tran},
+            devices::{Capacitor, Inductor, Resistor},
+            variation::Parameter,
+        },
+    };
+    let close = |actual: f64, expected: f64| {
+        assert!(
+            (actual - expected).abs() < 2e-3 * expected.abs(),
+            "{actual} is not {expected}"
+        );
+    };
+    let mut c = CircuitBuilder::new();
+    let source = c.instantiate_part(IndependentSource::voltage(3.0));
+    let upper = c.instantiate_part(Resistor::new(1e3));
+    let under_test = c.instantiate_part(Named("under_test", Resistor0603::new("2k")));
+    c.connect(source.p, upper.p);
+    c.connect(upper.n, under_test.p1);
+    // An RC and an RL circuit of 1 ms that discharge from 2 V and 20 mA.
+    let cap = c.instantiate_part(Capacitor::new(1e-6).with_spice_params([("ic", "2")]));
+    let r_cap = c.instantiate_part(Resistor::new(1e3));
+    c.connect(cap.p, r_cap.p);
+    let coil = c.instantiate_part(Inductor::new(0.1).with_spice_params([("ic", "20m")]));
+    let r_coil = c.instantiate_part(Resistor::new(100.0));
+    c.connect(coil.p, r_coil.p);
+    for node in [source.n, under_test.p2, cap.n, r_cap.n, coil.n, r_coil.n] {
+        c.label(node, NetLabel::global("GND"));
+    }
+    let netlist = c.build(&()).to_netlist().unwrap();
+    let references: Vec<&str> = (netlist.components.iter())
+        .map(|component| component.ref_name.as_str())
+        .collect();
+    for reference in ["R1", "RIDEAL1", "RIDEAL3", "CIDEAL1", "LIDEAL1"] {
+        assert!(references.contains(&reference), "{references:?}");
+    }
+
+    let spice = netlist.to_spice().unwrap();
+    let divided = |spice: crate::spice::SpiceNetlist| {
+        let deck = spice.deck();
+        let out = deck.voltage(upper.n).unwrap();
+        let current = deck.device_parameter(&upper, "i").unwrap();
+        let op = Op::new().probe(&out).probe(&current);
+        let result = (simulator.run(&deck.analysis(&op)).unwrap())
+            .result(&op)
+            .unwrap();
+        [&out, &current].map(|probe| result.get(probe).unwrap())
+    };
+    let [volts, amperes] = divided(spice.clone());
+    close(volts, 2.0);
+    close(amperes, 1e-3);
+    let changed = spice.with_changed(&upper, Parameter::Value, 2e3).unwrap();
+    close(divided(changed)[0], 1.5);
+
+    let deck = spice.deck();
+    let probes = [cap.p, coil.p].map(|node| deck.voltage(node).unwrap());
+    let tran = (Tran::new(1e-6, 1e-3).with_max_step(1e-6).with_uic()).probes(probes.clone());
+    let result = (simulator.run(&deck.analysis(&tran)).unwrap())
+        .result(&tran)
+        .unwrap();
+    let [cap, coil] = probes.map(|probe| result.signal(&probe).unwrap().final_value());
+    let decay = (-1f64).exp();
+    close(cap, 2.0 * decay);
+    // The current from `p` to `n` comes out of the resistor.
+    close(coil, -2.0 * decay);
+}
 
 /// The stray coupling of two inductors added as a `K` line, as `doc/spice_netlist_usage.md`
 /// section 3.6 shows, and the same coupling inside a [`Behavioral`](crate::spice::devices::Behavioral).

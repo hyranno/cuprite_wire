@@ -129,7 +129,8 @@ fn spice(&self) -> Option<SpicePartInfo> {
 Analyses and stimuli belong to the test, not to the circuit. Put the circuit under test in a **test bench
 circuit** as a subcircuit (or build it directly in the bench), and add there what only the simulation needs:
 
-- [Simulation-only parts](#simulation-only-parts): sources, meters, switches and behavioral models.
+- [Simulation-only parts](#simulation-only-parts): sources, meters, ideal R, C and L, switches and behavioral
+  models.
 - [Another model for a part](#another-model-for-a-part) of the circuit, or
   [other parameters of its model](#parameters-of-one-instance).
 - Leaving out the [parts without a model](#parts-without-a-model).
@@ -156,6 +157,12 @@ In `cuprite_wire::spice`:
 
 In `cuprite_wire::spice::devices`:
 
+- `Resistor::new(ohms)`, `Capacitor::new(farads)` and `Inductor::new(henries)` with the pins `p` and `n`: a
+  load, the resistance of a battery, a stray capacitance. A value that is not finite and positive panics. Their
+  references are `RIDEAL1`, `CIDEAL1` and `LIDEAL1`, ..., so the parts of the circuit under test keep the
+  references they have without the bench. For a capacitor charged to 0.64 V at the start of a
+  `Tran::with_uic`, add `.with_spice_params([("ic", "0.64")])` (`PartExt`), and likewise the current of an
+  inductor.
 - `ControlledSource::vcvs(gain)` / `vccs(siemens)` / `cccs(gain)` / `ccvs(ohms)` (SPICE
   `E` `G` `F` `H`) with the output pins `p` and `n` and the control pins `cp` and `cn`. A
   current source drives its current from `p` through the source to `n`. The control of `F` and
@@ -437,6 +444,8 @@ simulated successfully`, `op simulation(s) aborted`) or end with a wrong point a
    let capacitor = Behavioral::new(["p", "n"], lines).with_param("v0", "0.64");
    ```
 
+   A capacitor without a series resistance takes the parameter `ic` itself (section 3).
+
 **A model may have no operating point.** The current of `B1 0 x I = V(x) < 8 ? 10u : 0`, an integrator that
 stops at 8 V, jumps to 0 at the limit, so that no voltage of `x` balances it with a load. ngspice
 gives the warnings `... stepping failed` and then a wrong point (0.1 V with 1 nF and 10 MΩ at `x`). Let the
@@ -653,7 +662,7 @@ with values from a measurement, a formula or a field solver:
 | Delay and reflections of a trace | `TransmissionLine`, lossless ([`ibis.md`](ibis.md#6-traces-and-terminations) section 6) |
 | Losses of a trace (skin effect, dielectric) | not provided; `SpiceNetlist::with_series` for the DC resistance (below) |
 | Resistance and inductance from a net to one pin (the path to a decoupling capacitor, the trace to a sense resistor, a lead of a transistor) | `SpiceNetlist::with_series` (below) |
-| Other resistance, inductance and capacitance of traces, vias and planes (the loop of a switching converter, ground bounce of several parts, the input node of an amplifier) | `R`, `L` and `C` parts in the bench, between the nets they separate |
+| Other resistance, inductance and capacitance of traces, vias and planes (the loop of a switching converter, ground bounce of several parts, the input node of an amplifier) | `Resistor`, `Inductor` and `Capacitor` of `spice::devices` in the bench, between the nets they separate |
 | Magnetic coupling between inductors that are not shielded | a `K` line with the coupling coefficient (below) |
 | Crosstalk between traces, coupled differential pairs | not provided; approximately, capacitors and `K` lines |
 | Radiation, antennas, EMI | not possible with ngspice; use a field solver or measure |
@@ -689,6 +698,9 @@ let capacitor = deck.voltage_at_pin(decoupling.p1)?; // behind the 5 nH
   make the `StressCheck` or the `PowerBudget` from the netlist with the series elements. The power of the added
   resistances is `PowerReport::in_series`.
 - An initial condition of the net is also written for the new nodes.
+- `SpiceNetlist::node_at_pin` is the name of the node at the part, for a directive: a stray capacitance behind
+  the inductance (`format!("Cstray {} 0 1p", real.node_at_pin(decoupling.p1)?)`), or a source controlled by the
+  voltage across it. Ask the netlist with the series elements (`real`), not the one it was made from.
 - Where it would have no effect, it is an error (`PartPinError`): a pin that the model does not have, one that the part
   connects to another pin inside, one on a port of the model named `GND` (ngspice reads the name as the ground), and
   a second time at the same pin.
@@ -750,6 +762,8 @@ with the nets of similar names, e.g. `/AGND` for `AGND`.
 to a probe: a node (`deck.netlist().node(filter.output)?`), a `ProbePoint` (section 4.1) or a name
 (`deck.netlist().node("/OUT")?`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
+`SpiceNetlist::node_at_pin(pin)` returns the node of a part at its pin, which is another one than that of the net
+only behind what `with_series` added (section 3.6).
 
 ### 4.1 Nets and parts inside a subcircuit
 

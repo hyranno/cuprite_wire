@@ -317,6 +317,43 @@ impl Signal {
         Ok(Signal { scale, values })
     }
 
+    /// The signal with `f` of each value, at the same points of the scale.
+    ///
+    /// ```
+    /// # use cuprite_wire::spice::measure::Signal;
+    /// // The current into a supply that is charged for a part of the time: what it delivers on average.
+    /// let current = Signal::new(vec![0.0, 1.0, 1.0, 2.0], vec![-3.0, -3.0, 1.0, 1.0])?;
+    /// let delivered = current.map(|i| (-i).max(0.0));
+    /// assert_eq!(delivered.average(), 1.5);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// The result is a straight line between the points too, where `f` of the signal may not be: with
+    /// `max(0.0)`, the line that crosses 0 between two points does not bend there, and a square is too
+    /// high between the points. Make the steps of the analysis small enough
+    /// ([`Tran::with_max_step`](crate::spice::analysis::Tran::with_max_step)).
+    ///
+    /// # Panics
+    /// If `f` returns a value that is not finite.
+    #[must_use]
+    #[track_caller]
+    pub fn map(&self, mut f: impl FnMut(f64) -> f64) -> Signal {
+        let mut values = Vec::with_capacity(self.values.len());
+        // A loop, as a panic in a closure would not be reported at the caller.
+        for (&x, &value) in self.scale.iter().zip(&self.values) {
+            let mapped = f(value);
+            assert!(
+                mapped.is_finite(),
+                "the function of a signal must return finite values, not {mapped} for {value} (at {x})"
+            );
+            values.push(mapped);
+        }
+        Signal {
+            scale: self.scale.clone(),
+            values,
+        }
+    }
+
     /// The value at `x` on the segment from the point `i` to the next.
     fn interpolate_in(&self, i: usize, x: f64) -> f64 {
         let (x0, x1, y0, y1) = (
@@ -875,6 +912,22 @@ mod tests {
 
     /// A sine wave sampled at uneven steps: RMS, frequency and duty cycle do not depend on the
     /// points.
+    #[test]
+    fn test_map() {
+        let current = Signal::new(vec![0.0, 1.0, 1.0, 4.0], vec![2.0, 2.0, -1.0, -1.0]).unwrap();
+        let positive = current.map(|i| i.max(0.0));
+        assert_eq!(positive.scale(), current.scale());
+        assert_eq!(positive.values(), [2.0, 2.0, 0.0, 0.0]);
+        assert_eq!(positive.average(), 0.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "must return finite values, not NaN for -1 (at 2)")]
+    fn test_map_to_nan() {
+        let signal = Signal::new(vec![0.0, 2.0], vec![1.0, -1.0]).unwrap();
+        let _ = signal.map(f64::sqrt);
+    }
+
     #[test]
     fn test_sine() {
         let f = 50.0;

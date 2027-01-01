@@ -1,5 +1,6 @@
-//! Simulation-only devices for test benches: controlled sources, voltage-controlled switches,
-//! diodes with their model given by values, and behavioral subcircuits written in place.
+//! Simulation-only devices for test benches: ideal resistors, capacitors and inductors, controlled
+//! sources, voltage-controlled switches, diodes with their model given by values, and behavioral
+//! subcircuits written in place.
 //!
 //! Like the parts of [`sources`](super::sources), they have no KiCad information, so a circuit
 //! containing them cannot be exported to KiCad. [`SwitchModel`] and [`DiodeModel`] also make the
@@ -36,6 +37,10 @@ use crate::{
 };
 use cuprite_wire_kicad_lib::spice_lib::{is_comment_line, strip_comment};
 use std::{collections::HashSet, fmt::Write};
+
+mod passives;
+
+pub use passives::{Capacitor, CapacitorNodes, Inductor, InductorNodes, Resistor, ResistorNodes};
 
 /// What controls a [`ControlledSource`] and what it drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
