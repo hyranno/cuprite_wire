@@ -10,6 +10,8 @@ break the API).
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
 ### Changed
 
 - **Breaking:** `SpiceNetlist::node` takes a net as the probes do, also a node or a `ProbePoint`
@@ -1450,7 +1452,8 @@ Initial release: describing circuits in Rust, ERC, export to KiCad 9 (pcbnew) an
 simulation with ngspice, and parts generated from KiCad libraries and SPICE models
 (`kicad_part!`, `spice_part!`).
 
-[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/hyranno/cuprite_wire/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/hyranno/cuprite_wire/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/hyranno/cuprite_wire/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/hyranno/cuprite_wire/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/hyranno/cuprite_wire/compare/v0.9.0...v0.10.0
