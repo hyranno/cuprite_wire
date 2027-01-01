@@ -406,7 +406,7 @@ simulated successfully`, `op simulation(s) aborted`) or end with a wrong point a
 1. `optran(Optran::new(step, stop).ramp(ramp))` with a stop time longer than the start-up of the
    circuit (references, soft starts, integrators), the operating point of a power-up.
 2. `SimOptions::new().method(Method::Gear)` if the transient analysis stops with `Timestep too
-   small`.
+   small`, with a larger `abstol` in a circuit of amperes (below).
 3. `Tran::with_uic` with `initial_condition` on the nodes that matter (integrators of a closed
    loop), skipping the operating point. Every other node starts from 0 V, also those **inside a part**,
    which `initial_condition` cannot name. A capacitor with a series resistance thus starts discharged, with
@@ -438,9 +438,16 @@ SimOptions::new().method(Method::Gear).abstol(1e-6)
   state) changes by more than `abstol` from one iteration to the next, and ngspice repeats the step with a
   shorter one. `reltol` covers the large currents, so a larger `abstol` affects only those near it: not for
   a circuit whose leakage or bias currents matter.
+- **Against `Timestep too small` in a steady state, take both, and damp the inductances.** One option alone may only
+  move the stop to another time, so a run that then ends is no proof. No set of options is a guarantee:
+  with a time point forced every millisecond or less, a converter of 250 W stopped in 27 of 30 runs with the defaults
+  and in none with both options, but a MOSFET that is off behind a lead inductance of 2.5 nH still in 6 of 30.
+  There a resistor in parallel with the inductance (`Rd d1 di 20`), which a real lead has by its losses, ended
+  all 30 runs also with the defaults. The measurements are in
+  [`dev/spice_netlist_format.md`](dev/spice_netlist_format.md#610-time-steps-trtol-and-abstol) section 6.10.
 - `trtol` (7 by default) is how far the error of a time step may be above the tolerances. A larger value,
-  such as 20, gives longer and fewer steps, with less accurate results. It does not help an iteration that
-  does not converge. In a circuit with XSPICE devices (digital parts, the `VSWITCH` of a PSpice model) ngspice
+  such as 20, gives longer and fewer steps, with less accurate results. It does not help against
+  `Timestep too small`. In a circuit with XSPICE devices (digital parts, the `VSWITCH` of a PSpice model) ngspice
   takes 1 instead of a larger value, which `Simulation::warnings` tells; `deck.control(["set xtrtol=20"])`
   before the analyses sets it there.
 - To see what the options change, run the deck with and without them over an interval where both converge, and

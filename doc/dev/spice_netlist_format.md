@@ -770,10 +770,46 @@ Verified with ngspice 44.2:
 - In a switched converter (48 V to 12 V, 10 A, 100 kHz, `tran 1u 5m 0 1u`), `trtol=20` gave 23107 points instead
   of 25042 and an output of 11.7889 V instead of 11.7887 V; `abstol=1e-6` changed neither.
 - In the steady state of an averaged converter of 250 W, a 0 V source in series with 0.1 mΩ and a capacitor of
-  100 µF took up to 37 more points with the default `abstol` than with `abstol=1e-6`. **No run stopped**: a
-  `Timestep too small` in the steady state of such a circuit, reported by a user who got past it with `Gear`,
-  `abstol=1e-6` and `trtol=20`, was not reproduced in about 1200 circuits with random values, with the
-  command line and with the shared library, so which of the three helped is not known.
+  100 µF took up to 37 more points with the default `abstol` than with `abstol=1e-6`.
+- **`Timestep too small` in a steady state** needs time points that are forced, by the edges of a source connected to
+  nothing else or by `ngSpice_SetBkpt`: at a breakpoint ngspice goes back to order 1 and cuts the step to a tenth or
+  less (`dctran.c`). This deck stops at 1.0065 ms, and runs without `Vtick`:
+
+  ```spice
+  * A MOSFET that is off, at a constant voltage
+  Csolar sol 0 1.12m ic=37.6
+  Rp sol 0 1meg
+  Vs sol d1 0
+  Ld d1 di 2.5n
+  M1 di g 0 fet
+  Rg g 0 10k
+  .model fet VDMOS(Vto=3.33 Kp=110 Rd=2.3m Rs=0.3m Rg=1.4 Cgs=5.9n Cgdmax=1.8n Cgdmin=0.041n A=0.15
+  + Cjo=8.4n M=0.5 VJ=0.8 Is=5e-11 N=1.05 Rb=3m)
+  Vtick tick 0 PULSE(0 1 1m 1n 1n 0.5m 1m)
+  Rtick tick 0 1k
+  .control
+  tran 1m 0.3 0 1m uic
+  .endc
+  .end
+  ```
+
+  Whether a run stops depends on the time of the edges, so compare several: here edges of 0.1, 1, 10, 100 ns and 1 µs
+  with periods of 1, 0.83, 0.61, 0.5, 0.29 and 0.13 ms, for 0.1 s. Runs of the 30 that ended, of this deck and of
+  a converter of 250 W with its control circuit (about 190 lines, of a user). The others stopped, or took more than
+  5 to 6 s (their number in parentheses):
+
+  | options | this deck | converter |
+  |---|---|---|
+  | default | 18 | 3 |
+  | `trtol=20` | 24 (1) | 2 |
+  | `method=gear` | 17 | 23 |
+  | `abstol=1e-6` | 24 | 26 (4) |
+  | `abstol=1e-6 trtol=20` | 29 | 28 (2) |
+  | `method=gear abstol=1e-6` | 24 | 30 |
+  | default, `Rd d1 di 20` across `Ld` | 30 | |
+
+  The leads of the MOSFETs of the converter have such a resistor already. One of 1 kΩ across its main inductor
+  (54 µH) let 9 runs end instead of 3. So what helps depends on the circuit. `abstol=1e-9` did not help this deck (16).
 - A switch (`vh=0`) in series with a wire of 0.05 to 0.5 µH, opened by the integral of its own squared current, stops with
   `Timestep too small; ...: trouble with sx-instance sf`, also with the three options. With other values it
   runs and chatters at the threshold: a fuse model carried 98 A until the end instead of opening. With a
