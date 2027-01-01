@@ -272,7 +272,8 @@ impl SubcircuitGenerator for Follower {
 ```
 
 `ProbePoints` are the nets and parts inside the subcircuit that tests probe
-([`spice_netlist_usage.md`](spice_netlist_usage.md#41-nets-and-parts-inside-a-subcircuit) section 4.1); `()` if there are none.
+([`spice_netlist_usage.md`](spice_netlist_usage.md#41-nets-and-parts-inside-a-subcircuit) section 4.1); `()` if there
+are none.
 
 `Interface` is also implemented for arrays of nodes (`type Interface = [Node; 2]`) and for `()`.
 The same struct holding other values gives them per interface node, e.g. the pin types of
@@ -460,8 +461,8 @@ and a misspelled name is a compile error. The same places take strings, for the 
 | a pin of a co-simulated device | a constant in the model, a field in the circuit: `Mcu::PWM`, `mcu.pwm` ([`cosimulation.md`](cosimulation.md#11-the-pins-of-a-device) section 1.1) | devices whose pins are known only at run time |
 | a parameter of a SPICE model | a constant: `OpAmpSot23::PARAM_VOS` ([`spice_part_macro.md`](spice_part_macro.md#1-options) section 1) | parameters of other elements (`"tc1"` of a resistor), of a `Behavioral`, and those a deferred library does not list in `params` |
 
-Labels, net classes, instance names and the metrics of `limits` are strings: they are the names you give. A `Variation` is
-keyed by the instance path.
+Labels, net classes, instance names and the metrics of `limits` are strings: they are the names you give. A `Variation`
+is keyed by the instance path.
 
 ## 4. Instance names
 
@@ -568,8 +569,8 @@ the snapshot is updated.
   by their pin IDs.
 - A labeled net without any part pin is not written and gives a `LabelOnlyNet` warning.
 - Two different nets with the same name are an error (`DuplicateNetName`).
-- `NetLabel::local("GND")` and `NetLabel::global("GND")` are different nets, `/GND` and `GND`. As this is easily a mix-up,
-  a `SameLocalGlobalName` warning is reported if the global label is in the subcircuit instance of the local
+- `NetLabel::local("GND")` and `NetLabel::global("GND")` are different nets, `/GND` and `GND`. As this is easily a
+  mix-up, a `SameLocalGlobalName` warning is reported if the global label is in the subcircuit instance of the local
   one or inside it, on the same board. Use one kind of label to connect them; if they are different on purpose,
   rename one. A global label only outside the instance gives no warning, since a subcircuit cannot know the names
   around it; nor do labels that are on one net anyway.
@@ -622,8 +623,8 @@ Errors specific to a format are listed in
 [`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2.
 
 Warnings (`MultipleNetNames`, `LabelOnlyNet`, `SameLocalGlobalName` for a local and a global label with one name on
-different nets, `NetClassWithoutPins` for a net class on a net without part pins and labels, and those of section 4.1) are kept in
-`Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!`
+different nets, `NetClassWithoutPins` for a net class on a net without part pins and labels, and those of section 4.1)
+are kept in `Netlist::warnings`, the first two also in the ERC report, and are also emitted with `log::warn!`
 (target `cuprite_wire::error`); nothing is printed unless the program installs a logger such as
 `env_logger`. When a conversion fails, `CircuitErrors` keeps
 them next to the errors (`errors` and `warnings` fields), and its `Display` prints the errors, then

@@ -553,27 +553,28 @@ by the mode of the firmware.
 `FirmwareProcess` (`src/spice/cosim/process.rs`, [`firmware.md`](../firmware.md#7-firmware-in-a-process-of-its-own)
 section 7) starts a program and exchanges bytes with it.
 
-- **It is in the library, not only in the guide**, since the start, the timeouts, the reason of an end and the kill are the same for
-  every firmware, and a mistake in them makes a test hang. What the bytes mean differs for each firmware, and stays
-  in the model of the user.
+- **It is in the library, not only in the guide**, since the start, the timeouts, the reason of an end and the kill are
+  the same for every firmware, and a mistake in them makes a test hang. What the bytes mean differs for each firmware,
+  and stays in the model of the user.
 - **The link is TCP on 127.0.0.1.** It needs only the standard library, without `unsafe`, has timeouts and works on
   Windows too. Pipes on other file descriptors than 0 to 2 need `pre_exec`, which is unsafe, and have no timeout for
   reading. The standard input and output are used by the console of the firmware. Unix sockets are not in the
   standard library on Windows.
-- **The firmware sends first.** It then waits for its inputs, so that bytes left after its outputs can only be a mistake of
-  the sizes, which `exchange` reports before it sends the inputs.
+- **The firmware sends first.** It then waits for its inputs, so that bytes left after its outputs can only be a mistake
+  of the sizes, which `exchange` reports before it sends the inputs.
 - **The time is not part of the protocol**: its unit and its type are those of the firmware. The guide compares it in
   the model.
 
 ### 3.12 A wake is a breakpoint of ngspice
 
 `DeviceIo::wake_at` asks for a breakpoint (`ngSpice_SetBkpt`), at which ngspice goes back to order 1 and cuts the step,
-so a model that wakes often costs points also while no output changes. In a power circuit in a steady state such breakpoints can
-also stop the run ([`spice_netlist_format.md`](spice_netlist_format.md#610-time-steps-trtol-and-abstol) section 6.10).
+so a model that wakes often costs points also while no output changes. In a power circuit in a steady state such
+breakpoints can also stop the run ([`spice_netlist_format.md`](spice_netlist_format.md#610-time-steps-trtol-and-abstol)
+section 6.10).
 
 Rejected: **landing on the time by shortening the step** in the callback `GetSyncData` of `ngSpice_Init_Sync`, without a
-breakpoint. A prototype passed all tests but four, and was compared with a run of 100000 points, with 6 periods of the wake for
-each circuit (ngspice 44.2, default options unless noted):
+breakpoint. A prototype passed all tests but four, and was compared with a run of 100000 points, with 6 periods of the
+wake for each circuit (ngspice 44.2, default options unless noted):
 
 | circuit | points, breakpoint | points, callback | rms error, breakpoint | rms error, callback |
 |---|---|---|---|---|
@@ -583,8 +584,8 @@ each circuit (ngspice 44.2, default options unless noted):
 | steps of a load behind 1 Ω and 1 µF | 1467 | 491 | 15 µV | 18 µV |
 | steps of a load behind 1 µH and 10 µF | 3010 | 2251 | 74 mV | 74 mV |
 
-- It saves points by giving up accuracy that the results of users have now. In the test `test_average_in_a_circuit` the average of a
-  current of 10 µA was wrong by 0.4 % instead of less than 0.2 %.
+- It saves points by giving up accuracy that the results of users have now. In the test `test_average_in_a_circuit` the
+  average of a current of 10 µA was wrong by 0.4 % instead of less than 0.2 %.
 - It needs the stop time: once the callback is set, ngspice shortens a step that ends after the stop time by rounding to
   `1.1 * delmin` before it, and then stops with `Timestep too small`. The stop time is not known for a `tran` in a loop
   of the control block.
@@ -815,12 +816,12 @@ pin and its net.
 - **The net keeps its name and node; the pin gets a new one.** Probes, initial conditions and the other parts stay as
   they were. The stress check and the power budget read the nodes of the element, so they take the voltages at the
   part without knowing of it.
-- **A pin is given by `PartPinRef`, not by a net**: a net does not tell which of its pins is meant. The node of a pin tells
-  it, also through a `ProbePoint`: `Component::circuit_nodes` has the points that stand for its pins.
+- **A pin is given by `PartPinRef`, not by a net**: a net does not tell which of its pins is meant. The node of a pin
+  tells it, also through a `ProbePoint`: `Component::circuit_nodes` has the points that stand for its pins.
 - **The new nodes have no `.` in their names** (`C1_1_pin`): `X1.1` is the name ngspice gives to the node `1` inside
   the subcircuit of `X1`.
-- **What would have no effect is an error**, as the result would be that of the ideal circuit without a word: above all a
-  pin on a port named `GND`, also of a subcircuit inside the model. `to_spice` accepts such a port if the pin is on
+- **What would have no effect is an error**, as the result would be that of the ideal circuit without a word: above all
+  a pin on a port named `GND`, also of a subcircuit inside the model. `to_spice` accepts such a port if the pin is on
   the ground, which it no longer is with something in series.
 - **The power of the added resistances is a line of its own** in the `PowerReport`. In no line, it would be "not
   accounted for" and a warning; in the part, it would not be the dissipation of the part.
@@ -833,8 +834,8 @@ pin and its net.
 in one package move together, except for a small deviation of each.
 
 - **`Variation` stays the final adjustment of each value.** `Samples` varies a list of variables
-  (`SpiceNetlist::variables`): what the values of each matching have in common, and each value alone. A variable changes the
-  adjustments made so far, so corners, worst corners and draws need no other rule, and a sample runs, prints and is
+  (`SpiceNetlist::variables`): what the values of each matching have in common, and each value alone. A variable changes
+  the adjustments made so far, so corners, worst corners and draws need no other rule, and a sample runs, prints and is
   given by hand as before. Without a matching, the variables are the tolerances, and the draws are the same.
 - **The parts keep the tolerance of the datasheet, and the matching is given on top.** The other form, parts with the
   small tolerance and a set with the large one in common, makes the same samples. But if the set is
@@ -848,8 +849,8 @@ in one package move together, except for a small deviation of each.
 - **A matching has no name.** Its draws come from its first value in the order of the instance paths, which no
   other matching has, so the order of the values given and other matchings do not change them. In a
   `Sensitivity`, `instance` and `parameter` are those of the first value, and `in_common` has all.
-- **`retain_tolerances` leaves the matchings as they are**: values that are left keep what they had in common, also if only one
-  is left, with the same draws.
+- **`retain_tolerances` leaves the matchings as they are**: values that are left keep what they had in common, also if
+  only one is left, with the same draws.
 - **An array of several elements with one tolerance is not reported**, although its ratios are then exact: nothing
   tells it from a potentiometer or a part modeled by several elements, whose values do move together.
 
@@ -871,8 +872,8 @@ in one package move together, except for a small deviation of each.
 - **`run_cases` is the same runner without samples** (`run_indexed` in `src/spice/cases.rs`): threads, order,
   failures and panics are the same. A case needs `Debug`, since a failure must tell which case it
   was, and a tuple with a `&str` gives a name without another function. `run_cases_named` is for those that cannot
-  have it (closures, parts); a tuple with a name does not help them, as all its fields need `Debug`. It returns a plain `Vec`: the
-  cases have no common structure to compare by.
+  have it (closures, parts); a tuple with a name does not help them, as all its fields need `Debug`. It returns a plain
+  `Vec`: the cases have no common structure to compare by.
 - **The number of ngspice processes is limited in `Ngspice::run`** (`src/spice/run_limit.rs`), not in the
   runners: `cargo test` runs tests in parallel, each of which may run samples, so a limit for each
   runner would multiply, and threads made by a test would have none. A slot is held only while
@@ -1029,9 +1030,9 @@ in one package move together, except for a small deviation of each.
 - **A jump at the start of a `uic` analysis is noted, not passed**: initial values that do not fit together (an
   inductor without a current behind a current source) give points far over the ratings, while a real inrush at time 0
   looks the same, so only the test can leave them out (`window`). The note is given if the points over
-  the limit are the first ones, at most 10, and at most 1 % of the recorded time: ngspice starts with a small fraction of
-  the time step and at most doubles it, so a jump that decays in nanoseconds has several points (5 above 75 V for 10 µH
-  and 1 A into 400 Ω with a step of 1 µs). Averages and RMS values have none, as they hardly show such a jump.
+  the limit are the first ones, at most 10, and at most 1 % of the recorded time: ngspice starts with a small fraction
+  of the time step and at most doubles it, so a jump that decays in nanoseconds has several points (5 above 75 V for
+  10 µH and 1 A into 400 Ω with a step of 1 µs). Averages and RMS values have none, as they hardly show such a jump.
 - **The check gives probes and reads a result** instead of running the deck itself: it is used
   with any runner (`Ngspice`, `SharedNgspice`, in the closure of `Samples::run`), with the
   analyses and probes of the test in the same run, and the report of a window or an operating
@@ -1049,8 +1050,8 @@ measurement of the power with the stress check (`src/spice/element_power.rs`).
 
 - **A type of its own, not a part of `StressCheck`**: that compares rated parts with limits, this divides the power
   among all the parts.
-- **`measure_power` is an option of the conversion**, as the sources at the terminals have to be in the netlist. They are
-  not there by default: they would change every netlist and slow the simulation. Forgetting it is an error
+- **`measure_power` is an option of the conversion**, as the sources at the terminals have to be in the netlist. They
+  are not there by default: they would change every netlist and slow the simulation. Forgetting it is an error
   only if a part needs it.
 - **Every part is measured, the capacitors and sources too.** The powers of all the elements of a circuit add up to 0 at
   every point, so the rest is the power of the elements that cannot be measured, not a guess. The energy stored in

@@ -30,8 +30,8 @@ nothing themselves.
 See
 [`doc/vendor_models.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/vendor_models.md#6-getting-the-models)
 section 6 for the models, and
-[`doc/pcbnew.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/pcbnew.md) for the footprints and the checks, and
-[`doc/schematic.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md#2-drawing-the-svg)
+[`doc/pcbnew.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/pcbnew.md) for the footprints and the checks,
+and [`doc/schematic.md`](https://github.com/hyranno/cuprite_wire/blob/main/doc/schematic.md#2-drawing-the-svg)
 section 2 for the skin.
 
 ## License

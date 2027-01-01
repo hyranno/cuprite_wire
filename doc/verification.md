@@ -714,13 +714,14 @@ the matching, of its own). For absolute tolerances (section 5.1) the deviations 
   `sensitivities` it is a line of its own, `/r1 value, /r2 value in common ×0.99 / ×1.01: ...`
   (`Sensitivity::in_common`).
 - For parameters, give the part with the parameter: the offsets of a dual op-amp, or the resistors of an array whose
-  `.subckt` has a parameter for each: `[(&array, Parameter::Named("r1".into())), (&array, Parameter::Named("r2".into()))]`.
+  `.subckt` has a parameter for each:
+  `[(&array, Parameter::Named("r1".into())), (&array, Parameter::Named("r2".into()))]`.
 - The values must have the same tolerance. That, a value without one, a value matched twice, a single value and a
   matching wider than the tolerance are errors (`MatchingError`).
 
-**Do not give an array one tolerance if it is one part with an `R` element for each resistor.** Every element of a part gets
-the same adjustment, so the ratios stay exact and the result looks better than it is. Give the array a `.subckt` with a
-parameter for each resistor instead, each with its tolerance, and match them. This is not reported, as the
+**Do not give an array one tolerance if it is one part with an `R` element for each resistor.** Every element of a part
+gets the same adjustment, so the ratios stay exact and the result looks better than it is. Give the array a `.subckt`
+with a parameter for each resistor instead, each with its tolerance, and match them. This is not reported, as the
 elements of other parts do move together, such as the two sides of a potentiometer.
 
 ## 6. Corners and Monte Carlo

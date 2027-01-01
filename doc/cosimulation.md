@@ -363,8 +363,8 @@ impl DeviceModel for Firmware {
   `OutputCharacteristics`. If an output is driven to its upper level while its supply is more than 10 % off
   that level, the run gives a warning (once per supply), as the currents are wrong then. The time until the
   supply first gets to the level is left out, so a supply that rises at the start gives none; one that
-  never gets there gives it at the end of the analysis. `allow_level_mismatch()` of the supply is for outputs that do not
-  follow it by design, such as those behind a regulator inside the device.
+  never gets there gives it at the end of the analysis. `allow_level_mismatch()` of the supply is for outputs that do
+  not follow it by design, such as those behind a regulator inside the device.
 - A pin in `HiZ` still leaks 3.3 nA at 3.3 V through its open switch (1 Gohm) in the circuit. This is not drawn
   from the supply pin, but other parts may deliver it: with many such pins it shows in a budget of
   less than a microampere.
