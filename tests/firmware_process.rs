@@ -62,6 +62,15 @@ fn firmware() {
                 }
                 "sends less" => outputs.truncate(OUTPUTS - 1),
                 "sends more" => outputs.push(0),
+                "sends slowly" => {
+                    for byte in &outputs {
+                        sleep(Duration::from_millis(500));
+                        if link.write_all(&[*byte]).is_err() {
+                            return;
+                        }
+                    }
+                    return;
+                }
                 _ => {}
             }
         }
@@ -153,12 +162,12 @@ fn test_regulates_a_circuit() {
     assert_regulates(command("runs"), OUTPUTS);
 }
 
-/// The link and the firmware in C that the guide gives to copy.
+/// Compiles `source` with the link that the guide gives to copy, to a program named `name`.
 #[cfg(unix)]
-#[test]
-fn test_firmware_in_c() {
-    let sources = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/firmware_process");
-    let program = concat!(env!("CARGO_TARGET_TMPDIR"), "/firmware_process_c");
+fn compile(source: &str, name: &str) -> String {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let link = format!("{root}/examples/firmware_process");
+    let program = format!("{}/{name}", env!("CARGO_TARGET_TMPDIR"));
     let output = Command::new("cc")
         .args([
             "-std=gnu11",
@@ -167,9 +176,12 @@ fn test_firmware_in_c() {
             "-Wpedantic",
             "-Werror",
             "-o",
-            program,
+            &program,
+            "-I",
+            &link,
+            &format!("{root}/{source}"),
+            &format!("{link}/link_host.c"),
         ])
-        .args(["firmware.c", "link_host.c"].map(|file| format!("{sources}/{file}")))
         .output()
         .unwrap();
     assert!(
@@ -177,7 +189,15 @@ fn test_firmware_in_c() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_regulates(Command::new(program), 16);
+    program
+}
+
+/// The link and the firmware in C that the guide gives to copy.
+#[cfg(unix)]
+#[test]
+fn test_firmware_in_c() {
+    let program = compile("examples/firmware_process/firmware.c", "firmware_process_c");
+    assert_regulates(Command::new(&program), 16);
 
     // Without a test to connect to, it ends and tells why.
     let output = Command::new(program)
@@ -187,6 +207,24 @@ fn test_firmware_in_c() {
     assert_eq!(output.status.code(), Some(1));
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(message.contains(FirmwareProcess::PORT), "{message}");
+}
+
+/// A signal while the firmware in C waits for its inputs does not end it.
+#[cfg(unix)]
+#[test]
+fn test_signals_in_c() {
+    let source = "tests/fixtures/firmware_process/signals.c";
+    let program = compile(source, "firmware_process_signals");
+    let mut process = FirmwareProcess::start(&mut Command::new(program), LONG).unwrap();
+    let mut outputs = [0; 2];
+    for inputs in 1..=20u16 {
+        process
+            .exchange(&mut outputs, &inputs.to_ne_bytes())
+            .unwrap();
+        assert_eq!(u16::from_ne_bytes(outputs), inputs - 1);
+        // Some periods of the signal.
+        sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -222,6 +260,23 @@ fn test_sends_less() {
             error,
             FirmwareProcessError::NoAnswer {
                 received: 9,
+                expected: 10,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+/// The timeout is for the whole answer, not for each piece of it.
+#[test]
+fn test_sends_slowly() {
+    let error = error_of("sends slowly", Duration::from_secs(3));
+    assert!(
+        matches!(
+            error,
+            FirmwareProcessError::NoAnswer {
+                received: 1..=9,
                 expected: 10,
                 ..
             }

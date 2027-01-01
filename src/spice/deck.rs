@@ -375,18 +375,9 @@ impl SpiceDeck {
         )
     }
 
-    /// Whether an `.options` line of the deck sets `option`.
+    /// Whether an `.options` line of the deck, or a continuation of one, sets `option`.
     pub(crate) fn sets_option(&self, option: &str) -> bool {
-        (self.directives.iter())
-            .flat_map(|directive| directive.lines())
-            .filter(|line| {
-                let word = first_word(line);
-                [".option", ".options", ".opt"]
-                    .iter()
-                    .any(|name| word.eq_ignore_ascii_case(name))
-            })
-            .flat_map(|line| line.split(|c: char| c.is_whitespace() || c == '='))
-            .any(|word| word.eq_ignore_ascii_case(option))
+        self.directives.iter().any(|d| sets_option(d, option))
     }
 
     /// The analyses the deck runs in which ngspice takes switches as open ([`switches::ANALYSES`]),
@@ -495,6 +486,25 @@ impl SpiceDeck {
 }
 
 /// The first word of a line, empty if it has none.
+/// [`SpiceDeck::sets_option`] for the lines of `directive`.
+fn sets_option(directive: &str, option: &str) -> bool {
+    let mut in_options = false;
+    directive.lines().any(|line| {
+        let line = line.trim_start();
+        let continued = line.strip_prefix('+');
+        if continued.is_none() {
+            let word = first_word(line);
+            in_options = [".option", ".options", ".opt"]
+                .iter()
+                .any(|name| word.eq_ignore_ascii_case(name));
+        }
+        in_options
+            && (continued.unwrap_or(line))
+                .split(|c: char| c.is_whitespace() || c == '=')
+                .any(|word| word.eq_ignore_ascii_case(option))
+    })
+}
+
 fn first_word(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or_default()
 }
@@ -544,6 +554,25 @@ impl fmt::Display for SpiceDeck {
 #[cfg(all(test, feature = "shared-ngspice"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_sets_option() {
+        for directive in [
+            ".options reltol=1e-3 trtol=20",
+            ".OPTION TRTOL = 20",
+            ".options reltol=1e-3\n+ trtol=20",
+            ".opt reltol=1e-3\n+abstol=1n\n  +trtol=20",
+        ] {
+            assert!(sets_option(directive, "trtol"), "{directive}");
+        }
+        for directive in [
+            ".options reltol=1e-3",
+            ".param trtol=20",
+            ".options reltol=1e-3\n.param a=1\n+ trtol=20",
+        ] {
+            assert!(!sets_option(directive, "trtol"), "{directive}");
+        }
+    }
 
     #[test]
     fn test_output_in() {

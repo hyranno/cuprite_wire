@@ -109,7 +109,6 @@ impl FirmwareProcess {
         // On some systems it is as the listener.
         link.set_nonblocking(false)?;
         link.set_nodelay(true)?;
-        link.set_read_timeout(Some(timeout))?;
         link.set_write_timeout(Some(timeout))?;
         Ok(FirmwareProcess {
             process,
@@ -135,17 +134,20 @@ impl FirmwareProcess {
     ) -> Result<(), FirmwareProcessError> {
         let expected = outputs.len();
         let mut received = 0;
+        let start = Instant::now();
         while received < expected {
+            // The timeout is for all the outputs, also if they come in pieces.
+            let left = self.timeout.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Err(self.no_answer(received, expected));
+            }
+            self.link.set_read_timeout(Some(left))?;
             match self.link.read(&mut outputs[received..]) {
                 Ok(0) => return Err(self.closed()),
                 Ok(count) => received += count,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if is_timeout(&error) => {
-                    return Err(FirmwareProcessError::NoAnswer {
-                        received,
-                        expected,
-                        timeout: self.timeout,
-                    });
+                    return Err(self.no_answer(received, expected));
                 }
                 Err(error) => return Err(self.failed(error)),
             }
@@ -163,6 +165,15 @@ impl FirmwareProcess {
         self.link
             .write_all(inputs)
             .map_err(|error| self.failed(error))
+    }
+
+    /// The error of outputs that are not complete in time.
+    fn no_answer(&self, received: usize, expected: usize) -> FirmwareProcessError {
+        FirmwareProcessError::NoAnswer {
+            received,
+            expected,
+            timeout: self.timeout,
+        }
     }
 
     /// The error of a link that failed with `error`: that the firmware has ended, if it has.

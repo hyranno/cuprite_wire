@@ -6,7 +6,10 @@ use std::fmt;
 use super::{Adjustment, Parameter, Tolerance, Toleranced, Variation};
 #[cfg(doc)]
 use crate::spice::SpiceNetlist;
-use crate::spice::analysis::{PartRef, ProbeError};
+use crate::spice::{
+    analysis::{PartRef, ProbeError},
+    netlist::fmt_unknown_part,
+};
 
 /// A value of a part, given to [`SpiceNetlist::with_matching`]:
 ///
@@ -158,11 +161,7 @@ impl fmt::Display for MatchingError {
         match self {
             MatchingError::Part(error) => write!(f, "{error}"),
             MatchingError::UnknownPart { name, candidates } => {
-                write!(f, "no simulated part has the instance path {name:?}")?;
-                if candidates.is_empty() {
-                    return write!(f, "; the netlist has no simulated part");
-                }
-                write!(f, "; it may be one of: {}", candidates.join(", "))
+                fmt_unknown_part(f, name, candidates)
             }
             MatchingError::NoTolerance {
                 instance,

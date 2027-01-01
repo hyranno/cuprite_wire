@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use super::{SimulatedElement, SimulatedPart, SpiceLine, SpiceNetlist};
+use super::{SimulatedElement, SimulatedPart, SpiceLine, SpiceNetlist, fmt_unknown_part};
 #[cfg(doc)]
 use crate::spice::SpiceDeck;
 use crate::{
@@ -250,13 +250,7 @@ impl fmt::Display for PartPinError {
                 "the node is not a pin of a part: give the pin itself, e.g. `c1.p1`, not a node \
                  connected to it"
             ),
-            PartPinError::UnknownPart { name, candidates } => {
-                write!(f, "no simulated part has the instance path {name:?}")?;
-                if candidates.is_empty() {
-                    return write!(f, "; the netlist has no simulated part");
-                }
-                write!(f, "; it may be one of: {}", candidates.join(", "))
-            }
+            PartPinError::UnknownPart { name, candidates } => fmt_unknown_part(f, name, candidates),
             PartPinError::UnknownPin {
                 instance,
                 pin,

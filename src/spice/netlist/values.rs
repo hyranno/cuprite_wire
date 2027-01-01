@@ -21,7 +21,21 @@ use cuprite_wire_kicad_lib::{
     resolve::Resolver,
     spice_lib::{ModelStatement, SpiceLib, instance_args},
 };
-use std::{collections::BTreeMap, ops::Range, path::PathBuf};
+use std::{collections::BTreeMap, fmt, ops::Range, path::PathBuf};
+
+/// The message of the errors for `name`, which is no instance path of a simulated part, with the `candidates` of
+/// [`SpiceNetlist::similar_parts`].
+pub(crate) fn fmt_unknown_part(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    candidates: &[String],
+) -> fmt::Result {
+    write!(f, "no simulated part has the instance path {name:?}")?;
+    if candidates.is_empty() {
+        return write!(f, "; the netlist has no simulated part");
+    }
+    write!(f, "; it may be one of: {}", candidates.join(", "))
+}
 
 /// A value with a tolerance and where it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
