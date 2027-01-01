@@ -23,6 +23,8 @@ on_each_simulator!(
     aborted_transient_error,
     retry_until_convergence,
     retry_on_warnings,
+    ignored_trtol,
+    melting_fuse,
     warnings_of_floating_nodes,
     locations_of_warnings,
     location_of_error,
@@ -290,6 +292,105 @@ fn retry_on_warnings(simulator: &dyn Simulator) {
     assert_eq!(sim.retry_options(), None);
     let gmin = |w: &String| w.contains("gmin stepping failed");
     assert!(sim.warnings().iter().any(gmin), "{:?}", sim.warnings());
+}
+
+/// `trtol` changes the time steps, unless the circuit has an XSPICE device: then a warning tells it,
+/// and `set xtrtol` works.
+fn ignored_trtol(simulator: &dyn Simulator) {
+    let run = |lines: &[&str], trtol: Option<f64>, commands: &[&str]| {
+        let mut circuit = CircuitBuilder::new();
+        let pulse = Waveform::Pulse {
+            initial: 0.0,
+            pulsed: 1.0,
+            delay: 0.0,
+            rise: 1e-6,
+            fall: 1e-6,
+            width: 0.5e-3,
+            period: 1e-3,
+        };
+        let v = circuit.instantiate_part(IndependentSource::voltage(0.0).with_waveform(pulse));
+        let filter = ["R1 in out 1k", "C1 out gnd 50n"];
+        let lines = filter.iter().chain(lines).copied();
+        let u = circuit.instantiate_part(Behavioral::new(["in", "out", "gnd"], lines));
+        circuit.connect(v[IndependentSource::P], u["in"]);
+        circuit.label(u["out"], NetLabel::global("OUT"));
+        for node in [v[IndependentSource::N], u["gnd"]] {
+            circuit.label(node, NetLabel::global("GND"));
+        }
+        let deck = deck_of(&circuit);
+        let out = deck.voltage("OUT").unwrap();
+        let tran = Tran::new(10e-6, 5e-3).with_max_step(1e-3).probe(&out);
+        let options = trtol.map_or_else(SimOptions::new, |value| SimOptions::new().trtol(value));
+        let deck = deck
+            .options(options)
+            .control(commands.iter().copied())
+            .analysis(&tran);
+        let sim = simulator.run(&deck).unwrap();
+        let points = sim.result(&tran).unwrap().scale().len();
+        (points, sim.warnings().to_vec())
+    };
+    let (default, _) = run(&[], None, &[]);
+    let (loose, warnings) = run(&[], Some(50.0), &[]);
+    assert!(loose < default, "{loose} {default}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let gain = [
+        "A1 %v(out) %v(x) amp",
+        ".model amp gain(gain=2)",
+        "R2 x gnd 1k",
+    ];
+    let (reduced, warnings) = run(&gain, Some(50.0), &[]);
+    assert!(reduced > default, "{reduced} {default}");
+    assert!(
+        matches!(&warnings[..], [w] if w.contains("set xtrtol")),
+        "{warnings:?}"
+    );
+    // Not for the default value, which nobody asked for.
+    let (_, warnings) = run(&gain, None, &[]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (set, warnings) = run(&gain, Some(50.0), &["set xtrtol=50"]);
+    assert!(set < default, "{set} {default}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// The fuse of `doc/spice_netlist_usage.md` section 3.2 carries the load, and opens at an overload.
+fn melting_fuse(simulator: &dyn Simulator) {
+    let lines = [
+        "VI p f 0",
+        "BH 0 h I=I(VI)*I(VI)",
+        "CH h 0 1",
+        "RH h 0 1",
+        "BM 0 m I=V(h) > {i2t} || V(m) > 10m ? 1 : 0",
+        "CM m 0 1m",
+        "RM m 0 1g",
+        "BF f n V=I(BF)*5m*10**(9*min(1, max(0, V(m))))",
+    ];
+    let mut circuit = CircuitBuilder::new();
+    let v = circuit.instantiate_part(IndependentSource::voltage(48.0));
+    let wire = circuit.instantiate_part(Behavioral::new(["a", "b"], ["R1 a c 10m", "L1 c b 1u"]));
+    let fuse = circuit.instantiate_part(Behavioral::new(["p", "n"], lines).with_param("i2t", "50"));
+    let load = [
+        "R1 p n 9.6",
+        "C1 p n 100u",
+        "B1 p n I=V(p,n)*(time > 5m ? 2 : 0)",
+    ];
+    let load = circuit.instantiate_part(Behavioral::new(["p", "n"], load));
+    circuit.connect(v[IndependentSource::P], wire["a"]);
+    circuit.connect(wire["b"], fuse["p"]);
+    circuit.connect(fuse["n"], load["p"]);
+    circuit.label(load["p"], NetLabel::global("LOAD"));
+    for node in [v[IndependentSource::N], load["n"]] {
+        circuit.label(node, NetLabel::global("GND"));
+    }
+    let deck = deck_of(&circuit);
+    let out = deck.voltage("LOAD").unwrap();
+    let tran = Tran::new(10e-6, 20e-3).probe(&out);
+    let sim = simulator.run(&deck.analysis(&tran)).unwrap();
+    let result = sim.result(&tran).unwrap();
+    let voltages = result.get(&out).unwrap();
+    let before = result.scale().iter().position(|&t| t > 4e-3).unwrap();
+    assert!(voltages[before] > 47.0, "{}", voltages[before]);
+    assert!(voltages.last().unwrap().abs() < 0.01, "{voltages:?}");
 }
 
 /// The nodes in the warnings are found in the circuit: a net with its parts, also those left out of

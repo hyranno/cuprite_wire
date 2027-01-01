@@ -46,6 +46,9 @@ break the API).
   `doc/pcbnew.md` section 4.
 - `cargo cuprite check-footprints` tells if a footprint is missing because a library given with `--footprints` hides
   the one of KiCad with the same name, and what to do. `doc/pcbnew.md` section 2.
+- `SimOptions::trtol` sets how long the time steps may be. `Simulation::warnings` tells if ngspice ignores the
+  value, which it does in a circuit with XSPICE devices. The guide tells which options fit a circuit of amperes,
+  and how to simulate a fuse that melts. `doc/spice_netlist_usage.md` section 3.2.
 
 ## [0.12.0] - 2026-12-31
 

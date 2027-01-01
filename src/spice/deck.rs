@@ -375,6 +375,20 @@ impl SpiceDeck {
         )
     }
 
+    /// Whether an `.options` line of the deck sets `option`.
+    pub(crate) fn sets_option(&self, option: &str) -> bool {
+        (self.directives.iter())
+            .flat_map(|directive| directive.lines())
+            .filter(|line| {
+                let word = first_word(line);
+                [".option", ".options", ".opt"]
+                    .iter()
+                    .any(|name| word.eq_ignore_ascii_case(name))
+            })
+            .flat_map(|line| line.split(|c: char| c.is_whitespace() || c == '='))
+            .any(|word| word.eq_ignore_ascii_case(option))
+    }
+
     /// The analyses the deck runs in which ngspice takes switches as open ([`switches::ANALYSES`]),
     /// each once.
     pub(crate) fn small_signal_analyses(&self) -> Vec<&'static str> {
