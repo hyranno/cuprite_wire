@@ -5,6 +5,7 @@
 #include "link_host.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
@@ -39,10 +40,36 @@ void link_open(void) {
     setsockopt(link_fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 }
 
+/* Whether a call of the system that returned `count` is to be made again: a signal, such as the tick of an RTOS, has
+ * interrupted it. Ends the program if the link is closed. */
+static int interrupted(ssize_t count) {
+    if (count > 0)
+        return 0;
+    if (count < 0 && errno == EINTR)
+        return 1;
+    fail("the test has ended");
+    return 0;
+}
+
 void link_exchange(const void *outputs, size_t outputs_size, void *inputs, size_t inputs_size) {
+    const char *from = outputs;
+    char *to = inputs;
+    ssize_t count;
+
     if (link_fd < 0)
         fail("link_exchange is called before link_open");
-    if (send(link_fd, outputs, outputs_size, MSG_NOSIGNAL) != (ssize_t)outputs_size ||
-        recv(link_fd, inputs, inputs_size, MSG_WAITALL) != (ssize_t)inputs_size)
-        fail("the test has ended");
+    while (outputs_size > 0) {
+        count = send(link_fd, from, outputs_size, MSG_NOSIGNAL);
+        if (interrupted(count))
+            continue;
+        from += count;
+        outputs_size -= (size_t)count;
+    }
+    while (inputs_size > 0) {
+        count = recv(link_fd, to, inputs_size, 0);
+        if (interrupted(count))
+            continue;
+        to += count;
+        inputs_size -= (size_t)count;
+    }
 }

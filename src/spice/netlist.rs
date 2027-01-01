@@ -45,6 +45,7 @@ use models::{ModelKey, Models};
 use node_name::check_node_name;
 pub use node_name::spice_node_name;
 pub use series::{PartPinError, PartPinRef, Series};
+pub(crate) use values::fmt_unknown_part;
 use values::{TolerancedValue, find_value};
 use warnings::{
     floating_unplaced_units, inner_gnd_warnings, ratings_not_measured, simulated_dnp,

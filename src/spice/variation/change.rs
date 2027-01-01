@@ -4,7 +4,7 @@
 use std::fmt;
 
 use super::Parameter;
-use crate::spice::{analysis::ProbeError, spice_number};
+use crate::spice::{analysis::ProbeError, netlist::fmt_unknown_part, spice_number};
 
 /// Why [`SpiceNetlist::with_changed`](crate::spice::SpiceNetlist::with_changed) or
 /// [`SpiceNetlist::with_changed_by`](crate::spice::SpiceNetlist::with_changed_by) could not set a value.
@@ -49,13 +49,7 @@ impl fmt::Display for ChangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ChangeError::Part(error) => write!(f, "{error}"),
-            ChangeError::UnknownPart { name, candidates } => {
-                write!(f, "no simulated part has the instance path {name:?}")?;
-                if candidates.is_empty() {
-                    return write!(f, "; the netlist has no simulated part");
-                }
-                write!(f, "; it may be one of: {}", candidates.join(", "))
-            }
+            ChangeError::UnknownPart { name, candidates } => fmt_unknown_part(f, name, candidates),
             ChangeError::NoValue {
                 instance,
                 parameter,
