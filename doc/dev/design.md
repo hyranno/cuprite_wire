@@ -263,7 +263,7 @@ stay, and both go into the `.control` block in the order they are added, so `mea
 
 How `spice::cosim` and `cuprite_wire_embedded_hal` run a firmware and the chips it talks to over
 a bus ([`doc/cosimulation.md`](../cosimulation.md#21-one-model-for-several-devices-peers) section 2.1 and
-[section 4](../cosimulation.md#4-firmware-written-with-embedded-hal)).
+[`doc/firmware.md`](../firmware.md)).
 
 ### 3.1 Devices that talk without the circuit: peers
 
@@ -330,7 +330,7 @@ is a task joined with it.
 
 There is no interface for C (a header, a table of functions on the pins of a `Board`): what a firmware in C
 calls is the HAL of its vendor, so its stand-ins remain to be written in any case. The guide shows how to
-connect them ([`cosimulation.md`](../cosimulation.md#45-firmware-written-in-c) section 4.5).
+connect them ([`firmware.md`](../firmware.md#5-firmware-written-in-c) section 5).
 
 `AsyncFirmware` polls its future at every point, and again at the same point while it is woken:
 
@@ -531,7 +531,7 @@ device is what it was before.
 ### 3.10 Power modes
 
 `Board::power_modes` (`crates/embedded_hal/src/power.rs`,
-[`cosimulation.md`](../cosimulation.md#46-the-current-in-each-power-mode) section 4.6) sets the current of a supply pin
+[`firmware.md`](../firmware.md#6-the-current-in-each-power-mode) section 6) sets the current of a supply pin
 by the mode of the firmware.
 
 - **The modes are an enum of the user and the currents a closure**, not a derive or a table: a `match` already makes a
@@ -550,8 +550,8 @@ by the mode of the firmware.
 
 ### 3.11 A firmware in a process
 
-`FirmwareProcess` (`src/spice/cosim/process.rs`, [`cosimulation.md`](../cosimulation.md#47-firmware-in-a-process-of-its-own)
-section 4.7) starts a program and exchanges bytes with it.
+`FirmwareProcess` (`src/spice/cosim/process.rs`, [`firmware.md`](../firmware.md#7-firmware-in-a-process-of-its-own)
+section 7) starts a program and exchanges bytes with it.
 
 - **It is in the library, not only in the guide**, since the start, the timeouts, the reason of an end and the kill are the same for
   every firmware, and a mistake in them makes a test hang. What the bytes mean differs for each firmware, and stays

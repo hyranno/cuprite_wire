@@ -52,7 +52,7 @@ break the API).
 - `cosim::FirmwareProcess` runs a firmware as a program of its own, such as an RTOS built for the computer, and
   exchanges its inputs and outputs with the model of a device at each period. A program that ends or does not answer is
   an error, not a test that hangs. The C side to copy into a firmware is in `examples/firmware_process/`, and the
-  guide tells how to build it with Zephyr. `doc/cosimulation.md` section 4.7.
+  guide tells how to build it with Zephyr. `doc/firmware.md` section 7.
 
 ## [0.12.0] - 2026-12-31
 

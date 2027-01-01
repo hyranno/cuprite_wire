@@ -1302,7 +1302,7 @@ balance:
 
 The currents of the ICs have to be in the simulation: the models of the manufacturers often have the quiescent
 current, simple ones do not. For a co-simulated microcontroller give its device a supply pin, and its current in
-each mode ([`cosimulation.md`](cosimulation.md#46-the-current-in-each-power-mode) section 4.6). The example
+each mode ([`firmware.md`](firmware.md#6-the-current-in-each-power-mode) section 6). The example
 [`sleep_power_budget`](https://github.com/hyranno/cuprite_wire/blob/main/crates/embedded_hal/examples/sleep_power_budget.rs)
 is the board of the table above.
 
