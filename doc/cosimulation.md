@@ -1062,35 +1062,31 @@ impl DeviceModel for Regulator {
 ```
 
 The program connects to the TCP port of 127.0.0.1 in the environment variable `CUPRITE_FIRMWARE_PORT`
-(`FirmwareProcess::PORT`). At each period it **sends its outputs first, then waits until it has read its inputs**:
+(`FirmwareProcess::PORT`). At each period it **sends its outputs first, then waits until it has read its inputs**.
+Copy the files for it, `link_host.c` and `link_host.h`, from
+[`examples/firmware_process/`](https://github.com/hyranno/cuprite_wire/tree/main/examples/firmware_process):
+they know only two buffers and their sizes, so they fit any board (POSIX sockets: Linux and macOS). What is left is the
+meaning of the values, in the build for the computer only:
 
 ```c
-/* link.c, only in the build for the computer */
+/* link.c */
+#include "link_host.h"
+
 struct outputs { uint64_t time_us; uint16_t duty; uint8_t unused[6]; } outputs;
 struct inputs { uint16_t adc; } inputs;
 
-static int link_fd;
-
-void link_open(void) {                         /* once, before the first exchange */
-    struct sockaddr_in address = { .sin_family = AF_INET };
-    int on = 1;
-    address.sin_port = htons((uint16_t)atoi(getenv("CUPRITE_FIRMWARE_PORT")));
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    link_fd = socket(AF_INET, SOCK_STREAM, 0);
-    setsockopt(link_fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-    if (connect(link_fd, (struct sockaddr *)&address, sizeof address) != 0) exit(1);
-}
-
-void link_exchange(uint64_t time_us) {         /* called by a timer every 5 us, from time 0 */
-    outputs.time_us = time_us;
-    if (send(link_fd, &outputs, sizeof outputs, MSG_NOSIGNAL) != sizeof outputs) exit(1);
-    if (recv(link_fd, &inputs, sizeof inputs, MSG_WAITALL) != sizeof inputs) exit(1);
+void link_step(uint64_t time_us) {             /* called by a timer every 5 us, from time 0 */
+    outputs.time_us = time_us;                 /* after `link_open()`, once */
+    link_exchange(&outputs, sizeof outputs, &inputs, sizeof inputs);
 }
 ```
 
+`firmware.c` beside them is a whole program for the circuit above, without an RTOS.
+
 - **The clock of the firmware has to be simulated**, so that it stands still while `link_exchange` waits. Then the
   two stay in step without anything else. Send the time and compare it as above: a clock that runs on, or
-  a timer with another period, is then an error at once.
+  a timer with another period, is then an error at once. Send it in microseconds or ticks of the RTOS: rounded to
+  milliseconds, it hides a timer that fires a tick late.
 - **Exchange more often than the control loop runs.** The outputs sent are those computed from the inputs of an
   exchange before, so the loop has a delay of one period more than on the target. This firmware, with a control
   loop every 20 us, settles at 1.00 V with an exchange every 5 us, but oscillates between 0.6 V and 1.5 V
@@ -1102,8 +1098,19 @@ void link_exchange(uint64_t time_us) {         /* called by a timer every 5 us, 
   in parallel, give each a file of its own.
 - Dropping the `FirmwareProcess` kills the program, but not other processes it has started: let a script that
   starts the firmware `exec` it.
-- How to get a timer, the emulated drivers and the sockets of the computer in the firmware is in the documentation of the
-  RTOS.
+- How to get a timer and the emulated drivers in the firmware is in the documentation of the RTOS.
+
+**With Zephyr** (`native_sim`), the firmware is compiled without the headers of the computer, and has no sockets of
+the computer. Add `link_host.c` to the part that is compiled for the computer, and `link.c` to the firmware as usual:
+
+```cmake
+target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/link_host.c)
+target_sources(app PRIVATE link.c)
+```
+
+Set `CONFIG_NATIVE_SIM_SLOWDOWN_TO_REAL_TIME=n`, or the run takes at least the simulated time, and
+`CONFIG_SYS_CLOCK_TICKS_PER_SEC` so that the period of the exchange is a whole number of ticks. A `k_timer` calls
+`link_step`.
 
 ## 5. The netlist and the run
 

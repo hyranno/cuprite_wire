@@ -160,6 +160,8 @@ Examples:
   with IBIS models
 - [`examples/pwm_dac_feedback.rs`](examples/pwm_dac_feedback.rs) (feature `shared-ngspice`): co-simulation
   with a Rust model of a microcontroller regulating a PWM DAC
+- [`examples/firmware_process/`](examples/firmware_process/): the C side of a firmware that runs as a program of
+  its own, with the files to copy
 - [`examples/web_backup_supply/`](examples/web_backup_supply/): a circuit running in a web page, whose
   values change while it runs
 
