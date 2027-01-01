@@ -21,7 +21,7 @@ use crate::{
     parts::{Part, PartInstance, PinType},
     subcircuit::{
         BoundGenerator, Interface, InterfacePort, IntoSubcircuit, SubcircuitInstance,
-        interface_nodes,
+        interface_nodes, stand_ins,
     },
     trace::{Loc, Trace},
 };
@@ -616,9 +616,9 @@ impl<B> CircuitBuilder<B> {
     }
 
     /// Instantiates a subcircuit like [`instantiate_subcircuit`](Self::instantiate_subcircuit), and
-    /// returns its points to probe ([`ProbePoint`]) besides its interface.
+    /// returns its points to probe ([`ProbePoints`]) besides its interface.
     ///
-    /// [`ProbePoint`]: crate::subcircuit::ProbePoint
+    /// [`ProbePoints`]: crate::subcircuit::ProbePoints
     #[track_caller]
     pub fn instantiate_probed<S: IntoSubcircuit<B>>(
         &mut self,
@@ -690,9 +690,9 @@ impl<B> CircuitBuilder<B> {
     }
 
     /// Instantiates a board like [`instantiate_board`](Self::instantiate_board), and returns its
-    /// points to probe ([`ProbePoint`]) besides its interface.
+    /// points to probe ([`ProbePoints`]) besides its interface.
     ///
-    /// [`ProbePoint`]: crate::subcircuit::ProbePoint
+    /// [`ProbePoints`]: crate::subcircuit::ProbePoints
     #[track_caller]
     pub fn instantiate_probed_board<S: IntoSubcircuit<B>>(
         &mut self,
@@ -708,11 +708,9 @@ impl<B> CircuitBuilder<B> {
         location: Loc,
     ) -> (S::Interface, S::ProbePoints) {
         let interface = self.add_subcircuit(subcircuit, is_board, location);
-        let points = S::ProbePoints::from_fn(|_| self.add_node_at(location).into());
+        let (points, nodes) = stand_ins(|| self.add_node_at(location));
         let instance = self.subcircuits.last_mut().expect("just added");
-        instance.probe_points = (points.values().into_iter())
-            .map(|point| point.node().index())
-            .collect();
+        instance.probe_points = nodes;
         (interface, points)
     }
 

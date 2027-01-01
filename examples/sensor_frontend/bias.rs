@@ -5,7 +5,7 @@ use cuprite_wire::{
     circuit::{CircuitBuilder, Named, Node},
     parts::PartExt,
     spice::variation::Tolerance,
-    subcircuit::{Interface, ProbePoint, SubcircuitGenerator},
+    subcircuit::{Interface, ProbePoint, ProbePoints, SubcircuitGenerator},
 };
 
 use crate::parts::RrioOpAmp;
@@ -24,10 +24,10 @@ pub struct MidSupplyPorts<T = Node> {
 }
 
 /// The points inside [`MidSupply`] that its tests probe.
-#[derive(Interface)]
-pub struct MidSupplyProbes<T = ProbePoint> {
+#[derive(ProbePoints)]
+pub struct MidSupplyProbes {
     /// The filtered divider, before the buffer.
-    pub divider: T,
+    pub divider: ProbePoint,
 }
 
 impl SubcircuitGenerator for MidSupply {

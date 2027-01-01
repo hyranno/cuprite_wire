@@ -123,6 +123,16 @@ stay, and both go into the `.control` block in the order they are added, so `mea
   - `ProbePoints` is a type of `SubcircuitGenerator` itself, though each generator without points has to write
     `type ProbePoints = ();` (stable Rust has no defaults of associated types). A second trait for generators
     with points would be nearly the same, and the errors for a missing implementation would name the wrong one.
+- **A part inside a subcircuit is given by a `ProbePart<P>`**, another field of the same struct.
+  - The points are a trait of their own (`ProbePoints`), not an `Interface<ProbePoint>`: all values of an
+    `Interface` have one type, so a part and a net would have to share it, and mixing them up would be an
+    error only at run time. An associated type for the parts alone would split the struct of a subcircuit in two.
+  - It stands for the part by the node of its first pin, in the same way as a `ProbePoint`, as `PartRef` finds
+    a part by this node. A part without pins has no such node: its point is made, and is the error
+    `PartWithoutPins` when used.
+  - `P` is the part, not the type of its nodes, as the nodes are rarely named by users. Parts with overrides or
+    a name have the nodes of the part itself, so `P` is the plain part. The default, `dyn Part`, is a part of any
+    type; it needs no name of its own, and as it is unsized, its conversions do not overlap with those of `P: Part`.
 - **A part is given by the nodes `instantiate_part` returned, or by name** (`PartRef`; `VoltageSourceRef` for
   `current` and `SourceRef` for `source`). It is found by the node of its first pin, as `erc_allow_pin` finds a pin,
   so the types of the nodes need no identity of the part.

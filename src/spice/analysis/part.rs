@@ -3,20 +3,23 @@
 use std::{borrow::Cow, rc::Rc, sync::Arc};
 
 #[cfg(doc)]
-use crate::spice::{
-    Ammeter, IndependentSource, SpiceDeck, analysis::ProbeError, stress::StressReport,
-};
+use crate::spice::{SpiceDeck, analysis::ProbeError, stress::StressReport};
 use crate::{
     circuit::PinNodes,
-    spice::sources::{AmmeterNodes, IndependentSourceNodes},
+    spice::{
+        Ammeter, IndependentSource,
+        sources::{AmmeterNodes, IndependentSourceNodes},
+    },
+    subcircuit::ProbePart,
 };
 
 /// A part given to [`SpiceDeck::device_parameter`] and [`StressReport::get`]:
 ///
 /// - a reference to what [`CircuitBuilder::instantiate_part`] returned (`&r`). The part needs no
 ///   name, and a misspelled variable is a compile error.
+/// - a [`ProbePart`] of a subcircuit, for a part inside it.
 /// - its instance path, or for a device parameter also the name of its element (`&str`, `String`, ...):
-///   for a part inside a subcircuit.
+///   for a part inside a subcircuit that does not pass it out.
 ///
 /// A part must be one of the outermost circuit when it was built. Others are errors
 /// ([`ProbeError`]), never another part.
@@ -46,12 +49,12 @@ use crate::{
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a part",
     label = "neither a reference to an instantiated part nor its name",
-    note = "give a reference to what `instantiate_part` returned (`&r`), or the instance path (`\"/sub/r1\"`)"
+    note = "give a reference to what `instantiate_part` returned (`&r`), a `ProbePart` of a subcircuit (`points.r`), or the instance path (`\"/sub/r1\"`)"
 )]
 pub trait PartRef: sealed::Sealed {}
 
 /// A voltage source given to [`SpiceDeck::current`]: a reference to an instantiated
-/// [`IndependentSource`] or [`Ammeter`] (`&vin`), or a name, as in [`PartRef`].
+/// [`IndependentSource`] or [`Ammeter`] (`&vin`), a [`ProbePart`] of one, or a name, as in [`PartRef`].
 ///
 /// Other parts are compile errors. A part of another type that has one voltage source is given by
 /// its name.
@@ -64,7 +67,7 @@ pub trait PartRef: sealed::Sealed {}
 pub trait VoltageSourceRef: sealed::Sealed {}
 
 /// An independent source given to [`SpiceDeck::source`]: a reference to an instantiated
-/// [`IndependentSource`] (`&vin`), or a name, as in [`PartRef`].
+/// [`IndependentSource`] (`&vin`), a [`ProbePart`] of one, or a name, as in [`PartRef`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an independent source",
     label = "neither a reference to an instantiated independent source nor its name",
@@ -73,9 +76,17 @@ pub trait VoltageSourceRef: sealed::Sealed {}
 pub trait SourceRef: sealed::Sealed {}
 
 impl<N: PinNodes> PartRef for &N {}
+impl<P: ?Sized> PartRef for ProbePart<P> {}
+impl<P: ?Sized> PartRef for &ProbePart<P> {}
 impl VoltageSourceRef for &IndependentSourceNodes {}
 impl VoltageSourceRef for &AmmeterNodes {}
 impl SourceRef for &IndependentSourceNodes {}
+impl VoltageSourceRef for ProbePart<IndependentSource> {}
+impl VoltageSourceRef for &ProbePart<IndependentSource> {}
+impl VoltageSourceRef for ProbePart<Ammeter> {}
+impl VoltageSourceRef for &ProbePart<Ammeter> {}
+impl SourceRef for ProbePart<IndependentSource> {}
+impl SourceRef for &ProbePart<IndependentSource> {}
 
 /// Implements the traits for a type of names and references to it. They are listed, since
 /// an implementation for every `AsRef<str>` would overlap with that for every [`PinNodes`].
@@ -99,12 +110,17 @@ macro_rules! names {
 names!(&str, String, Cow<'_, str>, Box<str>, Rc<str>, Arc<str>);
 
 pub(crate) mod sealed {
-    use crate::circuit::{PartNodes, PinNodes};
+    use crate::{
+        circuit::{Node, PartNodes, PinNodes},
+        subcircuit::ProbePart,
+    };
 
     /// How a part is given.
     pub enum Given<'a> {
         Name(&'a str),
         Nodes(&'a PartNodes),
+        /// The node that stands for the first pin of a part in a subcircuit.
+        Point(Option<Node>),
     }
 
     pub trait Sealed {
@@ -114,6 +130,18 @@ pub(crate) mod sealed {
     impl<N: PinNodes> Sealed for &N {
         fn given(&self) -> Given<'_> {
             Given::Nodes(self.nodes())
+        }
+    }
+
+    impl<P: ?Sized> Sealed for ProbePart<P> {
+        fn given(&self) -> Given<'_> {
+            Given::Point(self.pin())
+        }
+    }
+
+    impl<P: ?Sized> Sealed for &ProbePart<P> {
+        fn given(&self) -> Given<'_> {
+            Given::Point(self.pin())
         }
     }
 }

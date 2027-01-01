@@ -16,6 +16,7 @@ mod input;
 mod interface;
 mod kicad_ibis;
 mod pins;
+mod probe_points;
 
 use std::path::PathBuf;
 
@@ -219,6 +220,17 @@ pub fn ibis_part(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn derive_interface(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     interface::derive(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Implements `ProbePoints` for a struct whose fields implement it: nets (`ProbePoint`), parts
+/// (`ProbePart<Resistor0603>`), other such structs, and arrays of them.
+/// `cuprite_wire::subcircuit::ProbePoints` documents it.
+#[proc_macro_derive(ProbePoints)]
+pub fn derive_probe_points(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    probe_points::derive(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

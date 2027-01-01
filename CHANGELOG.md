@@ -17,9 +17,17 @@ break the API).
   `Option`, which tells why there is no node. `unwrap`, `expect` and `?` in a function that returns a
   `Box<dyn Error>` work as they are; replace `is_some()` by `is_ok()`, `Some("0")` in a comparison by `Ok("0")`, and
   `ok_or(..)?` by `?`. `doc/spice_netlist_usage.md` section 4.
+- **Breaking:** the `ProbePoints` of a subcircuit implement the new trait `subcircuit::ProbePoints` instead of
+  `Interface<ProbePoint>`. For a struct, derive `ProbePoints` instead of `Interface`, and replace the type parameter
+  by the types: `struct Probes<T = ProbePoint> { fb: T, cc: LoopProbes<T> }` becomes
+  `struct Probes { fb: ProbePoint, cc: LoopProbes }`. `()` and arrays of `ProbePoint` stay as they are.
 
 ### Added
 
+- A subcircuit can pass out the parts inside it that tests probe, as `ProbePart<Resistor0603>` fields of its
+  `ProbePoints` (`r_sense: (&r_sense).into()`). They are given like a part of the outermost circuit, e.g.
+  `deck.device_parameter(points.r_sense, "i")`, instead of by an instance path. A net in place of a part, or a part
+  of another type, is a compile error. `doc/spice_netlist_usage.md` section 4.1.
 - `to_netlist` warns about a local label with the name of a global label on another net, such as
   `NetLabel::local("GND")` and `NetLabel::global("GND")` (`CircuitWarningKind::SameLocalGlobalName`): they are the
   different nets `/GND` and `GND`. `doc/circuits.md` section 5.
