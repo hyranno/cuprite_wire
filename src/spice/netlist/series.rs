@@ -109,7 +109,8 @@ impl AddedSeries {
     }
 }
 
-/// A pin of a part, given to [`SpiceNetlist::with_series`] and [`SpiceDeck::voltage_at_pin`]:
+/// A pin of a part, given to [`SpiceNetlist::with_series`], [`SpiceNetlist::node_at_pin`] and
+/// [`SpiceDeck::voltage_at_pin`]:
 ///
 /// - its [`Node`], a field of what [`CircuitBuilder::instantiate_part`] returned (`c1.p1`). A node that is only
 ///   connected to the pin does not tell which pin is meant, and is an error.
@@ -444,10 +445,10 @@ impl SpiceNetlist {
     }
 
     /// The part of `pin`, the pin ID, and the node the elements of the part have there.
-    fn find_part_pin<'a>(
-        &'a self,
-        pin: &'a impl PartPinRef,
-    ) -> Result<(&'a SimulatedPart, &'a str, &'a str), PartPinError> {
+    fn find_part_pin<'n: 'p, 'p>(
+        &'n self,
+        pin: &'p impl PartPinRef,
+    ) -> Result<(&'n SimulatedPart, &'p str, &'n str), PartPinError> {
         let (instance, pin) = pin.find_pin(self)?;
         let Some(part) = self.parts.iter().find(|part| part.instance == instance) else {
             return Err(PartPinError::UnknownPart {
@@ -482,12 +483,38 @@ impl SpiceNetlist {
         }
     }
 
-    /// The node of the part at `pin`: that of the net, unless something is in series.
-    pub(crate) fn node_at_pin<'a>(
-        &'a self,
-        pin: &'a impl PartPinRef,
-    ) -> Result<&'a str, PartPinError> {
-        self.find_part_pin(pin).map(|(_, _, node)| node)
+    /// The SPICE node name of the part at its `pin`, behind what [`Self::with_series`] put between the pin and its
+    /// net: to write in a [`SpiceDeck::directive`] or [`SpiceDeck::control`]. Without something in series, it is
+    /// the node of the net, as from [`Self::node`] (`"0"` for the ground).
+    ///
+    /// ```
+    /// # use cuprite_wire::{
+    /// #     basic::Resistor0603, circuit::CircuitBuilder, naming::NetLabel, spice::{IndependentSource, Series},
+    /// # };
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let vin = c.instantiate_part(IndependentSource::voltage(5.0));
+    /// # let load = c.instantiate_part(Resistor0603::new("1k"));
+    /// # c.connect(vin.p, load.p1);
+    /// # c.connect(load.p2, vin.n);
+    /// # c.label(vin.p, NetLabel::local("IN"));
+    /// # c.label(vin.n, NetLabel::global("GND"));
+    /// let ideal = c.build(&()).to_netlist()?.to_spice()?;
+    /// let real = ideal.with_series(load.p1, Series::inductance(5e-9))?;
+    /// // A stray capacitance at the part, behind the 5 nH.
+    /// let stray = format!("Cstray {} 0 1p", real.node_at_pin(load.p1)?);
+    /// assert_eq!(stray, "Cstray R1_1_pin 0 1p");
+    /// assert_eq!(real.node(load.p1)?, "/IN");
+    /// let deck = real.deck().directive(stray);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// Ask the netlist that the deck is made from: [`Self::with_series`] returns another one, where the pin has
+    /// another node.
+    ///
+    /// # Errors
+    /// If `pin` is not a pin of a simulated part, or its model does not have the pin.
+    pub fn node_at_pin(&self, pin: impl PartPinRef) -> Result<&str, PartPinError> {
+        self.find_part_pin(&pin).map(|(_, _, node)| node)
     }
 
     /// The elements that [`Self::with_series`] added.

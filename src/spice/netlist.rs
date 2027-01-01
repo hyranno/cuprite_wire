@@ -1117,6 +1117,9 @@ impl SpiceNetlist {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
+    /// It is the node of the net also where [`Self::with_series`] put something between the net and a pin:
+    /// [`Self::node_at_pin`] is the one at the part.
+    ///
     /// # Errors
     /// If no element uses the net, or a node is not one of the outermost circuit. Unlike for a probe, the
     /// ground is no error.

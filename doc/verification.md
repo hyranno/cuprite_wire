@@ -74,6 +74,16 @@ an error (`SimulationError::Analysis`).
 
 ### 1.2 The measurements
 
+`Signal::map(f)` is the signal with a function of each value, to measure a part or a combination of it, e.g. the
+average of the current that a supply delivers, without what flows back:
+
+```rust
+let delivered = current.map(|i| (-i).max(0.0)).average();
+```
+
+The result is a straight line between the points too, so a function with a bend (`max`) or a curve (a square) is
+exact only at the points: make the steps of the analysis small enough. A value that is not finite panics.
+
 | Measurement | Returns |
 |---|---|
 | `min()`, `max()` | `Extremum { at, value }`: the lowest or highest value and where it is |

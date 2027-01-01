@@ -10,6 +10,16 @@ break the API).
 
 ## [Unreleased]
 
+### Added
+
+- `spice::devices::Resistor`, `Capacitor` and `Inductor`: ideal parts for test benches, given by a number
+  (`Resistor::new(290.0)`) instead of a line in a `Behavioral`. Their references (`RIDEAL1`, ...) do not change those
+  of the circuit under test. `doc/spice_netlist_usage.md` section 3.
+- `Signal::map`: the signal with a function of its values, e.g. the average of the positive part of a current.
+  `doc/verification.md` section 1.2.
+- `SpiceNetlist::node_at_pin` returns the node name of a part at its pin, behind what `with_series` added, to write
+  in a directive. `doc/spice_netlist_usage.md` section 3.6.
+
 ## [0.13.0] - 2027-01-01
 
 ### Changed

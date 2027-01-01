@@ -297,7 +297,7 @@ impl SpiceDeck {
     /// If `pin` is not a pin of a simulated part, its model does not have the pin, or
     /// [`PartPinError::Probe`] if the pin is on the ground or its node cannot be probed.
     pub fn voltage_at_pin(&self, pin: impl PartPinRef) -> Result<Probe, PartPinError> {
-        let node = self.netlist().node_at_pin(&pin)?;
+        let node = self.netlist().node_at_pin(pin)?;
         let net = self.netlist().net_of_node(node).unwrap_or(node);
         let node = probeable(net, node).map_err(PartPinError::Probe)?;
         Ok(Probe::node_voltage(&node))
