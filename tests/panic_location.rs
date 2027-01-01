@@ -52,6 +52,7 @@ fn panics_point_at_the_caller() {
     let mut c: CircuitBuilder = CircuitBuilder::new();
     let nodes = c.instantiate_part(Dual);
     let shared = c.shared_part(Dual);
+    let wrong = [("typo", c.add_node())];
     let typo = "typo".to_string();
     let (deck, node) = deck();
     let op = Op::new();
@@ -77,6 +78,7 @@ fn panics_point_at_the_caller() {
     case!("unit", nodes.unit(3));
     case!("place_unit", c.place_unit(&shared, 3));
     case!("pin", nodes["typo"]);
+    case!("connected", c.instantiate_connected(Dual, wrong));
     case!("pin by String", nodes[&typo]);
     case!("role", nodes.unit(1)["typo"]);
     case!("role by String", nodes.unit(1)[&typo]);

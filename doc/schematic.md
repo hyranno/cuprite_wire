@@ -205,9 +205,20 @@ A whole board gets crowded; a subcircuit instance is easier to read alone.
 `SchematicOptions::subcircuit` takes the path of the instance (`/preamp/`, `/amp/stage#1/` for a
 nested one; the slashes at the ends may be left out, and `/` draws the whole circuit). A path the
 circuit does not have is an error (`UnknownSubcircuitError`), which lists the paths it has; an
-instance with neither parts nor a connected interface is not among them.
+instance with neither parts nor a connected interface is not among them. `Netlist::subcircuit_paths`
+returns these paths. Drawing each of them leaves out no block that is added to the board later:
 
-- the drawing has the components inside the instance;
+```rust
+for path in netlist.subcircuit_paths() {
+    let drawing = netlist.to_schematic_with(&SchematicOptions::new().subcircuit(&path))?;
+    let file = path.trim_matches('/').replace('/', "-");
+    std::fs::write(format!("{file}.json"), drawing.to_string())?;
+}
+```
+
+In the drawing of a subcircuit:
+
+- only the components inside the instance are drawn;
 - the nets connected to its interface, or to pins outside, are flags named after the fields of the
   interface (`input`, `vref`, ...), or after the net if it leaves the instance through a global
   label only; a flag is an output if an output, power output or tri-state pin inside drives the net;

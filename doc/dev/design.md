@@ -26,6 +26,11 @@ kind go there, not into macro options, so that there is one place to look for th
 
 - The pins are not overridable: a different pin set is a different part, and the pin ID
   constants and the checks against the symbol and footprint would no longer hold.
+- The flags of a symbol (`in_bom no`) are cleared with `with_in_bom(true)`, not with keys of `kicad_part!`, for
+  the same reason. KiCad has them in each instance of a symbol, too.
+- `with_ref_prefix` replaces what `Part::ref_prefix` returns, so the numbering, `with_ref` and `with_references`
+  agree without knowing of it. `with_references` does not take a reference with another prefix instead: the
+  warning `ReferenceNotKept` tells that another kind of part is now at the path.
 - `with_spice` is preferred to a `spice: custom` option of `kicad_part!` calling a trait the user
   implements for the generated type: the override works for every kind of part and also replaces
   a model the macro did derive, at the cost of being given per instance (a function returning the
@@ -1632,6 +1637,9 @@ Not checked:
     change of how many there are is reported: which of them is the new one cannot be known.
   - `with_ref` in a subcircuit with several instances is found as `DuplicateRef`. The unnamed nets of
     the two parts then have equal names as well, which are not reported besides.
+- **`instantiate_connected` takes pairs of a pin and a node**, not two nodes for a part with two pins: the pins
+  of a diode or an electrolytic capacitor would be guessed from their order, and the types do not tell such a
+  part from a resistor. A pin the part does not have panics, as it does when its nodes are indexed.
 - **S-expressions are read and written by the project's own code.** Of the crates looked at,
   `kiutils-rs` 0.2.0 does not cover netlists, and `kiutils_sexpr` 0.1.1 is a parser with little help for
   building a tree.

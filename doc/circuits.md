@@ -112,10 +112,12 @@ The methods are:
 | Method | Overrides |
 |---|---|
 | `with_ref` | the reference (`R4`), otherwise automatic (section 4.1) |
+| `with_ref_prefix` | the reference prefix (`RST` for one of several equal buttons), otherwise that of the type (section 4.1) |
 | `with_value` | the value |
 | `with_footprint` | the footprint, as `"Library:Name"` or a `LibId`; another form is the error `InvalidFootprint` of `to_netlist`. Whether it exists is not checked here ([`kicad_part_macro.md`](kicad_part_macro.md#21-variants-of-a-part) section 2.1) |
 | `with_field` | a field: replaces that of the part or appends one; not `Reference`, `Value` or `Footprint`, which is the error `ReservedFieldName` of `to_kicad` |
 | `dnp`, `exclude_from_bom`, `exclude_from_board` | sets the flag |
+| `with_in_bom(true)`, `with_on_board(true)` | clears the flag that the KiCad symbol has, e.g. `in_bom no` of a fiducial; `false` sets it |
 | `with_spice` | the SPICE description (below) |
 | `with_behavioral` | the SPICE description, as lines that name the pins (below) |
 | `with_spice_params` | instance parameters of the SPICE elements (below) |
@@ -205,6 +207,20 @@ pin IDs. Parts whose pins are known only at run time (`Behavioral`, a `CosimDevi
 [`DevicePins`](cosimulation.md#11-the-pins-of-a-device), a `Box<dyn Part>`) and
 hand-written parts (`type Pins = PartNodes;`) have a `PartNodes` itself, without fields.
 
+`instantiate_connected` also connects the pins, given as pairs of a pin ID and a node, which suits the many
+small parts between two nets:
+
+```rust
+circuit.instantiate_connected(Named("r1", Resistor0603::new("10k")), [("1", vcc), ("2", out)]);
+circuit.instantiate_connected(
+    Named("d1", DiodeSod123::new("1N4148W")),
+    [(DiodeSod123::A, out), (DiodeSod123::K, vcc)],
+);
+```
+
+It returns the nodes like `instantiate_part`, also those of the pins not given, which stay unconnected. A pin
+ID the part does not have panics, and the same pin twice is an error (`PinGivenTwice`).
+
 Different parts have different types: for an array of them, take the `PartNodes` in each
 (`[&*sine, &*pulse]`). A function that takes any part (`part: impl IntoPart`) indexes the result with
 the pin IDs.
@@ -242,8 +258,17 @@ builder (e.g. a node of the outer circuit inside a subcircuit's generator) is re
 subcircuit through its interface. A clone of a builder shares the nodes made before cloning, but
 a node made by one of them afterwards is foreign to the other.
 
-`instantiate_part`, `instantiate_subcircuit`, `instantiate_board` and their `probed` variants record the calling source
-location with `#[track_caller]`, which is used in error messages (section 6).
+The methods that instantiate, connect and label record the calling source location with `#[track_caller]`,
+which is used in error messages (section 6) and the notes of ERC. Give a function of your own that adds parts
+the attribute too. Without it, a mistake with any of its parts is reported at the same line inside the function:
+
+```rust
+/// A part with the pins `1` and `2` between two nodes.
+#[track_caller]
+fn between<P: IntoPart>(c: &mut CircuitBuilder, name: &str, part: P, a: Node, b: Node) -> P::Pins {
+    c.instantiate_connected(Named(name, part), [("1", a), ("2", b)])
+}
+```
 
 ### 3.1 Subcircuits
 
@@ -497,7 +522,10 @@ which are printed on it and in its documents.
 c.instantiate_part(Named("r_load", Resistor0603::new("10k").with_ref("R4")));
 ```
 
-It must be the reference prefix of the part followed by a number (`InvalidReference`). On a board it is
+It must be the reference prefix of the part followed by a number (`InvalidReference`). The prefix is that of
+the type, or the one given with `with_ref_prefix`, such as for a button called `RST1` among others called `SW1`:
+`Button::new().with_ref_prefix("RST")`. The automatic instance name then has this prefix too (`RST#1`), so name
+the part to keep its UUID. On a board it is
 written without the name of the board. In a subcircuit with several instances on one board, two parts
 would get the same reference (`DuplicateRef`): use the second way there.
 
@@ -597,7 +625,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 
 | Error | Cause |
 |---|---|
-| `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a net class (`net_class`) that is empty, `Default`, or contains `,` or a control character; a reference prefix (`Part::ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
+| `InvalidName` | empty name or label, `#` in an explicit name, a control character in an explicit name or label, `{` in an explicit name, or in a label where it is not text markup (`~{RESET}`, section 5); a net class (`net_class`) that is empty, `Default`, or contains `,` or a control character; a reference prefix (`Part::ref_prefix`, `with_ref_prefix`) that is empty, ends with a digit, or contains whitespace, a control character, `?`, `#`, `/` or `{`; a `SubcircuitGenerator::base_name` used for an automatic name that is empty or contains `#`, `{` or a control character |
 | `InvalidFootprint` | a text given to `with_footprint` that is not `Library:Name` |
 | `InvalidReference` | a reference given to `with_ref` that is not the reference prefix of the part followed by a number, without leading zeros (section 4.1) |
 | `DuplicateInstanceName` | the same explicit name twice in one (sub)circuit (the note points at the first) |
@@ -613,6 +641,7 @@ Errors raised by `to_netlist` (`CircuitErrorKind`):
 | `ForeignSharedPart` | a unit of a shared part placed outside the circuit that has the part and the subcircuits inside it (section 3.2) |
 | `SharedPartAcrossBoards` | a unit of a shared part placed on a board that does not have the part ([`boards.md`](boards.md#1-boards) section 1) |
 | `NestedBoard` | a board inside another board ([`boards.md`](boards.md#1-boards) section 1) |
+| `PinGivenTwice` | `instantiate_connected` with the same pin twice (section 3) |
 | `PinCountMismatch` | `connect_pins` with different numbers of nodes ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
 | `UnknownPinNumber` / `DuplicatePinNumber` | a pin number in the table of `connect_pin_map` that the nodes do not have, or that is twice on one side ([`boards.md`](boards.md#2-wiring-by-pin-number) section 2) |
 | `DuplicateRef` | two parts with the same reference designator, given with `with_ref` (section 4.1) |

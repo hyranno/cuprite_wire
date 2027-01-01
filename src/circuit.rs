@@ -3,7 +3,7 @@
 //! See the guide [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Debug,
     panic::Location,
     sync::atomic::{AtomicU64, Ordering},
@@ -769,6 +769,53 @@ impl<B> CircuitBuilder<B> {
     #[track_caller]
     pub fn instantiate_part<P: IntoPart>(&mut self, part: P) -> P::Pins {
         P::Pins::from_nodes(self.add_part(part, Location::caller()).0)
+    }
+
+    /// Instantiates a part like [`instantiate_part`](Self::instantiate_part), and connects its pins: each
+    /// pin ID in `pins` to the node next to it.
+    ///
+    /// ```
+    /// # use cuprite_wire::{basic::{DiodeSod123, Resistor0603}, circuit::{CircuitBuilder, Named}};
+    /// # let mut c = CircuitBuilder::<()>::new();
+    /// # let [vcc, out] = [c.add_node(), c.add_node()];
+    /// c.instantiate_connected(Named("r1", Resistor0603::new("10k")), [("1", vcc), ("2", out)]);
+    /// c.instantiate_connected(
+    ///     Named("d1", DiodeSod123::new("1N4148W")),
+    ///     [(DiodeSod123::A, out), (DiodeSod123::K, vcc)],
+    /// );
+    /// ```
+    ///
+    /// Pins that are not in `pins` are left as they are, to be connected with the nodes returned; ERC
+    /// reports those that stay unconnected. A pin that is in `pins` twice is reported as
+    /// [`CircuitErrorKind::PinGivenTwice`], and only its first node is connected.
+    ///
+    /// # Panics
+    ///
+    /// If the part has no pin with one of the IDs, as when its nodes are indexed with it.
+    #[track_caller]
+    pub fn instantiate_connected<P: IntoPart, K: AsRef<str>>(
+        &mut self,
+        part: P,
+        pins: impl IntoIterator<Item = (K, Node)>,
+    ) -> P::Pins {
+        let location = Location::caller();
+        let (nodes, name) = self.add_part(part, location);
+        let mut given = HashSet::new();
+        for (pin, node) in pins {
+            let pin_id = pin.as_ref();
+            let pin_node = nodes[pin_id];
+            if given.insert(pin_node) {
+                self.connect_at(pin_node, node, location);
+            } else {
+                let problem = CircuitErrorKind::PinGivenTwice {
+                    name: name.clone(),
+                    pin_id: pin_id.to_string(),
+                };
+                self.errors
+                    .push(CircuitError::new(problem, Trace::new(location)));
+            }
+        }
+        P::Pins::from_nodes(nodes)
     }
 
     /// Instantiates `part` at `location`. Returns the nodes of its pins and its instance name.

@@ -400,24 +400,38 @@ impl Netlist {
         if scope != "/" {
             let known = self.subcircuit_paths();
             if !known.contains(&scope) {
-                let mut known: Vec<String> = known.into_iter().collect();
-                known.sort_by(|a, b| natural_cmp(a, b));
                 return Err(UnknownSubcircuitError { path: scope, known });
             }
         }
         Ok(self.draw(&scope, options.mosfet_symbols))
     }
 
-    /// The paths of the subcircuit instances that have components or whose interface is on a net,
-    /// and of the instances around them.
-    fn subcircuit_paths(&self) -> BTreeSet<String> {
+    /// The paths of the subcircuit instances, sorted, as [`SchematicOptions::subcircuit`] takes them
+    /// (`/amp/`, `/amp/stage#1/`), e.g. to draw each of them without a list of their names:
+    ///
+    /// ```no_run
+    /// # use cuprite_wire::{circuit::CircuitBuilder, schematic::SchematicOptions};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let netlist = CircuitBuilder::new().build(&()).to_netlist()?;
+    /// for path in netlist.subcircuit_paths() {
+    ///     let options = SchematicOptions::new().subcircuit(&path);
+    ///     let file = path.trim_matches('/').replace('/', "-");
+    ///     std::fs::write(format!("{file}.json"), netlist.to_schematic_with(&options)?.to_string())?;
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The whole circuit (`/`) is not among them, nor an instance without parts whose interface is connected
+    /// to no part, which is not in the netlist. The boards of a circuit are.
+    pub fn subcircuit_paths(&self) -> Vec<String> {
         let of_components = self.components.iter().map(|component| &component.path);
         let of_ports = self
             .nets
             .iter()
             .flat_map(|net| &net.interface_ports)
             .map(|port| &port.instance);
-        of_components
+        let paths: BTreeSet<String> = of_components
             .chain(of_ports)
             .flat_map(|path| {
                 // The separators are not escaped, so each ends the path of an instance.
@@ -425,7 +439,10 @@ impl Netlist {
                 let ends: Vec<usize> = path.match_indices('/').skip(1).map(|(i, _)| i).collect();
                 ends.into_iter().map(move |end| path[..=end].to_string())
             })
-            .collect()
+            .collect();
+        let mut paths: Vec<String> = paths.into_iter().collect();
+        paths.sort_by(|a, b| natural_cmp(a, b));
+        paths
     }
 
     /// Draws the subcircuit instance at the path `scope` (`/` for the whole circuit), MOSFETs with symbols if

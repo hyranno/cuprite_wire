@@ -41,7 +41,7 @@ once.
 | `symbol` | `"Library:Name"` | |
 | `footprint` | `"Library:Name"`, or `none` for simulation-only parts | the symbol's `Footprint` property; an error if it is empty |
 | `value` | `"text"`, or `param` to take it as a constructor argument | the symbol's `Value` |
-| `ref_prefix` | the reference prefix, e.g. `"RN"`: a letter, then letters, digits and `_`, not ending with a digit | the symbol's `Reference` without the trailing `?` and digits |
+| `ref_prefix` | the reference prefix, e.g. `"RN"`: a letter, then letters, digits and `_`, not ending with a digit | the symbol's `Reference` without the trailing `?` and digits; an error if that is no prefix, such as `#SYM` of a logo. `PartExt::with_ref_prefix` gives one instance another |
 | `pins` | `{ "1" => "out_a", ... }`: pin IDs by pin (or extra pad) number | the pin numbers |
 | `internal_connections` | `[["4", "ep"], ...]`: groups of pin IDs connected inside the part | stacked pins only |
 | `extra_pads` | `["9"]`: footprint pads without a symbol pin, made pins of the part | none |
@@ -95,7 +95,8 @@ with the same nickname.
   footprint: KiCad's `NetTie:NetTie-2_*` footprints have `(net_tie_pad_groups "1, 2")`, with which
   pcbnew's DRC accepts the copper joining the two nets. The symbol has no footprint, so give one of
   those (`footprint: "NetTie:NetTie-2_SMD_Pad0.5mm"`). The symbol is `in_bom no`, so the part is
-  already left out of the BOM without `exclude_from_bom()`.
+  already left out of the BOM without `exclude_from_bom()`. Where the flag of a symbol is not wanted, clear it
+  on the instance with `with_in_bom(true)` or `with_on_board(true)`.
 
 ### 2.1 Variants of a part
 

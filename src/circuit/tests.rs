@@ -948,3 +948,80 @@ fn test_instantiate_subcircuit_with_a_derived_interface() {
     assert_eq!(pin_on(&circuit, ports.to_pin1), "pin1");
     assert_eq!(pin_on(&circuit, ports.to_pin2), "pin2");
 }
+
+/// `instantiate_connected` connects the pins given and leaves the others.
+#[test]
+fn test_instantiate_connected() {
+    use crate::{basic::DiodeSod123, test_parts::Resistor};
+    let mut c: CircuitBuilder = CircuitBuilder::new();
+    let [input, out] = [c.add_node(), c.add_node()];
+    c.label(input, NetLabel::global("IN"));
+    c.label(out, NetLabel::global("OUT"));
+    let r = c.instantiate_connected(Named("r", Resistor("1k")), [("2", out), ("1", input)]);
+    let pins = [(DiodeSod123::A, r["2"])];
+    let d = c.instantiate_connected(DiodeSod123::new("1N4148W"), pins);
+    c.label(d.k, NetLabel::global("K"));
+    // The nodes returned are those of the type of the part; names from run time are taken too.
+    c.instantiate_connected(Resistor("1k"), [(String::from("1"), d.k)]);
+    let netlist = c.build(&()).to_netlist().unwrap();
+    let pins = |net: &str| {
+        let net = netlist.nets.iter().find(|n| n.name == net).unwrap();
+        let mut pins: Vec<String> = (net.nodes.iter())
+            .map(|node| {
+                format!(
+                    "{}.{}",
+                    netlist.components[node.component].ref_name, node.pin_id
+                )
+            })
+            .collect();
+        pins.sort();
+        pins
+    };
+    assert_eq!(pins("IN"), ["R1.1"]);
+    assert_eq!(pins("OUT"), ["D1.a", "R1.2"]);
+    assert_eq!(pins("K"), ["D1.k", "R2.1"]);
+}
+
+/// The errors of `instantiate_connected` point at its call, also from a helper with `#[track_caller]`.
+#[test]
+fn test_instantiate_connected_locations() {
+    use crate::test_parts::Resistor;
+    #[track_caller]
+    fn between(c: &mut CircuitBuilder, name: &str, a: Node, b: Node) {
+        c.instantiate_connected(Named(name, Resistor("1k")), [("1", a), ("2", b)]);
+    }
+    let mut c: CircuitBuilder = CircuitBuilder::new();
+    let foreign = CircuitBuilder::<()>::new().add_node();
+    let node = c.add_node();
+    let line = line!() + 1;
+    c.instantiate_connected(Resistor("1k"), [("1", node), ("1", foreign)]);
+    c.instantiate_connected(Resistor("1k"), [("1", foreign)]);
+    between(&mut c, "r", node, node);
+    between(&mut c, "r", node, node);
+    let built = c.build(&());
+    let errors: Vec<_> = (built.errors().iter())
+        .map(|error| (error.trace.0[0].line(), error.kind.clone()))
+        .collect();
+    let twice = CircuitErrorKind::PinGivenTwice {
+        name: "R#1".into(),
+        pin_id: "1".into(),
+    };
+    let duplicate = CircuitErrorKind::DuplicateInstanceName { name: "r".into() };
+    assert_eq!(
+        errors,
+        [
+            // The second node is not looked at.
+            (line, twice),
+            (line + 1, CircuitErrorKind::ForeignNode),
+            (line + 3, duplicate),
+        ]
+    );
+    // What ERC shows as the place of a pin and of its connection.
+    for part in &built.parts {
+        let info = &built.nets[part.pin_mapping["1"]];
+        assert!((line..line + 4).contains(&info.trace.0[0].line()));
+        for connection in &info.connections {
+            assert_eq!(connection.0[0].line(), info.trace.0[0].line());
+        }
+    }
+}
