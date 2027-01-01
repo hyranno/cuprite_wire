@@ -1,6 +1,7 @@
 //! A firmware in a process of its own (`FirmwareProcess`).
 //!
-//! The firmware is this test program, started again to run only [`firmware`].
+//! The firmware is this test program, started again to run only [`firmware`], or the one in C of
+//! `examples/firmware_process/`.
 
 #[path = "../examples/common/pwm_dac.rs"]
 mod pwm_dac;
@@ -101,6 +102,9 @@ fn error_of(role: &str, timeout: Duration) -> FirmwareProcessError {
 
 /// The microcontroller whose firmware is the process.
 struct Model {
+    command: Command,
+    /// The size of the outputs, which start with the time and the duty.
+    outputs: usize,
     process: Option<FirmwareProcess>,
     pwm: Pwm,
     adc: Adc,
@@ -110,27 +114,27 @@ struct Model {
 impl DeviceModel for Model {
     fn step(&mut self, io: &mut DeviceIo<'_>) {
         if io.is_first_point() {
-            self.process = Some(FirmwareProcess::start(&mut command("runs"), LONG).unwrap());
+            self.process = Some(FirmwareProcess::start(&mut self.command, LONG).unwrap());
         }
         self.pwm.update(io);
         if self.exchange.due(io) {
-            let mut outputs = [0; OUTPUTS];
+            let mut outputs = vec![0; self.outputs];
             let adc = self.adc.read(io) as u16;
             let process = self.process.as_mut().unwrap();
             process.exchange(&mut outputs, &adc.to_ne_bytes()).unwrap();
-            let (time, duty) = outputs.split_at(8);
-            let time = u64::from_ne_bytes(time.try_into().unwrap());
+            let time = u64::from_ne_bytes(outputs[..8].try_into().unwrap());
             assert_eq!(time, (io.time() * 1e6).round() as u64);
-            let duty = u16::from_ne_bytes(duty.try_into().unwrap());
+            let duty = u16::from_ne_bytes(outputs[8..10].try_into().unwrap());
             self.pwm.set_duty(f64::from(duty) / 1000.0);
         }
     }
 }
 
 /// The firmware regulates the circuit, from its power-on in each run.
-#[test]
-fn test_regulates_a_circuit() {
+fn assert_regulates(command: Command, outputs: usize) {
     let mut model = Model {
+        command,
+        outputs,
         process: None,
         pwm: Pwm::new(Mcu::PWM, 10e-6, 0.0),
         adc: Adc::new(Mcu::ADC, 12, 3.3),
@@ -142,6 +146,47 @@ fn test_regulates_a_circuit() {
         let (_, out) = bench.run(&mut model).unwrap();
         assert!((out - 1.0).abs() < 0.1, "{out}");
     }
+}
+
+#[test]
+fn test_regulates_a_circuit() {
+    assert_regulates(command("runs"), OUTPUTS);
+}
+
+/// The link and the firmware in C that the guide gives to copy.
+#[cfg(unix)]
+#[test]
+fn test_firmware_in_c() {
+    let sources = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/firmware_process");
+    let program = concat!(env!("CARGO_TARGET_TMPDIR"), "/firmware_process_c");
+    let output = Command::new("cc")
+        .args([
+            "-std=gnu11",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Werror",
+            "-o",
+            program,
+        ])
+        .args(["firmware.c", "link_host.c"].map(|file| format!("{sources}/{file}")))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_regulates(Command::new(program), 16);
+
+    // Without a test to connect to, it ends and tells why.
+    let output = Command::new(program)
+        .env_remove(FirmwareProcess::PORT)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains(FirmwareProcess::PORT), "{message}");
 }
 
 #[test]
