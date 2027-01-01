@@ -49,6 +49,9 @@ break the API).
 - `SimOptions::trtol` sets how long the time steps may be. `Simulation::warnings` tells if ngspice ignores the
   value, which it does in a circuit with XSPICE devices. The guide tells which options fit a circuit of amperes,
   and how to simulate a fuse that melts. `doc/spice_netlist_usage.md` section 3.2.
+- `cosim::FirmwareProcess` runs a firmware as a program of its own, such as an RTOS built for the computer, and
+  exchanges its inputs and outputs with the model of a device at each period. A program that ends or does not answer is
+  an error, not a test that hangs. `doc/cosimulation.md` section 4.7.
 
 ## [0.12.0] - 2026-12-31
 

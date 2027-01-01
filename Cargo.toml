@@ -131,6 +131,10 @@ name = "supply_pins"
 required-features = ["shared-ngspice"]
 
 [[test]]
+name = "firmware_process"
+required-features = ["shared-ngspice"]
+
+[[test]]
 name = "device_bench"
 required-features = ["shared-ngspice"]
 

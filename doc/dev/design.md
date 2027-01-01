@@ -548,6 +548,23 @@ by the mode of the firmware.
 - **Outside a step nothing changes** (`State::running`). The future of a firmware is dropped after the run or at the
   next power-on, and the guard of a `during` in progress would end the mode in the log.
 
+### 3.11 A firmware in a process
+
+`FirmwareProcess` (`src/spice/cosim/process.rs`, [`cosimulation.md`](../cosimulation.md#47-firmware-in-a-process-of-its-own)
+section 4.7) starts a program and exchanges bytes with it.
+
+- **It is in the library, not only in the guide**, since the start, the timeouts, the reason of an end and the kill are the same for
+  every firmware, and a mistake in them makes a test hang. What the bytes mean differs for each firmware, and stays
+  in the model of the user.
+- **The link is TCP on 127.0.0.1.** It needs only the standard library, without `unsafe`, has timeouts and works on
+  Windows too. Pipes on other file descriptors than 0 to 2 need `pre_exec`, which is unsafe, and have no timeout for
+  reading. The standard input and output are used by the console of the firmware. Unix sockets are not in the
+  standard library on Windows.
+- **The firmware sends first.** It then waits for its inputs, so that bytes left after its outputs can only be a mistake of
+  the sizes, which `exchange` reports before it sends the inputs.
+- **The time is not part of the protocol**: its unit and its type are those of the firmware. The guide compares it in
+  the model.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with

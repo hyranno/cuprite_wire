@@ -781,6 +781,9 @@ matter.
 
 ### 4.5 Firmware written in C
 
+This section calls the C code from the test. A firmware on an RTOS that can be built for the computer is easier to
+run as a program of its own (4.7).
+
 A firmware in C runs with the circuit without a change of its control code: build it for the computer
 running the test, with stand-ins for the functions of the vendor's HAL that it calls, and call it from
 the `step` of a `Firmware`. Take this control loop, for the circuit of `pwm_dac_firmware`:
@@ -1006,6 +1009,101 @@ impl Sleep for SimulatedSleep {
     }
 }
 ```
+
+### 4.7 Firmware in a process of its own
+
+Some RTOSes can be built as a program for the computer, with a simulated clock and emulated drivers (for example the
+board `native_sim` of Zephyr). Such a firmware needs no stand-ins: run the program, and exchange its inputs
+and outputs with the circuit at a fixed period. Which way to take for a firmware that is not written with
+`embedded-hal`:
+
+| | Take it for |
+|---|---|
+| a shared library (4.5) | functions that are called and return: a control loop, interrupt handlers |
+| `board.blocking` (4.2, 4.5) | a `main` that never returns, without an RTOS |
+| a process (this section) | an RTOS with its own scheduler and a build for the computer |
+
+Each run is then a new process: its variables are as at power-on, and a crash is an error of the test and does not
+end it.
+
+`FirmwareProcess` starts the program, and is the Rust side of the exchange. Here it is for the circuit of
+`pwm_dac_firmware`, with the time and a duty of 0 to 1000 as the outputs and a code of the ADC as the input:
+
+```rust
+use cuprite_wire::spice::cosim::{DeviceIo, DeviceModel, FirmwareProcess, peripherals::{Adc, Periodic, Pwm}};
+
+struct Regulator {
+    process: Option<FirmwareProcess>,
+    exchange: Periodic,                        // Periodic::new(5e-6, 0.0)
+    pwm: Pwm,
+    adc: Adc,
+}
+
+impl DeviceModel for Regulator {
+    fn step(&mut self, io: &mut DeviceIo<'_>) {
+        if io.is_first_point() {               // a power-on: the process before is killed
+            let console = File::create("console.log").unwrap();
+            let mut program = Command::new("./firmware");
+            let timeout = Duration::from_secs(10);
+            self.process = Some(FirmwareProcess::start(program.stdout(console), timeout).unwrap());
+        }
+        self.pwm.update(io);
+        if self.exchange.due(io) {
+            let mut outputs = [0; 16];         // `struct outputs` in C
+            let adc = self.adc.read(io) as u16;
+            self.process.as_mut().unwrap().exchange(&mut outputs, &adc.to_ne_bytes()).unwrap();
+            let time_us = u64::from_ne_bytes(outputs[..8].try_into().unwrap());
+            assert_eq!(time_us, (io.time() * 1e6).round() as u64, "the clocks differ");
+            let duty = u16::from_ne_bytes(outputs[8..10].try_into().unwrap());
+            self.pwm.set_duty(f64::from(duty) / 1000.0);
+        }
+    }
+}
+```
+
+The program connects to the TCP port of 127.0.0.1 in the environment variable `CUPRITE_FIRMWARE_PORT`
+(`FirmwareProcess::PORT`). At each period it **sends its outputs first, then waits until it has read its inputs**:
+
+```c
+/* link.c, only in the build for the computer */
+struct outputs { uint64_t time_us; uint16_t duty; uint8_t unused[6]; } outputs;
+struct inputs { uint16_t adc; } inputs;
+
+static int link_fd;
+
+void link_open(void) {                         /* once, before the first exchange */
+    struct sockaddr_in address = { .sin_family = AF_INET };
+    int on = 1;
+    address.sin_port = htons((uint16_t)atoi(getenv("CUPRITE_FIRMWARE_PORT")));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    link_fd = socket(AF_INET, SOCK_STREAM, 0);
+    setsockopt(link_fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+    if (connect(link_fd, (struct sockaddr *)&address, sizeof address) != 0) exit(1);
+}
+
+void link_exchange(uint64_t time_us) {         /* called by a timer every 5 us, from time 0 */
+    outputs.time_us = time_us;
+    if (send(link_fd, &outputs, sizeof outputs, MSG_NOSIGNAL) != sizeof outputs) exit(1);
+    if (recv(link_fd, &inputs, sizeof inputs, MSG_WAITALL) != sizeof inputs) exit(1);
+}
+```
+
+- **The clock of the firmware has to be simulated**, so that it stands still while `link_exchange` waits. Then the
+  two stay in step without anything else. Send the time and compare it as above: a clock that runs on, or
+  a timer with another period, is then an error at once.
+- **Exchange more often than the control loop runs.** The outputs sent are those computed from the inputs of an
+  exchange before, so the loop has a delay of one period more than on the target. This firmware, with a control
+  loop every 20 us, settles at 1.00 V with an exchange every 5 us, but oscillates between 0.6 V and 1.5 V
+  with one every 10 us. Each exchange is also a time point of ngspice, so do not make it shorter than needed.
+- **Mistakes are errors, and the test does not hang**: a program that ends (with its exit status), does not connect or
+  answer within the timeout, or sends more or fewer bytes than `outputs` has. The timeout is in real time. Mind
+  the padding of the C structs, and that both sides have the same number of bytes of the inputs.
+- **The console** of the firmware mixes with the output of the tests unless `Command::stdout` gives it a file. With tests
+  in parallel, give each a file of its own.
+- Dropping the `FirmwareProcess` kills the program, but not other processes it has started: let a script that
+  starts the firmware `exec` it.
+- How to get a timer, the emulated drivers and the sockets of the computer in the firmware is in the documentation of the
+  RTOS.
 
 ## 5. The netlist and the run
 
