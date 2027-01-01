@@ -41,6 +41,7 @@
 //! | [Verifying a circuit in tests](https://github.com/hyranno/cuprite_wire/blob/main/doc/verification.md) | measuring waveforms, frequency responses and noise ([`spice::measure`]), standard values ([`values`]), tolerances, corners and Monte Carlo, limits of several metrics ([`spice::variation`]), ratings and stress ([`spice::stress`]), netlist snapshots ([`netlist::snapshot`]) |
 //! | [Simulating I/O buffers with IBIS models](https://github.com/hyranno/cuprite_wire/blob/main/doc/ibis.md) | signal integrity with IBIS models (`spice::ibis`, feature `ibis`), [`spice::TransmissionLine`] |
 //! | [Co-simulation with Rust models](https://github.com/hyranno/cuprite_wire/blob/main/doc/cosimulation.md) | microcontroller models driving the circuit (`spice::cosim`, feature `shared-ngspice`), XSPICE `d_cosim` ([`spice::xspice`]) |
+//! | [Running firmware with a circuit](https://github.com/hyranno/cuprite_wire/blob/main/doc/firmware.md) | firmware written with `embedded-hal` (`cuprite_wire_embedded_hal`), in C or on an RTOS (`spice::cosim::FirmwareProcess`, feature `shared-ngspice`) |
 //! | [Co-simulation in a browser](https://github.com/hyranno/cuprite_wire/blob/main/doc/web.md) | a co-simulation running in a web page (`cuprite_wire_web`, `wasm32-unknown-emscripten`) |
 //! | [Electrical rules check](https://github.com/hyranno/cuprite_wire/blob/main/doc/erc.md) | [`erc`] |
 //!
