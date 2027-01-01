@@ -1,0 +1,11 @@
+error: the reference "#SYM" of the symbol gives no reference prefix; give one with `ref_prefix`, e.g. `ref_prefix: "X"`
+ --> tests/ui/ref_prefix.rs:3:17
+  |
+3 |         symbol: "test:LOGO",
+  |                 ^^^^^^^^^^^
+
+error: invalid reference prefix "LOGO1": it is a letter, then letters, digits and `_`, not ending with a digit
+  --> tests/ui/ref_prefix.rs:12:21
+   |
+12 |         ref_prefix: "LOGO1",
+   |                     ^^^^^^^

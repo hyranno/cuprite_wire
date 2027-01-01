@@ -19,6 +19,16 @@ break the API).
   `doc/verification.md` section 1.2.
 - `SpiceNetlist::node_at_pin` returns the node name of a part at its pin, behind what `with_series` added, to write
   in a directive. `doc/spice_netlist_usage.md` section 3.6.
+- `CircuitBuilder::instantiate_connected` instantiates a part and connects its pins, given as pairs of a pin ID and
+  a node. `doc/circuits.md` section 3, which also tells why a function that adds parts needs `#[track_caller]`.
+- `PartExt::with_in_bom` and `with_on_board` clear the flags that the KiCad symbol of a part has, or set them.
+  `PartExt::with_ref_prefix` gives one instance another reference prefix. `doc/circuits.md` sections 2.1 and 4.1.
+- `Netlist::subcircuit_paths` lists the subcircuits that `SchematicOptions::subcircuit` can draw.
+  `doc/schematic.md` section 5.
+
+### Changed
+
+- `kicad_part!` tells to give a `ref_prefix` if the `Reference` of the symbol is not a prefix (`#SYM`).
 
 ## [0.13.0] - 2027-01-01
 

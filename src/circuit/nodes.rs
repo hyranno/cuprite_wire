@@ -70,11 +70,14 @@ type KeyedIter<'a> =
 /// such as those made by [`kicad_part!`](crate::kicad_part) and [`spice_part!`](crate::spice_part)
 /// (`amp.out`), which also derefs to `PartNodes`.
 ///
-/// In a function generic over a part, the pins are indexed with their IDs:
+/// In a function generic over a part, the pins are indexed with their IDs. Give such a function
+/// `#[track_caller]`: otherwise the errors and the notes of ERC about every part it adds point to the same line
+/// inside it, instead of the line that calls it.
 ///
 /// ```
 /// use cuprite_wire::{basic::Resistor0603, circuit::{CircuitBuilder, IntoPart, Node}};
 ///
+/// #[track_caller]
 /// fn pull_up(c: &mut CircuitBuilder, resistor: impl IntoPart, supply: Node) -> Node {
 ///     let r = c.instantiate_part(resistor);
 ///     c.connect(r["1"], supply);

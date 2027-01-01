@@ -30,6 +30,8 @@ use crate::{
 pub struct PartOverrides {
     /// The reference ([`PartExt::with_ref`]).
     pub ref_name: Option<String>,
+    /// The reference prefix ([`Part::ref_prefix`]). See [`PartExt::with_ref_prefix`].
+    pub ref_prefix: Option<String>,
     /// The value ([`Part::value`]).
     pub value: Option<String>,
     /// The footprint ([`KicadPartInfo::footprint`]).
@@ -187,7 +189,10 @@ impl<N: PinNodes + 'static> Part for Overridden<N> {
     type Pins = N;
 
     fn ref_prefix(&self) -> String {
-        self.part.ref_prefix()
+        self.overrides
+            .ref_prefix
+            .clone()
+            .unwrap_or_else(|| self.part.ref_prefix())
     }
     fn pin_ids(&self) -> Vec<String> {
         self.part.pin_ids()
@@ -293,8 +298,8 @@ pub trait PartExt: IntoPart + Sized {
     /// c.instantiate_part(Resistor0603::new("1k")); // R1
     /// ```
     ///
-    /// It is the reference prefix of the part ([`Part::ref_prefix`]) followed by a number; anything else
-    /// is the error [`InvalidReference`](crate::error::CircuitErrorKind::InvalidReference) of
+    /// It is the reference prefix of the part ([`Part::ref_prefix`], or that of
+    /// [`PartExt::with_ref_prefix`]) followed by a number; anything else is the error [`InvalidReference`](crate::error::CircuitErrorKind::InvalidReference) of
     /// [`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist). On a board
     /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)), it
     /// is the reference on that board, without the name of the board.
@@ -307,6 +312,31 @@ pub trait PartExt: IntoPart + Sized {
     fn with_ref(self, ref_name: impl Into<String>) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
         part.overrides.ref_name = Some(ref_name.into());
+        part
+    }
+    /// The part with the reference prefix `prefix` instead of that of its type ([`Part::ref_prefix`]), e.g. the
+    /// reset button among equal buttons. It is numbered with the parts of that prefix, and
+    /// [`PartExt::with_ref`] and
+    /// [`BuiltCircuit::with_references`](crate::circuit::BuiltCircuit::with_references) give it references
+    /// with it.
+    ///
+    /// ```
+    /// use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, parts::PartExt};
+    ///
+    /// let mut c: CircuitBuilder = CircuitBuilder::new();
+    /// c.instantiate_part(Resistor0603::new("10k")); // R1
+    /// c.instantiate_part(Resistor0603::new("10m").with_ref_prefix("RS")); // RS1
+    /// ```
+    ///
+    /// The automatic instance name has the prefix too (`RS#1`), and so the UUID of the part changes with it:
+    /// name the part ([`Named`](crate::circuit::Named)) to keep it linked to its footprint in pcbnew.
+    ///
+    /// A prefix that is empty, ends with a digit or has a character that a reference cannot have is the error
+    /// [`InvalidName`](crate::error::CircuitErrorKind::InvalidName) of
+    /// [`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist).
+    fn with_ref_prefix(self, prefix: impl Into<String>) -> Overridden<Self::Pins> {
+        let mut part = self.into_overridden();
+        part.overrides.ref_prefix = Some(prefix.into());
         part
     }
     /// The part with the value `value`. It does not change what is simulated (see
@@ -632,16 +662,26 @@ pub trait PartExt: IntoPart + Sized {
         part.overrides.dnp = Some(true);
         part
     }
-    /// The part excluded from the bill of materials.
+    /// The part excluded from the bill of materials: `with_in_bom(false)`.
     fn exclude_from_bom(self) -> Overridden<Self::Pins> {
+        self.with_in_bom(false)
+    }
+    /// The part marked as not placed on the board: `with_on_board(false)`.
+    fn exclude_from_board(self) -> Overridden<Self::Pins> {
+        self.with_on_board(false)
+    }
+    /// The part in the bill of materials, or not. `true` is for a part whose KiCad symbol is excluded from it
+    /// (`in_bom no`), such as a fiducial or a mounting hole that is bought.
+    fn with_in_bom(self, in_bom: bool) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
-        part.overrides.exclude_from_bom = Some(true);
+        part.overrides.exclude_from_bom = Some(!in_bom);
         part
     }
-    /// The part marked as not placed on the board.
-    fn exclude_from_board(self) -> Overridden<Self::Pins> {
+    /// The part placed on the board, or not. `true` is for a part whose KiCad symbol is excluded from it
+    /// (`on_board no`), such as a logo with a footprint.
+    fn with_on_board(self, on_board: bool) -> Overridden<Self::Pins> {
         let mut part = self.into_overridden();
-        part.overrides.exclude_from_board = Some(true);
+        part.overrides.exclude_from_board = Some(!on_board);
         part
     }
 }
@@ -850,6 +890,98 @@ mod tests {
         let overridden = boxed.dnp();
         assert!((&*overridden.part as &dyn Any).is::<crate::basic::OpAmpSot23>());
         assert_eq!(overridden.value(), "Y");
+    }
+
+    /// The flags of a symbol are cleared, in the netlist and the bill of materials. The last call wins.
+    #[test]
+    fn test_flags_cleared() {
+        let excluded = || {
+            let mut part = custom();
+            let flags = &mut part.kicad.as_mut().unwrap().flags;
+            (flags.exclude_from_bom, flags.exclude_from_board) = (true, true);
+            part
+        };
+        let output = |part: Overridden| {
+            let mut circuit: CircuitBuilder = CircuitBuilder::new();
+            circuit.instantiate_part(part);
+            let netlist = circuit.build(&()).to_netlist().unwrap().to_kicad().unwrap();
+            let text = netlist.to_string();
+            (
+                text.contains("\"exclude_from_bom\""),
+                text.contains("\"exclude_from_board\""),
+                netlist
+                    .bom(&crate::kicad::BomOptions::default())
+                    .to_string()
+                    .contains("X1"),
+            )
+        };
+        assert_eq!(output(excluded().into_overridden()), (true, true, false));
+        assert_eq!(output(excluded().with_in_bom(true)), (false, true, true));
+        assert_eq!(output(excluded().with_on_board(true)), (true, false, false));
+        let part = custom().exclude_from_bom().with_in_bom(true);
+        assert_eq!(output(part), (false, false, true));
+        let part = custom().with_in_bom(true).exclude_from_bom();
+        assert_eq!(output(part), (true, false, false));
+    }
+
+    #[test]
+    fn test_ref_prefix() {
+        let mut c: CircuitBuilder = CircuitBuilder::new();
+        let r = c.instantiate_part(Resistor("1k"));
+        c.label(r["2"], NetLabel::global("GND"));
+        c.instantiate_part(Resistor("1k").with_ref_prefix("RST"));
+        c.instantiate_part(Resistor("1k"));
+        // In either order.
+        c.instantiate_part(Resistor("1k").with_ref("RST1").with_ref_prefix("RST"));
+        c.instantiate_part(Named("kept", Resistor("1k").with_ref_prefix("SW")));
+        // A shared part too.
+        c.shared_part(Resistor("1k").with_ref_prefix("RN"));
+        let netlist = (c.build(&()).with_references([("/kept", "SW7")]))
+            .to_netlist()
+            .unwrap();
+        assert!(netlist.warnings.is_empty(), "{:?}", netlist.warnings);
+        let names: Vec<_> = (netlist.components.iter())
+            .map(|part| (part.ref_name.as_str(), part.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("R1", "R#1"),
+                ("R2", "R#2"),
+                ("RN1", "RN#1"),
+                ("RST1", "RST#2"),
+                ("RST2", "RST#1"),
+                ("SW7", "kept"),
+            ]
+        );
+        // The letter of the device is added where the reference does not start with it.
+        let deck = netlist.to_spice().unwrap().to_string();
+        for element in ["R1 ", "RST2 ", "RSW7 "] {
+            assert!(deck.contains(&format!("\n{element}")), "{element}: {deck}");
+        }
+    }
+
+    #[test]
+    fn test_invalid_ref_prefix_is_reported() {
+        let errors = |part: Overridden| {
+            let mut c: CircuitBuilder = CircuitBuilder::new();
+            c.instantiate_part(part);
+            let errors = c.build(&()).to_netlist().unwrap_err().errors;
+            let errors: Vec<_> = errors.iter().map(|error| error.kind.clone()).collect();
+            errors
+        };
+        use crate::error::CircuitErrorKind::{InvalidName, InvalidReference};
+        let found = errors(Resistor("1k").with_ref_prefix("#SYM"));
+        assert!(
+            matches!(&found[..], [InvalidName { name, .. }] if name == "#SYM"),
+            "{found:?}"
+        );
+        // The reference of the type is not one of the instance any more.
+        let found = errors(Resistor("1k").with_ref_prefix("RST").with_ref("R1"));
+        assert!(
+            matches!(&found[..], [InvalidReference { prefix, .. }] if prefix == "RST"),
+            "{found:?}"
+        );
     }
 
     #[test]

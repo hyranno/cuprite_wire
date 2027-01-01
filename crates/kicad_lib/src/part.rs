@@ -269,14 +269,9 @@ pub fn load_part(options: &PartOptions, resolver: &mut Resolver) -> Result<PartD
     check_symbol(&symbol).map_err(at(Symbol))?;
 
     let ref_prefix = match &common.ref_prefix {
-        Some(ref_prefix) => ref_prefix.clone(),
-        None => symbol
-            .property("Reference")
-            .unwrap_or_default()
-            .trim_end_matches(|c: char| c == '?' || c.is_ascii_digit())
-            .to_string(),
+        Some(ref_prefix) => checked_ref_prefix(ref_prefix)?,
+        None => symbol_ref_prefix(&symbol)?,
     };
-    check_ref_prefix(&ref_prefix)?;
     let footprint = footprint(options, &symbol, &symbol_id, resolver)?;
     let mut pins = symbol_part_pins(&symbol, &options.extra_pads, &common.pins)?;
     correct_pin_types(&mut pins, &options.pin_types)?;
@@ -872,12 +867,11 @@ pub fn load_spice_part(
     }
     let internal_connections = check_internal_connections(&common.internal_connections, &pins)?;
     let ref_prefix = match (&common.ref_prefix, elements[0].device) {
-        (Some(ref_prefix), _) => ref_prefix.clone(),
+        (Some(ref_prefix), _) => checked_ref_prefix(ref_prefix)?,
         (None, 'X') => "U".to_string(),
         (None, 'D') => "D".to_string(),
         (None, _) => "Q".to_string(),
     };
-    check_ref_prefix(&ref_prefix)?;
     let spice = SpiceDef::Elements(Elements {
         elements,
         unused_pins: Vec::new(),
@@ -986,19 +980,43 @@ fn check_deferred(models: &[ModelBinding], common: &CommonOptions) -> Result<(),
 
 /// A reference prefix starts with a letter, has only letters, digits and `_`, and does not end
 /// with a digit (the reference appends a number: `U1` + `1` would be `U11`).
-fn check_ref_prefix(ref_prefix: &str) -> Result<(), PartError> {
-    if !ref_prefix.starts_with(|c: char| c.is_ascii_alphabetic())
-        || !ref_prefix
+fn is_ref_prefix(ref_prefix: &str) -> bool {
+    ref_prefix.starts_with(|c: char| c.is_ascii_alphabetic())
+        && ref_prefix
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || ref_prefix.ends_with(|c: char| c.is_ascii_digit())
-    {
+        && !ref_prefix.ends_with(|c: char| c.is_ascii_digit())
+}
+
+/// The option `ref_prefix`.
+fn checked_ref_prefix(ref_prefix: &str) -> Result<String, PartError> {
+    if !is_ref_prefix(ref_prefix) {
         return err(
             OptionKey::RefPrefix,
-            format!("invalid reference prefix {ref_prefix:?}"),
+            format!(
+                "invalid reference prefix {ref_prefix:?}: it is a letter, then letters, digits and `_`, \
+                 not ending with a digit"
+            ),
         );
     }
-    Ok(())
+    Ok(ref_prefix.to_string())
+}
+
+/// The reference prefix of a part without the option: the `Reference` of the symbol without its number. That of
+/// a graphic symbol (`#SYM`) is none.
+fn symbol_ref_prefix(symbol: &Symbol) -> Result<String, PartError> {
+    let reference = symbol.property("Reference").unwrap_or_default();
+    let ref_prefix = reference.trim_end_matches(|c: char| c == '?' || c.is_ascii_digit());
+    if !is_ref_prefix(ref_prefix) {
+        return err(
+            OptionKey::RefPrefix,
+            format!(
+                "the reference {reference:?} of the symbol gives no reference prefix; give one with \
+                 `ref_prefix`, e.g. `ref_prefix: \"X\"`"
+            ),
+        );
+    }
+    Ok(ref_prefix.to_string())
 }
 
 fn check_symbol(symbol: &Symbol) -> Result<(), Error> {
@@ -1609,9 +1627,24 @@ mod tests {
             error(opts),
             (
                 OptionKey::RefPrefix,
-                "invalid reference prefix \"U1\"".into()
+                "invalid reference prefix \"U1\": it is a letter, then letters, digits and `_`, \
+                 not ending with a digit"
+                    .into()
             )
         );
+        let mut opts = options("test:LOGO", "test:HOLE");
+        assert_eq!(
+            error(opts.clone()),
+            (
+                OptionKey::RefPrefix,
+                "the reference \"#SYM\" of the symbol gives no reference prefix; give one with \
+                 `ref_prefix`, e.g. `ref_prefix: \"X\"`"
+                    .into()
+            )
+        );
+        opts.common.ref_prefix = Some("LOGO".into());
+        let part = load_part(&opts, &mut resolver()).unwrap();
+        assert_eq!(part.ref_prefix, "LOGO");
     }
 
     #[test]

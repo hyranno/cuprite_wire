@@ -1189,14 +1189,33 @@ fn test_subcircuit_paths() {
     let wire = circuit.instantiate_subcircuit(Named("wire", Wire { nested: false }));
     circuit.connect(wire[0], r["1"]);
     circuit.instantiate_subcircuit(Named("outer", Wire { nested: true }));
+    // A name with a separator, and one of each kind of order.
+    for name in ["a/b", "n10", "n9"] {
+        circuit.instantiate_subcircuit(Named(name, Wire { nested: true }));
+    }
     let netlist = circuit.build(&()).to_netlist().unwrap();
     let draw = |path: &str| netlist.to_schematic_with(&SchematicOptions::new().subcircuit(path));
     assert_eq!(cells(&draw("wire").unwrap()), []);
     assert_eq!(cells(&draw("outer").unwrap()).len(), 2);
+    let paths = netlist.subcircuit_paths();
     assert_eq!(
-        draw("inner").unwrap_err().known,
-        ["/outer/", "/outer/inner/", "/wire/"]
+        paths,
+        [
+            "/a{slash}b/",
+            "/a{slash}b/inner/",
+            "/n9/",
+            "/n9/inner/",
+            "/n10/",
+            "/n10/inner/",
+            "/outer/",
+            "/outer/inner/",
+            "/wire/"
+        ]
     );
+    for path in &paths {
+        assert!(draw(path).is_ok(), "{path}");
+    }
+    assert_eq!(draw("inner").unwrap_err().known, paths);
 }
 
 /// A net driven from inside is an output of the drawing; flags get unique names, those of the

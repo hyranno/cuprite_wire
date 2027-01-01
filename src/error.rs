@@ -217,6 +217,15 @@ pub enum CircuitErrorKind {
         /// The side of the pair with the number: `"first"` or `"second"`.
         side: &'static str,
     },
+    /// The pins given to
+    /// [`CircuitBuilder::instantiate_connected`](crate::circuit::CircuitBuilder::instantiate_connected)
+    /// have the same one twice. The second node is not connected.
+    PinGivenTwice {
+        /// The instance name of the part.
+        name: String,
+        /// The pin ID.
+        pin_id: String,
+    },
     /// A part lists the same pin ID more than once.
     DuplicatePinId {
         /// Reference designator of the part.
@@ -580,6 +589,12 @@ impl fmt::Display for CircuitErrorKind {
                 write!(
                     f,
                     "the pair {pair:?} of the pin map: pin {pin} of the {side} side is already in another pair"
+                )
+            }
+            CircuitErrorKind::PinGivenTwice { name, pin_id } => {
+                write!(
+                    f,
+                    "part {name:?}: pin {pin_id:?} is given twice; to connect it to a second node on purpose, use `connect`"
                 )
             }
             CircuitErrorKind::DuplicatePinId { ref_name, pin_id } => {
