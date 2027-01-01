@@ -7,7 +7,7 @@ use crate::{
     error::CircuitErrorKind,
     naming::NetLabel,
     spice::{IndependentSource, analysis::AnyNet},
-    subcircuit::{Interface, ProbePoint, SubcircuitGenerator},
+    subcircuit::{ProbePoint, ProbePoints, SubcircuitGenerator},
 };
 
 /// A divider whose middle is a probe point.
@@ -39,11 +39,11 @@ impl SubcircuitGenerator for Divider {
 #[derive(Debug, Clone)]
 struct Chain;
 
-#[derive(Interface)]
-struct ChainProbes<T = ProbePoint> {
-    between: T,
-    dividers: [[T; 1]; 2],
-    unused: T,
+#[derive(ProbePoints)]
+struct ChainProbes {
+    between: ProbePoint,
+    dividers: [[ProbePoint; 1]; 2],
+    unused: ProbePoint,
 }
 
 impl SubcircuitGenerator for Chain {

@@ -42,6 +42,7 @@ mod library;
 mod matching;
 mod models;
 mod probe_nodes;
+mod probe_part_points;
 mod probe_parts;
 mod probe_points;
 mod series;

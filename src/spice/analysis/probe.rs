@@ -103,7 +103,8 @@ pub enum ProbeError {
     NodeWithoutPins,
     /// The part is of another circuit than the one of the netlist.
     ForeignPart,
-    /// The part is inside a subcircuit of the circuit. Give its instance path.
+    /// The part is inside a subcircuit of the circuit. Make it one of its
+    /// [`ProbePoints`](crate::subcircuit::SubcircuitGenerator::ProbePoints), or give its instance path.
     PartInSubcircuit,
     /// The part was added after the circuit was built, or to the original after the clone that was
     /// built was made.
@@ -207,7 +208,8 @@ impl fmt::Display for ProbeError {
             }
             ProbeError::PartInSubcircuit => write!(
                 f,
-                "the part is inside a subcircuit: give its instance path, e.g. `/sub/r1`"
+                "the part is inside a subcircuit: make it one of the `ProbePoints` of the subcircuit, or \
+                 give its instance path, e.g. `/sub/r1`"
             ),
             ProbeError::PartAddedLater => write!(
                 f,

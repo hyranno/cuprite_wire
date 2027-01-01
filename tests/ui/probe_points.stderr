@@ -1,0 +1,173 @@
+error: `ProbePoints` can only be derived for a struct with named fields, e.g. `struct Probes { fb: ProbePoint, r_out: ProbePart<Resistor0603> }`
+  --> tests/ui/probe_points.rs:63:8
+   |
+63 | struct Tuple(ProbePoint);
+   |        ^^^^^
+
+error: `ProbePoints` can only be derived for a struct with named fields, e.g. `struct Probes { fb: ProbePoint, r_out: ProbePart<Resistor0603> }`
+  --> tests/ui/probe_points.rs:66:6
+   |
+66 | enum NotAStruct {
+   |      ^^^^^^^^^^
+
+error[E0277]: `OldProbes` is not a set of points to probe
+  --> tests/ui/probe_points.rs:49:24
+   |
+49 |     type ProbePoints = OldProbes;
+   |                        ^^^^^^^^^ neither a net, a part, nor a struct of them that derives `ProbePoints`
+   |
+help: the trait `ProbePoints` is not implemented for `OldProbes`
+  --> tests/ui/probe_points.rs:39:1
+   |
+39 | struct OldProbes<T = ProbePoint> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: derive `ProbePoints` (not `Interface`) for a struct without a type parameter, such as `struct Probes { fb: ProbePoint, r_out: ProbePart<Resistor0603> }`, or use `()` if there are none
+   = help: the following other types implement trait `ProbePoints`:
+             ()
+             NotAPoint
+             ProbePart<P>
+             ProbePoint
+             Probes
+             [P; N]
+note: required by a bound in `cuprite_wire::subcircuit::SubcircuitGenerator::ProbePoints`
+  --> src/subcircuit.rs
+   |
+   | pub trait SubcircuitGenerator: Debug + Clone {
+...
+   |     type ProbePoints: ProbePoints;
+   |                       ^^^^^^^^^^^ required by this bound in `SubcircuitGenerator::ProbePoints`
+
+error[E0277]: `ProbePart<Resistor0603>` is not a net to probe
+  --> tests/ui/probe_points.rs:17:26
+   |
+17 |     let _ = deck.voltage(points.r_out);
+   |                  ------- ^^^^^^^^^^^^ neither a node nor the name of a net
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `AsRef<str>` is not implemented for `ProbePart<Resistor0603>`
+   = note: give a node, such as a pin of a part (`amp.out`), or the name of a net (`"/OUT"`)
+   = help: the following other types implement trait `NetRef`:
+             &AnyNet
+             &Node
+             &ProbePoint
+             AnyNet
+             Node
+             ProbePoint
+   = note: required for `ProbePart<Resistor0603>` to implement `NetRef`
+note: required by a bound in `analysis::probe::<impl SpiceDeck>::voltage`
+  --> src/spice/analysis/probe.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn voltage(&self, net: impl NetRef) -> Result<Probe, ProbeError> {
+   |                                     ^^^^^^ required by this bound in `analysis::probe::<impl SpiceDeck>::voltage`
+
+error[E0277]: `ProbePoint` is not a part
+  --> tests/ui/probe_points.rs:18:35
+   |
+18 |     let _ = deck.device_parameter(points.gate, "i");
+   |                  ---------------- ^^^^^^^^^^^ neither a reference to an instantiated part nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `PartRef` is not implemented for `ProbePoint`
+   = note: give a reference to what `instantiate_part` returned (`&r`), a `ProbePart` of a subcircuit (`points.r`), or the instance path (`"/sub/r1"`)
+   = help: the following other types implement trait `PartRef`:
+             &&str
+             &Arc<str>
+             &Box<str>
+             &Cow<'_, str>
+             &N
+             &ProbePart<P>
+             &Rc<str>
+             &String
+           and $N others
+note: required by a bound in `analysis::probe::<impl SpiceDeck>::device_parameter`
+  --> src/spice/analysis/probe.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn device_parameter(
+   |         &self,
+   |         part: impl PartRef,
+   |                    ^^^^^^^ required by this bound in `analysis::probe::<impl SpiceDeck>::device_parameter`
+
+error[E0277]: `ProbePart<Resistor0603>` is not a voltage source
+  --> tests/ui/probe_points.rs:19:26
+   |
+19 |     let _ = deck.current(points.r_out);
+   |                  ------- ^^^^^^^^^^^^ neither a reference to an instantiated voltage source nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `VoltageSourceRef` is not implemented for `ProbePart<Resistor0603>`
+   = note: give a reference to an instantiated `IndependentSource` or `Ammeter` (`&vin`), or its name (`"V1"`, `"/sub/vin"`)
+   = note: to measure the current of another part, put an `Ammeter` in series with it, or probe its `device_parameter`
+help: the following other types implement trait `VoltageSourceRef`
+  --> src/spice/analysis/part.rs
+   |
+   | impl VoltageSourceRef for ProbePart<IndependentSource> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ProbePart<IndependentSource>`
+   | impl VoltageSourceRef for &ProbePart<IndependentSource> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&ProbePart<IndependentSource>`
+   | impl VoltageSourceRef for ProbePart<Ammeter> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ProbePart<Ammeter>`
+   | impl VoltageSourceRef for &ProbePart<Ammeter> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&ProbePart<Ammeter>`
+note: required by a bound in `analysis::probe::<impl SpiceDeck>::current`
+  --> src/spice/analysis/probe.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn current(&self, source: impl VoltageSourceRef) -> Result<Probe, ProbeError> {
+   |                                        ^^^^^^^^^^^^^^^^ required by this bound in `analysis::probe::<impl SpiceDeck>::current`
+
+error[E0277]: `ProbePart<Ammeter>` is not an independent source
+  --> tests/ui/probe_points.rs:20:25
+   |
+20 |     let _ = deck.source(points.sense);
+   |                  ------ ^^^^^^^^^^^^ neither a reference to an instantiated independent source nor its name
+   |                  |
+   |                  required by a bound introduced by this call
+   |
+   = help: the trait `SourceRef` is not implemented for `ProbePart<Ammeter>`
+   = note: give a reference to an instantiated `IndependentSource` (`&vin`), or its name (`"V1"`, `"/sub/vin"`)
+help: the following other types implement trait `SourceRef`
+  --> src/spice/analysis/part.rs
+   |
+   | impl SourceRef for ProbePart<IndependentSource> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ProbePart<IndependentSource>`
+   | impl SourceRef for &ProbePart<IndependentSource> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&ProbePart<IndependentSource>`
+note: required by a bound in `analysis::probe::<impl SpiceDeck>::source`
+  --> src/spice/analysis/probe.rs
+   |
+   | impl SpiceDeck {
+...
+   |     pub fn source(&self, source: impl SourceRef) -> Result<Source, ProbeError> {
+   |                                       ^^^^^^^^^ required by this bound in `analysis::probe::<impl SpiceDeck>::source`
+
+error[E0271]: type mismatch resolving `<Resistor0603 as Part>::Pins == Capacitor0603Nodes`
+  --> tests/ui/probe_points.rs:32:23
+   |
+32 |         r_out: (&cap).into(),
+   |                       ^^^^ expected `Capacitor0603Nodes`, found `Resistor0603Nodes`
+   |
+   = note: required for `&Capacitor0603Nodes` to implement `Into<ProbePart<Resistor0603>>`
+
+error[E0277]: `Node` is not a set of points to probe
+  --> tests/ui/probe_points.rs:59:11
+   |
+59 |     gate: Node,
+   |           ^^^^ neither a net, a part, nor a struct of them that derives `ProbePoints`
+   |
+   = help: the trait `ProbePoints` is not implemented for `Node`
+   = note: derive `ProbePoints` (not `Interface`) for a struct without a type parameter, such as `struct Probes { fb: ProbePoint, r_out: ProbePart<Resistor0603> }`, or use `()` if there are none
+   = help: the following other types implement trait `ProbePoints`:
+             ()
+             NotAPoint
+             ProbePart<P>
+             ProbePoint
+             Probes
+             [P; N]

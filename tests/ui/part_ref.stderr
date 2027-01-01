@@ -16,8 +16,8 @@ error[E0277]: `&Resistor0603Nodes` is not a voltage source
              &Box<str>
              &Cow<'_, str>
              &IndependentSourceNodes
-             &Rc<str>
-             &String
+             &ProbePart<Ammeter>
+             &ProbePart<IndependentSource>
            and $N others
 note: required by a bound in `analysis::probe::<impl SpiceDeck>::current`
   --> src/spice/analysis/probe.rs
@@ -43,9 +43,9 @@ error[E0277]: `&AmmeterNodes` is not an independent source
              &Box<str>
              &Cow<'_, str>
              &IndependentSourceNodes
+             &ProbePart<IndependentSource>
              &Rc<str>
              &String
-             &str
            and $N others
 note: required by a bound in `analysis::probe::<impl SpiceDeck>::source`
   --> src/spice/analysis/probe.rs
@@ -64,16 +64,16 @@ error[E0277]: `Node` is not a part
    |                  required by a bound introduced by this call
    |
    = help: the trait `PartRef` is not implemented for `Node`
-   = note: give a reference to what `instantiate_part` returned (`&r`), or the instance path (`"/sub/r1"`)
+   = note: give a reference to what `instantiate_part` returned (`&r`), a `ProbePart` of a subcircuit (`points.r`), or the instance path (`"/sub/r1"`)
    = help: the following other types implement trait `PartRef`:
              &&str
              &Arc<str>
              &Box<str>
              &Cow<'_, str>
              &N
+             &ProbePart<P>
              &Rc<str>
              &String
-             &str
            and $N others
 note: required by a bound in `analysis::probe::<impl SpiceDeck>::device_parameter`
   --> src/spice/analysis/probe.rs
@@ -94,16 +94,16 @@ error[E0277]: `Node` is not a part
    |                    required by a bound introduced by this call
    |
    = help: the trait `PartRef` is not implemented for `Node`
-   = note: give a reference to what `instantiate_part` returned (`&r`), or the instance path (`"/sub/r1"`)
+   = note: give a reference to what `instantiate_part` returned (`&r`), a `ProbePart` of a subcircuit (`points.r`), or the instance path (`"/sub/r1"`)
    = help: the following other types implement trait `PartRef`:
              &&str
              &Arc<str>
              &Box<str>
              &Cow<'_, str>
              &N
+             &ProbePart<P>
              &Rc<str>
              &String
-             &str
            and $N others
 note: required by a bound in `StressReport::get`
   --> src/spice/stress.rs

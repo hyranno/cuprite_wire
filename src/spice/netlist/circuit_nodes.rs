@@ -80,18 +80,23 @@ impl CircuitNodes {
 
     /// The name `part` is given by, or the instance path of the part with its nodes.
     pub(crate) fn part_name<'a>(&'a self, part: &'a impl GivenPart) -> Result<&'a str, ProbeError> {
-        let nodes = match part.given() {
+        let (pin, without_pin) = match part.given() {
             Given::Name(name) => return Ok(name),
-            Given::Nodes(nodes) => nodes,
+            // A caller may have removed the component from the public field of the netlist.
+            Given::Nodes(nodes) => {
+                let pin = nodes.iter().next().map(|(_, node)| node);
+                (pin, ProbeError::ForeignPart)
+            }
+            // The point is a node of this circuit also if the part in the subcircuit has no pins.
+            Given::Point(pin) => (pin, ProbeError::PartWithoutPins),
         };
-        let (_, node) = nodes.iter().next().ok_or(ProbeError::PartWithoutPins)?;
+        let node = pin.ok_or(ProbeError::PartWithoutPins)?;
         let index = self.owners.index_of(node).map_err(|reason| match reason {
             NotOwned::Foreign => ProbeError::ForeignPart,
             NotOwned::InSubcircuit => ProbeError::PartInSubcircuit,
             NotOwned::AddedLater => ProbeError::PartAddedLater,
         })?;
-        // A caller may have removed the component from the public field of the netlist.
-        let (instance, _) = (self.pin_of.get(&index)).ok_or(ProbeError::ForeignPart)?;
+        let (instance, _) = self.pin_of.get(&index).ok_or(without_pin)?;
         Ok(&self.instances[*instance])
     }
 

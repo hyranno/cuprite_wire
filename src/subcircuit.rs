@@ -2,20 +2,28 @@
 //!
 //! See the guide [Describing circuits](https://github.com/hyranno/cuprite_wire/blob/main/doc/circuits.md#31-subcircuits).
 
-use std::{fmt::Debug, marker::PhantomData};
+use std::{
+    fmt::Debug,
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+};
 
 use dyn_clone::DynClone;
 use petgraph::graph::NodeIndex;
 
 use crate::{
-    circuit::{CircuitBuilder, ExpandedCircuit, Node},
+    circuit::{CircuitBuilder, ExpandedCircuit, Node, PinNodes},
     naming::{HierPath, short_type_name},
+    parts::Part,
     trace::Loc,
 };
 
 /// Derives [`Interface`] for a struct with one type parameter `T`, whose fields have the type `T`, that
 /// of another interface (`SpiPorts<T>`), or an array of them.
 pub use cuprite_wire_macros::Interface;
+/// Derives [`ProbePoints`] for a struct whose fields are [`ProbePoint`]s, [`ProbePart`]s, other structs
+/// that derive it, or arrays of them.
+pub use cuprite_wire_macros::ProbePoints;
 
 /// The interface of a subcircuit: the nodes the circuit around it connects to, in a fixed order.
 ///
@@ -193,10 +201,10 @@ pub trait SubcircuitGenerator: Debug + Clone {
     type Options;
     /// The nodes the circuit around the subcircuit connects to.
     type Interface: Interface;
-    /// The points inside the subcircuit that tests probe: a struct deriving
-    /// [`Interface`](derive@Interface) with `T = ProbePoint`, or an array ([`ProbePoint`]). Use `()` if
+    /// The nets and the parts inside the subcircuit that tests probe: a struct deriving
+    /// [`ProbePoints`](derive@ProbePoints), a [`ProbePoint`], a [`ProbePart`], or an array. Use `()` if
     /// there are none.
-    type ProbePoints: Interface<ProbePoint>;
+    type ProbePoints: ProbePoints;
 
     /// Adds the contents of the subcircuit to `circuit`, which has only the nodes of `interface`.
     /// Returns the points to probe; nothing if they are `()`.
@@ -228,7 +236,107 @@ pub trait SubcircuitGenerator: Debug + Clone {
     }
 }
 
-/// A point inside a subcircuit that tests probe, made from the [`Node`] in the subcircuit
+/// The nets ([`ProbePoint`]) and the parts ([`ProbePart`]) inside a subcircuit that tests probe:
+/// [`SubcircuitGenerator::ProbePoints`], which [`CircuitBuilder::instantiate_probed`] returns.
+///
+/// It is derived for a struct. Unlike an [`Interface`], its fields have different types, so that giving a
+/// part where a net is needed does not compile:
+///
+/// ```
+/// use cuprite_wire::{
+///     basic::Resistor0603,
+///     spice::Ammeter,
+///     subcircuit::{ProbePart, ProbePoint, ProbePoints},
+/// };
+///
+/// #[derive(ProbePoints)]
+/// struct GuardProbes {
+///     gate: ProbePoint,
+///     r_out: [ProbePart<Resistor0603>; 2],
+///     sense: ProbePart<Ammeter>,
+/// }
+///
+/// /// The points of a subcircuit that has guards inside it.
+/// #[derive(ProbePoints)]
+/// struct SupplyProbes {
+///     guards: [GuardProbes; 2],
+/// }
+/// ```
+///
+/// It is also implemented for arrays and for `()` (no points).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a set of points to probe",
+    label = "neither a net, a part, nor a struct of them that derives `ProbePoints`",
+    note = "derive `ProbePoints` (not `Interface`) for a struct without a type parameter, such as `struct Probes {{ fb: ProbePoint, r_out: ProbePart<Resistor0603> }}`, or use `()` if there are none"
+)]
+pub trait ProbePoints: Sized {
+    /// The points in the circuit around the subcircuit, which stand for those in it.
+    #[doc(hidden)]
+    fn stand_ins(source: &mut StandIns<'_>) -> Self;
+
+    /// Adds the nodes of the points to `nodes`, in the order of `stand_ins`.
+    #[doc(hidden)]
+    fn add_nodes(&self, nodes: &mut PointNodes);
+}
+
+/// Makes the nodes that stand for points. Public only for the code of the derive macro.
+#[doc(hidden)]
+pub struct StandIns<'a>(&'a mut dyn FnMut() -> Node);
+
+/// The nodes of points; `None` for a part without pins. Public only for the code of the derive macro.
+#[doc(hidden)]
+pub struct PointNodes(Vec<Option<Node>>);
+
+/// The points made from the nodes that `node` adds, and these nodes in order.
+pub(crate) fn stand_ins<P: ProbePoints>(mut node: impl FnMut() -> Node) -> (P, Vec<NodeIndex>) {
+    let mut nodes = Vec::new();
+    let points = P::stand_ins(&mut StandIns(&mut || {
+        let node = node();
+        nodes.push(node.index());
+        node
+    }));
+    (points, nodes)
+}
+
+impl ProbePoints for () {
+    fn stand_ins(_source: &mut StandIns<'_>) -> Self {}
+
+    fn add_nodes(&self, _nodes: &mut PointNodes) {}
+}
+
+impl<P: ProbePoints, const N: usize> ProbePoints for [P; N] {
+    fn stand_ins(source: &mut StandIns<'_>) -> Self {
+        std::array::from_fn(|_| P::stand_ins(source))
+    }
+
+    fn add_nodes(&self, nodes: &mut PointNodes) {
+        for points in self {
+            points.add_nodes(nodes);
+        }
+    }
+}
+
+impl ProbePoints for ProbePoint {
+    fn stand_ins(source: &mut StandIns<'_>) -> Self {
+        ProbePoint((source.0)())
+    }
+
+    fn add_nodes(&self, nodes: &mut PointNodes) {
+        nodes.0.push(Some(self.0));
+    }
+}
+
+impl<P: ?Sized> ProbePoints for ProbePart<P> {
+    fn stand_ins(source: &mut StandIns<'_>) -> Self {
+        ProbePart::new(Some((source.0)()))
+    }
+
+    fn add_nodes(&self, nodes: &mut PointNodes) {
+        nodes.0.push(self.pin);
+    }
+}
+
+/// A net inside a subcircuit that tests probe, made from the [`Node`] in the subcircuit
 /// (`node.into()`) and declared as one of its [`SubcircuitGenerator::ProbePoints`].
 /// [`CircuitBuilder::instantiate_probed`] returns the points.
 ///
@@ -242,16 +350,17 @@ pub trait SubcircuitGenerator: Debug + Clone {
 ///     circuit::{CircuitBuilder, Node},
 ///     naming::NetLabel,
 ///     spice::IndependentSource,
-///     subcircuit::{Interface, ProbePoint, SubcircuitGenerator},
+///     subcircuit::{ProbePart, ProbePoint, ProbePoints, SubcircuitGenerator},
 /// };
 ///
 /// /// Two RC low-passes in series.
 /// #[derive(Debug, Clone)]
 /// struct TwoPoles;
 ///
-/// #[derive(Interface)]
-/// struct TwoPolesProbes<T = ProbePoint> {
-///     middle: T,
+/// #[derive(ProbePoints)]
+/// struct TwoPolesProbes {
+///     middle: ProbePoint,
+///     resistors: [ProbePart<Resistor0603>; 2],
 /// }
 ///
 /// impl SubcircuitGenerator for TwoPoles {
@@ -266,15 +375,16 @@ pub trait SubcircuitGenerator: Debug + Clone {
 ///         [input, output, gnd]: [Node; 3],
 ///     ) -> TwoPolesProbes {
 ///         let middle = c.add_node();
-///         for (from, to) in [(input, middle), (middle, output)] {
+///         let resistors = [(input, middle), (middle, output)].map(|(from, to)| {
 ///             let r = c.instantiate_part(Resistor0603::new("1k"));
 ///             let cap = c.instantiate_part(Capacitor0603::new("1u"));
 ///             c.connect(r.p1, from);
 ///             c.connect(r.p2, to);
 ///             c.connect(cap.p1, to);
 ///             c.connect(cap.p2, gnd);
-///         }
-///         TwoPolesProbes { middle: middle.into() }
+///             (&r).into()
+///         });
+///         TwoPolesProbes { middle: middle.into(), resistors }
 ///     }
 /// }
 ///
@@ -286,6 +396,7 @@ pub trait SubcircuitGenerator: Debug + Clone {
 /// c.label(gnd, NetLabel::global("GND"));
 /// let deck = c.build(&()).to_netlist()?.to_spice()?.deck();
 /// let middle = deck.voltage(points.middle)?;
+/// let current = deck.device_parameter(points.resistors[0], "i")?;
 /// let deck = deck.initial_condition(points.middle, 5.0)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -301,7 +412,7 @@ pub trait SubcircuitGenerator: Debug + Clone {
 /// ```
 ///
 /// A subcircuit inside another passes its points on as a field of those of the other
-/// (`struct AmpProbes<T = ProbePoint> { bias: BiasProbes<T>, .. }`).
+/// (`struct AmpProbes { bias: BiasProbes, .. }`). A part is passed out as a [`ProbePart`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProbePoint(Node);
 
@@ -314,6 +425,109 @@ impl ProbePoint {
 impl From<Node> for ProbePoint {
     fn from(node: Node) -> Self {
         ProbePoint(node)
+    }
+}
+
+/// A part inside a subcircuit that tests probe, made from what [`CircuitBuilder::instantiate_part`]
+/// returned in the subcircuit (`(&r).into()`) and declared as one of its
+/// [`SubcircuitGenerator::ProbePoints`]. [`ProbePoint`] has an example.
+///
+/// It is given like a part of the outermost circuit (`&r`) to what takes a
+/// [`PartRef`](crate::spice::analysis::PartRef): `deck.device_parameter(points.r, "i")`,
+/// `netlist.with_changed(points.r, ..)`, `report.get(points.r, ..)`; with a pin ID, `(points.r, "1")`, it is a
+/// [`PartPinRef`](crate::spice::PartPinRef).
+///
+/// `P` is the type of the part, also if it was instantiated with a name or with overrides
+/// ([`PartExt`](crate::parts::PartExt)). A part of another type does not compile, and
+/// [`SpiceDeck::current`](crate::spice::SpiceDeck::current) takes only an
+/// [`IndependentSource`](crate::spice::IndependentSource) or an [`Ammeter`](crate::spice::Ammeter):
+///
+/// ```compile_fail,E0277
+/// # use cuprite_wire::{basic::Resistor0603, circuit::CircuitBuilder, spice::Ammeter, subcircuit::ProbePart};
+/// # let mut c = CircuitBuilder::<()>::new();
+/// let r = c.instantiate_part(Resistor0603::new("1k"));
+/// let sense: ProbePart<Ammeter> = (&r).into();
+/// ```
+///
+/// Without `P`, it is a part of any type: for a `Box<dyn Part>`, or a list of different parts.
+///
+/// ```
+/// # use cuprite_wire::{
+/// #     basic::{Capacitor0603, Resistor0603}, circuit::CircuitBuilder, subcircuit::ProbePart,
+/// # };
+/// # let mut c = CircuitBuilder::<()>::new();
+/// let r = c.instantiate_part(Resistor0603::new("1k"));
+/// let cap = c.instantiate_part(Capacitor0603::new("1u"));
+/// let parts: [ProbePart; 2] = [(&r).into(), (&cap).into()];
+/// ```
+pub struct ProbePart<P: ?Sized = dyn Part> {
+    /// The node of its first pin, by which it is found. `None` if it has no pins.
+    pin: Option<Node>,
+    _part: PhantomData<fn(&P)>,
+}
+
+impl<P: ?Sized> ProbePart<P> {
+    fn new(pin: Option<Node>) -> Self {
+        ProbePart {
+            pin,
+            _part: PhantomData,
+        }
+    }
+
+    pub(crate) fn pin(self) -> Option<Node> {
+        self.pin
+    }
+}
+
+// Not derived, as `P` needs none of these traits.
+impl<P: ?Sized> Clone for ProbePart<P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: ?Sized> Copy for ProbePart<P> {}
+
+impl<P: ?Sized> Debug for ProbePart<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ProbePart").field(&self.pin).finish()
+    }
+}
+
+impl<P: ?Sized> PartialEq for ProbePart<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.pin == other.pin
+    }
+}
+
+impl<P: ?Sized> Eq for ProbePart<P> {}
+
+impl<P: ?Sized> Hash for ProbePart<P> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.pin.hash(state);
+    }
+}
+
+fn first_pin(part: &impl PinNodes) -> Option<Node> {
+    part.nodes().iter().next().map(|(_, node)| node)
+}
+
+impl<P: Part> From<&P::Pins> for ProbePart<P> {
+    fn from(part: &P::Pins) -> Self {
+        ProbePart::new(first_pin(part))
+    }
+}
+
+impl<N: PinNodes> From<&N> for ProbePart {
+    fn from(part: &N) -> Self {
+        ProbePart::new(first_pin(part))
+    }
+}
+
+/// For a list of points that are different parts.
+impl<P: Part> From<ProbePart<P>> for ProbePart {
+    fn from(part: ProbePart<P>) -> Self {
+        ProbePart::new(part.pin)
     }
 }
 
@@ -332,7 +546,7 @@ pub(crate) struct Constructed<C> {
     /// The interface nodes in order.
     pub(crate) interface: Vec<Node>,
     /// The nodes of the probe points in order. `None` for a node of another circuit, reported as an
-    /// error.
+    /// error, and for a part without pins.
     pub(crate) probe_points: Vec<Option<NodeIndex>>,
 }
 
@@ -347,8 +561,10 @@ pub(crate) fn construct<G: SubcircuitGenerator>(
     let ports = G::Interface::from_fn(|_| circuit.add_node_at(location));
     let interface = ports.values().into_iter().copied().collect();
     let points = generator.construct_subcircuit(options, &mut circuit, ports);
-    let probe_points = (points.values().into_iter())
-        .map(|point| circuit.index_of(point.node(), location))
+    let mut nodes = PointNodes(Vec::new());
+    points.add_nodes(&mut nodes);
+    let probe_points = (nodes.0.into_iter())
+        .map(|node| circuit.index_of(node?, location))
         .collect();
     Constructed {
         circuit,
@@ -443,7 +659,7 @@ pub trait IntoSubcircuit<B> {
     /// The interface of the subcircuit.
     type Interface: Interface;
     /// The points inside the subcircuit to probe.
-    type ProbePoints: Interface<ProbePoint>;
+    type ProbePoints: ProbePoints;
 
     /// The explicit instance name, if any, and the bound generator.
     #[doc(hidden)]

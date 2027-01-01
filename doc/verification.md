@@ -651,7 +651,8 @@ not one the part may have. `SpiceNetlist::with_changed` sets a value or a parame
 simulation, in its unit, whether it has a tolerance or not:
 
 ```rust
-// A part of the outermost circuit, and one inside a subcircuit by its instance path.
+// A part of the outermost circuit, and one inside a subcircuit by its instance path (or as one of its
+// `ProbePoints`).
 let netlist = netlist
     .with_changed(&r_load, Parameter::Value, 56e3)?
     .with_changed("/voltage_loop/c_out", Parameter::Named("esr".into()), 0.5)?;

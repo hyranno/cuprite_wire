@@ -286,7 +286,8 @@ let out = deck.voltage(filter.output)?;                // the net of a node of t
 let mid = deck.voltage("/filter/MID")?;                // v("/filter/MID"), a net by its name
 let diff = deck.voltage_between("/RX_P", "/RX_N")?;    // v("/RX_P")-v("/RX_N")
 let supply = deck.current(&vin)?;                      // i(V1), into the positive pin of the source `vin`
-let load = deck.current("/bench/meter")?;              // a part in a subcircuit, by its instance path
+let load = deck.current(points.meter)?;                // a part in a subcircuit that passes it out (section 4.1)
+let fan = deck.current("/fan/meter")?;                 // one that it does not, by its instance path
 let heat = deck.device_parameter(&r_load, "p")?;       // @R2[p], the power of a resistor
 let op = Op::new().probe(&out).probe(&supply);
 let tran = Tran::new(1e-6, 5e-3).probe(&out);          // step, stop
@@ -324,10 +325,10 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
   when the current flows through it from `p` to `n`, so no sign is flipped for a meter in series.
 - **Parts** for `current`, `deck.source` and `device_parameter` are given by what `instantiate_part`
-  returned (`deck.current(&vin)`). `current` takes an `IndependentSource` or an `Ammeter`, and `source` an
+  returned (`deck.current(&vin)`), or for a part inside a subcircuit by one of its probe points (section 4.1). `current` takes an `IndependentSource` or an `Ammeter`, and `source` an
   `IndependentSource`; any other part is a compile error. A part of another circuit, or one added after `build`, is
   a `ProbeError`.
-- **Names of parts** are for those inside a subcircuit: the element (`V1`, numbered in the
+- **Names of parts** are for those inside a subcircuit that does not pass them out: the element (`V1`, numbered in the
   order of the whole circuit, so it shifts when a part is added) or by the instance path of the
   part, which does not: the names of the subcircuit instances and of the part, each after a `/`
   (`/vin` for `Named("vin", IndependentSource::voltage(5.0))` at the root, `/bench/meter` in the
@@ -698,17 +699,19 @@ to a probe: a node (`deck.netlist().node(filter.output)?`), a `ProbePoint` (sect
 (`deck.netlist().node("/OUT")?`). In front-end commands quote names containing
 `/` or `-`: `v("/OUT")`. The probes of typed analyses (section 3.1) do this for you.
 
-### 4.1 Nets inside a subcircuit
+### 4.1 Nets and parts inside a subcircuit
 
-The tests of a circuit also need nets inside a subcircuit: the node of an integrator's capacitor for
-`initial_condition`, the input of an ADC for a probe. The subcircuit declares them as its `ProbePoints`, a
-struct like its interface, and returns them:
+The tests of a circuit also need nets and parts inside a subcircuit: the node of an integrator's capacitor for
+`initial_condition`, the input of an ADC for a probe, the sense resistor for its current. The subcircuit
+declares them as its `ProbePoints`, a struct of nets (`ProbePoint`) and parts (`ProbePart`, with the type of the
+part), and returns them:
 
 ```rust
-#[derive(Interface)]
-pub struct LoopProbes<T = ProbePoint> {
+#[derive(ProbePoints)]
+pub struct LoopProbes {
     /// The inverting input of the integrator.
-    pub inn: T,
+    pub inn: ProbePoint,
+    pub r_sense: ProbePart<Resistor0603>,
 }
 
 impl SubcircuitGenerator for CurrentLoop {
@@ -717,20 +720,27 @@ impl SubcircuitGenerator for CurrentLoop {
     type ProbePoints = LoopProbes;
     fn construct_subcircuit(&self, _: &(), c: &mut CircuitBuilder, ports: LoopPorts) -> LoopProbes {
         // ...
-        LoopProbes { inn: c_int.p1.into() }
+        LoopProbes { inn: c_int.p1.into(), r_sense: (&r_sense).into() }
     }
 }
 
 // ... in the test:
 let (ports, points) = circuit.instantiate_probed(Named("cc", CurrentLoop));
 let inn = deck.voltage(points.inn)?;
+let current = deck.device_parameter(points.r_sense, "i")?;
 let deck = deck.initial_condition(points.inn, 0.005)?;
 ```
 
 `instantiate_probed` returns the points besides the interface (`instantiate_probed_board` for a board);
 `instantiate_subcircuit` returns the interface alone. A misspelled point is a compile error, and so is
 connecting something to a point. The points change nothing in the netlists and ERC. A subcircuit passes on the
-points of one inside it as a field of its own (`struct BoardProbes<T = ProbePoint> { cc: LoopProbes<T> }`).
+points of one inside it as a field of its own (`struct BoardProbes { cc: LoopProbes }`, or `[LoopProbes; 2]`).
+
+A `ProbePart` is given wherever a part of the outermost circuit is (`&r`): to the probes, `with_changed`,
+`with_matching`, `contribution` and the reports of stress and power, and as `(points.r_sense, "1")` to
+`with_series`. The type of the part is the one it has without a name or overrides. A net where a part is
+needed, a part of another type, and the `current` of a part that is no source or ammeter are compile errors.
+`ProbePart` without a type is a part of any type, for a `Box<dyn Part>` or a list of different parts.
 
 **By name.** For a single test, or a net deep inside, a simulation alias in the subcircuit is shorter:
 
