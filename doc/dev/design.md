@@ -565,6 +565,31 @@ section 4.7) starts a program and exchanges bytes with it.
 - **The time is not part of the protocol**: its unit and its type are those of the firmware. The guide compares it in
   the model.
 
+### 3.12 A wake is a breakpoint of ngspice
+
+`DeviceIo::wake_at` asks for a breakpoint (`ngSpice_SetBkpt`), at which ngspice goes back to order 1 and cuts the step,
+so a model that wakes often costs points also while no output changes. In a power circuit in a steady state such breakpoints can
+also stop the run ([`spice_netlist_format.md`](spice_netlist_format.md#610-time-steps-trtol-and-abstol) section 6.10).
+
+Rejected: **landing on the time by shortening the step** in the callback `GetSyncData` of `ngSpice_Init_Sync`, without a
+breakpoint. A prototype passed all tests but four, and was compared with a run of 100000 points, with 6 periods of the wake for
+each circuit (ngspice 44.2, default options unless noted):
+
+| circuit | points, breakpoint | points, callback | rms error, breakpoint | rms error, callback |
+|---|---|---|---|---|
+| buck converter, 100 kHz, 24 V to 12 V | 21477 | 11361 | 15 mV | 35 mV |
+| RC filter at 200 Hz | 2513 | 577 | 0.16 mV | 0.36 mV |
+| the same, `Gear` | 2513 | 577 | 0.18 mV | 1.0 mV |
+| steps of a load behind 1 Ω and 1 µF | 1467 | 491 | 15 µV | 18 µV |
+| steps of a load behind 1 µH and 10 µF | 3010 | 2251 | 74 mV | 74 mV |
+
+- It saves points by giving up accuracy that the results of users have now. In the test `test_average_in_a_circuit` the average of a
+  current of 10 µA was wrong by 0.4 % instead of less than 0.2 %.
+- It needs the stop time: once the callback is set, ngspice shortens a step that ends after the stop time by rounding to
+  `1.1 * delmin` before it, and then stops with `Timestep too small`. The stop time is not known for a `tran` in a loop
+  of the control block.
+- It avoided the stops of one converter, but so do the options of ngspice and a damped inductance.
+
 ## 4. Co-simulation in WebAssembly
 
 How `spice::shared` and `spice::cosim` run in a browser: the program (the circuit built with
