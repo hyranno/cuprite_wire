@@ -386,7 +386,7 @@ let deck = netlist
 - `temperature(celsius)` writes `.temp`, which wins over `.options temp=` (ngspice 44.2, whatever
   the order of the lines). Calling it again writes another `.temp`, and the last one wins.
 - `SimOptions` writes one `.options` line: `method` (`Trap`, `Gear`), `reltol`, `abstol`, `vntol`,
-  `gmin`, `itl1`, `itl4` and `rshunt`, and any other option with `other(key, value)` or
+  `trtol`, `gmin`, `itl1`, `itl4` and `rshunt`, and any other option with `other(key, value)` or
   `flag(key)`. A setter called again replaces the value. Not to be confused with `SpiceOptions`,
   which sets how the netlist is converted (ground nets, section 4). `ngbehavior` and `ramptime`,
   which do not do in `.options` what they seem to, panic with what to use instead.
@@ -427,6 +427,46 @@ warning.
 the trapezoidal rule and not the circuit: compare with `SimOptions::new().method(Method::Gear)`, which
 damps such a ringing.
 
+**In a circuit of amperes**, such as a power converter, set `abstol` to about a millionth of the currents:
+
+```rust
+SimOptions::new().method(Method::Gear).abstol(1e-6)
+```
+
+- The default of `abstol`, 1 pA, is for integrated circuits. A voltage of 48 V is rounded to 7e-15 V, which
+  is 7 pA in a resistance of 1 mΩ: a current near zero there (a capacitor or an ammeter in a steady
+  state) changes by more than `abstol` from one iteration to the next, and ngspice repeats the step with a
+  shorter one. `reltol` covers the large currents, so a larger `abstol` affects only those near it: not for
+  a circuit whose leakage or bias currents matter.
+- `trtol` (7 by default) is how far the error of a time step may be above the tolerances. A larger value,
+  such as 20, gives longer and fewer steps, with less accurate results. It does not help an iteration that
+  does not converge. In a circuit with XSPICE devices (digital parts, the `VSWITCH` of a PSpice model) ngspice
+  takes 1 instead of a larger value, which `Simulation::warnings` tells; `deck.control(["set xtrtol=20"])`
+  before the analyses sets it there.
+- To see what the options change, run the deck with and without them over an interval where both converge, and
+  compare the values the test checks.
+
+**A switch that opens by its own current**, such as a fuse that melts, must not close again when the current is
+gone. An ideal switch without hysteresis stays at its threshold: it stops the run with `Timestep too small`
+(`trouble with sx-instance`), or switches on and off at each step, which limits the current instead of
+interrupting it, without a warning. No option helps. Let the resistance rise within a time instead, here from 5 mΩ
+in 1 ms:
+
+```rust
+let fuse = Behavioral::new(["p", "n"], [
+    "VI p f 0",
+    "BH 0 h I=I(VI)*I(VI)",             // V(h): the I²t in A²s,
+    "CH h 0 1",
+    "RH h 0 1",                         // which cools with 1 s
+    "BM 0 m I=V(h) > {i2t} || V(m) > 10m ? 1 : 0",  // once it melts, V(m) rises by 1 V in 1 ms
+    "CM m 0 1m",
+    "RM m 0 1g",
+    "BF f n V=I(BF)*5m*10**(9*min(1, max(0, V(m))))",
+]).with_param("i2t", "50");
+```
+
+For a switch that closes again, set a hysteresis (`SwitchModel::hysteresis`).
+
 **When only some of the runs do not converge.** `Timestep too small` may appear at a few corners of
 the tolerances or values of a sweep and not at the others. `run_retrying` runs the deck as it is,
 and then with each set of options until it converges:
@@ -443,7 +483,7 @@ if let Some(options) = sim.retry_options() {
 
 - Each set is added to the deck alone, not to the set before it, and wins over the `.options` of
   the deck. Put those that do not cost accuracy (`method`, `itl1`, `itl4`) first.
-- **Looser tolerances (`reltol`, `abstol`, `vntol`) and `rshunt` change the results.**
+- **Looser tolerances (`reltol`, `abstol`, `vntol`, `trtol`) and `rshunt` change the results.**
   `retry_options()` gives the options that were needed (`None` if none were), and they are logged as
   a warning. To see whether they matter, run a deck that converges both ways. There are no default
   sets for this reason: which ones are harmless depends on the circuit.

@@ -72,6 +72,9 @@ impl SimOptions {
 
     /// The absolute tolerance of currents in amperes (`abstol=`, 1 pA by default).
     ///
+    /// The default is for integrated circuits. In a circuit of amperes, the rounding of the voltages
+    /// across a milliohm is already more: take about a millionth of the currents, e.g. `1e-6`.
+    ///
     /// # Panics
     /// If `value` is not finite.
     #[must_use]
@@ -88,6 +91,27 @@ impl SimOptions {
     #[track_caller]
     pub fn vntol(self, value: f64) -> Self {
         self.number("vntol", value)
+    }
+
+    /// The factor by which the error of a time step may be above the tolerances (`trtol=`, 7 by
+    /// default): a larger value lets transient analyses take longer, less accurate steps.
+    ///
+    /// In a circuit with XSPICE devices (`A` elements: digital parts, the `VSWITCH` of a PSpice model),
+    /// ngspice takes 1 instead of any larger value. A run where this happens has a warning in
+    /// [`Simulation::warnings`](crate::spice::Simulation::warnings); the command `set xtrtol=20`
+    /// ([`SpiceDeck::control`](crate::spice::SpiceDeck::control), before the analyses) sets the
+    /// value there, a whole number.
+    ///
+    /// # Panics
+    /// If `value` is not finite and positive.
+    #[must_use]
+    #[track_caller]
+    pub fn trtol(self, value: f64) -> Self {
+        assert!(
+            value.is_finite() && value > 0.0,
+            "trtol must be finite and positive: {value}"
+        );
+        self.number("trtol", value)
     }
 
     /// The minimum conductance across the junctions in siemens (`gmin=`, 1e-12 by default).
@@ -123,7 +147,7 @@ impl SimOptions {
         self.number("rshunt", ohms)
     }
 
-    /// Any option with a value, `<key>=<value>`, e.g. `other("trtol", "1")`.
+    /// Any option with a value, `<key>=<value>`, e.g. `other("gminsteps", "0")`.
     ///
     /// # Panics
     /// If `key` is not a single word or `value` is empty or has spaces (which would split the
@@ -293,18 +317,25 @@ mod tests {
             .reltol(1e-4)
             .itl4(50)
             .flag("klu")
-            .other("trtol", "1")
+            .trtol(20.0)
+            .other("gminsteps", "0")
             .method(Method::Trap);
         assert_eq!(
             options.to_string(),
-            ".options method=trap reltol=1e-4 itl4=50 klu trtol=1"
+            ".options method=trap reltol=1e-4 itl4=50 klu trtol=20 gminsteps=0"
         );
     }
 
     #[test]
     #[should_panic(expected = "must be one word")]
     fn test_option_value_with_space() {
-        let _ = SimOptions::new().other("trtol", "1 2");
+        let _ = SimOptions::new().other("gminsteps", "1 2");
+    }
+
+    #[test]
+    #[should_panic(expected = "trtol must be finite and positive")]
+    fn test_trtol_of_zero() {
+        let _ = SimOptions::new().trtol(0.0);
     }
 
     #[test]

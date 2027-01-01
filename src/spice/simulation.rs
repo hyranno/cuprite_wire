@@ -175,7 +175,11 @@ pub(crate) fn finish_run(
     log: String,
     succeeded: bool,
 ) -> Result<Simulation, SimulationError> {
+    let ignored_trtol = ignored_trtol_warning(deck, &log);
     if !succeeded || log.lines().any(is_error_line) {
+        if let Some(warning) = ignored_trtol {
+            log::warn!("{warning}");
+        }
         // The directory is kept for inspection.
         return Err(SimulationError::Ngspice {
             nodes: locate(deck.netlist(), log_summary(&log)),
@@ -190,6 +194,7 @@ pub(crate) fn finish_run(
         log::info!("kept the run directory {}", dir.display());
     }
     let mut warnings = log_warnings(&log);
+    warnings.extend(ignored_trtol);
     warnings.extend(switches::warning(&dir, &deck.small_signal_analyses()));
     let warning_nodes = locate(deck.netlist(), warnings.iter().map(String::as_str));
     if !warnings.is_empty() {
@@ -303,6 +308,16 @@ fn log_warnings(log: &str) -> Vec<String> {
     warnings
 }
 
+/// The warning that ngspice did not take the `trtol` of `deck`, which it tells only in a line of `log`
+/// that it also prints for the default value (`doc/dev/spice_netlist_format.md` section 6.10).
+fn ignored_trtol_warning(deck: &SpiceDeck, log: &str) -> Option<String> {
+    (log.contains("Reducing trtol to 1 for xspice") && deck.sets_option("trtol")).then(|| {
+        "ngspice takes `trtol` as 1, not as the value in `.options`, because the circuit has XSPICE \
+         devices (`A` elements); the command `set xtrtol=<whole number>` before the analyses sets it"
+            .to_string()
+    })
+}
+
 /// The message logged for the `warnings` of a run: the first ones and the number of the others, and
 /// where the first of their `nodes` are.
 fn warnings_message(warnings: &[String], nodes: &[NodeLocation]) -> String {
@@ -359,6 +374,8 @@ impl Simulation {
     /// - those ngspice printed, each once;
     /// - one if the circuit has a switch (`S` or `W`, also in the model of a part) and the deck an
     ///   analysis in which ngspice takes it as open (`ac`, `noise`, `pz`, `sp`);
+    /// - one if the deck sets `trtol` and ngspice ignores it
+    ///   ([`SimOptions::trtol`](crate::spice::SimOptions::trtol));
     /// - in a co-simulation, those of the models (`DeviceIo::warn`), which start with the name of
     ///   the device and the time.
     ///

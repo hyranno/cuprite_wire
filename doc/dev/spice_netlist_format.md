@@ -747,6 +747,39 @@ Verified with ngspice 44.2:
   ngspice 44.2 has no dynamic symbols (`d_cosim` reports `undefined symbol: Cosim_setup`), and the
   `iverilog` 12 package has no `libvvp.so`, which the shim loads.
 
+### 6.10 Time steps: `trtol` and `abstol`
+
+Verified with ngspice 44.2:
+
+- `trtol` is 7 by default (`cktntask.c`). If the circuit has an `A` element and `trtol` is above 1, ngspice takes
+  1 and prints `Reducing trtol to 1 for xspice 'A' devices` (`cktdojob.c`), for the default and for a value in
+  `.options` alike. The front-end variable `xtrtol`, an integer, replaces it (`Override trtol to 20 ...`). To
+  reproduce, count the points of an RC filter (1 kΩ, 50 nF, then 1 mH and 1 kΩ) at a pulse of 1 kHz, with
+  `tran 10u 5m 0 1m`, with and without an `A` element:
+
+  | | no `A` | with `A` | with `A`, `set xtrtol=20` |
+  |---|---|---|---|
+  | `trtol=0.5` | 612 | 612 | 612 |
+  | default | 347 | 507 | 253 |
+  | `trtol=20` | 253 | 507 | 253 |
+
+  The models of a co-simulation in Rust add no `A` element
+  ([`doc/cosimulation.md`](../cosimulation.md#5-the-netlist-and-the-run) section 5); `d_cosim` does.
+- `trtol` enters only the truncation error (`cktterr.c`), not the convergence of the iteration (`niconv.c`,
+  `asrcconv.c`), which takes `abstol` for the currents of voltage sources and inductors, and of `B` sources.
+- In a switched converter (48 V to 12 V, 10 A, 100 kHz, `tran 1u 5m 0 1u`), `trtol=20` gave 23107 points instead
+  of 25042 and an output of 11.7889 V instead of 11.7887 V; `abstol=1e-6` changed neither.
+- In the steady state of an averaged converter of 250 W, a 0 V source in series with 0.1 mΩ and a capacitor of
+  100 µF took up to 37 more points with the default `abstol` than with `abstol=1e-6`. **No run stopped**: a
+  `Timestep too small` in the steady state of such a circuit, reported by a user who got past it with `Gear`,
+  `abstol=1e-6` and `trtol=20`, was not reproduced in about 1200 circuits with random values, with the
+  command line and with the shared library, so which of the three helped is not known.
+- A switch (`vh=0`) in series with a wire of 0.05 to 0.5 µH, opened by the integral of its own squared current, stops with
+  `Timestep too small; ...: trouble with sx-instance sf`, also with the three options. With other values it
+  runs and chatters at the threshold: a fuse model carried 98 A until the end instead of opening. With a
+  hysteresis, or a resistance that rises within 1 ms, it opened in every run. The test `melting_fuse` has
+  the latter.
+
 ## 7. Minimal form
 
 ```spice

@@ -1059,7 +1059,8 @@ let simulation = deck.run_retrying_by(
 A model made outside the closure would start the retry in the state the failed attempt left it in.
 Run the deck given to the closure, which has the options of the attempt. The rest is as for
 `run_retrying` ([`spice_netlist_usage.md`](spice_netlist_usage.md#32-simulator-settings-and-convergence)
-section 3.2): `retry_options()` tells what was needed, and which options help depends on the circuit.
+section 3.2): `retry_options()` tells what was needed, and which options help depends on the circuit. For a power
+circuit, see "In a circuit of amperes" there.
 `run_retrying_if` takes the same closure, and also what to retry.
 
 **Speed.** Every edge of an output adds time points. Simulating milliseconds of a fast PWM is
