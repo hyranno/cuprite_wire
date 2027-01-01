@@ -569,10 +569,10 @@ let asleep = power.log().time_in(&Mode::DeepSleep);
   ([`cosimulation.md`](cosimulation.md#24-the-current-from-the-supply) section 2.4). For a chip on a bus, give
   its device a supply pin, and set the current in its model with `io.set_supply_current`.
 - **The charge in each mode**: `power.log().charge_by_mode(&current)?` divides a current of the same analysis among the
-  modes (`get(&Mode::Run)`, `total()`, `Display`). Give it the current into the **supply pin**, from an `Ammeter` between
-  the pin and its decoupling capacitors, not that of the battery: the capacitors deliver much of the current of a short
-  `Run`, and are charged again in the sleep. `warnings()` of the result tells if a mode has much less charge than
-  its own current gives.
+  modes (`get(&Mode::Run)`, `total()`, `Display`). Give it the current into the **supply pin**, from an `Ammeter`
+  between the pin and its decoupling capacitors, not that of the battery: the capacitors deliver much of the current of
+  a short `Run`, and are charged again in the sleep. `warnings()` of the result tells if a mode has much less charge
+  than its own current gives.
 - The parts that take the current of the battery, and its life, are in a power budget
   ([`verification.md`](verification.md#9-power-budget) section 9).
 - `power.log()` has the times at which the modes were entered in the last transient analysis, and the time spent
@@ -679,8 +679,8 @@ void link_step(uint64_t time_us) {             /* called by a timer every 5 us, 
 - **Mistakes are errors, and the test does not hang**: a program that ends (with its exit status), does not connect or
   answer within the timeout, or sends more or fewer bytes than `outputs` has. The timeout is in real time. Mind
   the padding of the C structs, and that both sides have the same number of bytes of the inputs.
-- **The console** of the firmware mixes with the output of the tests unless `Command::stdout` gives it a file. With tests
-  in parallel, give each a file of its own.
+- **The console** of the firmware mixes with the output of the tests unless `Command::stdout` gives it a file. With
+  tests in parallel, give each a file of its own.
 - Dropping the `FirmwareProcess` kills the program, but not other processes it has started: let a script that
   starts the firmware `exec` it.
 - How to get a timer and the emulated drivers in the firmware is in the documentation of the RTOS.

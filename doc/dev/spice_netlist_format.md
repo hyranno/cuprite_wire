@@ -293,11 +293,11 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - A `.model` and a `.subckt` may have the same name: `X1 a 0 d4148` takes the `.subckt`, and `D1 a 0 d4148` the
     `.model`, also inside that `.subckt`. A `.param` and a `.subckt` of the same name are the fatal error
     `Undefined parameter`.
-  - Of several definitions of one name, the first `.model` and `.subckt` count (the latter with `Warning: redefinition of
-    .subckt s, ignored`), and the last `.param` and `.func`. `sim_model: inline` copies these.
-  - `.if (sel == 1)` ... `.else` ... `.endif` outside the subcircuits chooses a `.model`, but has **no effect** on a `.subckt`,
-    `.param` or `.func`: they count as if the lines of the `.if` were not there, whichever branch they are in.
-    So a model that is or uses one of these three is an error in every mode (`check_conditions` in
+  - Of several definitions of one name, the first `.model` and `.subckt` count (the latter with `Warning: redefinition
+    of .subckt s, ignored`), and the last `.param` and `.func`. `sim_model: inline` copies these.
+  - `.if (sel == 1)` ... `.else` ... `.endif` outside the subcircuits chooses a `.model`, but has **no effect** on a
+    `.subckt`, `.param` or `.func`: they count as if the lines of the `.if` were not there, whichever branch they are
+    in. So a model that is or uses one of these three is an error in every mode (`check_conditions` in
     `crates/kicad_lib/src/binding/library.rs`), and `sim_model: inline` is one for a `.model` too, as the condition is
     not evaluated. As an `.include` has no way around the error, a word that is only a node or the name of something
     else does not count (`spice_lib::uses`).
@@ -316,13 +316,13 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   - An unknown one is ignored with `Warning: Model issue on line 3 :`, the start of the `.model` on the next line,
     and `unrecognized parameter (vtoo) - ignored` on one more for each. The run succeeds.
   - `.model new ako:old ...` is `Unknown model type ako:old - ignored`.
-  - In the PSpice mode, `IF(...)` in a `.model` is translated, and `T_MEASURED` becomes `TNOM`: with `ps` in included files
-    only, with `psa` in the deck too. Otherwise the first is a fatal error, and the second an unknown parameter.
+  - In the PSpice mode, `IF(...)` in a `.model` is translated, and `T_MEASURED` becomes `TNOM`: with `ps` in included
+    files only, with `psa` in the deck too. Otherwise the first is a fatal error, and the second an unknown parameter.
   - The LTspice mode makes a `D` with any of `Ron`, `Roff`, `Vfwd`, `Vrev`, `Rrev`, `Ilimit`, `Revilimit`, `Epsilon` and
     `Revepsilon` an ideal diode (`.model adi sidiode(...)` in `listing expand`), and the PSpice mode translates
-    `VSWITCH` and `ISWITCH`: with `lta` and `psa` in the deck. With `lt` and `ps`, an element of the deck does not find such a
-    model of an included file (`can't find model`). In the other modes the diode is a plain one, whose parameters are
-    unknown, and the switch is an unknown model type.
+    `VSWITCH` and `ISWITCH`: with `lta` and `psa` in the deck. With `lt` and `ps`, an element of the deck does not find
+    such a model of an included file (`can't find model`). In the other modes the diode is a plain one, whose parameters
+    are unknown, and the switch is an unknown model type.
   - The last of several values of a parameter on the element line counts too (`X1 a b s r=2k r=3k`).
 - `LIMIT(x, lo, hi)` is a function of the PSpice mode only. `B1 o 0 V=limit(V(a),0,1)` with 3 V at `a`
   gives 1 V with `psa`, but 0 V without a message in the default mode and with `lt`, or with `ps`
@@ -665,9 +665,9 @@ Verified with ngspice 44.2:
   wrdata m.txt v(d) v(g) i(vd) i(vgs) @m1[p]
   .endc
   ```
-- The current from the first node to the second is `@x[i]` for `B`, `E`, `F`, `G`, `H`, `W`, `C` and `L`, and `@i1[current]`
-  for `I`; times the voltage between the nodes it is the power the element takes. For an `I` source with a waveform
-  (`I2 0 c PULSE(0 1m 1u 1n 1n 1 2)`), `@i2[c]` is the DC value and `@i2[p]` is 0. A `B` element has no `p`.
+- The current from the first node to the second is `@x[i]` for `B`, `E`, `F`, `G`, `H`, `W`, `C` and `L`, and
+  `@i1[current]` for `I`; times the voltage between the nodes it is the power the element takes. For an `I` source with
+  a waveform (`I2 0 c PULSE(0 1m 1u 1n 1n 1 2)`), `@i2[c]` is the DC value and `@i2[p]` is 0. A `B` element has no `p`.
 - A 0 V source in series with a terminal does not change the waveforms, also with `rshunt`, except
   for a `tran` with `uic`: it starts the capacitances of a device from the `.ic` of its own nodes,
   so those behind the source start from 0 V. With an `.ic` on both nodes the result is the same to
@@ -810,8 +810,8 @@ Verified with ngspice 44.2:
 
   The leads of the MOSFETs of the converter have such a resistor already. One of 1 kΩ across its main inductor
   (54 µH) let 9 runs end instead of 3. So what helps depends on the circuit. `abstol=1e-9` did not help this deck (16).
-- A switch (`vh=0`) in series with a wire of 0.05 to 0.5 µH, opened by the integral of its own squared current, stops with
-  `Timestep too small; ...: trouble with sx-instance sf`, also with the three options. With other values it
+- A switch (`vh=0`) in series with a wire of 0.05 to 0.5 µH, opened by the integral of its own squared current, stops
+  with `Timestep too small; ...: trouble with sx-instance sf`, also with the three options. With other values it
   runs and chatters at the threshold: a fuse model carried 98 A until the end instead of opening. With a
   hysteresis, or a resistance that rises within 1 ms, it opened in every run. The test `melting_fuse` has
   the latter.

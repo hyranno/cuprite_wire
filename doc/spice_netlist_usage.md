@@ -325,9 +325,9 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
   **negative** (a 5 V supply delivering 10 mA reads -0.01). For an `Ammeter` it is **positive**
   when the current flows through it from `p` to `n`, so no sign is flipped for a meter in series.
 - **Parts** for `current`, `deck.source` and `device_parameter` are given by what `instantiate_part`
-  returned (`deck.current(&vin)`), or for a part inside a subcircuit by one of its probe points (section 4.1). `current` takes an `IndependentSource` or an `Ammeter`, and `source` an
-  `IndependentSource`; any other part is a compile error. A part of another circuit, or one added after `build`, is
-  a `ProbeError`.
+  returned (`deck.current(&vin)`), or for a part inside a subcircuit by one of its probe points (section 4.1). `current`
+  takes an `IndependentSource` or an `Ammeter`, and `source` an `IndependentSource`; any other part is a compile error.
+  A part of another circuit, or one added after `build`, is a `ProbeError`.
 - **Names of parts** are for those inside a subcircuit that does not pass them out: the element (`V1`, numbered in the
   order of the whole circuit, so it shifts when a part is added) or by the instance path of the
   part, which does not: the names of the subcircuit instances and of the part, each after a `/`
@@ -371,6 +371,8 @@ let gain_db: Vec<f64> = ac.get(&out)?.iter().map(|v| v.db()).collect();
 
 ### 3.2 Simulator settings and convergence
 
+#### Settings
+
 `cuprite_wire::spice::options` sets up the simulator for a deck:
 
 ```rust
@@ -390,12 +392,30 @@ let deck = netlist
   `flag(key)`. A setter called again replaces the value. Not to be confused with `SpiceOptions`,
   which sets how the netlist is converted (ground nets, section 4). `ngbehavior` and `ramptime`,
   which do not do in `.options` what they seem to, panic with what to use instead.
+- `trtol` (7 by default) is how far the error of a time step may be above the tolerances. A larger value,
+  such as 20, gives longer and fewer steps, with less accurate results. It does not help against
+  `Timestep too small`. In a circuit with XSPICE devices (digital parts, the `VSWITCH` of a PSpice model) ngspice
+  takes 1 instead of a larger value, which `Simulation::warnings` tells; `deck.control(["set xtrtol=20"])`
+  before the analyses sets it there.
 - `optran(Optran::new(step, stop).ramp(time))` finds the operating point by a transient analysis
   (ngspice's `optran` command, put at the start of the control block): the independent sources
   rise from 0 in the ramp time (a raised cosine), and the last point of the analysis is the
   operating point of `op` and the start of `tran`, `dc` and `ac`. It is not a DC solution: choose
   a stop time after the circuit settles. An RC filter with τ = 1 ms gave 0.095 V instead of 1 V
   with a stop time of 100 µs.
+
+`.options ramptime=` does not ramp the sources in ngspice 44.2 (only some XSPICE code models), so
+`SimOptions` rejects it; use `optran` with a ramp, or ramp the source itself
+(`Waveform::Pwl` or `Waveform::Pulse`).
+
+**When the current of a switched inductor rings at every time step** after the switch opens, it may be
+the trapezoidal rule and not the circuit: compare with `SimOptions::new().method(Method::Gear)`, which
+damps such a ringing.
+
+To see what the options change, run the deck with and without them over an interval where both converge, and
+compare the values the test checks.
+
+#### When a run does not converge
 
 **When the operating point does not converge.** ngspice tries the Newton iteration, gmin
 stepping, source stepping and then, by default, `optran` with a stop time of 10 µs and no ramp. A
@@ -423,9 +443,24 @@ gives the warnings `... stepping failed` and then a wrong point (0.1 V with 1 nF
 current go to 0 over a small range instead: `I = 10u*min(1, max(0, (8 - V(x))*100))` gives 7.999 V without a
 warning.
 
-**When the current of a switched inductor rings at every time step** after the switch opens, it may be
-the trapezoidal rule and not the circuit: compare with `SimOptions::new().method(Method::Gear)`, which
-damps such a ringing.
+**When the operating point converges to a wrong solution.** A vendor's macro model may converge
+without a warning to an operating point the circuit never reaches: an offset of a millivolt
+between the inputs of a precision amplifier, or an output stuck at a rail. A transient analysis
+from that point usually settles to the right one, so compare the two in the same deck:
+
+```rust
+let out = deck.voltage("/IMON")?;
+let op = Op::new().probe(&out);
+let tran = Tran::new(1e-6, 20e-3).probe(&out);         // longer than the model settles
+let simulation = deck.analysis(&op).analysis(&tran).run()?;
+let at_op = simulation.result(&op)?.get(&out)?;
+let settled = *simulation.result(&tran)?.get(&out)?.last().unwrap();
+assert!((at_op - settled).abs() < 1e-3, "op {at_op} V, end of tran {settled} V");
+```
+
+If they differ, use the end of the transient analysis (or `optran`, above) instead of `Op`.
+Models with internal correction loops (zero-drift amplifiers) may take milliseconds to settle
+after the start, so choose a stop time after that.
 
 **In a circuit of amperes**, such as a power converter, set `abstol` to about a millionth of the currents:
 
@@ -445,13 +480,6 @@ SimOptions::new().method(Method::Gear).abstol(1e-6)
   There a resistor in parallel with the inductance (`Rd d1 di 20`), which a real lead has by its losses, ended
   all 30 runs also with the defaults. The measurements are in
   [`dev/spice_netlist_format.md`](dev/spice_netlist_format.md#610-time-steps-trtol-and-abstol) section 6.10.
-- `trtol` (7 by default) is how far the error of a time step may be above the tolerances. A larger value,
-  such as 20, gives longer and fewer steps, with less accurate results. It does not help against
-  `Timestep too small`. In a circuit with XSPICE devices (digital parts, the `VSWITCH` of a PSpice model) ngspice
-  takes 1 instead of a larger value, which `Simulation::warnings` tells; `deck.control(["set xtrtol=20"])`
-  before the analyses sets it there.
-- To see what the options change, run the deck with and without them over an interval where both converge, and
-  compare the values the test checks.
 
 **A switch that opens by its own current**, such as a fuse that melts, must not close again when the current is
 gone. An ideal switch without hysteresis stays at its threshold: it stops the run with `Timestep too small`
@@ -522,29 +550,6 @@ if let Some(options) = sim.retry_options() {
   between two capacitors, whose DC voltage nothing sets, `gminsteps=0` and `srcsteps=0` remove the warnings of
   the stepping, and `rshunt=1e12` also `singular matrix`. If no result is accepted, it is the one of the deck
   as it is, with its warnings.
-
-**When the operating point converges to a wrong solution.** A vendor's macro model may converge
-without a warning to an operating point the circuit never reaches: an offset of a millivolt
-between the inputs of a precision amplifier, or an output stuck at a rail. A transient analysis
-from that point usually settles to the right one, so compare the two in the same deck:
-
-```rust
-let out = deck.voltage("/IMON")?;
-let op = Op::new().probe(&out);
-let tran = Tran::new(1e-6, 20e-3).probe(&out);         // longer than the model settles
-let simulation = deck.analysis(&op).analysis(&tran).run()?;
-let at_op = simulation.result(&op)?.get(&out)?;
-let settled = *simulation.result(&tran)?.get(&out)?.last().unwrap();
-assert!((at_op - settled).abs() < 1e-3, "op {at_op} V, end of tran {settled} V");
-```
-
-If they differ, use the end of the transient analysis (or `optran`, above) instead of `Op`.
-Models with internal correction loops (zero-drift amplifiers) may take milliseconds to settle
-after the start, so choose a stop time after that.
-
-`.options ramptime=` does not ramp the sources in ngspice 44.2 (only some XSPICE code models), so
-`SimOptions` rejects it; use `optran` with a ramp, or ramp the source itself
-(`Waveform::Pwl` or `Waveform::Pulse`).
 
 ### 3.3 Solving a circuit in parts
 

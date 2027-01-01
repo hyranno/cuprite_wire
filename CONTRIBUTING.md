@@ -133,8 +133,8 @@ mistake is a compile error instead of a run-time one.
 
 Keep a string where the name is known only at run time, such as the pins of a part chosen while the
 program runs, or is of something inside a subcircuit that it does not pass out (`"/cc/r_sense"`); a
-net or a part is passed out as one of its `ProbePoints` (`ProbePoint`, `ProbePart`). An API usually takes both, through a sealed trait
-(`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it takes. Fix the text of
+net or a part is passed out as one of its `ProbePoints` (`ProbePoint`, `ProbePart`). An API usually takes both, through
+a sealed trait (`NetRef`, `PartRef`) with `#[diagnostic::on_unimplemented]` to say what it takes. Fix the text of
 the compile errors in `tests/ui`.
 
 ## Extend what exists before adding to the API
