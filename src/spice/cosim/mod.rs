@@ -15,6 +15,7 @@
 //!   other devices, its peers ([`DeviceModels::with_peers`], [`Peer`]), to change them at once.
 //! - [`DeviceBench`] runs the same models without a circuit and without ngspice, to test their logic
 //!   in many cases, for a time or until a condition is true.
+//! - [`FirmwareProcess`] runs a firmware as a program of its own, which a model exchanges bytes with.
 //!
 //! [`peripherals`] has models of common peripherals (ADC, DAC, PWM, periodic tasks) to build models
 //! with.
@@ -27,6 +28,7 @@ mod bench;
 mod device;
 pub mod peripherals;
 mod pins;
+mod process;
 mod session;
 mod supply;
 mod typed;
@@ -38,6 +40,7 @@ pub use pins::{
     BidirectionalPinRef, DevicePin, DrivenPinRef, FedPins, LevelPinRef, PinRef, ReadPinRef,
     SupplyPinRef, direction,
 };
+pub use process::{FirmwareProcess, FirmwareProcessError};
 pub(crate) use session::CosimSession;
 use session::OutputWaves;
 pub use supply::SupplyCharacteristics;
