@@ -36,7 +36,7 @@ pub use subcircuit::check_subcircuit;
 pub use violation::{ErcPin, ErcViolation, ErcViolationKind};
 
 use crate::{
-    error::{CircuitWarningKind, Diagnostic},
+    error::{CircuitWarning, CircuitWarningKind, Diagnostic},
     naming::{HierPath, case_insensitive_duplicates},
     netlist::{Net, NetNode, Netlist},
     parts::PinType,
@@ -669,51 +669,56 @@ impl Netlist {
     /// Reports the warnings of the netlist conversion.
     fn report_warnings(&self, report: &mut Reporter) {
         for warning in &self.warnings {
-            let rule = match &warning.kind {
-                CircuitWarningKind::MultipleNetNames { used, .. } => {
-                    let net = self.nets.iter().find(|net| &net.name == used);
-                    if net
-                        .is_some_and(|net| report.is_allowed(&net.marks, ErcRule::MultipleNetNames))
-                    {
-                        continue;
-                    }
-                    ErcRule::MultipleNetNames
-                }
-                CircuitWarningKind::LabelOnlyNet { names } => {
-                    let net = self.pinless_nets.iter().find(|net| &net.names == names);
-                    if net.is_some_and(|net| report.is_allowed(&net.marks, ErcRule::LabelOnlyNet)) {
-                        continue;
-                    }
-                    ErcRule::LabelOnlyNet
-                }
-                // Not a rule: renaming a label is the way to accept it.
-                CircuitWarningKind::SameLocalGlobalName { .. } => continue,
-                // A warning of the SPICE netlist, about the units that MissingUnit reports.
-                CircuitWarningKind::UnplacedUnitPinsFloating { .. } => continue,
-                // About the layout, not about the connections.
-                CircuitWarningKind::NetClassWithoutPins { .. } => continue,
-                // About the references, not about the connections.
-                CircuitWarningKind::ReferencesWithoutPart { .. }
-                | CircuitWarningKind::AutomaticNamesChanged { .. }
-                | CircuitWarningKind::ReferenceNotKept { .. } => continue,
-                // Warnings of the SPICE netlist, about the simulation only.
-                CircuitWarningKind::SimulatedValueDiffers { .. }
-                | CircuitWarningKind::DnpSimulated { .. }
-                | CircuitWarningKind::ToleranceNotInTransient { .. }
-                | CircuitWarningKind::ChangeNotInTransient { .. }
-                | CircuitWarningKind::UnknownGroundNet { .. }
-                | CircuitWarningKind::MisreadLimitFunction { .. }
-                | CircuitWarningKind::FloatingGnd { .. }
-                | CircuitWarningKind::InnerGndPort { .. }
-                | CircuitWarningKind::UnusedPinsConnected { .. }
-                | CircuitWarningKind::RatingsNotMeasured { .. } => continue,
+            let Some((rule, marks)) = self.erc_rule_of(warning) else {
+                continue;
             };
+            if report.is_allowed(marks, rule) {
+                continue;
+            }
             let diagnostic = Diagnostic {
                 kind: ErcViolationKind::Netlist(warning.kind.clone()),
                 trace: warning.trace.clone(),
                 notes: warning.notes.clone(),
             };
             report.push(report.settings.severity(rule), diagnostic);
+        }
+    }
+
+    /// The rule that `warning`, one of [`Netlist::warnings`], is a violation of, with the marks of its
+    /// net, which may allow it. `None` if it is not about a rule.
+    pub(crate) fn erc_rule_of(&self, warning: &CircuitWarning) -> Option<(ErcRule, &[NodeMark])> {
+        match &warning.kind {
+            CircuitWarningKind::MultipleNetNames { used, .. } => {
+                let net = self.nets.iter().find(|net| &net.name == used);
+                let marks = net.map_or(&[][..], |net| &net.marks);
+                Some((ErcRule::MultipleNetNames, marks))
+            }
+            CircuitWarningKind::LabelOnlyNet { names } => {
+                let net = self.pinless_nets.iter().find(|net| &net.names == names);
+                let marks = net.map_or(&[][..], |net| &net.marks);
+                Some((ErcRule::LabelOnlyNet, marks))
+            }
+            // Not a rule: renaming a label is the way to accept it.
+            CircuitWarningKind::SameLocalGlobalName { .. } => None,
+            // A warning of the SPICE netlist, about the units that MissingUnit reports.
+            CircuitWarningKind::UnplacedUnitPinsFloating { .. } => None,
+            // About the layout, not about the connections.
+            CircuitWarningKind::NetClassWithoutPins { .. } => None,
+            // About the references, not about the connections.
+            CircuitWarningKind::ReferencesWithoutPart { .. }
+            | CircuitWarningKind::AutomaticNamesChanged { .. }
+            | CircuitWarningKind::ReferenceNotKept { .. } => None,
+            // Warnings of the SPICE netlist, about the simulation only.
+            CircuitWarningKind::SimulatedValueDiffers { .. }
+            | CircuitWarningKind::DnpSimulated { .. }
+            | CircuitWarningKind::ToleranceNotInTransient { .. }
+            | CircuitWarningKind::ChangeNotInTransient { .. }
+            | CircuitWarningKind::UnknownGroundNet { .. }
+            | CircuitWarningKind::MisreadLimitFunction { .. }
+            | CircuitWarningKind::FloatingGnd { .. }
+            | CircuitWarningKind::InnerGndPort { .. }
+            | CircuitWarningKind::UnusedPinsConnected { .. }
+            | CircuitWarningKind::RatingsNotMeasured { .. } => None,
         }
     }
 }
@@ -750,7 +755,7 @@ impl Net {
 
 impl NodeMark {
     /// Whether this is an [`ErcMark::Allow`] mark for `rule`.
-    fn allows(&self, rule: ErcRule) -> bool {
+    pub(crate) fn allows(&self, rule: ErcRule) -> bool {
         self.mark == ErcMark::Allow(rule)
     }
 }

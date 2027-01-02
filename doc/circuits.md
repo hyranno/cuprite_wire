@@ -669,3 +669,23 @@ section 6) and `IbisBuffer::notes()` ([`ibis.md`](ibis.md)). `deny_warnings()` o
 `Simulation` and `KicadBom` returns the value itself if it has no warnings, and an error with them
 otherwise, e.g. `netlist.to_spice()?.deny_warnings()?`. Checks based on the electrical types of
 pins (ERC) are a separate step, `Netlist::erc`; see [`erc.md`](erc.md).
+
+`Netlist::deny_warnings` takes options, as a circuit may have some of these warnings on purpose:
+
+```rust
+let netlist = circuit.to_netlist()?.deny_warnings(&DenyOptions::default())?;
+```
+
+- A `MultipleNetNames` or `LabelOnlyNet` that the circuit allows with `erc_allow` ([`erc.md`](erc.md#4-marks)
+  section 4) passes. `with_erc_allowances(false)` denies it too.
+- `with_erc_settings(settings)` also lets these two pass where `settings` has their rule as `Severity::Ignore`.
+- The other warnings are gone when the label, the net class or the references are corrected. To keep one,
+  accept it by its kind, with its fields, so that another one of the kind is still found:
+
+```rust
+let options = DenyOptions::default().accept(|kind| {
+    matches!(kind, CircuitWarningKind::NetClassWithoutPins { classes } if classes == &["HV"])
+});
+```
+
+The warnings that pass stay in `Netlist::warnings`.

@@ -1208,6 +1208,7 @@ impl fmt::Display for CircuitWarning {
 }
 
 /// The warnings of a result that was to have none: the error of
+/// [`Netlist::deny_warnings`](crate::netlist::Netlist::deny_warnings) (without those that it lets pass),
 /// [`SpiceNetlist::deny_warnings`](crate::spice::SpiceNetlist::deny_warnings) and
 /// [`KicadBom::deny_warnings`](crate::kicad::KicadBom::deny_warnings).
 #[derive(Debug, Clone, PartialEq, Eq)]
