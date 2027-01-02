@@ -494,26 +494,27 @@ Verified with libngspice 44.2 (`ngSpice_Init` with `SendData` / `SendInitData`,
   about 8 ns late with `tran 10n`, and exactly on time with a breakpoint.
 - The callbacks run in the thread that called `ngSpice_Command` (the run is not in the background
   thread unless `bg_run` is used).
-- A breakpoint asked for just before the stop time can stop the analysis. ngspice keeps the
-  breakpoints in a sorted table that starts as `[0, tstop]`. A new one within `CKTminBreak` before
-  an existing one takes its place ("very close together - take earlier point"), the stop time
-  included. When a breakpoint is passed, it is removed; with only two left, the second moves first
-  and the stop time is put back as the second. So one request near the stop time is repaired, but
-  asking for the same time again (every point, as a model asking for its next sample at each step
-  does) replaces the stop time a second time, and a later breakpoint asked for after that point
-  leaves the table without the stop time and out of order: the run fails with `Timestep too
-  small; time = 1, timestep = 0`. In the XSPICE build (libngspice) `CKTminBreak` is
-  `10 * delmin`, `delmin` is `1e-11 * tmax`, and `tmax` is the step of `tran` or `(tstop - tstart)
-  / 50` if smaller: `1e-13` s for `tran 1m 1`. `.options minbreak` changes it for a `.tran` run with
-  `run` only: for a `tran` command the options are copied to a new task without it (`cktntask.c`), and
-  `TRANinit` sets `delmin` whatever the options. A build without XSPICE has `5e-5 * tmax` instead
-  ([`wasm.md`](wasm.md#1-building-libngspicea)). Adding `1e-4` 10000 times gives `1 - 9.4e-14`, within
-  it. Seen with ngspice 44.2, reproduced by `test_wake_just_before_stop` in
-  `src/spice/cosim/tests.rs`; the table is handled in `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak`
-  (`cktclrbk.c`), `DCtran` (`dctran.c`) and `TRANinit` (`traninit.c`). The co-simulation leaves out
-  the breakpoints at, after or less than `1e-9 * tstop` before the stop time, reading `tstop` from the
-  `tran` commands of the deck (the shared library gives no access to it), and `Periodic` computes its
-  runs as `start + n * period`.
+- A breakpoint asked for just before the stop time can stop the analysis: the run fails with `Timestep too
+  small; time = 1, timestep = 0`. Seen with ngspice 44.2, reproduced by `test_wake_just_before_stop` in
+  `src/spice/cosim/tests.rs`.
+  - ngspice keeps the breakpoints in a sorted table that starts as `[0, tstop]`. A new one within
+    `CKTminBreak` before an existing one takes its place ("very close together - take earlier point"), the
+    stop time included. When a breakpoint is passed, it is removed; with only two left, the second moves
+    first and the stop time is put back as the second.
+  - So one request near the stop time is repaired. But asking for the same time again (every point, as a
+    model asking for its next sample at each step does) replaces the stop time a second time, and a later
+    breakpoint asked for after that point leaves the table without the stop time and out of order.
+  - In the XSPICE build (libngspice) `CKTminBreak` is `10 * delmin`, `delmin` is `1e-11 * tmax`, and `tmax`
+    is the step of `tran` or `(tstop - tstart) / 50` if smaller: `1e-13` s for `tran 1m 1`. A build without
+    XSPICE has `5e-5 * tmax` instead ([`wasm.md`](wasm.md#1-building-libngspicea)). Adding `1e-4` 10000
+    times gives `1 - 9.4e-14`, within it.
+  - `.options minbreak` changes it for a `.tran` run with `run` only: for a `tran` command the options are
+    copied to a new task without it (`cktntask.c`), and `TRANinit` sets `delmin` whatever the options.
+  - The table is handled in `CKTsetBreak` (`cktsetbk.c`), `CKTclrBreak` (`cktclrbk.c`), `DCtran`
+    (`dctran.c`) and `TRANinit` (`traninit.c`).
+  - The co-simulation leaves out the breakpoints at, after or less than `1e-9 * tstop` before the stop
+    time, reading `tstop` from the `tran` commands of the deck (the shared library gives no access to it),
+    and `Periodic` computes its runs as `start + n * period`.
 
 ### 6.4 Vectors, `wrdata` and `meas`
 

@@ -599,8 +599,7 @@ impl Sleep for SimulatedSleep {
 
 Some RTOSes can be built as a program for the computer, with a simulated clock and emulated drivers (for example the
 board `native_sim` of Zephyr). Such a firmware needs no stand-ins: run the program, and exchange its inputs
-and outputs with the circuit at a fixed period. Which way to take for a firmware that is not written with
-`embedded-hal`:
+and outputs with the circuit. Which way to take for a firmware that is not written with `embedded-hal`:
 
 | | Take it for |
 |---|---|
@@ -611,8 +610,17 @@ and outputs with the circuit at a fixed period. Which way to take for a firmware
 Each run is then a new process: its variables are as at power-on, and a crash is an error of the test and does not
 end it.
 
-`FirmwareProcess` starts the program, and is the Rust side of the exchange. Here it is for the circuit of
-`pwm_dac_firmware`, with the time and a duty of 0 to 1000 as the outputs and a code of the ADC as the input:
+`FirmwareProcess` starts the program, and is the Rust side of the exchange. There are two ways to exchange:
+
+| | Take it for |
+|---|---|
+| `exchange` at a fixed period (section 7.1) | a control loop, or a firmware that reacts to the circuit at any time |
+| `receive`, then `send` at the time of the request (section 7.2) | a firmware that sleeps, and wakes up by its own clock |
+
+### 7.1 An exchange at a fixed period
+
+Here it is for the circuit of `pwm_dac_firmware`, with the time and a duty of 0 to 1000 as the outputs and a
+code of the ADC as the input:
 
 ```rust
 use cuprite_wire::spice::cosim::{DeviceIo, DeviceModel, FirmwareProcess, peripherals::{Adc, Periodic, Pwm}};
@@ -685,7 +693,9 @@ void link_step(uint64_t time_us) {             /* called by a timer every 5 us, 
   starts the firmware `exec` it.
 - How to get a timer and the emulated drivers in the firmware is in the documentation of the RTOS.
 
-**A firmware that sleeps most of the time** needs no exchange at a fixed period, which would cost time points of ngspice
+### 7.2 A firmware that sleeps
+
+A firmware that sleeps most of the time needs no exchange at a fixed period, which would cost time points of ngspice
 while nothing happens. It can send a request with its time each time it uses the hardware, so that a sleep of an hour is
 one request. The answer, such as a code of the ADC, is known only when the circuit has come to that time:
 `receive` takes the request, and `send` answers it later (`exchange` is the two at once). With `AsyncFirmware` (section
@@ -720,11 +730,6 @@ let mut mcu = AsyncFirmware::new(&board, || {      // a power-on: a new process
 The firmware calls the same `link_exchange`, with the time of its clock at the call, whether it has slept since the last
 request (not at the start, where no time has passed), and its outputs from then on.
 
-| | Take it for |
-|---|---|
-| `exchange` at a fixed period | a control loop, or a firmware that reacts to the circuit at any time |
-| `receive`, then `send` at the time of the request | a firmware that sleeps, and wakes up by its own clock |
-
 - **The firmware does not see the circuit between two requests.** An interrupt from a pin that wakes it needs an
   exchange at a fixed period: how late it is seen is then one period.
 - **Round the time of the simulation to the unit of the firmware**, as above: it may be off by a rounding error, also to
@@ -736,7 +741,9 @@ request (not at the start, where no time has passed), and its outputs from then 
 - **The order is checked**: a `receive` before the last request is answered, and a `send` without a request, are
   errors. A firmware that has ended or sent more in the meantime is an error of `send`.
 
-**With Zephyr** (`native_sim`), the firmware is compiled without the headers of the computer, and has no sockets of
+### 7.3 With Zephyr
+
+For `native_sim`, the firmware is compiled without the headers of the computer, and has no sockets of
 the computer. Add `link_host.c` to the part that is compiled for the computer, and `link.c` to the firmware as usual:
 
 ```cmake
