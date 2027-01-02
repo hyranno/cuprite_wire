@@ -567,6 +567,10 @@ section 7) starts a program and exchanges bytes with it.
   standard library on Windows.
 - **The firmware sends first.** It then waits for its inputs, so that bytes left after its outputs can only be a mistake
   of the sizes, which `exchange` reports before it sends the inputs.
+- **`receive` and `send` are checked at run time**, not by a value returned by `receive` that `send` consumes: a
+  `DeviceModel` has to keep it until a later `step`, beside the process it would borrow. A `send` without outputs to
+  answer is an error since the firmware would take it, silently, for the answer to its next outputs.
+  `send` looks for more bytes again, as the firmware may have gone on or ended since `receive`.
 - **The time is not part of the protocol**: its unit and its type are those of the firmware. The guide compares it in
   the model.
 

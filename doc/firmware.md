@@ -685,6 +685,57 @@ void link_step(uint64_t time_us) {             /* called by a timer every 5 us, 
   starts the firmware `exec` it.
 - How to get a timer and the emulated drivers in the firmware is in the documentation of the RTOS.
 
+**A firmware that sleeps most of the time** needs no exchange at a fixed period, which would cost time points of ngspice
+while nothing happens. It can send a request with its time each time it uses the hardware, so that a sleep of an hour is
+one request. The answer, such as a code of the ADC, is known only when the circuit has come to that time:
+`receive` takes the request, and `send` answers it later (`exchange` is the two at once). With `AsyncFirmware` (section
+2), its future waits in between, and the pins, the chips on the buses and the power modes (section 6) work as they are:
+
+```rust
+/* struct request { uint64_t time_us; uint8_t asleep, led, unused[6]; }; the answer is the uint16_t of the ADC */
+let mut mcu = AsyncFirmware::new(&board, || {      // a power-on: a new process
+    let (board, power, mut delay) = (board.clone(), power.clone(), board.delay());
+    let (mut led, mut adc) = (led.clone(), adc.clone());
+    let mut program = Command::new("./firmware");
+    let mut process = FirmwareProcess::start(&mut program, Duration::from_secs(10)).unwrap();
+    async move {
+        loop {
+            let mut request = [0; 16];
+            process.receive(&mut request).unwrap();
+            let time_us = u64::from_ne_bytes(request[..8].try_into().unwrap());
+            let now_us = (board.time() * 1e6).round() as u64;
+            let left_us = time_us.checked_sub(now_us).expect("a request in the past");
+            let wait = delay.delay_us(left_us.try_into().unwrap());
+            match request[8] {
+                0 => wait.await,
+                _ => power.during(Mode::DeepSleep, wait).await,
+            }
+            led.set_state((request[9] != 0).into()).unwrap();
+            process.send(&adc.read().to_ne_bytes()).unwrap();
+        }
+    }
+});
+```
+
+The firmware calls the same `link_exchange`, with the time of its clock at the call, whether it has slept since the last
+request (not at the start, where no time has passed), and its outputs from then on.
+
+| | Take it for |
+|---|---|
+| `exchange` at a fixed period | a control loop, or a firmware that reacts to the circuit at any time |
+| `receive`, then `send` at the time of the request | a firmware that sleeps, and wakes up by its own clock |
+
+- **The firmware does not see the circuit between two requests.** An interrupt from a pin that wakes it needs an
+  exchange at a fixed period: how late it is seen is then one period.
+- **Round the time of the simulation to the unit of the firmware**, as above: it may be off by a rounding error, also to
+  just after the request. A request that is still in the past is a mistake in the clock of the firmware.
+- **The time that work takes belongs in the firmware** (a `k_sleep` or `k_busy_wait` for a conversion), with a request
+  at its end. If the test waits longer than until the time of the request, the next one may be in the past.
+- The simulation stands still while `receive` waits, which has the timeout of the start. From then until `send` there
+  is no timeout, as the firmware waits for the simulation.
+- **The order is checked**: a `receive` before the last request is answered, and a `send` without a request, are
+  errors. A firmware that has ended or sent more in the meantime is an error of `send`.
+
 **With Zephyr** (`native_sim`), the firmware is compiled without the headers of the computer, and has no sockets of
 the computer. Add `link_host.c` to the part that is compiled for the computer, and `link.c` to the firmware as usual:
 

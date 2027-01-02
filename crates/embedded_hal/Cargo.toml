@@ -59,6 +59,10 @@ name = "blocking"
 required-features = ["blocking"]
 
 [[test]]
+name = "firmware_process"
+required-features = ["async"]
+
+[[test]]
 name = "power_modes"
 required-features = ["async"]
 
