@@ -231,6 +231,12 @@ the rules match `SPICE_GENERATOR_SOURCE::ItemLine` and `SIM_MODEL_SOURCE::doSetP
   A leading `*` or `+` only matters at the start of a line, so `+5V` and `*a` work as nodes.
   `#` `:` `@` `.` `!` `&` `|` `\` `?` and a `$` inside a name also work.
   Hierarchical names with `/` and `-` (`/amp/in`, `Net-_U1-+_`) work as element nodes.
+- Characters in the name of an element, found with the name of a resistor (ngspice 44.2):
+  - `"` `'` `)` `,` `=` — ngspice stops with an error. `;` starts a comment: the part is left out with a warning.
+    `to_spice` rejects these.
+  - `$` `%` `&` `(` `*` `+` `-` `<` `>` `[` `]` `^` `` ` `` `|` `~` and non-ASCII characters work, but not for a
+    parameter of the element (`@R$1[i]`), which is an error or has no result. They are not rejected.
+  - `!` `.` `:` `@` `\` `_` `}` work in both.
 - Words that ngspice 44.2 misreads in a node name: with `B1 o 0 V=V(/x/limit)`, `limit` is read as the
   function, as are `gauss`, `agauss`, `unif` and `aunif`. ngspice prints
   `ERROR: Incomplete function limit` and goes on, or stops with a syntax error (or crashes) if more

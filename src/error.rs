@@ -455,6 +455,13 @@ pub enum CircuitErrorKind {
         /// Why it cannot be a SPICE node name.
         reason: String,
     },
+    /// The name of an element, made from the reference of its part, cannot be used in SPICE.
+    InvalidSpiceElementName {
+        /// The element name.
+        name: String,
+        /// Why ngspice cannot read it.
+        reason: String,
+    },
     /// Two nets get the same SPICE node name (SPICE names are case-insensitive).
     SpiceNodeCollision {
         /// Name of one of the nets.
@@ -750,6 +757,10 @@ impl fmt::Display for CircuitErrorKind {
             CircuitErrorKind::InvalidSpiceNodeName { name, reason } => {
                 write!(f, "net {name:?} cannot be a SPICE node: {reason}")
             }
+            CircuitErrorKind::InvalidSpiceElementName { name, reason } => write!(
+                f,
+                "{name:?} cannot be the name of a SPICE element: {reason}; give the part another reference prefix"
+            ),
             CircuitErrorKind::SpiceNodeCollision { name, other, node } => write!(
                 f,
                 "nets {name:?} and {other:?} would be merged into SPICE node {node:?} (SPICE names are case-insensitive)"
@@ -758,11 +769,12 @@ impl fmt::Display for CircuitErrorKind {
                 f,
                 "the simulation alias {alias:?} of net {net:?} also names net {other:?}"
             ),
-            // Only the names of boards are changed to characters that ngspice reads.
+            // Equal if the device letter is added to one reference (`SW1` and `RSW1`), or if the names of
+            // boards differ only in characters that are changed to ones that ngspice reads.
             CircuitErrorKind::SpiceElementCollision { name, other } if name == other => {
                 write!(
                     f,
-                    "two SPICE elements are named {name:?}; give the boards names that differ in their ASCII letters and digits"
+                    "two SPICE elements are named {name:?}; give the parts other reference prefixes, or the boards names that differ in their ASCII letters and digits"
                 )
             }
             CircuitErrorKind::SpiceElementCollision { name, other } => {

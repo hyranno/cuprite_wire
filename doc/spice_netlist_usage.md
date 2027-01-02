@@ -843,9 +843,10 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `InvalidSpiceModel` | the model of such a library cannot be used: it is not defined, a port has no pin, a file it includes is missing, ngspice cannot read it, a file of an `ExternalLibrary` is not the one declared, or an IBIS model cannot drive the levels given |
 | `GndPortNotGrounded` | a pin is on a port named `GND` (any case) of its `.subckt`, but its net is not the ground. ngspice reads `GND` as the ground even as a port, so the model would ignore the net. Rename the port in the model (`REF`), or make the net the ground with `SpiceOptions::ground_net`. An included library is checked for the parts of the macros and the elements of `from_library`, or with `SpiceElement::with_declared_ports`. For the subcircuits a model uses, it is the warning `InnerGndPort` |
 | `InvalidSpiceNodeName` | a node name ngspice cannot read: non-ASCII characters (ngspice replaces them, which can merge nets), `= { } ' " ;`, or a leading `$` |
+| `InvalidSpiceElementName` | the name of an element, made from the reference of its part, has a character ngspice cannot read: `" ' ) , ; =`. Give the part another reference prefix (`PartExt::with_ref_prefix`) |
 | `SpiceNodeCollision` | two nets give the same node name ignoring case (ngspice would merge them silently), e.g. `/A` and `/a`, or `GND` and `0` (nets added by `SpiceOptions::ground_net` are not checked) |
 | `SimAliasCollision` | a simulation alias (`sim_alias`) is the name or an alias of another net |
-| `SpiceElementCollision` | two element names differ only in case, or are equal as the names of two [boards](boards.md#1-boards) differ only in characters written as `_` |
+| `SpiceElementCollision` | two element names differ only in case, or are equal: the device letter is added to a reference that does not start with it (`SW1` and `RSW1` of two resistors), or the names of two [boards](boards.md#1-boards) differ only in characters written as `_` |
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element. Not checked while a part has an error that leaves its elements out, as it may be the one on the ground |
 
