@@ -41,7 +41,7 @@ fn connect(variable: &str) -> TcpStream {
 fn firmware() {
     let Ok(role) = env::var(ROLE) else { return };
     let role = role.as_str();
-    let _witness = env::var_os(WITNESS).map(|_| connect(WITNESS));
+    let mut witness = env::var_os(WITNESS).map(|_| connect(WITNESS));
     match role {
         "ends at once" => std::process::exit(3),
         "does not connect" => sleep(Duration::from_secs(60)),
@@ -73,6 +73,20 @@ fn firmware() {
                 }
                 _ => {}
             }
+        }
+        if let (0, "ends later" | "sends more later") = (time, role) {
+            let witness = witness.as_mut().unwrap();
+            link.write_all(&outputs).unwrap();
+            // The test has received the outputs.
+            witness.read_exact(&mut [0]).unwrap();
+            if role == "ends later" {
+                drop(link);
+                std::process::exit(3);
+            }
+            link.write_all(&[0]).unwrap();
+            witness.write_all(&[0]).unwrap();
+            sleep(Duration::from_secs(60));
+            return;
         }
         // The test has killed this process, or is about to.
         if link.write_all(&outputs).is_err() || link.read_exact(&mut adc).is_err() {
@@ -292,6 +306,58 @@ fn test_sends_more() {
         matches!(error, FirmwareProcessError::TooLong { expected: 10, .. }),
         "{error:?}"
     );
+}
+
+/// The two halves of an exchange, in this order only.
+#[test]
+fn test_receive_and_send() {
+    let mut process = FirmwareProcess::start(&mut command("runs"), LONG).unwrap();
+    let mut outputs = [0; OUTPUTS];
+    for period in 0..3 {
+        let error = process.send(&[0; 2]).unwrap_err();
+        assert!(
+            matches!(error, FirmwareProcessError::NothingToAnswer),
+            "{error:?}"
+        );
+        process.receive(&mut outputs).unwrap();
+        let time = u64::from_ne_bytes(outputs[..8].try_into().unwrap());
+        assert_eq!(time, period * 2 * PERIOD);
+        for error in [
+            process.receive(&mut outputs).unwrap_err(),
+            process.exchange(&mut outputs, &[0; 2]).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, FirmwareProcessError::NotAnswered),
+                "{error:?}"
+            );
+        }
+        // These mistakes have sent nothing, so the two are still in step.
+        process.send(&[0; 2]).unwrap();
+        process.exchange(&mut outputs, &[0; 2]).unwrap();
+    }
+}
+
+/// What the firmware does between its outputs and the answer is an error of the answer.
+#[test]
+fn test_changes_before_the_answer() {
+    for role in ["ends later", "sends more later"] {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        let mut process = FirmwareProcess::start(command(role).env(WITNESS, port), LONG).unwrap();
+        let (mut witness, _) = listener.accept().unwrap();
+        process.receive(&mut [0; OUTPUTS]).unwrap();
+        witness.write_all(&[0]).unwrap();
+        // Until the firmware has sent more or has ended.
+        let _ = witness.read(&mut [0]);
+        let error = process.send(&[0; 2]).unwrap_err();
+        match role {
+            "ends later" => assert!(matches!(error, FirmwareProcessError::Ended(_)), "{error:?}"),
+            _ => assert!(
+                matches!(error, FirmwareProcessError::TooLong { expected: 10, .. }),
+                "{error:?}"
+            ),
+        }
+    }
 }
 
 #[test]

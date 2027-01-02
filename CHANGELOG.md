@@ -30,6 +30,9 @@ break the API).
   new `SimulationError::Warnings`, with where the nodes are, or `error::DeniedWarnings`. `doc/verification.md`
   section 1.5.
 - `ErcReport::assert_allowances_used` fails a test if an ERC allowance excluded nothing. `doc/erc.md` section 4.
+- `cosim::FirmwareProcess::receive` and `send` are the two halves of `exchange`, to answer a request of the firmware at a
+  later time of the simulation: for a firmware that sleeps, and sends a request only when it uses the hardware.
+  `doc/firmware.md` section 7.
 
 ### Changed
 
