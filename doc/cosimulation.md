@@ -488,7 +488,9 @@ circuit, see "In a circuit of amperes" there.
 
 **Speed.** Every edge of an output adds time points. Simulating milliseconds of a fast PWM is
 quick (the example runs 3 ms with a 100 kHz PWM in a fraction of a second), but long stretches of
-firmware time are not: test the interval that matters, with the state the model starts from.
+firmware time are not: test the interval that matters, with the state the model starts from. The clock of an HDL
+design costs more than its outputs: see "The clock decides how long the simulation takes" in
+[section 6.1](#61-verilog-designs-verilator).
 
 ## 6. Digital models in shared libraries (XSPICE `d_cosim`)
 
@@ -563,6 +565,8 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   recorded with their size and modification time, and a change to them rebuilds the design.
 - Relative paths (the sources, `shim_dir`, `cache_dir` and paths in the arguments) are resolved
   against the current directory.
+- A lint warning of Verilator stops the build, which a design written for other tools may run into (e.g.
+  `%Warning-WIDTHEXPAND`). Add the argument `-Wno-fatal`, or only the one of the warning (`-Wno-WIDTHEXPAND`).
 - A failed step returns `VerilatorError::Command` with the log, and keeps its build directory;
   other errors remove it.
 - Ports are taken in the order of their declaration; a port of several bits gives a pin per bit,
@@ -572,7 +576,65 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   ports whose pins are not valid pin names of the part (`gnd`, `ref`, or a scalar `q_0` next to a
   bus `q`) are not supported (`VerilatorError::Ports`).
 - Verilator is cycle-based: the design advances on input changes (the shim uses `After_input`),
-  so it needs a clock or other inputs to do anything. Delays (`#10`) need `--timing`, which this
-  build does not support.
+  so it needs a clock or other inputs to do anything (see below for what a fast clock costs). Delays (`#10`)
+  need `--timing`, which this build does not support.
 - Icarus Verilog is not supported
   ([`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md#69-verilog-in-d_cosim) section 6.9).
+
+**The clock decides how long the simulation takes.** Each of its edges makes time points for the whole circuit, also
+while nothing else happens. For example, 420 us of a shift register with 20 RC stages at each of its 8 outputs:
+
+| Clock | Time points | Time |
+|---|---|---|
+| 4 MHz, `Waveform::Pulse` | 66000 | 1.4 s |
+| 8 MHz, `Waveform::Pulse` | 129000 | 2.7 s |
+| 16 MHz, `Waveform::Pulse` | 243000 | 5.3 s |
+| 16 MHz, `DigitalSequence::pwm` | 430000 | 14 s |
+| 16 MHz, only near the changes of the inputs (1 below) | 27000 | 0.5 s |
+| none: the outputs of the design played into the circuit (2 below) | 500 | 0.01 s, after a run of 1.9 s for the design |
+
+Give a clock that runs all the time as an `IndependentSource` with a `Waveform::Pulse`. A `DigitalSequence` of many
+cycles is a list of points that ngspice searches from its start at each time point, so its time grows with the square of
+the length. A slower clock is the simplest way to save time, if the design allows it. Otherwise:
+
+1. **Run the clock only near the changes of the inputs**, if the design does nothing but react to them within a known
+   number of cycles:
+
+   ```rust
+   /// A clock that runs from each change of the inputs until `after` seconds later.
+   fn clock_near(inputs: &[&DigitalSequence], period: f64, after: f64) -> DigitalSequence {
+       let mut changes: Vec<f64> = inputs.iter().flat_map(|input| input.events()).map(|event| event.0).collect();
+       changes.sort_by(f64::total_cmp);
+       let mut clock = DigitalSequence::new(Level::Low);
+       let mut next = 0;
+       for change in changes {
+           let (first, end) = ((change / period) as usize, ((change + after) / period).ceil() as usize);
+           for cycle in first.max(next)..end {      // at the times of a clock that runs all the time
+               let rise = cycle as f64 * period;
+               clock.push(rise, Level::High);
+               clock.push(rise + period / 2.0, Level::Low);
+           }
+           next = next.max(end);
+       }
+       clock
+   }
+   ```
+
+   **Not for a design that counts time by itself** (a timer, a debouncer, a PWM, a timeout): its time stands still with
+   the clock, and the result is wrong without an error or a warning. Nor if an input comes from the circuit, as the
+   times of its changes are not known before the run. A synchronous reset needs edges while it is active: pass its
+   sequence too, with the change that activates it.
+2. **Run the design first, then the circuit without it**: `decode` the outputs of a run with the design and its
+   inputs only, and play them into the circuit with a `DigitalDriver` for each output.
+
+   ```rust
+   let gate = input.decode(result.scale(), result.get(&q0)?);          // the first run: q0 is the probe of an output
+   let driver = board.instantiate_part(DigitalDriver::new(cmos.clone(), gate));   // the second run
+   ```
+
+   One run of the design serves several runs of the circuit, such as corners. **Not if anything goes back from the
+   circuit to the design**, such as a comparator or a feedback signal: the design would not see it. The outputs
+   come later by about the time of an edge, and have their load only in the second run.
+
+Both can be combined. Compare the changes of the outputs with those of the plain way once, over a short interval: they
+have to be the same, within a period of the clock.

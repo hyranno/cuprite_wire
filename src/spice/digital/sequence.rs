@@ -119,6 +119,10 @@ impl DigitalSequence {
     /// Appends `cycles` periods of a PWM signal from `start`: `High` for `duty * period`, then
     /// `Low`. The sequence is `Low` at the end.
     ///
+    /// For a clock of thousands of cycles, take an
+    /// [`IndependentSource`](crate::spice::IndependentSource) with a [`Waveform::Pulse`] instead: a
+    /// sequence becomes a list of points, which ngspice searches from its start at each time point.
+    ///
     /// # Panics
     /// If `period` is not positive and finite, `duty` is not in `0..=1`, or `start` is negative,
     /// not finite, or before the last change.
