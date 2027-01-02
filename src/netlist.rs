@@ -1,6 +1,7 @@
 //! Format-independent netlist, the common input of the KiCad and SPICE exporters, and its
 //! [snapshots](snapshot).
 
+mod deny;
 pub mod snapshot;
 
 use std::{
@@ -26,6 +27,7 @@ use crate::{
     uncompared::Uncompared,
 };
 
+pub use deny::DenyOptions;
 pub use snapshot::{NetlistDiff, NetlistSnapshot};
 
 /// A resolved netlist. Components are grouped by subcircuit instance (in the order of their first

@@ -233,7 +233,8 @@ circuit.erc_allow(bus, ErcRule::PinToPin);   // outputs connected on purpose
 the net of the reported pin does. The
 rules about nets without part pins (`NoConnectDangling`, `VirtualPinDangling`, `LabelOnlyNet`)
 are allowed in the same way, by an `erc_allow` on that net. An allowed `LabelOnlyNet` or
-`MultipleNetNames` is left out of the ERC report only: `to_netlist` still logs it and keeps it in
+`MultipleNetNames` is left out of the ERC report, and `Netlist::deny_warnings` lets it pass
+([`circuits.md`](circuits.md#6-errors-and-warnings) section 6), but `to_netlist` still logs it and keeps it in
 `Netlist::warnings`.
 
 On a net with many pins, `erc_allow` also hides the mistakes made there later. `erc_allow_pin` allows a
