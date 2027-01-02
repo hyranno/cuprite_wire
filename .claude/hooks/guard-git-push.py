@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for Bash: stop git commands that do damage by accident.
+"""PreToolUse hook for Bash: stop git commands that do damage or skip a step by accident.
 
 Policy:
 - A force push is allowed only as `--force-with-lease ... --force-if-includes`.
@@ -15,6 +15,8 @@ Policy:
   repository root, which are not files of the project. Other repositories (e.g.
   a copy in $TMPDIR) are not restricted. Where the hook cannot tell the
   directory (`cd "$DIR"`), it allows the command.
+- Creating a branch `release-X.Y.Z` is denied until both reviews of the
+  `pre-release-review` skill are recorded for the commits since the last release.
 - Everything else, including commands this hook cannot parse, is passed
   through to the normal permission flow. This is a guard against accidents,
   not against deliberate evasion; it never asks.
@@ -28,6 +30,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 
 # A token of these characters ends a command. The lexer joins them (`&&` and a newline are one token).
@@ -49,6 +52,10 @@ COMMIT_WITH_ARG = {
 COMMIT_SHORT_WITH_ARG = "mFCct"
 COMMIT_SHORT_WITH_OPTIONAL_ARG = "uS"
 MAX_DEPTH = 5
+RELEASE_BRANCH_RE = re.compile(r"release-\d+\.\d+\.\d+\S*")
+# The options of git switch and git checkout that create a branch
+CREATE_BRANCH = {"-c", "-C", "--create", "--force-create", "-b", "-B"}
+REVIEW_RECORD = ".scratch.local/plan/release-review.json"
 SAFE_FORM = "git push --force-with-lease --force-if-includes ..."
 ADD_REASON = (
     "would stage the sandbox's placeholder devices at the repository root; name the changed files "
@@ -215,6 +222,51 @@ def check_add(args, cwd, project):
     return None
 
 
+def creates_release_branch(subcommand, args):
+    if subcommand == "branch":
+        names = args[:1]
+    else:
+        names = [b for a, b in zip(args, args[1:]) if a in CREATE_BRANCH]
+        names += [a.split("=", 1)[1] for a in args if a.startswith(("--create=", "--force-create="))]
+    return any(RELEASE_BRANCH_RE.fullmatch(name) for name in names)
+
+
+def check_release_branch(project):
+    """Return a deny reason if a review before the release is not recorded."""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", project, *args], capture_output=True, text=True, check=False)
+
+    try:
+        with open(os.path.join(project, REVIEW_RECORD), encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        record = None
+    if not isinstance(record, dict):
+        record = {}
+    tags = git("tag", "--list", "v*", "--sort=-version:refname").stdout.split()
+    missing = []
+    for half in ("code", "docs"):
+        entry = record.get(half)
+        commit = entry.get("commit") if isinstance(entry, dict) else None
+        known = (
+            isinstance(commit, str)
+            and re.fullmatch(r"[0-9a-f]{7,40}", commit)
+            and git("cat-file", "-e", commit + "^{commit}").returncode == 0
+        )
+        # A commit that is part of the last release was recorded for that release.
+        if not known or (tags and git("merge-base", "--is-ancestor", commit, tags[0]).returncode == 0):
+            missing.append(half)
+    if not missing:
+        return None
+    commands = " and ".join(f"`/pre-release-review {half}`" for half in missing)
+    return (
+        f"The review before the release is not recorded in {REVIEW_RECORD} since {tags[0] if tags else 'the start'}: "
+        f"{', '.join(missing)}. Stop the release and tell the user to run {commands}, each after `/clear`. "
+        "Only the user can decide to skip one (see \"Record\" in the pre-release-review skill)."
+    )
+
+
 def check_command(command, cwd, project, depth=0):
     if depth > MAX_DEPTH:
         return None
@@ -240,11 +292,18 @@ def check_command(command, cwd, project, depth=0):
                 reason = check_push(args)
             elif subcommand == "commit":
                 reason = check_commit(args)
-            elif subcommand == "add":
+            elif subcommand in ("add", "switch", "checkout", "branch"):
                 git_dir = cwd
                 for d in dirs:
                     git_dir = change_dir(git_dir, d)
-                reason = check_add(args, git_dir, project)
+                if subcommand == "add":
+                    reason = check_add(args, git_dir, project)
+                elif (
+                    git_dir is not None
+                    and os.path.commonpath([project, git_dir]) == project
+                    and creates_release_branch(subcommand, args)
+                ):
+                    reason = check_release_branch(project)
         elif i > 0 and (tokens[i - 1] == "eval" or re.fullmatch(r"-[a-z]*c", tokens[i - 1])):
             # `bash -c "git push ..."`, `eval '...'`
             reason = check_command(token, cwd, project, depth + 1)
