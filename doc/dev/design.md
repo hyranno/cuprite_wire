@@ -1239,6 +1239,8 @@ checks were considered and left out.
   ones, so that they can be reviewed, and so that ERC knows which allowances are used. The other warnings are
   accepted by a function of their kind and not by more marks: those about references have no net to
   mark, and as ERC rules they would fail boards that pass now. Unlike the texts of ngspice, the kinds are typed.
+  An `accept` that accepts nothing is an error by default, unlike an unused `erc_allow`: it belongs to the test
+  of one circuit, not to a subcircuit used in several places.
 - **Leaving out the parts without a model is an option of the test bench**
   (`SpiceOptions::exclude_unsupported`), as the parts cannot know which of them a test needs. It is
   not a warning, since the test asked for it, but `SpiceNetlist::excluded` lists the parts for the test

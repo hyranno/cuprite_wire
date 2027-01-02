@@ -688,4 +688,6 @@ let options = DenyOptions::default().accept(|kind| {
 });
 ```
 
-The warnings that pass stay in `Netlist::warnings`.
+An `accept` that accepts no warning is an error too, with its location: the warning is gone, or the condition
+is wrong. For options shared by several circuits, of which only some have the warning, `with_unused_accepts(true)`
+allows it. The warnings that pass stay in `Netlist::warnings`.

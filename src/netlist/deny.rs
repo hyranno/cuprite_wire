@@ -1,14 +1,20 @@
 //! Failing on the warnings of a [`Netlist`].
 
-use std::{fmt, sync::Arc};
+use std::{fmt, panic::Location, sync::Arc};
 
 use super::Netlist;
 use crate::{
     erc::{ErcSettings, Severity},
     error::{CircuitWarning, CircuitWarningKind, DeniedWarnings},
+    trace::Loc,
 };
 
-type Accept = Arc<dyn Fn(&CircuitWarningKind) -> bool + Send + Sync>;
+/// A function given to [`DenyOptions::accept`].
+#[derive(Clone)]
+struct Accept {
+    accepts: Arc<dyn Fn(&CircuitWarningKind) -> bool + Send + Sync>,
+    loc: Loc,
+}
 
 /// Which warnings [`Netlist::deny_warnings`] lets pass. The default: those that the circuit allows with
 /// [`CircuitBuilder::erc_allow`](crate::circuit::CircuitBuilder::erc_allow).
@@ -26,6 +32,7 @@ pub struct DenyOptions {
     erc_settings: ErcSettings,
     erc_allowances: bool,
     accept: Vec<Accept>,
+    unused_accepts: bool,
 }
 
 impl Default for DenyOptions {
@@ -34,6 +41,7 @@ impl Default for DenyOptions {
             erc_settings: ErcSettings::default(),
             erc_allowances: true,
             accept: Vec::new(),
+            unused_accepts: false,
         }
     }
 }
@@ -62,11 +70,26 @@ impl DenyOptions {
     /// It is for the warnings that are not about an ERC rule; prefer
     /// [`CircuitBuilder::erc_allow`](crate::circuit::CircuitBuilder::erc_allow) for the others, which ERC
     /// follows too. Compare the fields of the kind, so that a new warning of the same kind is not accepted.
+    ///
+    /// A function that accepts no warning is an error of [`Netlist::deny_warnings`]: it is wrong or not
+    /// needed any more. See [`with_unused_accepts`](Self::with_unused_accepts) for options shared by several
+    /// circuits.
+    #[track_caller]
     pub fn accept(
         mut self,
         accept: impl Fn(&CircuitWarningKind) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.accept.push(Arc::new(accept));
+        self.accept.push(Accept {
+            accepts: Arc::new(accept),
+            loc: Location::caller(),
+        });
+        self
+    }
+
+    /// Whether a function given to [`accept`](Self::accept) may accept no warning; by default it may not.
+    /// `true` is for options shared by several circuits, of which only some have the warning.
+    pub fn with_unused_accepts(mut self, allowed: bool) -> Self {
+        self.unused_accepts = allowed;
         self
     }
 
@@ -75,7 +98,23 @@ impl DenyOptions {
             self.erc_settings.severity(rule) == Severity::Ignore
                 || (self.erc_allowances && marks.iter().any(|mark| mark.allows(rule)))
         });
-        passes_erc || self.accept.iter().any(|accept| accept(&warning.kind))
+        passes_erc
+            || self
+                .accept
+                .iter()
+                .any(|accept| (accept.accepts)(&warning.kind))
+    }
+
+    /// Where the functions that accept none of `warnings` were given, unless they are allowed. One for a
+    /// warning that passes for another reason too is used.
+    fn denied_accepts(&self, warnings: &[CircuitWarning]) -> Vec<Loc> {
+        if self.unused_accepts {
+            return Vec::new();
+        }
+        (self.accept.iter())
+            .filter(|accept| !warnings.iter().any(|w| (accept.accepts)(&w.kind)))
+            .map(|accept| accept.loc)
+            .collect()
     }
 }
 
@@ -84,7 +123,11 @@ impl fmt::Debug for DenyOptions {
         f.debug_struct("DenyOptions")
             .field("erc_settings", &self.erc_settings)
             .field("erc_allowances", &self.erc_allowances)
-            .field("accept", &self.accept.len())
+            .field(
+                "accept",
+                &self.accept.iter().map(|a| a.loc).collect::<Vec<_>>(),
+            )
+            .field("unused_accepts", &self.unused_accepts)
             .finish()
     }
 }
@@ -96,17 +139,24 @@ impl Netlist {
     /// The warnings that pass stay in [`Netlist::warnings`], which may thus not be empty afterwards.
     ///
     /// # Errors
-    /// The warnings that do not pass, if there is any.
+    /// The warnings that do not pass and the unused [`accept`](DenyOptions::accept)s, if there is any.
     pub fn deny_warnings(
         self,
         options: &DenyOptions,
     ) -> Result<Self, DeniedWarnings<CircuitWarning>> {
-        let denied = (self.warnings.iter())
+        let warnings: Vec<_> = (self.warnings.iter())
             .filter(|warning| !options.passes(&self, warning))
             .cloned()
             .collect();
-        DeniedWarnings::check(denied, |denied: &Vec<_>| denied)?;
-        Ok(self)
+        let unused_accepts = options.denied_accepts(&self.warnings);
+        if warnings.is_empty() && unused_accepts.is_empty() {
+            Ok(self)
+        } else {
+            Err(DeniedWarnings {
+                warnings,
+                unused_accepts,
+            })
+        }
     }
 }
 
@@ -194,6 +244,38 @@ mod tests {
         let options =
             accept_class().accept(|kind| matches!(kind, CircuitWarningKind::LabelOnlyNet { .. }));
         assert_eq!(denied(&netlist(&[]), &options), ["names"]);
+    }
+
+    #[test]
+    fn test_unused_accepts() {
+        let never = |_: &CircuitWarningKind| false;
+        let (options, line) = (accept_class().accept(never), line!());
+        let allowed = netlist(&BOTH);
+        let error = allowed.clone().deny_warnings(&options).unwrap_err();
+        assert_eq!(error.warnings, []);
+        let lines: Vec<_> = error.unused_accepts.iter().map(|loc| loc.line()).collect();
+        assert_eq!(lines, [line]);
+        let message = error.to_string();
+        assert!(
+            message.starts_with("this `accept` accepted no"),
+            "{message}"
+        );
+        assert!(message.ends_with(&error.unused_accepts[0].to_string()));
+
+        // With a denied warning, both are told.
+        let error = netlist(&BOTH[..1]).deny_warnings(&options).unwrap_err();
+        assert_eq!((error.warnings.len(), error.unused_accepts.len()), (1, 1));
+        let message = error.to_string();
+        assert!(message.starts_with("there are warnings"), "{message}");
+        assert!(message.contains("\nthis `accept` accepted no"), "{message}");
+
+        let shared = options.with_unused_accepts(true);
+        assert_eq!(denied(&allowed, &shared), [""; 0]);
+
+        // One for a warning that `erc_allow` lets pass is used.
+        let twice =
+            accept_class().accept(|kind| matches!(kind, CircuitWarningKind::LabelOnlyNet { .. }));
+        assert!(allowed.deny_warnings(&twice).is_ok());
     }
 
     #[test]

@@ -1214,8 +1214,12 @@ impl fmt::Display for CircuitWarning {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeniedWarnings<W> {
-    /// The warnings, at least one.
+    /// The warnings. Empty only if there are `unused_accepts`.
     pub warnings: Vec<W>,
+    /// Where [`DenyOptions::accept`](crate::netlist::DenyOptions::accept) was called with a function that
+    /// accepted no warning, for [`Netlist::deny_warnings`](crate::netlist::Netlist::deny_warnings); empty
+    /// for the others.
+    pub unused_accepts: Vec<Loc>,
 }
 
 impl<W: Clone> DeniedWarnings<W> {
@@ -1225,16 +1229,30 @@ impl<W: Clone> DeniedWarnings<W> {
             [] => Ok(value),
             warnings => Err(DeniedWarnings {
                 warnings: warnings.to_vec(),
+                unused_accepts: Vec::new(),
             }),
         }
     }
 }
 
 impl<W: fmt::Display> fmt::Display for DeniedWarnings<W> {
-    /// A line telling that the warnings are denied, then the warnings, one per line.
+    /// A line telling that the warnings are denied, then the warnings, one per line, then the unused
+    /// `accept`s.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "there are warnings, which are denied here:")?;
-        write_lines(f, &self.warnings)
+        if !self.warnings.is_empty() {
+            writeln!(f, "there are warnings, which are denied here:")?;
+            write_lines(f, &self.warnings)?;
+        }
+        for (i, loc) in self.unused_accepts.iter().enumerate() {
+            if i > 0 || !self.warnings.is_empty() {
+                writeln!(f)?;
+            }
+            write!(
+                f,
+                "this `accept` accepted no warning, remove or correct it:\n  at {loc}"
+            )?;
+        }
+        Ok(())
     }
 }
 
