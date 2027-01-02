@@ -12,6 +12,14 @@ All crates of the workspace are released together with the same version. Pushing
 The release is one PR on a topic branch (`release-X.Y.Z`). Claude pushes the branch and opens
 the PR; the user merges it and pushes the tag.
 
+## Before the checklist
+
+Create the branch first (`git switch -c release-X.Y.Z`; rename it if step 1 changes the version).
+A hook denies it while a review of the `pre-release-review` skill is missing: stop and tell the user.
+Then look at what was merged after the reviews, `git log --oneline <commit>..main` for both commits in
+`.scratch.local/plan/release-review.json`, and ask the user if any of it needs a review. The pull
+requests of the `docs` review itself do not.
+
 ## Checklist
 
 1. **Review `[Unreleased]` in `CHANGELOG.md`.** Read it through. Compare the public API with the
