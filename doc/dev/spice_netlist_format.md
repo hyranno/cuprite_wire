@@ -815,6 +815,18 @@ Verified with ngspice 44.2:
   runs and chatters at the threshold: a fuse model carried 98 A until the end instead of opening. With a
   hysteresis, or a resistance that rises within 1 ms, it opened in every run. The test `melting_fuse` has
   the latter.
+- A long `PWL` takes time that grows with the square of its length: `VSRCload` and `VSRCaccept` (`vsrcload.c`,
+  `vsrcacct.c`) search its points from the first one at each call. The time points are those of a `PULSE` with the same
+  edges. A clock of 16 MHz with edges of 2 ns at 6 RC stages, `tran 1u <stop> 0 1u`:
+
+  | stop | time points | `PULSE` | `PWL` |
+  |---|---|---|---|
+  | 75 us | 37176 | 0.10 s | 0.25 s |
+  | 150 us | 74376 | 0.18 s | 0.47 s |
+  | 300 us | 148776 | 0.28 s | 1.7 s |
+  | 600 us | 297576 | 0.55 s | 5.5 s |
+
+  After its last point a `PWL` costs nothing, so its changes near the start of a long run are cheap.
 
 ## 7. Minimal form
 
