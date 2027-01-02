@@ -16,7 +16,8 @@ use crate::{
     circuit::{BuiltCircuit, NodeOwners},
     erc::{NodeMark, PinAllowance},
     error::{
-        CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind, warn,
+        CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, CircuitWarningKind,
+        DeniedWarnings, warn,
     },
     kicad::{KicadPartInfo, PinInfoProblem, unit_letters},
     naming::{HierPath, NetLabel, NodeLabel, escape_name, natural_cmp},
@@ -48,6 +49,21 @@ pub struct Netlist {
     pub(crate) boards: Vec<(String, Trace)>,
     /// Which [`Node`](crate::circuit::Node)s are those of the circuit, for [`Net::circuit_nodes`].
     pub(crate) node_owners: Arc<NodeOwners>,
+}
+
+impl Netlist {
+    /// The netlist itself if it has no [`warnings`](Netlist::warnings).
+    ///
+    /// ERC reports the nets with several names and the labels on nets without part pins too, and
+    /// leaves out those that are allowed
+    /// ([`CircuitBuilder::erc_allow`](crate::circuit::CircuitBuilder::erc_allow)). This does not: an
+    /// allowed one is still a warning.
+    ///
+    /// # Errors
+    /// All the warnings, if there is any.
+    pub fn deny_warnings(self) -> Result<Self, DeniedWarnings<CircuitWarning>> {
+        DeniedWarnings::check(self, |netlist| &netlist.warnings)
+    }
 }
 
 /// A part instance in a [`Netlist`].
@@ -1129,6 +1145,11 @@ mod tests {
             ]
         );
         assert_eq!(netlist.warnings[0].notes.len(), 1);
+        let warnings = netlist.warnings.clone();
+        assert_eq!(
+            netlist.clone().deny_warnings().unwrap_err().warnings,
+            warnings
+        );
 
         // Every net lists all its names, with the path of the instance each label is in.
         let names: Vec<_> = netlist.nets.iter().map(Net::label_names).collect();

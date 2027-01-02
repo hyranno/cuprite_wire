@@ -613,9 +613,24 @@ impl BenchResult {
 
     /// The warnings the models gave ([`DeviceIo::warn`](super::DeviceIo::warn)), in order, as in
     /// [`Simulation::warnings`](crate::spice::Simulation::warnings). A test of a run that should
-    /// have none can `assert!(result.warnings().is_empty(), "{:?}", result.warnings())`.
+    /// have none can use [`BenchResult::deny_warnings`].
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The result itself if the run gave no [`warnings`](BenchResult::warnings), as
+    /// [`Simulation::deny_warnings`](crate::spice::Simulation::deny_warnings).
+    ///
+    /// # Errors
+    /// [`SimulationError::Warnings`] with all the warnings, if there is any.
+    pub fn deny_warnings(self) -> Result<Self, SimulationError> {
+        if self.warnings.is_empty() {
+            return Ok(self);
+        }
+        Err(SimulationError::Warnings {
+            warnings: self.warnings,
+            nodes: Vec::new(),
+        })
     }
 
     /// The voltage of a pin over the run, to measure. It is linear between the time points: a

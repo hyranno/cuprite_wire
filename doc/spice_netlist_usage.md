@@ -849,8 +849,9 @@ Besides the errors of `to_netlist` ([`circuits.md`](circuits.md#6-errors-and-war
 | `SpiceModelConflict` | two parts define an inline model with the same name differently |
 | `GroundMissing` | no net named `GND` or `0` (or added by `SpiceOptions::ground_net`) is used by an element. Not checked while a part has an error that leaves its elements out, as it may be the one on the ground |
 
-The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`, so that a test
-can check that there are none: `assert!(spice.warnings().is_empty())`.
+The warnings of the conversion are logged and returned by `SpiceNetlist::warnings()`.
+`deny_warnings` makes them an error (`DeniedWarnings`), for a test bench that should have none:
+`let spice = netlist.to_spice()?.deny_warnings()?;`.
 
 | Warning (`CircuitWarningKind`) | Cause |
 |---|---|
@@ -929,12 +930,12 @@ may report a plausible-looking result instead of failing. ERC ([`erc.md`](erc.md
 section 3) catches unconnected pins and nets that connect only capacitors (`NoDcPath`), but not every missing DC
 path, such as one inside a model. ngspice prints a warning for it (`Warning: singular
 matrix: check node /mid`). `Simulation::warnings()` returns the warnings of the run, and they are
-logged at the `warn` level of the `log` crate, once per run. Check them in every test:
-[`verification.md`](verification.md#15-warnings-of-a-run) section 1.5 shows how, also if one of them
-is to be allowed.
+logged at the `warn` level of the `log` crate, once per run. Make them an error in every test,
+`deck.run()?.deny_warnings()?`: [`verification.md`](verification.md#15-warnings-of-a-run) section 1.5 tells more,
+also how to allow one of them.
 
-`Simulation::warning_nodes()` tells where the nodes in the warnings are, which is also logged: the net with the
-parts on it, or the part whose model has the node.
+`Simulation::warning_nodes()` tells where the nodes in the warnings are, which is also logged
+and in the error of `deny_warnings`: the net with the parts on it, or the part whose model has the node.
 
 ```text
 the node "net-_c25-pad2_" is the net "Net-(C25-Pad2)": pin 2 of C25 (/power/loop/c1), pin 1 of C26 (/power/loop/c2)

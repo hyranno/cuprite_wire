@@ -491,12 +491,29 @@ fn warnings_of_floating_nodes(simulator: &dyn Simulator) {
             1,
             "{warnings:?}"
         );
+        let (warnings, nodes) = (warnings.to_vec(), sim.warning_nodes().to_vec());
+        assert!(!nodes.is_empty());
+        let error = sim.deny_warnings().unwrap_err();
+        assert!(!error.is_convergence());
+        let message = error.to_string();
+        for part in (warnings.iter().cloned()).chain(nodes.iter().map(ToString::to_string)) {
+            assert!(message.contains(&part), "{message}");
+        }
+        let SimulationError::Warnings {
+            warnings: denied,
+            nodes: denied_nodes,
+        } = error
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!((denied, denied_nodes), (warnings, nodes));
     }
 
     let deck = deck_of(&rc_filter_bench(IndependentSource::voltage(1.0)));
     let op = Op::new().probe(&deck.voltage("/OUT").unwrap());
     let sim = simulator.run(&deck.analysis(&op)).unwrap();
     assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+    sim.deny_warnings().unwrap().result(&op).unwrap();
 }
 
 /// ngspice ignores a `.ic` directive on an unknown node, with a warning.

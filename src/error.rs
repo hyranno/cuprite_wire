@@ -1207,6 +1207,39 @@ impl fmt::Display for CircuitWarning {
     }
 }
 
+/// The warnings of a result that was to have none: the error of
+/// [`Netlist::deny_warnings`](crate::netlist::Netlist::deny_warnings),
+/// [`SpiceNetlist::deny_warnings`](crate::spice::SpiceNetlist::deny_warnings) and
+/// [`KicadBom::deny_warnings`](crate::kicad::KicadBom::deny_warnings).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeniedWarnings<W> {
+    /// The warnings, at least one.
+    pub warnings: Vec<W>,
+}
+
+impl<W: Clone> DeniedWarnings<W> {
+    /// `Ok(value)` if there are no `warnings`.
+    pub(crate) fn check<T>(value: T, warnings: impl Fn(&T) -> &[W]) -> Result<T, Self> {
+        match warnings(&value) {
+            [] => Ok(value),
+            warnings => Err(DeniedWarnings {
+                warnings: warnings.to_vec(),
+            }),
+        }
+    }
+}
+
+impl<W: fmt::Display> fmt::Display for DeniedWarnings<W> {
+    /// A line telling that the warnings are denied, then the warnings, one per line.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "there are warnings, which are denied here:")?;
+        write_lines(f, &self.warnings)
+    }
+}
+
+impl<W: fmt::Debug + fmt::Display> std::error::Error for DeniedWarnings<W> {}
+
 /// Reports a warning through the `log` crate. All warnings go through this function.
 pub(crate) fn warn(warning: &CircuitWarning) {
     log::warn!("{warning}");

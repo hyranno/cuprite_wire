@@ -42,6 +42,15 @@ fn test_floating_pins_of_unplaced_units() {
         ),
         "{warnings:?}"
     );
+    let denied = spice.clone().deny_warnings().unwrap_err();
+    assert_eq!(denied.warnings, spice.warnings());
+    assert_eq!(
+        denied.to_string(),
+        format!(
+            "there are warnings, which are denied here:\n{}",
+            warnings[0]
+        )
+    );
     // The pins are still written: the model has them.
     assert!(spice.to_string().contains("XU1 "), "{spice}");
 
@@ -51,6 +60,7 @@ fn test_floating_pins_of_unplaced_units() {
     circuit.label(u["4"], NetLabel::global("GND"));
     let spice = circuit.build(&()).to_netlist().unwrap().to_spice().unwrap();
     assert_eq!(spice.warnings(), []);
+    assert_eq!(spice.clone().deny_warnings(), Ok(spice));
 }
 
 /// The warnings of the SPICE netlist of `part` (a two-terminal part) from `IN` to `GND`.

@@ -173,7 +173,7 @@ it. The `Sim.*` fields are not compared, as they do not tell which part to buy; 
 footprint, symbol, datasheet and description if you leave out their columns. In a test:
 
 ```rust
-assert!(bom.warnings().is_empty(), "{:?}", bom.warnings());
+let bom = netlist.bom(&options).deny_warnings()?;
 ```
 
 In tests, check the rows by their structure rather than by the CSV text: `bom.rows()` gives each

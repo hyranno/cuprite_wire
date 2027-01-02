@@ -315,6 +315,7 @@ let out = result.signal("dac", Dac::OUT);               // a `measure::Signal`
   as an `Rc<RefCell<_>>`, which is a model too (give a clone to `with`). An output changed at the
   last point is not seen in the result, which ends there.
 - `result.warnings()` has the warnings of the models (`io.warn`, section 2), as `Simulation` does, and
+  `result.deny_warnings()?` makes them an error;
   the error of a run that fails has them in its message.
 
 It needs the `shared-ngspice` feature, as the rest of `spice::cosim`, but not the shared library.

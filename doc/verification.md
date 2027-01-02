@@ -49,8 +49,7 @@ use cuprite_wire::spice::{
 let deck = bench.deck();
 let (input, out) = (deck.voltage("/IN")?, deck.voltage("/OUT")?);
 let tran = Tran::new(1e-6, 5e-3).probes([input.clone(), out.clone()]);
-let sim = deck.analysis(&tran).run()?;
-assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+let sim = deck.analysis(&tran).run()?.deny_warnings()?;
 let result = sim.result(&tran)?;
 
 let out = result.signal(&out)?;
@@ -168,17 +167,14 @@ repeated on the same result with other windows without running ngspice again
 ### 1.5 Warnings of a run
 
 `Simulation::warnings()` returns the warnings of ngspice in a run, such as `singular matrix` for a node without
-a DC path to ground, whose operating point is then arbitrary. Check them in every test, best in the
-function of the test bench that runs the decks (`bench::run` of `sensor_frontend`). The examples below
-leave the check out.
+a DC path to ground, whose operating point is then arbitrary. `deny_warnings` makes them an error
+(`SimulationError::Warnings`), with all of them and where their nodes are in the circuit. Use it in every
+test, best in the function of the test bench that runs the decks (`bench::run` of `sensor_frontend`). The
+examples below leave it out.
 
 ```rust
-let sim = deck.run()?;
-assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+let sim = deck.run()?.deny_warnings()?;
 ```
-
-The log also has where the nodes in the warnings are in the circuit; add `sim.warning_nodes()` to the message to
-have it in the failure of the test.
 
 If a warning comes from a model you cannot change, allow that one, and say why. The texts differ
 between the versions of ngspice, so compare a part of them:
@@ -193,7 +189,8 @@ assert_eq!(unexpected, None);
 ```
 
 In a co-simulation, the warnings of the models follow those of ngspice, each with the device and the
-time: `the device "eeprom" at 1.2e-3 s: ...`. The same check finds them
+time: `the device "eeprom" at 1.2e-3 s: ...`. `deny_warnings` finds them too, and the
+result of a `DeviceBench` has it as well
 ([`cosimulation.md`](cosimulation.md#2-writing-a-model) section 2). A device with a supply pin also
 gives one if the voltage of the supply does not fit the levels of its outputs ([section
 2.4](cosimulation.md#24-the-current-from-the-supply)).
@@ -209,7 +206,8 @@ transient analysis ([section 2.4](#24-frequency-responses-without-an-ac-analysis
 right. If it is open anyway, allow the warning as above. A PSpice model with a `VSWITCH` or an
 `ISWITCH` is right in these analyses, and gives none.
 
-The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`
+The warnings of the conversion to SPICE are in `SpiceNetlist::warnings()`, which has a `deny_warnings` too:
+`netlist.to_spice()?.deny_warnings()?`
 ([`spice_netlist_usage.md`](spice_netlist_usage.md#42-errors-and-warnings-of-the-conversion) section 4.2).
 
 ## 2. Measuring frequency responses

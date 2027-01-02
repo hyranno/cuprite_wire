@@ -91,7 +91,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::bench::{Bench, SampleFailure, assert_near, assert_no_warnings, check_stage, run};
+    use crate::bench::{Bench, SampleFailure, assert_near, check_stage, run};
 
     #[test]
     fn erc() {
@@ -167,8 +167,7 @@ mod tests {
                 let out = deck.voltage(output)?;
                 let ac = Ac::decade(10, 100.0, 10e3).probe(&out);
                 let noise = Noise::decade(&out, &deck.source(&input)?, 10, 100.0, 10e3);
-                let sim = deck.analysis(&ac).analysis(&noise).run()?;
-                assert_no_warnings(&sim);
+                let sim = deck.analysis(&ac).analysis(&noise).run()?.deny_warnings()?;
                 let response = sim.result(&ac)?.response(&out)?;
                 let gain = response.gain_at(1e3).ok_or("1 kHz is outside the AC")?;
                 let density = sim.result(&noise)?.input_density_at(1e3);

@@ -120,6 +120,25 @@ impl ErcReport {
     pub fn assert_clean(&self) {
         assert!(self.is_clean(), "ERC found violations:\n{self}");
     }
+
+    /// Fails a test if an allowance excluded nothing ([`ErcReport::unused_allowances`]), so that it does
+    /// not stay when it is not needed any more. It does not look at the violations: use it after
+    /// [`ErcReport::assert_clean`].
+    ///
+    /// It is for the check of a whole board. In the check of a subcircuit alone, or of a board that
+    /// uses it, an allowance that only the other one needs is unused.
+    ///
+    /// # Panics
+    /// If there is any unused allowance, with all of them in the message.
+    #[track_caller]
+    pub fn assert_allowances_used(&self) {
+        if !self.unused_allowances.is_empty() {
+            let unused: Vec<String> = (self.unused_allowances.iter())
+                .map(ToString::to_string)
+                .collect();
+            panic!("ERC allowances excluded nothing:\n{}", unused.join("\n"));
+        }
+    }
 }
 
 impl fmt::Display for ErcReport {
