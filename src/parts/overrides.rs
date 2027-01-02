@@ -299,7 +299,8 @@ pub trait PartExt: IntoPart + Sized {
     /// ```
     ///
     /// It is the reference prefix of the part ([`Part::ref_prefix`], or that of
-    /// [`PartExt::with_ref_prefix`]) followed by a number; anything else is the error [`InvalidReference`](crate::error::CircuitErrorKind::InvalidReference) of
+    /// [`PartExt::with_ref_prefix`]) followed by a number; anything else is the error
+    /// [`InvalidReference`](crate::error::CircuitErrorKind::InvalidReference) of
     /// [`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist). On a board
     /// ([`CircuitBuilder::instantiate_board`](crate::circuit::CircuitBuilder::instantiate_board)), it
     /// is the reference on that board, without the name of the board.

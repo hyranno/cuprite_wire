@@ -910,8 +910,6 @@ mod tests {
         assert_eq!(triangle.value_at(4.5), None);
     }
 
-    /// A sine wave sampled at uneven steps: RMS, frequency and duty cycle do not depend on the
-    /// points.
     #[test]
     fn test_map() {
         let current = Signal::new(vec![0.0, 1.0, 1.0, 4.0], vec![2.0, 2.0, -1.0, -1.0]).unwrap();
@@ -928,6 +926,8 @@ mod tests {
         let _ = signal.map(f64::sqrt);
     }
 
+    /// A sine wave sampled at uneven steps: RMS, frequency and duty cycle do not depend on the
+    /// points.
     #[test]
     fn test_sine() {
         let f = 50.0;

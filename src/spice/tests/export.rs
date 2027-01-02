@@ -470,6 +470,53 @@ fn test_element_names_on_boards() {
     );
 }
 
+/// Element names made from the reference prefixes of two resistors, whose nets have labels.
+#[test]
+fn test_element_names_of_prefixes() {
+    use crate::parts::PartExt;
+    let spice = |prefixes: [&str; 2]| {
+        let mut circuit = CircuitBuilder::new();
+        for prefix in prefixes {
+            let r = circuit.instantiate_part(Resistor("1k").with_ref_prefix(prefix));
+            circuit.label(r["1"], NetLabel::global("GND"));
+            circuit.label(r["2"], NetLabel::global("A"));
+        }
+        circuit.build(&()).to_netlist().unwrap().to_spice()
+    };
+    for c in ['"', '\'', ')', ',', ';', '='] {
+        let error = spice(["R", &format!("R{c}")]).unwrap_err();
+        let [error] = &error.errors[..] else {
+            panic!("{error}");
+        };
+        let CircuitErrorKind::InvalidSpiceElementName { name, .. } = &error.kind else {
+            panic!("{error}");
+        };
+        assert_eq!(*name, format!("R{c}1"));
+        assert!(error.trace.innermost().is_some());
+        assert!(error.to_string().contains("another reference prefix"));
+    }
+    // ngspice simulates these.
+    for prefix in ["RS", "SW", "R$", "R%", "R.", "R:", "R_"] {
+        assert!(spice(["R", prefix]).is_ok(), "{prefix}");
+    }
+
+    // The letter of the device is added to `SW1`.
+    let errors = spice(["SW", "RSW"]).unwrap_err().errors;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].kind,
+        CircuitErrorKind::SpiceElementCollision {
+            name: "RSW1".into(),
+            other: "RSW1".into(),
+        }
+    );
+    let message = errors[0].to_string();
+    assert!(
+        message.contains("give the parts other reference prefixes"),
+        "{message}"
+    );
+}
+
 #[test]
 fn test_ground_is_required() {
     let mut circuit = CircuitBuilder::new();

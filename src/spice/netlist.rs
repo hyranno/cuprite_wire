@@ -961,11 +961,29 @@ fn problem_kind(problem: SpiceProblem, ref_name: String) -> CircuitErrorKind {
     }
 }
 
+/// Why ngspice 44.2 cannot read the element name `name`. Only the characters that fail in every circuit: with
+/// others (`$`, `%`, `&`), only a parameter of the element (`@R$1[i]`) cannot be read.
+fn check_element_name(name: &str) -> Option<String> {
+    name.chars()
+        .find(|c| matches!(c, '"' | '\'' | ')' | ',' | ';' | '='))
+        .map(|c| format!("ngspice cannot parse {c:?} in it"))
+}
+
+/// Reports the element names that ngspice cannot read, and those that are equal ignoring case.
 fn check_element_names<'a>(
     names: impl Iterator<Item = (&'a str, &'a Trace)>,
     errors: &mut Vec<CircuitError>,
 ) {
     let names: Vec<_> = names.collect();
+    for &(name, trace) in &names {
+        if let Some(reason) = check_element_name(name) {
+            let name = name.to_string();
+            errors.push(CircuitError::new(
+                CircuitErrorKind::InvalidSpiceElementName { name, reason },
+                trace.clone(),
+            ));
+        }
+    }
     for (i, first) in case_insensitive_duplicates(names.iter().map(|&(name, _)| name)) {
         let ((name, trace), (other, other_trace)) = (names[i], names[first]);
         errors.push(

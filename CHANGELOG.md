@@ -41,6 +41,14 @@ break the API).
 ### Changed
 
 - `kicad_part!` tells to give a `ref_prefix` if the `Reference` of the symbol is not a prefix (`#SYM`).
+- The error of two SPICE elements with the same name also tells to change the reference prefixes: `SW1` and `RSW1` of two
+  resistors are both `RSW1`. It was only about the names of boards.
+
+### Fixed
+
+- `to_spice` reports a reference with a character that ngspice cannot read in the name of an element (`" ' ) , ; =`), as
+  `CircuitErrorKind::InvalidSpiceElementName`. With `;`, ngspice left the part out with a warning, and the results were
+  wrong.
 
 ## [0.13.0] - 2027-01-01
 
