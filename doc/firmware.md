@@ -319,7 +319,7 @@ let test = async {
     driver.retries()
 };
 let (retries, result) = board.block_on(&bench, "mcu", 1.0, DeviceModels::new(), |_| {}, test)?;
-assert!(result.warnings().is_empty(), "{:?}", result.warnings());
+let result = result.deny_warnings()?;
 ```
 
 - A future that does not complete by the limit (1 s here) is an error, so the checks at its end cannot

@@ -62,10 +62,11 @@ impl Bench {
         (bench, input, ports.output)
     }
 
-    /// The SPICE netlist of the bench.
+    /// The SPICE netlist of the bench; panics if the conversion gives a warning.
     pub fn netlist(&self) -> SpiceNetlist {
         let netlist = self.circuit.build(&()).to_netlist().unwrap();
-        netlist.to_spice().unwrap()
+        let netlist = netlist.to_spice().unwrap();
+        netlist.deny_warnings().unwrap()
     }
 
     /// The deck of the bench, to add analyses to.
@@ -89,18 +90,13 @@ pub fn check_stage<G: SubcircuitGenerator<Options = (), Interface = StagePorts>>
         .assert_clean();
 }
 
-/// Runs `deck`; panics with the log on failure, and if ngspice gives a warning.
+/// Runs `deck`; panics with the log on failure, and if ngspice gives a warning: it goes on after one,
+/// with results that may be wrong.
 #[track_caller]
 pub fn run(deck: &SpiceDeck) -> Simulation {
-    let sim = deck.run().unwrap_or_else(|error| panic!("{error}\n{deck}"));
-    assert_no_warnings(&sim);
-    sim
-}
-
-/// Asserts that ngspice gave no warnings: it goes on after one, with results that may be wrong.
-#[track_caller]
-pub fn assert_no_warnings(sim: &Simulation) {
-    assert!(sim.warnings().is_empty(), "{:?}", sim.warnings());
+    (deck.run())
+        .and_then(Simulation::deny_warnings)
+        .unwrap_or_else(|error| panic!("{error}\n{deck}"))
 }
 
 /// Asserts that `actual` is within `tolerance` of `expected`.

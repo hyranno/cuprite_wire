@@ -72,7 +72,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::bench::{Bench, SampleFailure, assert_near, assert_no_warnings, check_stage, run};
+    use crate::bench::{Bench, SampleFailure, assert_near, check_stage, run};
 
     #[test]
     fn erc() {
@@ -119,8 +119,7 @@ mod tests {
         let cutoff = |deck: SpiceDeck| -> Result<f64, SampleFailure> {
             let out = deck.voltage(output)?;
             let ac = Ac::decade(50, 10.0, 10e3).probe(&out);
-            let sim = deck.analysis(&ac).run()?;
-            assert_no_warnings(&sim);
+            let sim = deck.analysis(&ac).run()?.deny_warnings()?;
             let response = sim.result(&ac)?.response(&out)?;
             let band = response.band(Reference::Lowest, 3.0);
             Ok(band.and_then(|band| band.high).ok_or("no -3 dB corner")?)

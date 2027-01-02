@@ -1063,6 +1063,19 @@ fn test_unused_allowances() {
     );
     let trace = &report.unused_allowances[0].trace;
     assert_eq!(trace.0[0].file(), file!());
+
+    let message = std::panic::catch_unwind(|| report.assert_allowances_used()).unwrap_err();
+    let message = message.downcast_ref::<String>().unwrap();
+    assert!(message.starts_with("ERC allowances excluded nothing:\n"));
+    for unused in unused(&report) {
+        assert!(message.contains(&unused), "{message}");
+    }
+    // Violations do not matter to it.
+    let mut c = CircuitBuilder::new();
+    c.instantiate_part(Resistor0603::new("1k"));
+    let report = erc(&c);
+    assert!(!report.is_clean());
+    report.assert_allowances_used();
 }
 
 #[test]

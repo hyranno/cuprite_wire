@@ -86,7 +86,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::bench::{Bench, SampleFailure, assert_near, assert_no_warnings, run};
+    use crate::bench::{Bench, SampleFailure, assert_near, run};
 
     #[test]
     fn erc() {
@@ -164,8 +164,7 @@ mod tests {
             .run(&netlist, |deck| {
                 let vref = deck.voltage(output)?;
                 let op = Op::new().probe(&vref);
-                let sim = deck.analysis(&op).run()?;
-                assert_no_warnings(&sim);
+                let sim = deck.analysis(&op).run()?.deny_warnings()?;
                 Ok::<_, SampleFailure>(sim.result(&op)?.get(&vref)?)
             })
             .unwrap_or_else(|error| panic!("{error}"));

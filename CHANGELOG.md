@@ -25,6 +25,11 @@ break the API).
   `PartExt::with_ref_prefix` gives one instance another reference prefix. `doc/circuits.md` sections 2.1 and 4.1.
 - `Netlist::subcircuit_paths` lists the subcircuits that `SchematicOptions::subcircuit` can draw.
   `doc/schematic.md` section 5.
+- `deny_warnings` of `Simulation`, `BenchResult`, `SpiceNetlist` and `KicadBom` returns the value itself
+  if it has no warnings, and an error with all of them otherwise: `deck.run()?.deny_warnings()?`. The error is the
+  new `SimulationError::Warnings`, with where the nodes are, or `error::DeniedWarnings`. `doc/verification.md`
+  section 1.5.
+- `ErcReport::assert_allowances_used` fails a test if an ERC allowance excluded nothing. `doc/erc.md` section 4.
 
 ### Changed
 

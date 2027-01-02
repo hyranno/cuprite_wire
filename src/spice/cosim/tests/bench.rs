@@ -437,6 +437,13 @@ fn test_warnings() {
     for _ in 0..2 {
         let result = bench.run(1e-6, models(&mut Warner), |_| {}).unwrap();
         assert_eq!(result.warnings(), WARNINGS);
+        assert_eq!(
+            result.deny_warnings().unwrap_err().to_string(),
+            format!(
+                "the run gave warnings, which are denied here:\n  {}",
+                WARNINGS.join("\n  ")
+            )
+        );
     }
     let error = reason(bench.run_until(1e-6, models(&mut Warner), |_| {}, || false));
     let end = format!("\nwarnings of the models:\n  {}", WARNINGS.join("\n  "));
@@ -459,6 +466,7 @@ fn test_warnings() {
     let bench = DeviceBench::new([CosimDevice::new("mcu")]);
     let result = bench.run(1e-6, models, |_| {}).unwrap();
     assert_eq!(result.warnings(), [""; 0]);
+    assert!(result.deny_warnings().is_ok());
 }
 
 /// Messages that differ at every point are kept up to a number.

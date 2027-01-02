@@ -936,6 +936,8 @@ fn test_model_warnings() {
     };
     let simulation = run(&["tran 10n 1u", "tran 10n 1u"]).unwrap();
     assert_eq!(simulation.warnings(), WARNINGS);
+    let denied = simulation.deny_warnings().unwrap_err().to_string();
+    assert!(denied.ends_with(&WARNINGS.join("\n  ")), "{denied}");
 
     // The second analysis cannot be co-simulated.
     let error = run(&["tran 10n 1u", "tran 10n 1u 0.5u"]).unwrap_err();

@@ -383,9 +383,9 @@ impl Simulation {
     ///
     /// ngspice goes on after a warning, and the results may be plausible but wrong: after
     /// `Warning: singular matrix:  check node x`, the node has no DC path to ground and its
-    /// operating point is arbitrary. A test of a circuit that should run without any can
-    /// `assert!(sim.warnings().is_empty(), "{:?}", sim.warnings())`. The texts of
-    /// ngspice differ between its versions, so do not compare them with whole lines.
+    /// operating point is arbitrary. A test of a circuit that should run without any can use
+    /// [`Simulation::deny_warnings`]. The texts of ngspice differ between its versions, so do not
+    /// compare them with whole lines.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
@@ -395,15 +395,35 @@ impl Simulation {
     /// node. The names of ngspice are in lowercase, and those of nets without a label
     /// (`net-_c25-pad2_`) do not tell the subcircuit.
     ///
-    /// They are logged with the warnings. In a test, print them too:
-    ///
-    /// ```no_run
-    /// # fn f(sim: cuprite_wire::spice::Simulation) {
-    /// assert!(sim.warnings().is_empty(), "{:#?} {:#?}", sim.warnings(), sim.warning_nodes());
-    /// # }
-    /// ```
+    /// They are logged with the warnings, and are in the error of [`Simulation::deny_warnings`].
     pub fn warning_nodes(&self) -> &[NodeLocation] {
         &self.warning_nodes
+    }
+
+    /// The simulation itself if the run gave no [`warnings`](Simulation::warnings), for a test of a
+    /// circuit that should run without any:
+    ///
+    /// ```no_run
+    /// # fn f(deck: cuprite_wire::spice::SpiceDeck) -> Result<(), cuprite_wire::spice::SimulationError> {
+    /// let sim = deck.run()?.deny_warnings()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Whether ngspice gives a warning can depend on its version. To allow one, look for the others in
+    /// [`Simulation::warnings`] instead.
+    ///
+    /// # Errors
+    /// [`SimulationError::Warnings`] with all the warnings and where their nodes are, if there is any.
+    /// The run directory is removed, unless the environment variable `CUPRITE_WIRE_KEEP_RUNS` keeps it.
+    pub fn deny_warnings(self) -> Result<Self, SimulationError> {
+        if self.warnings.is_empty() {
+            return Ok(self);
+        }
+        Err(SimulationError::Warnings {
+            warnings: self.warnings,
+            nodes: self.warning_nodes,
+        })
     }
 
     /// Adds the warnings of the models of a co-simulation.
@@ -656,6 +676,15 @@ pub enum SimulationError {
     /// The result of a typed analysis cannot be read: the deck did not have the analysis, the
     /// analysis has no probes, or it has no such probe.
     Analysis(String),
+    /// The run succeeded, but gave warnings, which [`Simulation::deny_warnings`] or
+    /// `BenchResult::deny_warnings` does not accept.
+    #[non_exhaustive]
+    Warnings {
+        /// The warnings ([`Simulation::warnings`]), at least one.
+        warnings: Vec<String>,
+        /// Where the nodes named in the warnings are in the circuit ([`Simulation::warning_nodes`]).
+        nodes: Vec<NodeLocation>,
+    },
     /// The ngspice shared library cannot be loaded or used.
     #[cfg(feature = "shared-ngspice")]
     SharedLibrary(String),
@@ -719,6 +748,16 @@ impl fmt::Display for SimulationError {
             }
             SimulationError::Table { file, reason } => write!(f, "cannot read {file}: {reason}"),
             SimulationError::Analysis(reason) => write!(f, "cannot read the result of {reason}"),
+            SimulationError::Warnings { warnings, nodes } => {
+                write!(f, "the run gave warnings, which are denied here:")?;
+                for warning in warnings {
+                    write!(f, "\n  {warning}")?;
+                }
+                for node in nodes {
+                    write!(f, "\n  {node}")?;
+                }
+                Ok(())
+            }
             #[cfg(feature = "shared-ngspice")]
             SimulationError::SharedLibrary(reason) => {
                 write!(f, "cannot use the ngspice shared library: {reason}")

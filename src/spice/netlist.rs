@@ -13,7 +13,7 @@ use cuprite_wire_kicad_lib::spice_lib::InnerGndPort;
 
 use crate::{
     circuit::Node,
-    error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, warn},
+    error::{CircuitError, CircuitErrorKind, CircuitErrors, CircuitWarning, DeniedWarnings, warn},
     naming::{case_insensitive_duplicates, natural_cmp},
     netlist::{Component, Netlist},
     parts::PartPins,
@@ -1013,6 +1013,16 @@ impl SpiceNetlist {
     /// [`CircuitWarningKind::UnplacedUnitPinsFloating`]: crate::error::CircuitWarningKind::UnplacedUnitPinsFloating
     pub fn warnings(&self) -> &[CircuitWarning] {
         &self.warnings
+    }
+
+    /// The netlist itself if it has no [`warnings`](SpiceNetlist::warnings), for a test bench that should
+    /// have none: `circuit.to_netlist()?.to_spice()?.deny_warnings()?`. Call it after
+    /// [`SpiceNetlist::with_changed`], which can add one.
+    ///
+    /// # Errors
+    /// All the warnings, if there is any.
+    pub fn deny_warnings(self) -> Result<Self, DeniedWarnings<CircuitWarning>> {
+        DeniedWarnings::check(self, |netlist| &netlist.warnings)
     }
 
     /// The parts left out because of [`SpiceOptions::exclude_unsupported`], sorted by the instance

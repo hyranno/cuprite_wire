@@ -29,6 +29,28 @@ use crate::{
 /// A violation on a net without a label has a note with the ports the net is, as the automatic name of
 /// the net (`Net-(D1-A)`) does not tell.
 ///
+/// The type of `ports` is the interface of the subcircuit with an `Option<PinType>` for each node,
+/// [`InterfaceWith<G, Option<PinType>>`](InterfaceWith), to name it in a function that checks any
+/// subcircuit:
+///
+/// ```
+/// use cuprite_wire::{
+///     erc::{ErcSettings, check_subcircuit},
+///     parts::PinType,
+///     subcircuit::{InterfaceWith, SubcircuitGenerator},
+/// };
+///
+/// #[track_caller]
+/// fn check<G: SubcircuitGenerator<Options = ()>>(
+///     block: &G,
+///     ports: &InterfaceWith<G, Option<PinType>>,
+/// ) {
+///     check_subcircuit(block, &(), ports, &ErcSettings::default())
+///         .unwrap()
+///         .assert_clean();
+/// }
+/// ```
+///
 /// # Errors
 /// The errors of the netlist conversion
 /// ([`BuiltCircuit::to_netlist`](crate::circuit::BuiltCircuit::to_netlist)) if the subcircuit

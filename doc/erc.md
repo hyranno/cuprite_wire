@@ -265,6 +265,16 @@ for unused in &report.unused_allowances {
 }
 ```
 
+In the test of the whole board, `assert_allowances_used` fails if there is one:
+
+```rust
+report.assert_clean();
+report.assert_allowances_used();
+```
+
+If a subcircuit of the board needs an allowance only when it is checked alone, give it in the test of the
+subcircuit instead, or leave this assertion out.
+
 ## 5. Checking a subcircuit
 
 `check_subcircuit` runs ERC on one `SubcircuitGenerator` alone. Its interface nodes have nothing
@@ -279,6 +289,20 @@ let ports = FollowerPorts {
     gnd: Some(PinType::PowerOut),
 };
 check_subcircuit(&Follower, &(), &ports, &ErcSettings::default())?.assert_clean();
+```
+
+To check several subcircuits with the same settings, write a function. `subcircuit::InterfaceWith<G, Option<PinType>>`
+is the type of the ports of any generator `G`:
+
+```rust
+use cuprite_wire::subcircuit::{InterfaceWith, SubcircuitGenerator};
+
+#[track_caller]    // a failure names the line of the test
+fn check<G: SubcircuitGenerator<Options = ()>>(block: &G, ports: &InterfaceWith<G, Option<PinType>>) {
+    check_subcircuit(block, &(), ports, &ErcSettings::default()).unwrap().assert_clean();
+}
+
+check(&Follower, &ports);
 ```
 
 Each port becomes a virtual pin named `port <name>` (the field name, the index in an array, or the path

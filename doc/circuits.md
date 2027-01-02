@@ -665,5 +665,7 @@ The warnings of the conversion to SPICE
 steps have warnings of their own, logged too: `Simulation::warnings()` (what ngspice printed,
 [`spice_netlist_usage.md`](spice_netlist_usage.md#52-warnings) section 5.2),
 `KicadBom::warnings()` ([`kicad_netlist_usage.md`](kicad_netlist_usage.md#6-bill-of-materials)
-section 6) and `IbisBuffer::notes()` ([`ibis.md`](ibis.md)). Checks based on the electrical types of
+section 6) and `IbisBuffer::notes()` ([`ibis.md`](ibis.md)). `deny_warnings()` of `SpiceNetlist`,
+`Simulation` and `KicadBom` returns the value itself if it has no warnings, and an error with them
+otherwise, e.g. `netlist.to_spice()?.deny_warnings()?`. Checks based on the electrical types of
 pins (ERC) are a separate step, `Netlist::erc`; see [`erc.md`](erc.md).

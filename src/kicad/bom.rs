@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    error::DeniedWarnings,
     kicad::{KicadNetlist, netlist::KicadComponent},
     naming::natural_cmp,
 };
@@ -415,6 +416,14 @@ impl KicadBom {
         &self.warnings
     }
 
+    /// The BOM itself if it has no [`warnings`](KicadBom::warnings).
+    ///
+    /// # Errors
+    /// All the warnings, if there is any.
+    pub fn deny_warnings(self) -> Result<Self, DeniedWarnings<BomWarning>> {
+        DeniedWarnings::check(self, |bom| &bom.warnings)
+    }
+
     /// The row with the component `reference` (`R5`), if it is in the BOM.
     pub fn row(&self, reference: &str) -> Option<&BomRow> {
         self.rows
@@ -758,6 +767,8 @@ mod tests {
             ],
         };
         assert_eq!(bom.warnings(), std::slice::from_ref(&expected));
+        let denied = bom.deny_warnings().unwrap_err();
+        assert_eq!(denied.warnings, std::slice::from_ref(&expected));
         assert_eq!(
             expected.to_string(),
             "the BOM row of X1-X3 does not show that the field \"MPN\" differs: \"A\" (X1,X2), \
@@ -780,7 +791,9 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            assert_eq!(board.bom(&options).warnings(), [], "{options:?}");
+            let bom = board.bom(&options);
+            assert_eq!(bom.warnings(), [], "{options:?}");
+            assert_eq!(bom.clone().deny_warnings(), Ok(bom));
         }
     }
 
