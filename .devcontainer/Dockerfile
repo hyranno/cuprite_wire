@@ -12,16 +12,20 @@ SHELL ["/bin/bash", "-c"]
 
 # pkg-config and libssl-dev build cargo-public-api below, which links OpenSSL through curl
 # (crates-index); rust:trixie had them.
+# gdb is what rust-gdb of the toolchain runs; jq and ripgrep are for looking at JSON and searching.
 RUN \
   apt-get update && \
   apt-get install -y -q --no-install-recommends \
     build-essential \
     ca-certificates \
     curl \
+    gdb \
+    jq \
     libngspice0 \
     libssl-dev \
     ngspice \
     pkg-config \
+    ripgrep \
     verilator \
     xz-utils \
     xvfb \
@@ -88,10 +92,14 @@ RUN \
   "$EMSDK"/node/*/bin/npm install -g --prefix /usr/local $SCHEMATIC_RENDERERS && \
   "$EMSDK"/node/*/bin/npm cache clean --force
 
-# Refactoring aids (not run by CI): duplicate detection, unused dependencies and the public API.
+# Refactoring and debugging aids (not run by CI, see CONTRIBUTING.md): duplicate detection, unused
+# dependencies and the public API.
 # cargo-public-api builds rustdoc JSON, which needs a nightly toolchain.
 # cargo-semver-checks compares the public API with a release for breaking changes.
 # cargo-deny checks the dependencies (`cargo xtask deny`); the same version as the CI workflows.
+# cargo-expand shows what the macros generate.
+# ast-grep searches and rewrites code by its syntax. Only the binary of that name is installed: its
+# short name, sg, would hide the sg command of Debian (run a command with another group).
 # resvg converts the drawings of `cargo xtask schematic` to PNG, to look at them
 # (doc/dev/netlistsvg.md section 4).
 RUN \
@@ -101,8 +109,10 @@ RUN \
     cargo-public-api@0.52.0 \
     cargo-semver-checks@0.51.0 \
     cargo-deny@0.22.0 \
+    cargo-expand@1.0.132 \
     resvg@0.51.0 \
   && \
+  cargo install --locked --bin ast-grep ast-grep@0.51.4 && \
   rustup toolchain install nightly --profile minimal && \
   rm -rf "$CARGO_HOME/registry"
 # Keep the cargo config read-only for sandboxed tools (e.g. Claude Code): an existing file
