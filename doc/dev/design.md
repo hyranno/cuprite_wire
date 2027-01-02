@@ -1223,13 +1223,14 @@ checks were considered and left out.
   warning also comes where open is right, and says only what ngspice does.
 - **The warnings of ngspice are passed on as they are** and never fail a run: their texts differ
   between versions, and gmin stepping that succeeds is normal for some circuits.
-- **Failing on a warning is a choice of the test** (`deny_warnings` of `Simulation`, `BenchResult`, `Netlist`,
+- **Failing on a warning is a choice of the test** (`deny_warnings` of `Simulation`, `BenchResult`,
   `SpiceNetlist` and `KicadBom`), for the reason above. It is a method of the result and not an option of the
   run, so that it also fits a co-simulation and a retry, and takes the value, so that the result cannot be used
   without the check. It has no list of allowed warnings: a part of a text that changes between versions is
   better compared in the test, with the reason next to it. For a run it is a kind of `SimulationError`
   (not of convergence, so it is not retried); for the conversions it is a type of its own,
-  `DeniedWarnings`, as `CircuitErrors` has at least one error.
+  `DeniedWarnings`, as `CircuitErrors` has at least one error. `Netlist` has none: some of its warnings can be
+  allowed with `erc_allow`, which only ERC looks at, so it would fail for what the circuit declares as intended.
 - **Leaving out the parts without a model is an option of the test bench**
   (`SpiceOptions::exclude_unsupported`), as the parts cannot know which of them a test needs. It is
   not a warning, since the test asked for it, but `SpiceNetlist::excluded` lists the parts for the test
