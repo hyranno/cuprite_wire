@@ -161,6 +161,9 @@ review, not rules.
   minor version). `cuprite_wire_kicad_lib` is exempt from semver, and `cargo-cuprite` has no
   library, so it is skipped; exclude a crate that has never been published, too. It checks with all
   the features enabled.
+- `ast-grep run -l rust -p '$X.unwrap_or_else(|| panic!($$$ARGS))' src crates` searches by syntax, so
+  a call over several lines is found, too. Add `-r '<replacement>'`, with the same `$` names, to see a rewrite as a diff, and `-U`
+  to apply it. It does not know types: to rename an item or to find its uses, use rust-analyzer.
 
 [cargo-mutants](https://mutants.rs/) tells whether the tests would notice a mistake in the changed code. It
 is not in the devcontainer, as it is needed rarely: install it with `cargo install --locked cargo-mutants`
@@ -193,6 +196,17 @@ Some hits were looked at and left as they are:
 - The S-expression reader of the KiCad skill (`.claude/skills/kicad/scripts/kicad_lib.py`) is separate
   from `tools/kicad_netlist.py`, so that the skill runs on its own. A fix in one may be needed in the
   other.
+
+## Debugging aids
+
+These are in the devcontainer, too.
+
+- `cargo expand --test supply_pins --features shared-ngspice` prints a test, an example (`--example`) or a
+  module of the library (`--lib <module>`) with its macros expanded: what `kicad_part!` and the derives
+  generate.
+- `rust-gdb --args <test binary> <test name> --exact --test-threads 1` runs one test in gdb, e.g. to get a
+  backtrace through libngspice (`src/spice/shared.rs`) after a crash. `cargo test --no-run` with the
+  features of the test prints the paths of the test binaries.
 
 ## Developer documentation
 
