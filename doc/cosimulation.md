@@ -489,8 +489,7 @@ circuit, see "In a circuit of amperes" there.
 **Speed.** Every edge of an output adds time points. Simulating milliseconds of a fast PWM is
 quick (the example runs 3 ms with a 100 kHz PWM in a fraction of a second), but long stretches of
 firmware time are not: test the interval that matters, with the state the model starts from. The clock of an HDL
-design costs more than its outputs: see "The clock decides how long the simulation takes" in
-[section 6.1](#61-verilog-designs-verilator).
+design costs more than its outputs ([section 6.2](#62-the-clock-of-a-verilog-design)).
 
 ## 6. Digital models in shared libraries (XSPICE `d_cosim`)
 
@@ -576,12 +575,14 @@ let counter = model.part(&InputCharacteristics::cmos(3.3), &OutputCharacteristic
   ports whose pins are not valid pin names of the part (`gnd`, `ref`, or a scalar `q_0` next to a
   bus `q`) are not supported (`VerilatorError::Ports`).
 - Verilator is cycle-based: the design advances on input changes (the shim uses `After_input`),
-  so it needs a clock or other inputs to do anything (see below for what a fast clock costs). Delays (`#10`)
+  so it needs a clock or other inputs to do anything (section 6.2 has what a fast clock costs). Delays (`#10`)
   need `--timing`, which this build does not support.
 - Icarus Verilog is not supported
   ([`doc/dev/spice_netlist_format.md`](dev/spice_netlist_format.md#69-verilog-in-d_cosim) section 6.9).
 
-**The clock decides how long the simulation takes.** Each of its edges makes time points for the whole circuit, also
+### 6.2 The clock of a Verilog design
+
+The clock decides how long the simulation takes. Each of its edges makes time points for the whole circuit, also
 while nothing else happens. For example, 420 us of a shift register with 20 RC stages at each of its 8 outputs:
 
 | Clock | Time points | Time |

@@ -1,5 +1,5 @@
 //! A firmware in a process of its own that sleeps, and sends a request only when it uses the hardware:
-//! the example of section 7 of `doc/firmware.md`.
+//! the example of section 7.2 of `doc/firmware.md`.
 //!
 //! The firmware is this test program, started again to run only [`firmware`].
 
